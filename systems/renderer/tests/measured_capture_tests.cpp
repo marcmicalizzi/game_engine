@@ -9,7 +9,10 @@
 // over 64 x 64 pixels in area, so one slab would be a wall with nothing drawn on it. Two
 // millimetres is the hardware's: it snaps a vertex to a 256th of a pixel, and on the wall's far
 // end, 13 m off and seen 60 degrees from square, a pixel is up to 0.13 m of depth, so a snapped
-// corner moves the plane by about half a millimetre.
+// corner moves the plane by about half a millimetre. Where the wall stands from the camera, and
+// that enough of its pixels can be judged, is the premise of all that: `measure_wall` takes it from
+// the scene's own data, one case holds it with no device, and the case that draws requires it
+// first.
 //
 // The rest needs no device: the point from a depth and a view alone, in every layout and with the
 // sub-pixel offset in it, and the files on disk, with every file a capture wrote before these two
@@ -321,9 +324,99 @@ bool same_words(const Vector<T>& a, const Vector<T>& b) {
 }
 
 // The tolerance of a metre and of each coordinate, and the pixels a path must have been held to:
-// the reference finds about 4,900 whose neighbours are all on the same face.
+// the reference finds about 5,800 whose neighbours are all on the same face.
 constexpr f64 k_tolerance_m = 0.002;
 constexpr u32 k_min_compared = 2500;
+
+// The truth, a pixel each: what the reference's ray through its centre meets first.
+std::vector<Met> wall_truth(const PixelRays& rays) {
+  std::vector<Met> truth(usize{rays.width} * rays.height);
+  for (u32 y = 0; y < rays.height; ++y) {
+    for (u32 x = 0; x < rays.width; ++x)
+      truth[usize{y} * rays.width + x] = nearest_face(k_eye_in_scene, rays.at(x, y));
+  }
+  return truth;
+}
+
+// Off the edges only: where a pixel and its eight neighbours meet one face (or all of them none), a
+// corner snapped by a part of a pixel cannot have put another one under it.
+bool one_face_around(const std::vector<Met>& truth, u32 x, u32 y) {
+  if (x == 0 || y == 0 || x + 1 == k_width || y + 1 == k_height) return false;
+  const u32 face = truth[usize{y} * k_width + x].face;
+  for (u32 ny = y - 1; ny <= y + 1; ++ny) {
+    for (u32 nx = x - 1; nx <= x + 1; ++nx) {
+      if (truth[usize{ny} * k_width + nx].face != face) return false;
+    }
+  }
+  return true;
+}
+
+// **The wall's premise**: where its known faces stand from the camera, from the scene's own data
+// and with no device. The pixels counted are the ones a drawn frame is judged at.
+struct WallPremise {
+  bool placed = false;  // the scene's instances are the reference's bricks, seen from its eye
+  u32 front = 0;        // judged pixels on the near face, the plane z = -2.75
+  u32 side = 0;         // on the end towards the camera, the plane x = -3.5
+  u32 elsewhere = 0;    // whose point is on neither: the reference is not of this wall
+  u32 empty = 0;        // judged pixels that look past the wall
+  f64 nearest_m = std::numeric_limits<f64>::infinity();  // along the view's axis
+  f64 farthest_m = 0.0;
+};
+
+WallPremise measure_wall(const SceneDesc& desc, const Camera& camera, const PixelRays& rays,
+                         const std::vector<Met>& truth) {
+  WallPremise wall;
+  wall.placed = camera.position - k_far_origin == k_eye_in_scene && desc.meshes.size() == 1 &&
+                desc.instances.size() == k_bricks;
+  for (u32 b = 0; wall.placed && b < k_bricks; ++b) {
+    const SceneInstance& brick = desc.instances[b];
+    // The mesh is a unit cube, so half the scale is half the brick.
+    wall.placed = brick.mesh == 0 && brick.origin == k_far_origin &&
+                  DVec3{brick.transform.position} == brick_centre(b) &&
+                  brick.transform.rotation == Quat::identity() &&
+                  DVec3{brick.transform.scale} * 0.5 == k_brick_half;
+  }
+  constexpr f64 k_on = 1.0e-9;  // metres: f64's own rounding over a dozen of them
+  for (u32 y = 0; y < k_height; ++y) {
+    for (u32 x = 0; x < k_width; ++x) {
+      if (!one_face_around(truth, x, y)) continue;
+      const Met& met = truth[usize{y} * k_width + x];
+      if (met.face == k_missed) {
+        ++wall.empty;
+        continue;
+      }
+      const DVec3 p = k_eye_in_scene + rays.at(x, y) * met.distance;
+      const bool in_height = p.y >= -1.0 - k_on && p.y <= 3.0 + k_on;
+      const bool in_width = p.x >= -3.5 - k_on && p.x <= 4.5 + k_on;
+      const bool in_depth = p.z >= -3.25 - k_on && p.z <= -2.75 + k_on;
+      if (in_height && in_width && std::abs(p.z + 2.75) <= k_on) {
+        ++wall.front;
+      } else if (in_height && in_depth && std::abs(p.x + 3.5) <= k_on) {
+        ++wall.side;
+      } else {
+        ++wall.elsewhere;
+      }
+      wall.nearest_m = std::min(wall.nearest_m, met.distance);
+      wall.farthest_m = std::max(wall.farthest_m, met.distance);
+    }
+  }
+  return wall;
+}
+
+// What the case that draws rests on. The distances are the ones the tolerance is argued from: a
+// wall moved further off would be judged by a bound that was never meant for it.
+bool wall_premise_holds(const WallPremise& wall) {
+  return wall.placed && wall.elsewhere == 0 && wall.front > 0 && wall.side > 0 &&
+         wall.front + wall.side >= k_min_compared && wall.empty > 0 && wall.nearest_m > 7.0 &&
+         wall.farthest_m < 13.0;
+}
+
+std::string wall_text(const WallPremise& wall) {
+  return std::string("the wall's premise: ") + (wall.placed ? "placed" : "NOT placed") + ", " +
+         n(wall.front) + " judged pixels on the near face, " + n(wall.side) + " on the end, " +
+         n(wall.elsewhere) + " elsewhere, " + n(wall.empty) + " empty, " +
+         std::to_string(wall.nearest_m) + " m to " + std::to_string(wall.farthest_m) + " m";
+}
 
 }  // namespace
 
@@ -500,6 +593,28 @@ TEST_CASE("measured capture: two files a channel, and every other file the bytes
   CHECK(point_header.find("\"eye\":[10000000.125,-2.5,4.0009765625]") != std::string::npos);
 }
 
+TEST_CASE("measured capture: the wall's known faces stand where the camera can judge them") {
+  // No device and no file: the premise of the case below, from the scene it draws.
+  const Camera camera = wall_camera();
+  const PixelRays rays(camera, k_width, k_height);
+  const WallPremise wall =
+      measure_wall(wall_at("cube.glb", "ddc", k_far_origin), camera, rays, wall_truth(rays));
+  MESSAGE(wall_text(wall));
+  CHECK(wall.placed);
+  CHECK(wall.elsewhere == 0);
+  CHECK(wall.front > 0);
+  CHECK(wall.side > 0);
+  CHECK(wall.front + wall.side >= k_min_compared);
+  CHECK(wall.empty > 0);
+  CHECK(wall.nearest_m > 7.0);
+  CHECK(wall.farthest_m < 13.0);
+  CHECK(wall_premise_holds(wall));
+  // And it is the scene that is measured: a brick a millimetre out of its place is not this wall.
+  SceneDesc moved = wall_at("cube.glb", "ddc", k_far_origin);
+  moved.instances[k_bricks - 1].transform.position.z += 0.001f;
+  CHECK_FALSE(wall_premise_holds(measure_wall(moved, camera, rays, wall_truth(rays))));
+}
+
 TEST_CASE("measured capture: a wall of known faces is where every rasterizer says it is") {
   {
     gfx::Device probe;
@@ -519,16 +634,14 @@ TEST_CASE("measured capture: a wall of known faces is where every rasterizer say
   const std::filesystem::path dir = tmp.native();
   const std::string mesh = slashes(dir / "cube.glb");
   const std::string ddc = slashes(dir / "ddc");
-  REQUIRE(write_cube_glb(mesh));
   const Camera camera = wall_camera();
 
-  // The truth, once: the same for every path.
+  // The truth, once: the same for every path. And the premise before anything is judged by it.
   const PixelRays rays(camera, k_width, k_height);
-  std::vector<Met> truth(usize{k_width} * k_height);
-  for (u32 y = 0; y < k_height; ++y) {
-    for (u32 x = 0; x < k_width; ++x)
-      truth[usize{y} * k_width + x] = nearest_face(k_eye_in_scene, rays.at(x, y));
-  }
+  const std::vector<Met> truth = wall_truth(rays);
+  const WallPremise wall = measure_wall(wall_at(mesh, ddc, k_far_origin), camera, rays, truth);
+  REQUIRE_MESSAGE(wall_premise_holds(wall), wall_text(wall));
+  REQUIRE(write_cube_glb(mesh));
 
   for (const Path& path : k_paths) {
     CAPTURE(path.name);
@@ -626,16 +739,8 @@ TEST_CASE("measured capture: a wall of known faces is where every rasterizer say
           words = words && std::isfinite(shot.position_from_eye[p * 3 + a]) == covered;
         if (!covered) words = words && shot.depth_m[p] > 0.0f;  // the infinity is the far one
         disagree += words ? 0u : 1u;
-        // Off the edges only: where the pixel and its eight neighbours meet one face, a corner
-        // snapped by a part of a pixel cannot have put another one under it.
-        if (x == 0 || y == 0 || x + 1 == k_width || y + 1 == k_height) continue;
+        if (!one_face_around(truth, x, y)) continue;
         const Met& met = truth[p];
-        bool inside = true;
-        for (u32 ny = y - 1; ny <= y + 1; ++ny) {
-          for (u32 nx = x - 1; nx <= x + 1; ++nx)
-            inside = inside && truth[usize{ny} * k_width + nx].face == met.face;
-        }
-        if (!inside) continue;
         if (covered != (met.face != k_missed)) {
           ++wrong_side;
           continue;
