@@ -996,8 +996,8 @@ f64 bench_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
 // 16 m and falling to nothing at 30 m; 0.1 m at the banks' feet, 35 m out. The banks rise 1:1 for
 // `bank` metres and the ground past them falls away at one in ten. Every corner stands on the half
 // metre and on the metre, so a section sampled there is the ground's own. Optionally: a bar
-// `bar` metres high from 8 m left of the line, and the bed past it `past_bar` lower; a hollow half a
-// metre under the bed past a left bank 1 m high, with a hill behind it; a pit in the bed's long
+// `bar` metres high from 8 m left of the line, and the bed past it `past_bar` lower; a hollow half
+// a metre under the bed past a left bank 1 m high, with a hill behind it; a pit in the bed's long
 // profile between x 40 and 60; the ripple left out. The shape is made for the cases: no source is
 // behind the height or the spacing of its shoals (W440 owes one).
 struct WideBed {
@@ -1197,9 +1197,9 @@ TEST_CASE("profile: a line that names no bed keeps its stations") {
   bench.lip = true;
   ground.surface_fn = &bench_height;
   ground.context = &bench;
-  REQUIRE_MESSAGE(solve_profile(fixture_line("bench", 0, 40, 0, 0.021), ground, ProfileOptions{}, p,
-                                error),
-                  error);
+  REQUIRE_MESSAGE(
+      solve_profile(fixture_line("bench", 0, 40, 0, 0.021), ground, ProfileOptions{}, p, error),
+      error);
   text += stations_text(p);
   // To be taken on the tree before W437 and written here as an equality.
   FAIL("pin owed at base: the stations of three lines that name no bed; hash "

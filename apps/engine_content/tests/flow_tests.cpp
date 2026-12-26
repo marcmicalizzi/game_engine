@@ -413,10 +413,9 @@ TEST_CASE("engine-content flow: a wide river's line with its bed named is solved
   scene.set("water_channels", blocks);
   JsonWriteOptions flat;
   flat.pretty = false;
-  REQUIRE(io::write_file_atomic(tmp.file("again.json"), write_json(scene, flat)) ==
-          io::Status::Ok);
-  const auto twice = run({"flow", "solve", tmp.file("again.json"), tmp.file("flow-2.json"),
-                          "--ddc", tmp.file("ddc"), "--resistance", "manning"});
+  REQUIRE(io::write_file_atomic(tmp.file("again.json"), write_json(scene, flat)) == io::Status::Ok);
+  const auto twice = run({"flow", "solve", tmp.file("again.json"), tmp.file("flow-2.json"), "--ddc",
+                          tmp.file("ddc"), "--resistance", "manning"});
   REQUIRE_MESSAGE(twice.code == 0, twice.text);
   JsonValue out2;
   REQUIRE(io::read_file(tmp.file("flow-2.json"), text) == io::Status::Ok);
