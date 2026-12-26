@@ -134,9 +134,16 @@ if (`$Depth -eq 'first') { & '$((Get-Process -Id $PID).Path)' -NoProfile -File `
   $until = [DateTime]::UtcNow.AddSeconds(60)
   while (@(& $asleep).Count -gt 0 -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
   $left = @(& $asleep)
+  # On Linux an id is listed until its parent reaps it, so what is left is told by its state and its
+  # parent: a zombie under process 1 was killed and nothing reaped it, any other was missed by the kill.
+  $states = @(if ($IsLinux) {
+      foreach ($id in $left) {
+        try { "${id}: $((@([IO.File]::ReadAllLines("/proc/$id/status") -match '^(State|PPid):') -replace '\s+', ' ') -join ', ')" } catch { "${id}: gone since" }
+      }
+    })
   Test-That 'one that outlives its timeout: killed, saying it had reached the script, and no process of its left' {
     $r.Verdict -eq 'killed' -and $r.Seconds -ge 20 -and $r.Why -match 'after the 20 s this test gives a child, and had reached the script' -and (& $wrote) -match '^\d+' -and $left.Count -eq 0
-  } { $r | Out-String; "ids: $(& $wrote); left: $($left -join ' ')" }
+  } { $r | Out-String; "ids: $(& $wrote); left: $($left -join ' ')"; $states }
   Test-That 'and its mark is gone from the temp folder, which is this test''s own while it looks' {
     $marks.Count -eq 0 -and $markFolder.TrimEnd('\', '/') -eq $scratch
   } { $markFolder; $marks }
