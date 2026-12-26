@@ -76,7 +76,7 @@ Only the ray's direction changes. The point it leaves from, the side of a leaf i
 | reader | this stage |
 |---|---|
 | the resolve's sun ray: opaque, foliage, specular, the water's surface, bed and eye rays, and the sun at what a refracted ray meets under water (`shadow_visibility`) | aimed, `disc_aimed` |
-| the half-rate sun pass and the whole-rate one (`resolve_half_sun.slang`) | aimed, the same point for the same pixel |
+| the half-rate sun pass and the whole-rate one (`resolve_half_sun.slang`), its alternating form (`sun_alternate.slang`, R162) included | aimed, the same point for the same pixel |
 | the moon, as the array's directional light under a sky | aimed, its lit part |
 | the reference path tracer | **did not sample the disc; does now** with `ReferenceSettings::sun_disc`, from its own random stream; on wet ground the water's sheet and foam (`path_trace_wet.slang`) take the ground's own point |
 | the bounce: the sun at its hits, and its ray to the open sky (`gi_update.slang`) | left at the middle |
@@ -149,7 +149,7 @@ The choice is made **per frame, not per pixel**. The accumulation finds that a p
 
 **R126, the half rate.** In a surround's side columns one ray answers a 2 × 2 block, for its top-left pixel. The block's ray takes that pixel's own turn and the frame's own phase, so it walks the same sixteen points of the disc as a whole-rate pixel, one a frame. The rate is in space and not in time, so there are no two periods to beat. The three other pixels take the block's answer: the grain there is two pixels wide.
 
-**R162, half the rays in alternate frames** (open beside this one), gives each half of the pixels every other frame, and orders the accumulation's offsets in pairs so that each half sees a well-spread run of eight. The disc's coordinates are read from the offset the frame was given, so they follow that order without a change here: each pixel settles over eight points and not sixteen. Whether eight are enough is for the pictures.
+**R162, half the rays in alternate frames** (built 2026-12-24, off, not yet drawn on a card), gives each half of the pixels every other frame, and orders the accumulation's offsets in pairs so that each half sees a well-spread run of eight. The disc's coordinates are read from the offset the frame was given, so they follow that order without a change here: each pixel settles over eight points and not sixteen. A pixel out of its turn takes the answer of the frame before, which was asked of that frame's point, so every point counts twice and one frame late. Whether eight are enough is for the pictures, and none has been drawn with both switches on.
 
 ## What is untouched
 
