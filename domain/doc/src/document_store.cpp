@@ -247,7 +247,7 @@ LayerIndex index_to_hold(const Layer& layer, const UnloadedTiles& unloaded) {
 
 // **Where the kept index files an id is asked of the index itself** (roadmap D10; doc.md, "What a
 // record costs in memory"). A map from every id to its place stood beside the index until then —
-// 28 bytes a record and its buckets, 47 a record of the residents' document — to answer one
+// 28 bytes a record and its buckets, 44 a record of the residents' document — to answer one
 // question a save asks of the ids a commit named: where was this record filed? The index's lists
 // are sorted, so the answer is a binary search of the tile the record stands in now, which is
 // where it was filed unless the commit moved or made it; only then is every list searched, and a
