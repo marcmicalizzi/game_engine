@@ -172,6 +172,7 @@ inline constexpr u32 k_live_nz = 48;
 inline bool gpu_here() {
   gfx::Device probe;
   std::string why;
+  // engine-lint: allow-test-device-profile what the callers' cases draw is traced
   if (!probe.create(gfx::DeviceOptions{}, &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;

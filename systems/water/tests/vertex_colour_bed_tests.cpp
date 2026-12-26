@@ -1,3 +1,5 @@
+// engine-lint: allow-test-device-profile every picture here is traced: titanxp has no ray queries
+//
 // A mesh's vertex colours at a hit under the water, on a GPU (roadmap R244;
 // docs/subsystems/renderer.md): the resolve's hit shading under a pool (refract_shot.h) takes a
 // bed's `COLOR_0` as the renderer's own cases take a surface's. A file of its own because the
