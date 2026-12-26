@@ -104,10 +104,12 @@ struct Heard {
 };
 
 struct HearingConfig {
-  /// Regions a flood settles before it stops and says so (`perception.hearing.max_visits`).
+  /// Regions a flood settles before it stops and says so (`perception.hearing.max_visits`). 256:
+  /// a bound on the cost, chosen, from no source.
   u32 max_visits = 256;
   /// The air's absorption, hundredths of a decibel a kilometre. 498: ISO 9613-1's pure tone
-  /// coefficient at 1 kHz, 20 C and 70 % (`perception.hearing.absorption_cdb_per_km`).
+  /// coefficient at 1 kHz, 20 C and 70 % (`perception.hearing.absorption_cdb_per_km`), computed
+  /// from the equations as a page that reproduces them gives them; the standard was not read.
   i32 absorption_cdb_per_km = 498;
   /// The loss at each opening crossed, hundredths of a decibel
   /// (`perception.hearing.opening_loss_cdb`). 1000: a choice, known from search excerpts only
@@ -129,7 +131,7 @@ enum class Refusal : u8 {
 };
 
 /// What one event did. Every listener handed in is counted exactly once: `heard`, `unheard`,
-/// `not_asked` or `on_no_region`.
+/// `not_asked` or `on_no_region`. A refused event counts nobody: the four are zero.
 struct HearingResult {
   u32 visited = 0;       // regions the flood settled, the source's own included; <= max_visits
   u32 heard = 0;         // entries appended to the caller's vector
@@ -192,8 +194,8 @@ class Hearing {
   HearingConfig config_;
   // log2-spaced table of 20 log10: 256 steps an octave, in 2^-16 of a hundredth of a decibel.
   i32 octave_[257] = {};
-  // Scratch, indexed by region and stamped by flood, so a flood clears nothing and allocates
-  // nothing once the arrays have the graph's length.
+  // Scratch, `reach_` indexed by region and stamped by flood, so a flood clears nothing and
+  // allocates nothing once `reach_` has the graph's length and `heap_` its longest frontier.
   Vector<Reach> reach_;
   Vector<Frontier> heap_;
   u64 epoch_ = 0;

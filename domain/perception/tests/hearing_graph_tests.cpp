@@ -1,4 +1,4 @@
-// Hearing over a region graph: the seven cases of the stage (docs/subsystems/perception.md,
+// Hearing over a region graph: the cases of the stage (docs/subsystems/perception.md,
 // "Testing"), each on a world small enough to picture. No driver, no audio.
 
 #include "hearing_test_world.h"
@@ -119,10 +119,10 @@ TEST_CASE("perception: in an open field the loss follows the spreading law") {
   for (u32 i = 0; i < 5; ++i)
     listeners.push_back(listener_at(graph, i, Vec3(8.0f + steps[i], 1.0f, 32.0f)));
   Vector<Heard> heard;
-  const HearingResult near =
+  const HearingResult nearby =
       hearing.resolve(graph, sound_at(source_at, 8000, 1'000'000),
                       std::span<const Listener>(listeners.data(), listeners.size()), heard);
-  REQUIRE(near.heard == 5u);
+  REQUIRE(nearby.heard == 5u);
   for (u32 i = 0; i < 5; ++i) {
     const f64 law = 8000.0 - 2000.0 * std::log10(static_cast<f64>(steps[i]));
     CHECK(heard[i].listener == i);
@@ -141,15 +141,16 @@ TEST_CASE("perception: in an open field the loss follows the spreading law") {
   const u32 last = graph.find_region(tile_centre(3, 0));
   const Vec3 from = graph.node(first)->centroid;
   const Vec3 to = graph.node(last)->centroid;
-  Vector<Heard> far;
+  Vector<Heard> distant;
   const Listener far_listener[1] = {listener_at(graph, 9, to)};
-  REQUIRE(hearing.resolve(graph, sound_at(from, 8000, 1'000'000), far_listener, far).heard == 1u);
+  REQUIRE(
+      hearing.resolve(graph, sound_at(from, 8000, 1'000'000), far_listener, distant).heard == 1u);
   const f64 straight_m = static_cast<f64>(distance_cm(to_cm(from), to_cm(to))) / 100.0;
   const f64 far_law = 8000.0 - 2000.0 * std::log10(straight_m);
   CHECK(straight_m > 190.0);
-  CHECK(std::abs(static_cast<f64>(far[0].loudness_cdb) - far_law) <= 10.0);
+  CHECK(std::abs(static_cast<f64>(distant[0].loudness_cdb) - far_law) <= 10.0);
   MESSAGE("open field, centroid to centroid over ", straight_m,
-          " m: ", static_cast<f64>(far[0].loudness_cdb) - far_law,
+          " m: ", static_cast<f64>(distant[0].loudness_cdb) - far_law,
           " hundredths of a dB off the law");
 }
 
@@ -228,11 +229,11 @@ TEST_CASE("perception: the flood never passes its cap, and says when it stopped 
   // tile and the two beside it (64 m each), and not the diagonal's (128 m by the graph).
   Hearing hearing;
   Vector<Heard> heard;
-  const HearingResult near =
+  const HearingResult nearby =
       hearing.resolve(graph, sound_at(tile_centre(0, 0), 12000, 10'000), everyone, heard);
-  CHECK(near.visited == 3u);
-  CHECK_FALSE(near.capped);
-  CHECK(near.heard == 3u);
+  CHECK(nearby.visited == 3u);
+  CHECK_FALSE(nearby.capped);
+  CHECK(nearby.heard == 3u);
 }
 
 TEST_CASE("perception: a door's link carries the sound, and removed, the far room is silent") {
@@ -336,6 +337,16 @@ TEST_CASE("perception: a source on no region is refused, a listener on none is u
   REQUIRE(heard.size() == 1u);
   CHECK(heard[0].listener == 1u);
   CHECK(heard[0].path_cm == 800);
+
+  // A budget under zero reaches nobody, the source's own region included, and walks nothing.
+  heard.clear();
+  result = hearing.resolve(graph, sound_at(Vec3(32.0f, 1.0f, 32.0f), 9000, -1), listeners, heard);
+  CHECK(result.refusal == Refusal::None);
+  CHECK(result.visited == 0u);
+  CHECK(result.heard == 0u);
+  CHECK(result.unheard == 1u);
+  CHECK(result.on_no_region == 3u);
+  CHECK(heard.empty());
 }
 
 TEST_CASE("perception: no listener to ask is no work, and results come back in id order") {

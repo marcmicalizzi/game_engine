@@ -9,7 +9,7 @@ A sound is `perception::SoundSource`: a place in the navigation mesh's frame, th
 | Loss | Law | Default | From |
 |---|---|---|---|
 | spreading | 20 log₁₀ of the path in metres; nothing inside the first metre | 6.02 dB a doubling | a point source in the open ([the grounding page](../experiments/perception-hearing.md#spreading-and-the-air)) |
-| the air | a constant a kilometre | 4.98 dB (`perception.hearing.absorption_cdb_per_km`, 498) | ISO 9613-1's pure-tone coefficient at 1 kHz, 20 °C and 70 %, the figure [world_sound](world_sound.md) pins |
+| the air | a constant a kilometre | 4.98 dB (`perception.hearing.absorption_cdb_per_km`, 498) | ISO 9613-1's pure-tone coefficient at 1 kHz, 20 °C and 70 %, the figure [world_sound](world_sound.md) pins, computed from a page that reproduces the standard's equations; the standard itself was not read |
 | openings | a constant for each opening in the path | 10 dB (`perception.hearing.opening_loss_cdb`, 1000) | **a choice**, known from search excerpts of open-window figures only and waiting for a source that someone opens ([the grounding page](../experiments/perception-hearing.md#the-loss-through-an-opening)) |
 
 A listener hears the sound when what arrives is at its threshold or over it. Thresholds and source levels are the caller's data; [the grounding page](../experiments/perception-hearing.md#thresholds-and-levels-a-game-starts-from) has what was read about both.
@@ -51,7 +51,7 @@ So an event's cost is the regions inside its budget, at most the cap, and never 
 
 - A source whose position is not finite, or whose tile is not resident, is **refused** (`HearingResult::refusal`): nobody hears it and nothing is walked. `find_region` puts a point of a resident tile in that tile's nearest region, so a source inside a wall is heard from the room beside it.
 - A listener whose region is `nav::k_invalid_region`, or an index the graph no longer holds, or that stands in the source's own region at a position that is not finite, is **unheard** and counted in `on_no_region`. A listener's region is the caller's, from `find_region`; a region index a rebuilt tile has since handed to another region is the caller's to refresh (the graph's `revision` says when).
-- Every listener handed in is counted exactly once: `heard`, `unheard`, `not_asked` or `on_no_region`.
+- Every listener handed in is counted exactly once: `heard`, `unheard`, `not_asked` or `on_no_region`. A refused event counts nobody.
 - Results are appended to the caller's vector in order of listener id (then loudness, then path, for a caller that hands one id in twice); what the vector already held stays in front.
 - A budget under zero reaches nobody.
 
@@ -85,7 +85,7 @@ So an event's cost is the regions inside its budget, at most the cap, and never 
 
 **Zero cost when unused.** No sounds, no work: `resolve` runs per event and never per tick, and the bus delivers nothing on a tick with no `Sound`. No listeners asked, no flood. With `ENGINE_WITH_PERCEPTION=OFF`, or `nav` or `events` off, the module, its schema, its tests and its bench leave the build.
 
-**Testing.** `tools/dev.ps1 test -Filter perception`; no driver, no audio, 21 cases in about a second (the worlds are Recast tiles at 0.5 m cells). `tests/hearing_tests.cpp` holds the arithmetic (centimetres, the table against the law and pinned, the air, the tiers, openings, the hash); `tests/hearing_graph_tests.cpp` the seven cases of the stage over built tiles (the way round through the door; the open field and the spreading law; the cap and the budget; a door's link added and removed; a source and a listener on no region; three tile orders; the pinned hash) with the large-region error measured and the id order; `tests/sound_inbox_tests.cpp` the bus. Benchmarks: `tools/dev.ps1 bench -Filter 'perception.*'`.
+**Testing.** `tools/dev.ps1 test -Filter perception`; no driver, no audio, about a second (the worlds are Recast tiles at 0.5 m cells). `tests/hearing_tests.cpp` holds the arithmetic (centimetres, the table against the law and pinned, the air, the tiers, openings, the hash); `tests/hearing_graph_tests.cpp` the cases of the stage over built tiles (the way round through the door; the open field and the spreading law; the cap and the budget; a door's link added and removed; a source and a listener on no region; three tile orders; the pinned hash) with the large-region error measured and the id order; `tests/sound_inbox_tests.cpp` the bus. Benchmarks: `tools/dev.ps1 bench -Filter 'perception.*'`.
 
 **Performance notes.** One `resolve` is a flood plus one pass over the listeners. `linux-gcc-release` at x86-64-v3 on a 4-core Xeon at 2.1 GHz shared with other builds, **not quiet** (others at 54 % of the CPU at the start and 26 % at the end; upper bounds), 64 listeners unless said:
 
@@ -102,7 +102,7 @@ So an event's cost is the regions inside its budget, at most the cap, and never 
 | `listeners/256` | 13 | 9.03 µs |
 | `listeners/4096` | 13 | 153.5 µs |
 
-About 0.2 µs a region settled and 35 ns a listener. **The cost follows the budget and not the world**: the same event in 64 and in 144 tiles settles the same 13 regions in 4.05 and 4.11 µs (the 16-tile world is smaller than the budget and settles 11). The hot types are `Listener` (32 bytes) and `Heard` (16), in the size table. The frontier is a binary heap in a `Vector` kept between events, so a flood allocates nothing once its arrays have the graph's length. Nothing here has a budget in the frame yet, since no host calls it; at the cap of 256 a flood is about 50 µs by the rate above, which is the figure to hold a tick's sounds against when one does.
+About 0.2 µs a region settled and 35 ns a listener. **The cost follows the budget and not the world**: the same event in 64 and in 144 tiles settles the same 13 regions in 4.05 and 4.11 µs (the 16-tile world is smaller than the budget and settles 11). The hot types are `Listener` (32 bytes) and `Heard` (16), in the size table. The frontier is a binary heap in a `Vector` kept between events, so a flood allocates nothing once its scratch has the graph's length and the heap has held its longest frontier. Nothing here has a budget in the frame yet, since no host calls it; at the cap of 256 a flood is about 50 µs by the rate above, which is the figure to hold a tick's sounds against when one does.
 
 ## Not yet
 

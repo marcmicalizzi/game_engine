@@ -13,6 +13,7 @@
 #include <domain/perception/hearing.h>
 
 #include <span>
+#include <utility>
 
 namespace engine::perception::testing {
 
