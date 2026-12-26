@@ -123,6 +123,15 @@ struct MemoryBudget {
   u64 budget_bytes = 0;        // what this process may use of the device-local heaps
   u64 used_bytes = 0;          // what this process has allocated of them
   u64 device_local_bytes = 0;  // the heaps' own size, known either way
+  // **The largest device-local heap alone** (R495), which is where an image the size of the target
+  // is made: the sums above also count the small window of the card's memory the CPU can write,
+  // which such an image cannot use. Budget and usage are zero without the extension;
+  // `heap_free_bytes`, the allocator's own count, is given either way: the bytes of the blocks it
+  // holds on that heap that no buffer or image is in, so they are in `heap_used_bytes` and the next
+  // thing made may take them.
+  u64 heap_budget_bytes = 0;
+  u64 heap_used_bytes = 0;
+  u64 heap_free_bytes = 0;
 };
 
 struct Handles;  // the backend's handles; see domain/gfx/backend/vulkan/vulkan.h

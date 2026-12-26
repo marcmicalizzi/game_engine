@@ -1,11 +1,14 @@
 // The sun's ray on alternating pixels (sun_alternate.h; docs/subsystems/renderer.md, "The sun's ray
 // on alternating pixels"; roadmap R162): the two histories, a frame's block a view, and the
 // renderer's own few lines about them, here and not in scene_renderer.cpp.
+#include <core/base/assert.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/frame_transfer.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
 
+#include <accumulation_need.h>
 #include <motion_pass.h>
 #include <noted_buffer.h>
 #include <renderer_log.h>
@@ -30,8 +33,11 @@ bool SunAlternate::create(const gfx::Device& device, const GpuScene& scene,
   scene_ = &scene;
   motion_ = &motion;
   params_.resize(frames_in_flight);
+  AccumulationExtent extent;
+  extent.frames_in_flight = frames_in_flight;
+  extent.sun = true;
   for (gfx::BufferResource& each : params_) {
-    if (!make_noted_buffer(device, "sun blocks", sizeof(SunAlternateParams) * k_max_views,
+    if (!make_noted_buffer(device, accumulation_memory(AccumulationPart::SunBlocks, extent),
                            k_block_usage, true, each, refusal_, error)) {
       return false;
     }
@@ -58,11 +64,14 @@ bool SunAlternate::resize(const ViewSet& views, std::string* error) {
     view_offset_[v] = words;
     words += sun_alternate_words(views[v].source_width, views[v].source_height);
   }
+  AccumulationExtent extent = accumulation_extent(views);
+  extent.sun = true;
+  ENGINE_ASSERT(extent.sun_words == words, "a view's history starts where the one before it ends");
   for (gfx::BufferResource& each : history_) {
     gfx::destroy_buffer(*device_, each);
     each = gfx::BufferResource{};
-    if (!make_noted_buffer(*device_, "sun history", words * sizeof(u32), k_history_usage, false,
-                           each, refusal_, error)) {
+    if (!make_noted_buffer(*device_, accumulation_memory(AccumulationPart::SunHistory, extent),
+                           k_history_usage, false, each, refusal_, error)) {
       return false;
     }
   }
@@ -148,11 +157,15 @@ void SceneRenderer::embed_sun_alternate() {
                         shaders::k_sun_alternate_spirv_size);
 }
 
+// The pipeline in the sun pass's slot is the alternating one under exactly this test
+// (scene_pipeline_descs.cpp), so the two never part; and the budget's question counts its bytes
+// under it (`accumulation_fits`).
+bool SceneRenderer::sun_alternates(const ResolvedSettings& resolved) const noexcept {
+  return resolved.sun_alternate && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u;
+}
+
 bool SceneRenderer::create_sun_alternate(std::string* error) {
-  // The pipeline in the sun pass's slot is the alternating one under exactly this test
-  // (scene_pipeline_descs.cpp), so the two never part.
-  if (!resolved_.sun_alternate || (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u)
-    return true;
+  if (!sun_alternates(resolved_)) return true;
   motion_->set_paired_offsets(true);
   sun_alternate_ = new SunAlternate;  // engine-lint: allow-raw-new a member freed below
   if (!sun_alternate_->create(*device_, *scene_, *motion_, views_, desc_.frames_in_flight, error))

@@ -124,6 +124,9 @@ inline constexpr u32 k_accumulate_witness_view = 32u;
 // How a history is read between its texels (`renderer.reconstruction.history_filter`).
 inline constexpr u32 k_accumulate_filter_bilinear = 0u;
 inline constexpr u32 k_accumulate_filter_catmull_rom = 1u;
+// The census's words (accumulate.slang): a header of eight, then 64 buckets of four counters.
+inline constexpr u32 k_accumulate_census_buckets = 64;
+inline constexpr u32 k_accumulate_census_words = 8 + 4 * k_accumulate_census_buckets;
 
 class AccumulationPass {
  public:
@@ -146,6 +149,13 @@ class AccumulationPass {
     // 0, one dispatch a view and one zone.
     u32 head_rows = 0;
   };
+  // Whether the light's witnesses keep anything (R272, R317): never under `mean`.
+  static constexpr bool keeps_samples(u32 light_follow, bool mean) noexcept {
+    return light_follow != k_accumulate_light_off && !mean;
+  }
+  static constexpr bool keeps_moments(f32 light_moments, bool mean) noexcept {
+    return light_moments > 0.0f && !mean;
+  }
 
   // The pass's module in the library, and its pipeline from it, into an empty `out`: `create` makes
   // it unless `take_pipeline` gave it one made before, on another thread (R496).

@@ -326,6 +326,7 @@ struct Rig {
     if (with_reference && !reference_available(resolved, device, &error)) return false;
     if (!scene.create(device, data, resolved, &error)) return false;
     SceneRenderer::Desc rd;
+    rd.accumulation_budget = renderer_test::unstated_budget();
     rd.width = width;
     rd.height = height;
     rd.shader_manifest = shader_manifest;

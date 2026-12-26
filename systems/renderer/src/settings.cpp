@@ -868,6 +868,16 @@ tunables::Enum<Accumulation> reconstruction_accumulation{
     "for it, at the load or at a resize, on falls to off for the session with a warning in the "
     "log, and mean fails (ADR-0064; renderer.md, Sampling over time: the accumulation; read at "
     "load)"};
+// R495 (renderer.md, "The budget asked first"). Chosen, not measured: one block of the device
+// allocator's, which takes a large heap's memory 256 MiB at a time, so the next small buffer may
+// want that much at once.
+tunables::Int reconstruction_accumulation_reserve_mib{
+    "renderer.reconstruction.accumulation_reserve_mib", 256, 0, 65536,
+    "MiB of the card's memory budget that must be left beside the accumulation for it to be made, "
+    "at the load, at a resize to a larger target and at a switch on: with less, on falls to off as "
+    "where the device refuses it, with nothing made. A chosen number. 0 asks for the "
+    "accumulation's own bytes alone. Nothing where the device reports no budget (renderer.md, The "
+    "budget asked first; read at load)"};
 tunables::Int reconstruction_phases{
     "renderer.reconstruction.phases", 16, 1, 64,
     "The sub-pixel offsets a cycle holds under the accumulation, Halton(2,3)'s first of them (the "
@@ -1501,6 +1511,9 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       s.raster != RasterMode::Direct;
   out.reconstruction_inputs =
       out.reconstruction_inputs_asked || out.accumulation != Accumulation::Off;
+  // Whichever side the load draws: a switch in play asks too (R496).
+  out.accumulation_reserve_bytes =
+      static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;

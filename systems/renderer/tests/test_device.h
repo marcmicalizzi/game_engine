@@ -10,6 +10,7 @@
 // "Running a case as a weaker card").
 
 #include <domain/gfx/device.h>
+#include <systems/renderer/accumulation_off.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -85,6 +86,15 @@ inline gfx::DeviceOptions device_options() {
                                          << " yields no device: " << detail::profile_failure());
   }
   return detail::options_of(device_profile());
+}
+
+// For `SceneRenderer::Desc::accumulation_budget` in a case about anything but the budget (roadmap
+// R495): a device that reports none, so the accumulation is tried. Without it, whether such a case
+// accumulates hangs on what else holds the card's memory that minute.
+inline renderer::AccumulationBudgetSource unstated_budget() noexcept {
+  renderer::AccumulationBudgetSource source;
+  source.ask = [](void*, const gfx::Device&, gfx::MemoryBudget&) { return false; };
+  return source;
 }
 
 }  // namespace engine::renderer_test
