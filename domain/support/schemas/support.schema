@@ -9,9 +9,10 @@
 namespace engine.support
 
 /// What an element is made of, as far as holding things up goes. Whether a category is
-/// destructible by default is whether a published strength has been read for it
+/// destructible by default is whether a strength is recorded for it
 /// (docs/experiments/support-strengths.md): today the two timber categories, their values a
-/// permissively licensed library's transcription of EN 338:2016, the standard itself not opened.
+/// library's transcription of EN 338:2016, the standard itself not opened, and stated choices
+/// until that library's licence and figures have been read at their source (SOURCE-OWED).
 /// `Settings` overrides either way. Append only: a category is never renumbered or reused, and
 /// `Settings`' masks are bit `1 << category`.
 enum Category : u8 {

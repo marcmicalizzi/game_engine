@@ -60,11 +60,12 @@ inline constexpr u32 k_none = 0xFFFFFFFFu;
 // ---- the defaults (ADR-0020) -------------------------------------------------------------------
 
 /// A category's default strengths, with where each came from on
-/// docs/experiments/support-strengths.md (today timber's alone: a permissively licensed library's
-/// transcription of the standard, the standard itself not opened). All zero: no source has been
-/// read for it yet, so the
-/// category defines no strength and is off by default. The two strengths are characteristic
-/// values: the 5th percentile, which 95 pieces in 100 exceed, not an average.
+/// docs/experiments/support-strengths.md (today timber's alone: a library's transcription of the
+/// standard, the standard itself not opened, and SOURCE-OWED: stated choices until the library's
+/// licence is read on its host's own page and the figures are read from it). All zero: no source
+/// has been read for it yet, so the category defines no strength and is off by default. The two
+/// strengths are characteristic values: the 5th percentile, which 95 pieces in 100 exceed, not an
+/// average.
 struct Strength {
   /// Compression PERPENDICULAR to the grain (timber's f_c,90,k), kPa (kN/m^2): what a bearing
   /// surface carries where one member sits on another and is pressed across its grain. It is
