@@ -52,12 +52,10 @@ bool conserves(const Built& b) {
 
 }  // namespace
 
-TEST_CASE("support: the defaults are the stated choices") {
-  // The constants' own values, held so that a change of one is seen. They are stated choices and
-  // not published values: SOURCE-OWED (docs/experiments/support-strengths.md), until the library
-  // they were transcribed in has had its licence read on its host's own page, and then its figures.
-  // The choices are EN 338:2016's classes C16 and D30 as that library has them, the standard not
-  // opened: compression perpendicular to the grain (not parallel, a post's), bending, both
+TEST_CASE("support: the defaults are the cited figures") {
+  // EN 338:2016 Table 1, C16, and Table 3, D30 (docs/experiments/support-strengths.md), as an
+  // MIT-licensed library transcribes them, not checked against the standard itself:
+  // compression perpendicular to the grain (not parallel, a post's), bending, both
   // characteristic, and the mean density (not the characteristic 310 and 530).
   const support::Strength soft = support::strength_of(Category::timber_softwood);
   CHECK(soft.bearing_kpa == 2200u);
@@ -76,7 +74,7 @@ TEST_CASE("support: the defaults are the stated choices") {
   }
   CHECK(support::category_on(settings, Category::timber_softwood));
   CHECK(support::category_on(settings, Category::timber_hardwood));
-  // The chosen 2,200 kPa over 100 cm^2 is 22 kN; the capacity saturates rather than wraps.
+  // 2.2 N/mm^2 across the grain over 100 cm^2 is 22 kN; the capacity saturates rather than wraps.
   CHECK(support::bearing_capacity_n(Category::timber_softwood, 100) == 22000u);
   CHECK(support::bearing_capacity_n(Category::timber_hardwood, 0xFFFFFFFFu) == 0xFFFFFFFFu);
   // 9.80665 N a kilogram, to the nearest newton.
@@ -596,7 +594,8 @@ TEST_CASE("support: a pinned hash over a seeded frame") {
   // and some do not; then forty seeded damages. The numbers were taken on Clang and repeated on
   // GCC, and are owed from MSVC, where they should be the same: nothing here is a float, and
   // nothing depends on a container's order. The bearings take their capacity from the softwood
-  // default, which is SOURCE-OWED: if that value changes, these numbers are taken again.
+  // default, an MIT-licensed library's transcription of the standard's table that has not been
+  // checked against the standard: if that value changes, these numbers are taken again.
   Rng rng{46};
   Object o;
   for (u32 h = 0; h < 8; ++h)
