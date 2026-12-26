@@ -32,6 +32,8 @@ namespace {
 // the same number on MSVC, GCC and Clang, at x86-64-v2 and v3. A change to the plan's rules or
 // draws moves it: say so in the commit, and take the new number from the failure message.
 // Taken on Clang 18 and reproduced by GCC 13 on 2026-09-25, and by MSVC (debug) on 2026-12-24.
+// PIN-OWED(P26): k_generator_version went from 1 to 2 and hash_plan starts from the key that holds
+// it, so this is version 1's value; take the new one from this case's "plan hash" line.
 constexpr u64 k_plan_golden = 0x0a734487921d1072ull;
 
 u32 count_if_lots(const Plan& plan, auto&& pred) {
@@ -759,6 +761,8 @@ TEST_CASE("city plan: the key is the parameters' and not their spelling") {
 
 // The keys of the default island at five seeds, from before the building rules had a field for a
 // point tower's limits. Fails when a member nobody set reaches the key.
+// PIN-OWED(P26): k_generator_version went from 1 to 2 and the key holds it, so these are version 1's
+// values; take the new ones from this case's "seed" lines.
 TEST_CASE("city plan: a field of the building rules that nobody set does not move the key") {
   struct Kept {
     u64 seed, key;

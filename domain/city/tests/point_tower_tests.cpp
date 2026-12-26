@@ -240,6 +240,9 @@ struct Walk {
 //
 // The weighted island under `first_limits`: the town names its limits, which the key hashes, and
 // the hash starts from the key.
+// PIN-OWED(P26): k_generator_version went from 1 to 2 and hash_plan starts from the key that holds
+// it, so the three plans' numbers here are version 1's values; take the new ones from their cases'
+// messages. The towers' hold neither the key nor the version.
 constexpr u64 k_weighted_plan_golden = 0xdd5115731821ab48ull;
 // The same island under the `new_york_city` example's limits: the town names them, so its key and
 // its hash are its own though its records are the town's above.
