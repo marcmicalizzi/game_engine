@@ -834,9 +834,10 @@ struct SceneDesc {
   // heightfield has no cache entry, so a caller that wants many small pages — a test, or a
   // measurement of what a budget does — may say so. Zero is the default target.
   u32 page_bytes = 0;
-  // The workers the load's meshes and textures run over (renderer.md, "What the load reads"): 0
-  // one per performance CPU, as `engine-content --jobs 0`. The result does not depend on it — a
-  // test loads a scene at 1 and at 0 and requires the same tables.
+  // The workers the scene's read and its load run over (renderer.md, "How many threads a load
+  // takes"): 0 the host's `renderer.load.workers`, whose own 0, the default, is one per performance
+  // CPU, as `engine-content --jobs 0`. The result does not depend on it — a test loads a scene at 1
+  // and at 0 and requires the same tables.
   u32 load_jobs = 0;
   // **Measure each mesh's leaves for the world's sound** (`SceneData::mesh_leaves`, S112): only a
   // host that hears the world sets it (engine-view with `world_sound` and `--audio` not `off`), so

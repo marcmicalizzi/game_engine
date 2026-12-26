@@ -1459,6 +1459,53 @@ and nothing is uploaded while the meshes load; that is the residency work's
 ([04 §4.9](../plan/04-renderer.md#49-streaming-and-residency), W47), which also bounds what is
 loaded to the spawn's neighbourhood.
 
+### How many threads a load takes
+
+**`renderer.load.workers` caps them** (roadmap F64, 2026-12-26; an integer tunable, 0 to 256): the
+performance workers of each pool a scene's read and its load make. 0, the default, is one per
+performance CPU but the caller's, which is what every load took before the setting existed, when
+nothing but a test named a count and a load beside other work could not be told to leave it a core.
+The thread that waits for a pool helps it, so a setting of `n` is at most `n + 1` threads at work,
+and 1, the least, is two. A pool also has one efficiency worker, which a load hands nothing;
+`SceneLoadReport::threads` counts it, so it reads `n + 2`.
+
+- **Who sets it**: engine-view by `--tunable renderer.load.workers=4` or a `--tunables` file,
+  engine-host by its `--tunables` file, and a host that serves the protocol by `tunables.set` before
+  the load. It is read where each pool is made, so a change is the next load's. engine-editor has no
+  flag for a tunable: its first load is at the default, and `tunables.set` reaches the ones after.
+  A caller that fills a `SceneDesc` itself may name a count for that scene (`load_jobs`), which wins
+  (`load_workers`, scene_ground_plan.h, is the one place that decides).
+- **What it reaches**: the pool a placement generator is handed while the scene file is read
+  (`LazyPool`: the ground plans' and the expansions', each made only when a generator asks), and
+  `load_scene`'s one pool: the class read, the meshes, the texture probes and builds, the seats, the
+  distance forms, the far forest's tiles and the measured leaves. So it is every `load_scene`, a host's second scene as its
+  first.
+- **What it does not reach**, each with a bound of its own: a streamed world's tiles and their
+  meshes, built after the load on a pool of one performance worker and one or three efficiency
+  workers ([world](world.md)); the built textures' eight readers during the upload (above); the
+  pipelines' threads (`gfx.pipelines.threads` and `gfx.pipelines.max_threads`,
+  [gfx](gfx.md#pipelines-created-in-parallel)) and the one worker that compiles from the scene file;
+  and a tile set's cold mask cook (`tileset.mask_cook_jobs`, [tileset](tileset.md)).
+- **What a worker costs besides its core** is what its job holds while it runs: for a mesh, the file
+  as read and the arrays decoded from it, and on a miss the import and the cluster build's working
+  memory; for a texture built now, the decoded image and its mip chain. A finished mesh's arrays
+  stay to the merge at any count, and the encoded sources of the textures to be built are all read
+  before the first is, so neither of those is the setting's to lower. On the largest load measured
+  the working set peaked in the merge
+  ([the measurement](../experiments/load-v35-2026-11-08.md#memory)), so a warm load's peak may not
+  move with the count at all; nobody has measured it against the count.
+- **The scene is the same at any count**: every job writes its own slot. `load_workers_tests.cpp`
+  reads and loads one scene at the default and at 1, 2 and 5 to the same bytes, and holds the
+  setting to both pools; `cooked_load_tests.cpp`, `seat_scene_tests.cpp` and `far_forest_tests.cpp`
+  hold the load alone at 1 and at every worker, over built textures, seats and the far forest.
+
+**What would decide another default**: a large scene's load timed at 1, 2, 4, 8, 16 and 0, three
+runs each on a quiet machine, once warm and once on an empty derived-data root, by engine-view
+offscreen with `--startup-trace` and `--memory-report`: the `scene file`, `meshes` and
+`cache textures` stages' times beside the process's peak commit and working set. If the time stops falling below the machine's
+count, or the cold peak climbs with it, the default becomes that count in a change of its own that
+carries the figures. Until then 0 stands.
+
 ## Content classes at load
 
 **Every instance of a loaded scene is decided under the scene's view policy when it is admitted, before its mesh's geometry is read** (roadmap C64; [content classes](../content-classes.md#what-decided-at-instantiation-means), [ADR-0073](../adr/0073-classes-travel-with-derived-data-and-policies-are-the-operators.md) decision 5; the vocabulary is [content_class](content_class.md)'s). **Built 2026-11-19** in `msvc-debug`; its CPU cases (`content_class_load_tests.cpp`, `content classes at load: *`, and `cooked load: a classified recipe has a cache entry of its own, carrying its class`) pass with no device; the capture case (`content classes at load: a capture holds the box or nothing, on every path`) needs one: on every rasterizer and the ray path an omitted grid is in no channel and a proxied one is the box in colour, ids, depth and normals alike, and, with the grid 24 m up on the line from a receiver's centre towards the stand-in sun, so that its shadow falls on the receiver and the eye sees the receiver beside it, under the maps and under traced shadows and through the reference integrator, an omitted grid casts no shadow either, while the receiver's own pixels that the eye sees in both shots (its instance's ids) are darker under a covered one, so that half's equality cannot hold only because no shadow could be seen. `SceneDesc::view_policy` (a `content_class::NamedPolicy`, `agent-default` unless the caller names another; a host's flag is C65's) is what the load decides under, and `PlacementMeshOptions::view_policy` carries it to a mesh built after the load.

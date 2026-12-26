@@ -31,14 +31,21 @@ struct PlacementRef {
 };
 Vector<PlacementRef> placement_entries(const scene::Scene& file, const std::string& path);
 
+// **How many workers a scene's read and its load run on** (F64; renderer.md, "How many threads a
+// load takes"), for `content_build::job_config`: the caller's `SceneDesc::load_jobs`, or where it
+// names none the host's `renderer.load.workers`, whose 0 is one per performance CPU. Read once a
+// pool; the thread that waits helps, so one more than this works at once.
+u32 load_workers(const SceneDesc& desc) noexcept;
+
 // The job system's performance pool, made the first time a generator asks for it: a read of a few
 // tiles never starts one, and a read of many shares one, as the load's meshes and textures share
 // one.
 struct LazyPool {
   std::optional<jobs::JobSystem> pool;
+  u32 workers = 0;  // `load_workers` of the scene being read
   static jobs::JobSystem* get(void* context) {
     auto* self = static_cast<LazyPool*>(context);
-    if (!self->pool.has_value()) self->pool.emplace(content_build::job_config(0));
+    if (!self->pool.has_value()) self->pool.emplace(content_build::job_config(self->workers));
     return &*self->pool;
   }
 };
