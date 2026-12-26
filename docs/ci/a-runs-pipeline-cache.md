@@ -380,6 +380,9 @@ them:
   renderer, `render: a second host on one derived-data root makes its resolve from the cache`, and
   the two "keeps no pipeline cache" cases of engine-view and engine-cli, which hold the value the
   main gives a run with no directory.
+- **A case that bounds what a load reads holds the cache off** (`0`) for the program it starts: the
+  run's file is read in that program's device stage and counts as the load's own reads (T292,
+  2026-12-25: `engine-view: a load reads the scene's file once, with a live domain or without`).
 
 **They are written, behind `tools/gate.ps1 -PipelineCache`, off by default** (T292, 2026-12-22; not
 flown). `Start-DevTest` sets `ENGINE_TEST_PIPELINE_CACHE` beside the GPU lock's log, so every suite,
