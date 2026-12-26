@@ -85,6 +85,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.wet_reach = variant.water && water_wet_reach_tunable();
   facts.water_reflect_pass = variant.water && variant.shadows && water_reflect_pass_tunable();
   facts.tint = variant.tint;                                     // R261
+  facts.lamp_pictures = variant.lamp_pictures;                   // R459
   facts.whitecaps = variant.water && water_whitecaps_tunable();  // W133
   facts.live_fit = live_levels_fitted(desc, variant);            // W241
   facts.unshadowed_lamps = variant.unshadowed;                   // R464

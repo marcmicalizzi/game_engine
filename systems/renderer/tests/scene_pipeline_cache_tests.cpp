@@ -102,6 +102,16 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   SceneDesc tinted = hills;
   tinted.tints.push_back(InstanceTint{0, 1});
   CHECK(scene_pipeline_list_key(tinted, resolved, k_target) != key);
+  // So is a lamp that throws a picture (R459), beside the same lamp throwing none.
+  REQUIRE(resolved.settings.scene_lights);
+  SceneDesc lamped = hills;
+  FireDesc lamp;
+  lamp.lamp = true;
+  lamp.direction = Vec3{0.0f, -1.0f, 0.0f};
+  lamped.lamps.push_back(lamp);
+  const u64 with_lamp = scene_pipeline_list_key(lamped, resolved, k_target);
+  lamped.lamps.back().picture = 1u;
+  CHECK(scene_pipeline_list_key(lamped, resolved, k_target) != with_lamp);
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");
