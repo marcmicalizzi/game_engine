@@ -603,7 +603,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float transmit = foliage ? material_foliage_transmit(material) : 0.0;
     const float spread = foliage ? material_foliage_spread(material) : 0.0;
 #ifdef PATH_TRACE_WATER
-    radiance += throughput * path_wet_direct(params, wet, surface, s.position, front, bias);
+    radiance += throughput * path_wet_direct(params, wet, surface, s.position, front, bias, rng);
     radiance += throughput * wet.ground *
 #else
     radiance += throughput *

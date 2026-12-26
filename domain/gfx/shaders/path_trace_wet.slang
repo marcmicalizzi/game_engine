@@ -122,13 +122,16 @@ void path_wet_ground(inout PathWet w, bool layered, float3 normal, float3 view, 
 }
 
 // The sun on the sheet and on the foam, already weighed by their shares: one shadow ray for the two,
-// from where the surface's own leaves it.
+// from where the surface's own leaves it and aimed as it is (`disc_ray`, R455). `rng` is by value
+// and nothing is drawn of it in between, so the ground's ray of this vertex takes the same point of
+// the disc: the resolve gives its sheet and its ground one answer too.
 float3 path_wet_direct(PathTraceParams* params, PathWet w, BrdfSurface surface, float3 position,
-                       float3 front, float bias) {
+                       float3 front, float bias, uint rng) {
   if (!(w.sheet > 0.0) && !(w.foam > 0.0)) return float3(0.0);
   const float3 dir = params->sun.xyz;
   if (!(params->sun.w > 0.0) || !(dir.y > 0.0)) return float3(0.0);
-  if (occluded(params, position + front * bias, dir, 1e30)) return float3(0.0);
+  const float3 aimed = disc_ray(params, false, dir, rng);
+  if (occluded(params, position + front * bias, aimed, 1e30)) return float3(0.0);
   float3 sun = float3(params->sun.w);
   if (params->sky_params != 0) {
     SkyParams* sky = (SkyParams*)params->sky_params;

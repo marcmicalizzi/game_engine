@@ -78,7 +78,7 @@ Only the ray's direction changes. The point it leaves from, the side of a leaf i
 | the resolve's sun ray: opaque, foliage, specular, the water's surface, bed and eye rays, and the sun at what a refracted ray meets under water (`shadow_visibility`) | aimed, `disc_aimed` |
 | the half-rate sun pass and the whole-rate one (`resolve_half_sun.slang`) | aimed, the same point for the same pixel |
 | the moon, as the array's directional light under a sky | aimed, its lit part |
-| the reference path tracer | **did not sample the disc; does now** with `ReferenceSettings::sun_disc`, from its own random stream |
+| the reference path tracer | **did not sample the disc; does now** with `ReferenceSettings::sun_disc`, from its own random stream; on wet ground the water's sheet and foam (`path_trace_wet.slang`) take the ground's own point |
 | the bounce: the sun at its hits, and its ray to the open sky (`gi_update.slang`) | left at the middle |
 | what a mirror, a glass or the water's reflection shows (`hit_shade.slang`) | left at the middle |
 | the far field's sun ray | left at the middle |
