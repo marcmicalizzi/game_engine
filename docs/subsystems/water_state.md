@@ -451,9 +451,9 @@ sum: `Solver::x_face` and `y_face` read a step's fluxes, `join_faces` (`levels.h
 one, and `Inputs::edge_faces` hands them, a run a side, to a side whose cells there are walls. They
 replace the wall's fluxes before the update and are counted in that edge's sum, so the ledger closes
 over them. Refused on cells that are no walls, past the side, not finite, or for a solver with
-carried quantities. A step given none runs two short loops over four empty lists and the arithmetic
-it ran. `coarsen` and `refine`, beside them, make four cells one and one four, keeping the water and
-the momentum. Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
+carried quantities. A step given none runs two loops over empty lists more. `coarsen` and
+`refine` make four cells one and one four, keeping the water and the momentum; `coarse_rise` bounds
+what that moves (W405). Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
 
 ## The cases
 

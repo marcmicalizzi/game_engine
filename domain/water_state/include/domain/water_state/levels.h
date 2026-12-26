@@ -71,6 +71,14 @@ inline f64 coarse_mean(const std::array<f64, 4>& v) noexcept {
   return 0.25 * ((v[0] + v[1]) + (v[2] + v[3]));
 }
 
+/// How far a coarse cell's bed stands over the lowest of its four fine ones, m: its **rise**, 0 on
+/// a level bed, and all that a coarse cell gets wrong about where water stands and where it passes
+/// (W405; docs/experiments/water-nested-tiles.md, "What the ground must be"). Water in the cell
+/// stands at most this over the level its fine cells would hold it at; and over cells none of which
+/// rises more than R, the level at which water passes from one place to another is at most 3 R under
+/// the fine cells' own and at most R over it.
+f64 coarse_rise(const std::array<f64, 4>& bed) noexcept;
+
 /// Four cells as one: means of the bed, the depth and the momenta, so the water and the momentum
 /// are kept, and the velocity is the depth's weighted mean of the four, inside their range. Under
 /// `dry_depth_m` the momenta are zero, as a step leaves them.
