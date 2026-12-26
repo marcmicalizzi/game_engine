@@ -9587,7 +9587,57 @@ reset draws the same bytes, and the frame after a reset is the frame a fresh ren
 the pixels a moved instance leaves are, the frame after, within a quarter of what the mover's own
 colour was from what they settle to (a blend that kept the history would leave nine tenths); and
 the vertex tier (`RasterMode::Vertex`, which a card with mesh shaders takes when asked) accumulates
-twelve frames to the mesh path's bytes.
+twelve frames to the mesh path's bytes. `tests/accumulation_memory_tests.cpp` holds the fall below.
+
+### A card with no room for the accumulation
+
+Roadmap R495 (2026-12-25; written, not built or seen on a card). **Where the device refuses any
+image or buffer the accumulation needs, at the load or at a resize, the session goes on without
+it**: the renderer falls to **the whole of off**, says so once in the log ("no memory for the
+accumulation; it is off for this session", a warning, with the image's name and the bytes asked
+for), and draws the frames of a load that never asked, to the byte. Before, such a load failed.
+
+- **One place decides**, `SceneRenderer::fall_from_accumulation` (`accumulation_fallback.cpp`). It
+  gives back what had been made (the frame pass and its linear image where no other pass wants it,
+  the motion pass, the alternating sun rays) and turns the renderer's own `ResolvedSettings` to
+  what `resolve_settings` gives with the accumulation off (`accumulation_off`): no offsets, no
+  turned cross-fade, no alternating sun ray, and [the inputs](#sampling-over-time-the-inputs) only
+  where the load asked for them by themselves. The sun pass's pipeline is made again where it was
+  the alternating one. Every reader follows those settings or a pass that is now null, and none
+  reads the tunable; `Reconstruction::provider` is `off` in every record from the next frame on.
+- **It lasts the renderer's life.** A later resize to a smaller target does not bring it back, so a
+  picture does not change its look as a window is dragged; a new load asks again. A host that goes
+  on asking for `on` with a change of the shadow maps still gets
+  [its swap](#a-settings-change-swapped-at-a-frames-boundary) (`request_settings`).
+- **A resize** happens between frames with the device idle, and that is the fall's boundary: the
+  last frame is the old size's, accumulated, and the next is the new size's without it. A settings
+  change's swap, which draws the old way until the new is made, does not fit: the old images are
+  the wrong size and there is nothing left to draw them with. The accumulation's old images go
+  before anything is asked for at the new size, so what is refused ahead of them would be refused
+  with it off too.
+- **A run that names `on` falls too**, as a default would, where `--shadows rt` is refused on a
+  device that cannot trace: a card short of memory gets a picture rather than an error, and the
+  warning and the record's provider say the frames were not accumulated. **The catch is a measuring
+  run**: its record is a native one, true of the plain frame it drew and taken by the budget tools,
+  and nothing in it says the accumulation was asked for. So a pair flown to price the accumulation,
+  off beside `on`, would read as costing nothing on a card where `on` fell, unless whoever reads it
+  holds the `on` side's provider to `engine` first. The other way is to refuse a run that names it,
+  which needs a setting that knows whether it was named. **`mean` still fails**, the load or the
+  resize: it is the reference a picture is held to.
+- **Only memory refused falls.** A shader or a pipeline that fails is a fault and fails the load as
+  it did, and so does a bindless set with no slot left. A driver that pages instead of refusing
+  never gets here: the fall reads the device's answer, not its budget. Nor, as it is expected and
+  not yet seen, does a full card whose driver lets the same buffer or image live in system memory:
+  `create_buffer` and `create_image_2d` prefer the card's own memory and do not require it, so the
+  allocator may put it there, the call succeeds and the session accumulates slowly. A card filled
+  on purpose settles it. What the load makes after the accumulation (the light cache) can still
+  find the room gone, and then the load fails.
+- **Why it is off** is `SceneRenderer::accumulation_off_reason()` (`NotOff`, `NotAsked`,
+  `NoMemory`) with `accumulation_refusal()`, the image and the bytes: what a game's setting reads.
+
+The cases refuse each allocation in turn through gfx's
+[test seam](gfx.md#an-allocation-refused-for-a-test), taking the list from the difference between
+two loads, so an image added later is refused too.
 
 ### Leg 3: the sharper read, reactive surfaces and the fade turned with the phase
 

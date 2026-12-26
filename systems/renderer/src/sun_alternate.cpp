@@ -7,6 +7,7 @@
 #include <systems/renderer/scene_renderer.h>
 
 #include <motion_pass.h>
+#include <noted_buffer.h>
 #include <renderer_log.h>
 #include <shaders/sun_alternate.spv.h>
 #include <sun_alternate.h>
@@ -30,17 +31,27 @@ bool SunAlternate::create(const gfx::Device& device, const GpuScene& scene,
   motion_ = &motion;
   params_.resize(frames_in_flight);
   for (gfx::BufferResource& each : params_) {
-    if (!gfx::create_buffer(device, sizeof(SunAlternateParams) * k_max_views, k_block_usage, true,
-                            each, error)) {
+    if (!make_noted_buffer(device, "sun blocks", sizeof(SunAlternateParams) * k_max_views,
+                           k_block_usage, true, each, refusal_, error)) {
       return false;
     }
   }
   return resize(views, error);
 }
 
+void SunAlternate::release_screen() noexcept {
+  for (gfx::BufferResource& each : history_) {
+    gfx::destroy_buffer(*device_, each);
+    each = gfx::BufferResource{};
+  }
+  written_ = false;
+  carry_ = false;
+}
+
 bool SunAlternate::resize(const ViewSet& views, std::string* error) {
   written_ = false;
   carry_ = false;
+  refusal_ = MemoryRefusal{};
   view_count_ = views.size();
   u64 words = 0;
   for (u32 v = 0; v < view_count_; ++v) {
@@ -50,8 +61,10 @@ bool SunAlternate::resize(const ViewSet& views, std::string* error) {
   for (gfx::BufferResource& each : history_) {
     gfx::destroy_buffer(*device_, each);
     each = gfx::BufferResource{};
-    if (!gfx::create_buffer(*device_, words * sizeof(u32), k_history_usage, false, each, error))
+    if (!make_noted_buffer(*device_, "sun history", words * sizeof(u32), k_history_usage, false,
+                           each, refusal_, error)) {
       return false;
+    }
   }
   return true;
 }
