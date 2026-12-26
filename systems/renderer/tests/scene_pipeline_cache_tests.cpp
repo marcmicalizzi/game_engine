@@ -135,6 +135,18 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   CHECK(scene_pipeline_list_key(puddled, resolved, k_target) == with_puddles);
   puddled.terrain.standing_water.reset();
   CHECK(scene_pipeline_list_key(puddled, resolved, k_target) != with_puddles);
+  // So is the ground's snow on things (W410), and where its line stands keys nothing.
+  SceneDesc snowy = hills;
+  snowy.terrain.enabled = true;
+  snowy.terrain.materials.emplace();
+  snowy.terrain.masks.emplace();
+  snowy.terrain.masks->priors.emplace();
+  const u64 bare = scene_pipeline_list_key(snowy, resolved, k_target);
+  snowy.terrain.masks->priors->snow_on_things = true;
+  const u64 with_snow = scene_pipeline_list_key(snowy, resolved, k_target);
+  CHECK(with_snow != bare);
+  snowy.terrain.masks->priors->snowline_m = 500.0f;
+  CHECK(scene_pipeline_list_key(snowy, resolved, k_target) == with_snow);
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");

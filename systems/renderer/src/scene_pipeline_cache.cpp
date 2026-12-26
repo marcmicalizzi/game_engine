@@ -93,6 +93,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.sun_disc = sun_disc_tunable() != SunDisc::Off;           // R455
   facts.wet = variant.wet;                                       // W408
   facts.standing_water = variant.standing_water;                 // W409
+  facts.snow = variant.snow;                                     // W410
   return facts;
 }
 
