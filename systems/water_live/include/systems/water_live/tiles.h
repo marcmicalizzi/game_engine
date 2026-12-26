@@ -19,6 +19,7 @@
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/live_water.h>
 #include <systems/water_live/tile_levels.h>
+#include <systems/water_live/tile_rates.h>
 
 #include <memory>
 #include <span>
@@ -72,11 +73,15 @@ struct TileRanges {
   /// holds water at most this over where its fine cells would, and passes it at most three times
   /// this under their crests.
   f64 coarse_rise_m = 0.05;
+  /// W436 (docs/experiments/water-tiles.md, "A tile nobody observes"): the most ticks that one step
+  /// of a tile the caller calls unobserved may span. It spans fewer where the water allows no more.
+  /// 1: every awake tile takes every sub-step.
+  u32 slow_ticks = 1;
 };
 
-/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m`, `.coarse_m` and
-/// `.coarse_rise_m` hold them now (W195, W405). A host reads them once, for `TiledArea::create`,
-/// and never inside a step.
+/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m`, `.coarse_m`,
+/// `.coarse_rise_m` and `.slow_ticks` hold them now (W195, W405, W436). A host reads them once, for
+/// `TiledArea::create`, and never inside a step.
 TileRanges tile_ranges() noexcept;
 
 /// Why a tile is awake: the reason that woke it since it last slept, except that an event on a tile
@@ -91,6 +96,10 @@ struct TileTick {
   f64 world_rate = 1.0;
   std::span<const TileObserver> observers;
   std::span<const TileEvent> events;
+  /// W436: a byte a tile, not 0 for a tile nobody observes; a tile past its end is observed. The
+  /// caller's to say, from the simulation's own observers and never from a camera, so that the same
+  /// ticks step the same way again. Read only where `TileRanges::slow_ticks` is over 1.
+  std::span<const u8> unobserved{};
 };
 
 /// None of the types below is kept per element of anything the frame walks, mirrored on the card or
@@ -98,6 +107,8 @@ struct TileTick {
 ///
 /// The area's account since `create`, m^3, summed in tile order at each sub-step:
 ///   volume == woken - retired + source - edge_out - seam_out (+ roundoff)
+/// While slow tiles are behind (W436) the water on its way to them counts with the volume
+/// (`TiledArea::crossing_m3`); what their own edges and sources pass is counted as they step.
 /// A crossing is counted by the tile whose cell it leaves or enters and by no other: a halo's end
 /// cells are walls in the grid that borrows them (W378; docs/experiments/water-tiles.md, "Seams").
 /// `balance` is what retiring tiles held over the baked answer (live - baked), the ledger's balance
@@ -127,6 +138,13 @@ struct TileAccount {
   u64 cell_steps = 0;
   u64 coarsened = 0;
   u64 refined = 0;
+  // W436: the steps the slow tiles took, all of them in one each, and the sub-steps those spanned
+  // (`cell_steps` counts a slow tile's cells once a run); tiles made slow, and stepped with the
+  // rest again.
+  u64 runs = 0;
+  u64 run_substeps = 0;
+  u64 slowed = 0;
+  u64 resumed = 0;
 };
 
 /// One tile's place in the area, in the area's cells (a tile at the area's edge may be partial).
@@ -281,17 +299,48 @@ class TiledArea {
   /// that may not.
   bool set_coarse(u32 tile, bool to_coarse);
 
-  /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all.
+  // ---- a tile nobody observes, at a longer interval (W436; src/tile_rates.cpp) ----
+
+  /// Whether an awake tile is slow: it takes one step over a **run** of the others' sub-steps, and
+  /// stands behind them until the run closes.
+  bool slow(u32 tile) const noexcept { return tiles_[tile].slow; }
+  u32 slow_count() const noexcept { return slow_count_; }
+  /// Whether a tile may: awake, at the area's own cell and beside no coarse tile, two cells or more
+  /// each way, on no edge of the area but a wall or an outflow-only bank (the ends of a reach pass
+  /// what others read a tick), in an area no fall lands in, and with `TileRanges::slow_ticks` over
+  /// 1.
+  bool can_slow(u32 tile) const noexcept;
+  /// Makes a tile slow, or steps it with the rest again; an open run is closed first. begin_tick
+  /// does this by TileTick::unobserved; the cases do it by hand. It allocates, as a wake does.
+  /// False, changing nothing, for a tile that may not be slow.
+  bool set_slow(u32 tile, bool to_slow);
+  /// How far the slow tiles stand behind the others, s of state time: 0 with no run open. What
+  /// reads a slow tile's cells reads them as they stood that long ago.
+  f64 behind_s() const noexcept { return owed_s_; }
+  /// The water that has crossed into the slow tiles from the others in the open run and is not in
+  /// their cells yet, m^3 (out counts negative); 0 with no run open.
+  f64 crossing_m3() const noexcept;
+  /// Closes an open run: every tile stands at one time after it. Everything that reads or changes a
+  /// tile as a whole does this first (a check, a wake, a retirement, a change of level or of rate).
+  void catch_up() {
+    if (owed_s_ > 0.0) close_run();
+  }
+
+  /// The awake tiles stepped by `duration_s` of state time, every sub-step one length for all; a
+  /// tick, to the count a slow tile's run is held to.
   u64 advance(f64 duration_s);
 
-  /// A cell's live depth and momenta (the baked answer where its tile sleeps), the area's indexing.
+  /// A cell's live depth and momenta (the baked answer where its tile sleeps, a slow tile's up to
+  /// `behind_s` old), the area's indexing.
   f64 depth(u32 x, u32 y) const noexcept;
   f64 momentum_x(u32 x, u32 y) const noexcept;
   f64 momentum_y(u32 x, u32 y) const noexcept;
   /// A tile's live depth, writable: the cases disturb a woken tile through it. Not a coarse tile's,
-  /// whose pages are laid from its own cells after every step (W195): disturb it fine.
-  std::span<f64> page_depth(u32 tile) noexcept;
-  /// Water in the awake tiles, m^3, summed in tile order then index order.
+  /// whose pages are laid from its own cells after every step (W195): disturb it fine. An open run
+  /// of the slow tiles is closed first (W436), so what is written is of this tick.
+  std::span<f64> page_depth(u32 tile);
+  /// Water in the awake tiles' cells, m^3, summed in tile order then index order. With slow tiles
+  /// behind, `crossing_m3` is the rest.
   f64 volume_m3() const noexcept;
   const TileAccount& account() const noexcept { return account_; }
   /// The decisions read at a check and not yet applied.
@@ -325,6 +374,9 @@ class TiledArea {
     bool coarse = false;
     std::unique_ptr<CoarseTile> twice;
     f64 rise_m = -1.0;  // coarse_rise_m, once read (W405); under 0: not yet
+    // W436: one step over a run, and what crosses its seams meanwhile (kept once made).
+    bool slow = false;
+    std::unique_ptr<SlowSeams> seams;
   };
   struct Decision {
     u64 apply_at = 0;
@@ -353,11 +405,32 @@ class TiledArea {
   static void list_edges(Tile& t, const u32 (&ends)[4], Vector<water_state::EdgeRun> (&listed)[4],
                          water_state::Config& c);
   static void edge_inputs(const Tile& t, u32 side, water_state::Inputs& in);
+  /// A fine tile's inputs, all but an area's flux edge's whole (W379).
+  void grid_inputs(const Tile& t, water_state::Inputs& in) const;
+  static void fold_speed(f64 h, f64 hu, f64 hv, f64& a, f64& b) noexcept;
   void make_grid(u32 tile);
   void load_grid(u32 tile);
+  /// A fine tile's own cells from its grid into its pages.
+  void keep_pages(u32 tile);
+  /// A tile's grid's account, since its last load, into the area's.
+  void count_grid(Tile& t, const water_state::Solver& g);
   void check(const TileTick& t);
+  /// The longest sub-step the awake tiles' cells allow, at most `max_dt`.
+  f64 awake_length(f64 max_dt) const noexcept;
   f64 substep(f64 max_dt);
   void load_feet();
+  // The slow tiles (W436, src/tile_rates.cpp). Each is called only while there is one, or while the
+  // interval asks for one.
+  bool slow_neighbour(u32 tile, u32 side) const noexcept;
+  void set_rates(std::span<const u8> unobserved);
+  void make_seams(u32 tile);
+  f64 fit_run(f64 dt, f64 max_dt);
+  bool open_run();
+  void fold_seam_cells() noexcept;
+  f64 run_limit() const noexcept;
+  void gather_seam(u32 tile, u32 side, f64 dt);
+  bool extend_run(f64 dt);
+  bool close_run();
   // The coarse tiles (W195, src/tile_levels.cpp). Each is called only while there is one, or while
   // a range asks for one, but make_coarse_grid and keep_coarse, which are called for one.
   bool coarse_neighbour(u32 tile, u32 side) const noexcept;
@@ -398,6 +471,16 @@ class TiledArea {
   Vector<f64> land_m_, land_x_, land_y_;
   u32 coarse_count_ = 0;     // awake tiles at twice the cell (W195)
   u32 kept_fine_count_ = 0;  // awake tiles past the range the ground kept fine, last tick (W405)
+  // The slow tiles' one run (W436): the state time they owe, 0 with none open; the sub-steps and
+  // the ticks in it; the length the slow tiles' own grids allow; and the fastest speeds along x and
+  // along y over their cells and over the cells beside them, at every sub-step of the run.
+  u32 slow_count_ = 0;
+  f64 owed_s_ = 0.0;
+  u64 run_substeps_ = 0;
+  u32 run_ticks_ = 0;
+  f64 run_own_s_ = 0.0;
+  f64 run_a_ = 0.0;
+  f64 run_b_ = 0.0;
 };
 
 }  // namespace engine::water_live
