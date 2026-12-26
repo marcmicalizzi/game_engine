@@ -432,19 +432,25 @@ u8 unorm8(f32 v) noexcept { return static_cast<u8>(std::clamp(v, 0.0f, 1.0f) * 2
 }  // namespace
 
 namespace {
-// The same order of precedence as `material_at`: a basin over everything, a ridge over sand.
-TerrainSurface surface_of(f32 ridge, f32 basin) noexcept {
+// The same order of precedence as `material_at`: a basin over everything, a ridge over the plain,
+// which is the sand or what `plain` gives (W438).
+TerrainSurface surface_of(f32 ridge, f32 basin, const TerrainSurface* plain) noexcept {
   TerrainSurface s;
-  s.albedo = Vec3{k_surfaces[0][0], k_surfaces[0][1], k_surfaces[0][2]};
-  s.roughness = k_surfaces[0][3];
+  if (plain != nullptr) {
+    s = *plain;
+  } else {
+    s.albedo = Vec3{k_surfaces[0][0], k_surfaces[0][1], k_surfaces[0][2]};
+    s.roughness = k_surfaces[0][3];
+  }
   s = mix(s, 1, band(0.3f, ridge));
   s = mix(s, 2, band(0.15f, basin));
   return mix(s, 3, band(0.55f, basin));
 }
 }  // namespace
 
-TerrainSurface terrain_surface(const TerrainSampler& field, f32 x, f32 z) noexcept {
-  return surface_of(field.ridge_weight(x, z), field.basin_weight(x, z));
+TerrainSurface terrain_surface(const TerrainSampler& field, f32 x, f32 z,
+                               const TerrainSurface* plain) noexcept {
+  return surface_of(field.ridge_weight(x, z), field.basin_weight(x, z), plain);
 }
 
 Vec3 terrain_sand_albedo() noexcept {
@@ -452,9 +458,10 @@ Vec3 terrain_sand_albedo() noexcept {
 }
 
 // R185: `terrain_surface` at the centres of a 64 by 64 grid over the baked map's square, summed in
-// double. A ground with no ridge and no basin is the sand exactly, without the grid.
-Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc) noexcept {
-  if (desc.ridges.empty() && desc.basins.empty()) return terrain_sand_albedo();
+// double. A ground with no ridge and no basin is the plain (the sand) exactly, without the grid.
+Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc, const TerrainSurface* plain) noexcept {
+  if (desc.ridges.empty() && desc.basins.empty())
+    return plain != nullptr ? plain->albedo : terrain_sand_albedo();
   constexpr u32 k_side = 64;
   const f64 step = 2.0 * static_cast<f64>(desc.extent) / k_side;
   f64 sum[3]{};
@@ -463,7 +470,8 @@ Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc) noexcept {
     for (u32 xi = 0; xi < k_side; ++xi) {
       const f32 x = static_cast<f32>(-static_cast<f64>(desc.extent) + (xi + 0.5) * step);
       const Vec3 a =
-          surface_of(terrain_ridge_weight(desc, x, z), terrain_basin_weight(desc, x, z)).albedo;
+          surface_of(terrain_ridge_weight(desc, x, z), terrain_basin_weight(desc, x, z), plain)
+              .albedo;
       sum[0] += static_cast<f64>(a.x);
       sum[1] += static_cast<f64>(a.y);
       sum[2] += static_cast<f64>(a.z);
@@ -477,7 +485,7 @@ Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc) noexcept {
 u32 terrain_map_side(const TerrainDesc& desc) noexcept { return std::max(desc.size, 2u) - 1u; }
 
 void bake_terrain_maps(const TerrainDesc& desc, u32 side, Vector<u8>& base_color,
-                       Vector<u8>& metallic_roughness) {
+                       Vector<u8>& metallic_roughness, const TerrainSurface* plain) {
   // At most 4,096 a side (k_terrain_max_size - 1), so every offset below fits in 32 bits.
   const TerrainSampler field(desc);
   const u32 texels = side * side;
@@ -490,7 +498,7 @@ void bake_terrain_maps(const TerrainDesc& desc, u32 side, Vector<u8>& base_color
     for (u32 col = 0; col < side; ++col) {
       const f32 u = (static_cast<f32>(col) + 0.5f) / static_cast<f32>(side);
       const f32 x = -extent + 2.0f * extent * u;
-      const TerrainSurface s = terrain_surface(field, x, z);
+      const TerrainSurface s = terrain_surface(field, x, z, plain);
       const u32 o = (row * side + col) * 4;
       base_color[o + 0] = texture::linear_to_srgb8(s.albedo.x);
       base_color[o + 1] = texture::linear_to_srgb8(s.albedo.y);

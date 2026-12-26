@@ -1542,6 +1542,62 @@ near the eye, `far_color` the real canopy past the sward's reach, and the fade t
 draws over `detail_near_m`..`detail_far_m` is the blend between them
 ([flora](flora.md#the-ground-under-the-sward-g141), "Near and far").
 
+#### The root by a layer's name
+
+The terrain's **root** is what stands under the palette: material 0 and its two baked maps, drawn
+past the masks' tiles, where their cover falls short of one, and between W68's layers. It is the
+desert's sand unless `materials.root` (scene schema, `TerrainMaterials` version 2; W438) names one
+of the palette's own layers, as `"root": "meadow"`. A world whose green country ends at its tile
+set's edge then runs on in that layer's colour and not in pale sand. Ridges and basins keep their
+own surfaces over it.
+
+**Which colour.** The one the layer's far levels draw: its `far_color` where it authors one, and
+otherwise its image's mean. The far colour wins because the layer fades to it by `detail_far_m`, and
+any second figure would show as a line along the edge. The roughness is the image's mean either way,
+since a far colour names none. The mean is every texel of the source image's own size, before any
+mip or block compression, decoded to linear and summed in double, times the layer's `tint`; the
+roughness image's R likewise, times `roughness_factor`; the factor alone without an image.
+
+**One source.** Both come from the layer's own entry in the terrain mesh, where
+`append_terrain_materials` has always put them for the fade (`terrain_root_surface`,
+`terrain_materials.h`). `load_terrain` writes the entries first and bakes the root's maps after, so
+the resolve, a ray's hit, the probes, the water's reflections and the path tracer follow through
+material 0, and the ambient's ground through `terrain_ground_albedo`, with no shader changed and
+nothing added to a frame. One difference is left: a far level reads the entry's floats, and the
+root reads them through an 8-bit sRGB map, half a code away at most, and block-compressed where the
+texture step builds it (that error is not measured, 2026-12-25). **The cost is at load**: no image is
+read that the entries did not read, and a cache hit bakes nothing.
+
+**Refused, with a sentence**: a name the palette lacks (`root names "medow", which the palette does
+not have; it could be one of "meadow", "rock"`), and a `Snow` layer, whose colour is its grain's,
+worked out at each point, so that its entry has no mean to bake. Of two layers with one name the
+first is taken. **None named, nothing moves**: the empty field is left out of the hashed text, so
+every terrain keeps its key, and the bake starts from the sand's own constants (`surface_of`,
+`terrain.cpp`). A named one keys the terrain's container apart. The mask level's key never sees the
+field.
+
+**What it does not do.**
+
+- *No detail.* The root is flat colour, with no texture, normal map, response or formation tint. A
+  layer fades by `1 - smoothstep(detail_near_m, detail_far_m, distance)` from the eye, so from
+  128 m on (the default) both sides of the edge are flat and only nearer than that does the inside
+  show grain the outside lacks. At its worst, a walker at the edge has textured ground on one side
+  and a plain colour on the other. A stochastic layer does not fade, so it differs at any distance;
+  a `Map` layer gives the mean of its whole painting; and a layer with a normal-variance chain is
+  rougher far away than its mean, which the root is not.
+- *No water.* The root takes neither the layer's `porosity` nor the masks' wetness. Past the tiles
+  the resolve and the hits skip the wet step, so the outside is drawn dry. With `masks.wetness` 0
+  that is no difference; above it, the outside is lighter than wet ground beside it. Inside a tile
+  the root's share darkens at porosity 0.5, as the sand's did.
+- *No shape.* The heights past a set are its edge's, held
+  ([tileset](tileset.md#what-an-authored-world-still-lacks-after-this), W189).
+- *One layer for the whole outside*, though the ground inside the edge may be several.
+- `domain/contacts` answers the sand's kind past the masks still, whatever the root names.
+
+The cases are in `terrain_materials_tests.cpp`: the names, the mean, the far colour, a ridge over a
+named root, the load's maps and ambient, the unnamed root's bytes, and, with a card, a missing mask
+tile drawn within two codes of the layer round it; the mask key's is in `domain/tileset`.
+
 #### Stochastic sampling
 
 A triplanar layer may name `"sampling": "Stochastic"` (R96, scene schema `TerrainMaterialLayer`
@@ -3400,7 +3456,8 @@ mean base colour of what the scene's terrain draws** (R185, `terrain_ground_albe
 terrain. The root — the desert's four surfaces, the baked maps every terrain carries — is
 `terrain_surface` averaged over the maps' square on a 64 by 64 grid (`terrain_surface_mean_albedo`),
 which is the sand (0.84, 0.69, 0.47) to the bit for a ground with no ridge or basin, so a sand scene
-draws what it drew. A palette with masks ("Ground materials by place") is its layers' means — the
+draws what it drew; a palette's named root stands in the sand's place ("The root by a layer's
+name", W438). A palette with masks ("Ground materials by place") is its layers' means — the
 colour each fades to far away, carried in the layer entry's emissive by the content build — by
 each layer's share of the mask level (`terrain_mask_cover`: a point's weights over their sum times
 its cover, the root where the cover falls short or no tile is, over mip 0 of at most 256 present
@@ -3417,7 +3474,7 @@ palette layer. The rule reads the scene's own materials and never a generator's 
 `local_albedo` and the region's hue follow it with no shader change. `frame_lighting` hands it to
 both integrators as `FrameLighting::ground`, which becomes `gfx::ResolveParams::ground` and
 `gfx::PathTraceParams::ground` (each block 16 bytes larger, 320 and 272). No scene-file field or
-flag sets it yet. **Why 0.2:** under the stand-in sun and sky a face turned straight down then
+flag sets it outright. **Why 0.2:** under the stand-in sun and sky a face turned straight down then
 receives about the light it did before the ground existed — 0.2 × 0.49 = 0.099 in luminance against
 the old lower end's 0.15 × the sky's 0.68 = 0.102 — so a scene without a terrain changes the hue of
 its undersides, a neutral ground under them instead of a blue sky, and hardly their brightness.

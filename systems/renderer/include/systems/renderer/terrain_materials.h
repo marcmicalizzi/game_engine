@@ -15,6 +15,14 @@ bool validate_terrain_materials(const scene::TerrainMaterials& materials, std::s
 bool append_terrain_materials(const TerrainDesc& terrain, assets::MeshData& mesh,
                               std::string* error);
 u64 terrain_materials_hash(const scene::TerrainMaterials& materials);
+// **The root by a layer's name** (W438; renderer.md, "The root by a layer's name"): the surface a
+// palette's `root` gives the ground where no layer covers it, read from that layer's entry in the
+// terrain mesh (`append_terrain_materials`) — the colour and roughness the layer itself fades to
+// far away, so the two cannot differ at their source. False, `out` untouched, for a palette that
+// names none or a mesh without the entries. A cache hit's mesh carries the entries as a built one
+// does.
+bool terrain_root_surface(const TerrainDesc& terrain, const assets::MeshData& mesh,
+                          TerrainSurface& out);
 // **A layer's response** (R99; renderer.md, "Sand and snow"): the scene's `response` and its block
 // as the record's fields (`gfx::set_terrain_layer` packs them), every other field at its default.
 gfx::TerrainLayerFields terrain_layer_response(const scene::TerrainMaterialLayer& layer);
@@ -68,7 +76,7 @@ bool terrain_mask_cover(const TerrainDesc& terrain, const scene_gen::GroundProvi
 
 // **The ground the hemisphere ambient's lower half carries** (R185; `SceneData::ground_albedo`):
 // the mean base colour of what the terrain draws. The root is the desert's surfaces by their share
-// (`terrain_surface_mean_albedo`); a palette with masks is its layers' means (the colour a layer
+// (`terrain_surface_mean_albedo`), a named root in the sand's place; a palette with masks is its layers' means (the colour a layer
 // fades to far away, which the content build carries in the layer material's emissive) by
 // `TerrainDesc::mask_cover`, or unweighted where that was not measured; layers without masks
 // composite over the root in array order by their weight times their coverage map's mean, as the

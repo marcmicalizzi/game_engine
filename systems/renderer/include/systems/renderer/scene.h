@@ -1362,8 +1362,8 @@ struct SceneData {
   i64 build_ns = 0;  // import, weld, cluster, page, and merge
   // The ground's albedo, linear: the lower half of the resolve's hemisphere ambient is this ground
   // lit by the frame's sun and sky (`FrameLighting::ground`), so a surface turned towards the
-  // ground is lit by it. `load_scene` makes it the terrain's sand when the scene has a terrain
-  // (`terrain_sand_albedo`) and leaves the neutral grey otherwise.
+  // ground is lit by it. `load_scene` makes it the mean of what the scene's terrain draws
+  // (`terrain_ground_albedo`) and leaves the neutral grey without one.
   Vec3 ground_albedo{gfx::k_neutral_ground_albedo, gfx::k_neutral_ground_albedo,
                      gfx::k_neutral_ground_albedo};
   // Carried from the `SceneDesc`, for a host that has only the loaded scene: the terrain answers
