@@ -234,12 +234,15 @@ TEST_CASE("atlas: the repack is the same bytes on any number of threads") {
 
 // Roadmap G7: the repacked fixture, section by section, so that one C library's bytes can be laid
 // beside another's. **These are glibc's words** (2.39; Clang 18 at -O0 and GCC 13 at -O2 agree on
-// every one, 2026-12-23, which is the compiler half of the promise and not the C library's). They
-// are held where the C library is glibc and only printed elsewhere, because two things here are
-// still the library's: the fixture itself, whose torus is made with `std::sin` and `std::cos`
-// (the four `source` words say whether a build started from the same mesh), and xatlas's own
-// `acosf`, `sinf`, `cosf` and `atan2f` (roadmap G328). A build with another library that prints
-// the same ten words has shown the repack of this mesh agrees; one that does not has shown where.
+// every one, 2026-12-23, which is the compiler half of the promise and not the C library's). Two
+// things here are still the library's: the fixture itself, whose torus is made with `std::sin` and
+// `std::cos` (the four `source` words say whether a build started from the same mesh), and xatlas's
+// own `acosf`, `sinf`, `cosf` and `atan2f` (roadmap G328). So the words are held only where they
+// were taken, glibc 2.39 at x86-64-v3, and printed everywhere else: another release may round these
+// functions otherwise, and glibc picks its kernels by the CPU, so the same release on one without
+// FMA may too. A build that prints the same words has shown the repack of this mesh agrees; one
+// that does not has shown where. The fixture carries no vertex ids: that word is `hash_bytes` of
+// nothing, and holds only that the repack adds none.
 TEST_CASE("atlas: the repacked fixture's sections hash to glibc's values") {
   u32 islands = 0;
   u32 seams = 0;
@@ -271,7 +274,7 @@ TEST_CASE("atlas: the repacked fixture's sections hash to glibc's values") {
     char word[24];
     std::snprintf(word, sizeof(word), "0x%016llx", static_cast<unsigned long long>(s.hash));
     MESSAGE("repacked fixture: " << std::string(s.name) << " " << std::string(word));
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ == 39 && defined(__FMA__)
     CHECK_MESSAGE(s.hash == s.glibc, std::string(s.name));
 #else
     WARN_MESSAGE(s.hash == s.glibc, std::string(s.name));
