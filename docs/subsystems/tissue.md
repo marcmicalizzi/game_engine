@@ -813,7 +813,16 @@ amplitude and not to its phase. The tolerance is the module's 0.1 µm for float3
 how far **the far face the ray meets** can be from its chords (the Bernstein bound of `p2_face.h`;
 nanometres on a canonical reference's straight-sided cells). It is each far face's own, so a curved
 cell elsewhere, inside the region or on its far side, hides no ripple; where a ray leaves through a
-node or an edge, every face that shares it bounds the surface there and the tightest one holds. The
+node or an edge, every face that shares it bounds the surface there and the tightest one holds.
+**What this does not hold:** the bound is the far face's own, half the largest distance of one of
+its edge nodes from the middle of that edge's two corners, so a ripple at the scale of a face's
+nodes can hide in the curvature it makes itself. Where the rest of the far side is at the mean of a
+`cosine-modulation-v1`, one corner node may stand past the range by up to a third of the
+modulation's amplitude h_mean |d|, and one edge node by up to all of it, and the row passes. Under
+either law it also passes, at any height h, a pattern with every corner h out and each face's three
+edge nodes h in, h out and unmoved; that pattern moves no volume over a flat face, so
+`fat.mass_ledger` does not see it either, and only a cell it turns over (`fat.field_jacobian`)
+stops it. A pass is not evidence against a ripple of that scale. The
 row reports the realized least, greatest, mean and peak to peak (`ripple_mm`) beside the declared
 range, and the largest tolerance a node was held within. **It is evaluated only where the reference
 surface is flat**: a node whose chords' normals are not parallel to 1e-9 (one minus their cosine) has a curved surface under it, whose normal and
@@ -836,7 +845,14 @@ parallel surfaces it changes the length to second order.) The tolerance is **not
 distance, which would let the farthest body carry the largest ripple. A region with any coordinate
 at 0.5 m or beyond is **not checked, and named so**: the row is skipped, its note names the region,
 the node and its distance, its value carries `not_checked`, and nothing is measured, so it is
-neither a pass nor a failure whatever its thickness. Rounding tilts chords too: near 0.5 m a flat
+neither a pass nor a failure whatever its thickness. **Exit 0 does not mean it was checked**:
+of the rows, plain `engine-content tissue validate` (no `--expect`) exits 1 only for an error
+row that failed, so past 0.5 m it exits
+0 when nothing else fails. The result is in the JSON line it prints on stdout, in the row whose
+`id` is `fat.thickness_ripple`: `verdict` `skipped`, a `note` that begins `not checked:`, and
+`not_checked` in its `value`. A script reads that row and not the exit code. A file whose
+`requirements.rows` names the row **fails `definition.requirements`** there, whose `unmet` says the
+row was skipped, and the command exits 1. Rounding tilts chords too: near 0.5 m a flat
 surface at a slant whose chords are under about 2.3 mm across can turn past the 1e-9 and be
 skipped as curved, never passed. Measuring a body wherever it stands is roadmap C84.
 
