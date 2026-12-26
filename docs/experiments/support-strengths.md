@@ -6,9 +6,11 @@ not, and what was chosen inside them. The rule the figures feed is on the subsys
 not a structural analysis, and nothing here makes it one.
 
 **Read this first.** This stage was written where a package registry and one code host could be
-reached and nothing else. One source could be read whole, a transcription of
-EN 338's tables. Everything else this stage set out to read (brick, rubble stone, thatch and
-tile, and span tables for joists) **was not read**, so no number for it is in the code: those four
+reached and nothing else. One source behind the figures here could be read whole, a transcription
+of EN 338's tables. A dataset of deck joist spans was opened too: no licence was found for it, and
+nothing of it is used (source 3). Everything else this stage set out to read (brick, rubble stone,
+thatch and tile, and a floor joist span table) **was not read**, so no number for it is in the
+code: those four
 categories record no strength and are off by default, as
 [ADR-0020](../adr/0020-physically-reactive-world-by-default.md) has it for a category that
 defines none. The rows below say so one by one, with what to read to close each.
@@ -19,6 +21,7 @@ defines none. The rows below say so one by one, with what to read to close each.
 |---|---|---|
 | 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. **The reading is of that commit only**, where the library is under the MIT License (its `LICENSE` file there); an older release or commit of it may have carried another licence, and nothing was or is to be taken from one. **What that licence covers**: it is the library's licence for the library's own files, the transcription included as that library's work; it says nothing for the standard's publisher or for the standard's text, which was not opened. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
 | 2 | A search engine's summary of two pages on the weight of roofing (a roofing reference chart and an engineering reference table) and of an FAO farm-structures chapter | The summary only; none of the three pages could be opened. Nothing from it is used |
+| 3 | A dataset of deck joist spans (`cleartoolhub/woodworking-code-and-material-data` on GitHub, `data/deck-joist-spans.csv`, commit `0ccb17b6`) | The file was opened and rows of it were read. **No licence was found for it, so nothing of it is used**: no figure from it is on this page, in the code or in a test |
 
 Not found and not read: any table of masonry strength (brick in lime mortar, rubble stone), any
 thatching reference for the weight of a coat, any floor joist span table, and EN 1995-1-1's
@@ -115,7 +118,7 @@ already uses (`k_flora_gravity_m_s2`); no source for it was opened here.
 | `rubble_stone` | no strength: off by default | **unread** | The same code's row for irregular or rubble stone masonry, which is several times weaker than its stone |
 | `thatch` | no strength: off by default | **unread** | A covering bears nothing; what it needs is a weight per square metre of roof at a stated coat depth ([the shell's grounding](vernacular-shell.md) has the depth, 225 to 375 mm, and no weight). Source 2's summary reported about 7 lb/ft^2, which it converted to about 34 kg/m^2 while noting a unit error in the page's own metric column: **not read, not used** |
 | `tile` | no strength: off by default | **unread** | A dead-load table (EN 1991-1-1's annex, or a national loading code). Source 2's summary reported 52.7 and 65 kg/m^2 for clay tile from two pages: **not read, not used** |
-| Joist spans | none | **unread** | A floor joist span table, read for the purpose |
+| Joist spans | none | **unread** for floors; the deck dataset that was opened (source 3) has no licence that was found, and is not used | A floor joist span table, read for the purpose |
 | The timber values (`timber_softwood`, `timber_hardwood`, and every figure of the Timber section) | the two categories' defaults | **taken from a transcription, to be checked against the standard** | EN 338:2016 itself, Tables 1 and 3: the timber values checked against the standard itself |
 
 A category switched on with `Settings::force_on` while its row is unread takes every capacity
