@@ -131,14 +131,15 @@ if ($Predict) {
 
   # The configure's CTestTestfile.cmake files, read as text rather than through `ctest
   # --show-only`, which leaves out the command of a test whose executable is not built yet: a
-  # prediction is wanted right after a configure.
+  # prediction is wanted right after a configure. A test's name is in brackets as CMake up to 4.3
+  # writes it, or quoted as CMake from 4.4 does (roadmap T385), here and under -Whole below.
   $parted = [ordered]@{}
   $e2e = @{}   # parted tests whose parts carry the e2e label: not held to -Budget (T250)
   $testfiles = @(Get-ChildItem -LiteralPath $BuildDir -Recurse -File -Filter 'CTestTestfile.cmake' | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })
   foreach ($tf in $testfiles) {
     foreach ($line in [IO.File]::ReadLines($tf.FullName)) {
-      if ($line -match '^\s*set_tests_properties\(\s*\[=\[([A-Za-z0-9_.]+)\.\d+\]=\].*\bLABELS\s+"([^"]*)"' -and (($Matches[2] -split ';') -contains 'e2e')) { $e2e[$Matches[1]] = $true }
-      if ($line -notmatch '^\s*add_test\(\s*\[=\[([A-Za-z0-9_.]+)\.(\d+)\]=\]') { continue }
+      if ($line -match '^\s*set_tests_properties\(\s*(?:\[=\[|")([A-Za-z0-9_.]+)\.\d+(?:\]=\]|").*\bLABELS\s+"([^"]*)"' -and (($Matches[2] -split ';') -contains 'e2e')) { $e2e[$Matches[1]] = $true }
+      if ($line -notmatch '^\s*add_test\(\s*(?:\[=\[|")([A-Za-z0-9_.]+)\.(\d+)(?:\]=\]|")') { continue }
       $base = $Matches[1]; $n = [int]$Matches[2]
       if ($Tests.Count -gt 0 -and $base -notin $Tests) { continue }
       if ($line -notmatch '--source-file=([^"\]]+)') { continue }
@@ -350,11 +351,11 @@ if ($Whole) {
     $gpu = @{}
     foreach ($tf in @(Get-ChildItem -LiteralPath $BuildDir -Recurse -File -Filter 'CTestTestfile.cmake' | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })) {
       foreach ($line in [IO.File]::ReadLines($tf.FullName)) {
-        if ($line -match '^\s*add_test\(\s*\[=\[([^\]]+)\]=\]') {
+        if ($line -match '^\s*add_test\(\s*(?:\[=\[|")([^\]"]+)(?:\]=\]|")') {
           $name = $Matches[1]
           if ($line.Contains('--source-file=')) { $parts[$name] = $true }
         }
-        if ($line -match '^\s*set_tests_properties\(\s*\[=\[([^\]]+)\]=\].*\bLABELS\s+"([^"]*)"') {
+        if ($line -match '^\s*set_tests_properties\(\s*(?:\[=\[|")([^\]"]+)(?:\]=\]|").*\bLABELS\s+"([^"]*)"') {
           $name = $Matches[1]
           if (($Matches[2] -split ';') -contains 'gpu') { $gpu[$name] = $true }
         }

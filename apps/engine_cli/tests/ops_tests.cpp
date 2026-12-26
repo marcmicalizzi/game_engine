@@ -195,6 +195,17 @@ void put_u32(std::vector<u8>& out, u32 v) {
 
 // A bumpy n x n grid of quads as `<stem>.gltf` and `<stem>.bin`: positions, normals, UVs and 32-bit
 // indices under one material. At n = 16 it is 512 triangles, several clusters and a coarser level.
+// A path by the name the system gives it, forward slashes: links followed and, on Windows, a
+// short (8.3) component written out. The host answers a file by that name (io.md, "Roots"), and
+// the system's temporary directory need not be spelled by it: a hosted Windows runner's is
+// `RUNNER~1` for `runneradmin` (roadmap T385), and a Linux one may be a link. The path as given
+// when the system cannot say.
+std::string named_by_system(const std::string& path) {
+  std::error_code error;
+  const std::filesystem::path named = std::filesystem::weakly_canonical(path, error);
+  return error ? path : named.generic_string();
+}
+
 bool write_grid(const std::string& dir, const std::string& stem, u32 n) {
   std::vector<u8> bin;
   const u32 side = n + 1;
@@ -330,11 +341,14 @@ TEST_CASE(
   REQUIRE(at(built.result, "outputs").size() == 1);
   const JsonValue& first = at(built.result, "outputs")[0];
   CHECK(text(first, "status") == "built");
-  CHECK(text(first, "path") == output);
+  // The file asked for, by the system's name for it, which is not the name it was asked by where
+  // the temporary directory's spelling is not the system's own.
+  CHECK(named_by_system(text(first, "path")) == named_by_system(output));
   // The source as a root's name and a path under it: before, the host's canonical path.
   CHECK(text(first, "source").find("://") != std::string::npos);
   CHECK(text(first, "source").ends_with("/grid.gltf"));
   CHECK(text(first, "source").find(tmp.path()) == std::string::npos);
+  CHECK(text(first, "source").find(named_by_system(tmp.path())) == std::string::npos);
   CHECK(number(first, "triangles") == 512);
   CHECK(number(first, "clusters") > number(first, "leaf_clusters"));
   CHECK(number(first, "bytes") > 0);
@@ -400,12 +414,13 @@ TEST_CASE(
   CHECK(text(listed.result, "ddc").find("://") != std::string::npos);
   CHECK(text(listed.result, "ddc").ends_with("/ddc"));
   CHECK(text(listed.result, "ddc").find(tmp.path()) == std::string::npos);
+  CHECK(text(listed.result, "ddc").find(named_by_system(tmp.path())) == std::string::npos);
   const JsonValue& outputs = at(listed.result, "outputs");
   REQUIRE(outputs.size() == 3);
   CHECK(text(outputs[0], "status") == "skipped");
   CHECK(text(outputs[1], "status") == "built");
   CHECK(at(outputs[1], "cached") == JsonValue(true));
-  CHECK(text(outputs[1], "path").rfind(ddc, 0) == 0);
+  CHECK(named_by_system(text(outputs[1], "path")).rfind(named_by_system(ddc) + "/", 0) == 0);
   CHECK(std::filesystem::exists(text(outputs[1], "path")));
   CHECK(text(outputs[2], "status") == "failed");
   CHECK(text(outputs[2], "rule") == "source.unreadable");

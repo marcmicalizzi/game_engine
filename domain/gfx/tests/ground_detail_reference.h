@@ -295,11 +295,7 @@ inline Grain3 gradient_noise3(double x, double z, double size, u32 seed, u32 str
 }
 
 // A float's step at `m` metres (at least 1): the power of two at or under it times 2^-23.
-inline double float_step(double m) {
-  int exponent = 0;
-  std::frexp(m > 1.0 ? m : 1.0, &exponent);
-  return std::ldexp(1.0, exponent - 1 - 23);
-}
+inline double float_step(double m) { return std::ldexp(1.0, std::ilogb(m > 1.0 ? m : 1.0) - 23); }
 
 // `ground_streaks`: the tongues' sum at (x, z) down the fall line `(fx, fz)`, and its gradient.
 struct Streak {

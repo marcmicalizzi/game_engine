@@ -1038,7 +1038,11 @@ function Get-CTestCommands {
     on 2026-12-05 for `platform.error_mode` in a tree configured and not built, which is the tree an
     affected build starts from and the only one where a helper matters. The CTest files the
     configure writes name the executable from the start, so they are read instead, from the top
-    file down through its `subdirs()`. Arguments are CMake's quoted form, unescaped. A relative
+    file down through its `subdirs()`. Arguments are CMake's quoted form, unescaped, or its
+    bracket form, as written; a name is either too. CMake up to 4.3 writes a name in brackets and
+    every argument quoted, and from 4.4 a name quoted and an argument holding a backslash in
+    brackets (seen 2026-12-22 with 3.28, 4.2.1, 4.3.0, 4.4.0 and 4.5.1; roadmap T385: a hosted
+    Windows image's CMake read as no tests at all). A relative
     -BuildDir is made absolute once, against PowerShell's location, so the file test and the read
     (which .NET resolves against the process's directory) look at the same files.
   #>
@@ -1055,9 +1059,10 @@ function Get-CTestCommands {
     $file = "$dir/CTestTestfile.cmake"
     if (-not (Test-Path -LiteralPath $file)) { continue }
     foreach ($line in [System.IO.File]::ReadAllLines($file)) {
-      if ($line -match '^\s*add_test\(\[(=*)\[(.+?)\]\1\]\s*(.*)\)\s*$') {
-        $name = $Matches[2]
-        $words = @([regex]::Matches($Matches[3], '"((?:[^"\\]|\\.)*)"') | ForEach-Object { $_.Groups[1].Value -replace '\\(.)', '$1' })
+      if ($line -match '^\s*add_test\((?:\[(=*)\[(?<name>.+?)\]\1\]|"(?<quoted>(?:[^"\\]|\\.)*)")\s*(?<rest>.*)\)\s*$') {
+        $name = if ($Matches['name']) { $Matches['name'] } else { $Matches['quoted'] -replace '\\(.)', '$1' }
+        $words = @([regex]::Matches($Matches['rest'], '"((?:[^"\\]|\\.)*)"|\[(=*)\[(.*?)\]\2\]') | ForEach-Object {
+            if ($_.Groups[1].Success) { $_.Groups[1].Value -replace '\\(.)', '$1' } else { $_.Groups[3].Value } })
         $tests.Add([pscustomobject]@{ name = $name; command = $words })
       } elseif ($line -match '^\s*subdirs\("((?:[^"\\]|\\.)*)"\)') {
         $sub = $Matches[1] -replace '\\(.)', '$1'

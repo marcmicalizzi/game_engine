@@ -461,6 +461,17 @@ Test Passed.
       $r.Code -eq 0 -and $line.Trim() -eq "r: 7 files, 2 not in the table (0 s); parts' seconds now: 60 130 70 (largest 130); by the table: 100 90 70 (largest 100)"
     }
     Test-That '-Predict reads only parted tests' { -not ($r.Out -match '(?m)^flora') }
+    # The same file as CMake writes it from 4.4 (roadmap T385): a name quoted, an argument with a
+    # backslash in two brackets.
+    $asQuoted = { param([string]$text) ($text -replace '\[=\[([A-Za-z0-9_.]+)\]=\]', '"$1"') -replace '\[=\[(--source-file=[^\]]*)\]=\]', '[[$1]]' }
+    $quotedBuild = Join-Path $scratch 'build-quoted'
+    New-Item -ItemType Directory -Force -Path $quotedBuild | Out-Null
+    Write-Text (Join-Path $quotedBuild 'CTestTestfile.cmake') (& $asQuoted ([IO.File]::ReadAllText((Join-Path $build 'CTestTestfile.cmake'))))
+    $rq = Invoke-Tool @('-Predict', '-BuildDir', $quotedBuild, '-Table', $fixture, '-Cmake', $Cmake)
+    Test-That '-Predict reads the same parts from a file whose names are quoted, as CMake 4.4 and later write them (T385)' {
+      $rq.Code -eq 0 -and [IO.File]::ReadAllText((Join-Path $quotedBuild 'CTestTestfile.cmake')).Contains('add_test("r.1" "x" "--duration=true" [[--source-file=') -and
+      ((($rq.Out -split "`n") | Where-Object { $_ -like 'r: *' } | Select-Object -First 1) -replace '\s+', ' ').Trim() -eq $line.Trim() -and -not ($rq.Out -match '(?m)^flora')
+    }
     $r = Invoke-Tool @('-Predict', '-BuildDir', (Join-Path $scratch 'nowhere'), '-Table', $fixture, '-Cmake', $Cmake)
     Test-That '-Predict with no build directory is refused with 1' { $r.Code -eq 1 }
 
@@ -483,6 +494,11 @@ Test Passed.
     $r = Invoke-Tool @('-Predict', '-BuildDir', $e2eBuild, '-Table', $spread, '-Cmake', $Cmake, '-Budget', '60')
     Test-That '-Predict -Budget: an end-to-end test is said and not held to it, as the configure holds it' {
       $r.Code -eq 0 -and $r.Out.Contains("r: an end-to-end test, its children's waits in its seconds, not held to the budget")
+    }
+    Write-Text (Join-Path $quotedBuild 'CTestTestfile.cmake') (& $asQuoted ([IO.File]::ReadAllText((Join-Path $e2eBuild 'CTestTestfile.cmake'))))
+    $rq = Invoke-Tool @('-Predict', '-BuildDir', $quotedBuild, '-Table', $spread, '-Cmake', $Cmake, '-Budget', '60')
+    Test-That '-Predict -Budget: and the same of a file whose names are quoted (T385)' {
+      $rq.Code -eq 0 -and $rq.Out.Contains("r: an end-to-end test, its children's waits in its seconds, not held to the budget")
     }
 
     # ---- T283: the configure itself calls the refusal. A scratch tree with no language and no
@@ -517,12 +533,16 @@ Test Passed.
     Test-That 'a configure whose table puts a part past the work a part has stops, naming the part, the count that fits and the remedy (T283)' {
       $over.Code -ne 0 -and $over.Out.Contains('r.2 is 650 s by the cost table, past the 600 s of work a part has; PARTS 3 fits it (its largest part 400 s): raise its PARTS, or refresh cmake/test-costs.txt if the table is stale')
     } { & $saw $over }
+    # A test's name in the file the configure wrote: in brackets from CMake up to 4.3, quoted
+    # from 4.4 (roadmap T385; the hosted Windows image's CMake failed the two checks below by
+    # the spelling alone).
+    $registers = { param([string]$text, [string]$name) $text.Contains("add_test([=[$name]=] ") -or $text.Contains("add_test(`"$name`" ") }
     $fits = & $cfg 3 'unit;r'
     Test-That 'the same tree at the count it names configures, a part a file (T283)' {
-      $fits.Code -eq 0 -and $fits.Tests.Contains('[=[r.1]=]') -and $fits.Tests.Contains('[=[r.3]=]') -and -not $fits.Tests.Contains('[=[r.4]=]')
+      $fits.Code -eq 0 -and (& $registers $fits.Tests 'r.1') -and (& $registers $fits.Tests 'r.3') -and -not (& $registers $fits.Tests 'r.4')
     } { & $saw $fits }
     $e2eOver = & $cfg 2 'e2e;r'
-    Test-That 'an end-to-end test''s parts over it configure, as the refusal leaves them (T283)' { $e2eOver.Code -eq 0 -and $e2eOver.Tests.Contains('[=[r.2]=]') } { & $saw $e2eOver }
+    Test-That 'an end-to-end test''s parts over it configure, as the refusal leaves them (T283)' { $e2eOver.Code -eq 0 -and (& $registers $e2eOver.Tests 'r.2') } { & $saw $e2eOver }
 
     # ---- the GPU chains' deal (engine_deal_gpu_chains, roadmap T89): items with seconds and one
     # without, a group named for its lock among them
@@ -708,6 +728,15 @@ Test Passed.
   $r = Invoke-Tool @('-Whole', '-Log', $serverLog, '-BuildDir', $again, '-Out', $table)
   $rows = @([IO.File]::ReadAllLines($table) | Where-Object { $_ -match ' \* ' })
   Test-That "-Whole with -BuildDir: every test labelled gpu that is not a part, and nothing else" { $r.Code -eq 0 -and ($rows -join '|') -eq 'flora * 99  # linux-server' }
+  # The same build's file as CMake writes it from 4.4 (roadmap T385): names quoted.
+  $againText = [IO.File]::ReadAllText((Join-Path $again 'CTestTestfile.cmake'))
+  Write-Text (Join-Path $again 'CTestTestfile.cmake') (($againText -replace '\[=\[([A-Za-z0-9_.]+)\]=\]', '"$1"') -replace '\[=\[(--source-file=[^\]]*)\]=\]', '[[$1]]')
+  Write-Text $table $seed
+  $r = Invoke-Tool @('-Whole', '-Log', $serverLog, '-BuildDir', $again, '-Out', $table)
+  $rows = @([IO.File]::ReadAllLines($table) | Where-Object { $_ -match ' \* ' })
+  Test-That "-Whole with -BuildDir reads the same from a file whose names are quoted (T385)" {
+    $r.Code -eq 0 -and ($rows -join '|') -eq 'flora * 99  # linux-server' -and [IO.File]::ReadAllText((Join-Path $again 'CTestTestfile.cmake')).Contains('set_tests_properties("flora" PROPERTIES')
+  }
   $r = Invoke-Tool @('-Whole', '-Log', $serverLog, '-Out', $table)
   Test-That '-Whole with neither -Tests nor -BuildDir is usage, 2' { $r.Code -eq 2 }
 

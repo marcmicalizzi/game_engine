@@ -2028,6 +2028,15 @@ exit 0
   $main = Join-Path $base 'main'
   & git init -q --bare -b main $origin
   & git clone -q $origin $main 2>$null
+  # after-gate commits on main as whoever main's checkout says, which on the coordinator's machine
+  # is its user's own setting. The scratch main is given one of its own: a machine that has none
+  # (a hosted runner, roadmap T385) refused both of after-gate's commits, and four cases here
+  # failed for it with nothing printed. The gate worktree below reads the same file.
+  Invoke-TGit $main @('config', 'user.name', 't') | Out-Null
+  Invoke-TGit $main @('config', 'user.email', 't@example.com') | Out-Null
+  Invoke-TGit $main @('config', 'commit.gpgsign', 'false') | Out-Null
+  # What a failed after-gate case prints: the lines of its steps that commit and push.
+  $afterSaw = { param([string]$text) @($text -split "`r?`n" | Where-Object { $_ -match '^(FOLD|COSTS|PUSH|AFTER|after-gate)' }) }
   Invoke-TGit $main @('pull', '-q', $repo, 'main') | Out-Null
   Invoke-TGit $main @('push', '-q', 'origin', 'main') | Out-Null
   $gateTree = Join-Path $base 'gate'
@@ -2044,7 +2053,10 @@ exit 0
   $verdictA = Join-Path $av 'bA-gate.verdict.json'
   # T250: two parted tests in the gate's msvc-debug build; x.2 gave up in the suite and passed on its
   # second look, so x is written only with that look's log, and y.2 ran nowhere, so y is not written.
-  Write-Text (Join-Path $gateTree 'build/msvc-debug/CTestTestfile.cmake') (@('x.1', 'x.2', 'y.1', 'y.2' | ForEach-Object { "add_test([=[$_]=] `"t`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])" }) -join "`n")
+  # x's lines are as CMake writes them from 4.4, the name quoted, and y's as it did before, in
+  # brackets (roadmap T385): the rows written below are x's, so the quoted form is the one read.
+  Write-Text (Join-Path $gateTree 'build/msvc-debug/CTestTestfile.cmake') ((@('x.1', 'x.2' | ForEach-Object { "add_test(`"$_`" `"t`" `"--duration=true`" [[--source-file=*/a.cpp,*\a.cpp]])" }) +
+      @('y.1', 'y.2' | ForEach-Object { "add_test([=[$_]=] `"t`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])" })) -join "`n")
   $suiteLog = Join-Path $av 'bA-msvc-debug-suite-LastTest-1.log'; Write-Text $suiteLog (Format-CTestLog @('x.1:passed', 'x.2:gaveup', 'y.1:passed'))
   $lookLog = Join-Path $av 'bA-msvc-debug-rerun-x.2-LastTest-2.log'; Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   # The suite's run kept its holds beside its log; the second look's did not (T273).
@@ -2067,14 +2079,14 @@ exit 0
   Test-That 'after-gate fast-forwards main to the gated tip (no merge commit) and folds the raises in a commit of its own' {
     $mainLog[2] -like "$gtip *" -and (Invoke-TGit $main @('rev-list', '--merges', 'HEAD')) -eq '' -and $mainLog[1] -match "Fold bA's raises into the structure ceilings" -and
       -not (Test-Path -LiteralPath (Join-Path $main 'tools/structure-raises/T1.json')) -and (Invoke-TGit $main @('log', '-1', '--format=%B')) -match 'Co-Authored-By: t'
-  }
+  } { & $afterSaw $a }
   Test-That 'after-gate writes the parted tests'' cost rows from the msvc-debug logs, second looks included, for a test every part of which ran, and commits them (T250)' {
     $rows = @(Get-Content -LiteralPath (Join-Path $main 'cmake/test-costs.txt'))
     $mainLog[0] -match "Gate bA's test costs: x from its msvc-debug logs" -and $rows -contains 'x stand_in.cpp 1  # bA-msvc-debug' -and
       -not ($rows -match '^y ') -and $rows -contains 'old kept.cpp 5  # earlier' -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'test-costs -Predict .*-Budget 600' }).Count -eq 1 -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match "test-costs -Log \S*LastTest-1\.log,\S*LastTest-2\.log -Label bA-msvc-debug,bA-msvc-debug -Tests x " }).Count -eq 1
-  }
+  } { & $afterSaw $a }
   Test-That 'after-gate hands the writer the holds log kept beside each msvc-debug log that has one, so an end-to-end part''s children''s waits come off (T273)' {
     @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match "test-costs -Log .* -Holds \S*[\\/]bA-msvc-debug-suite-holds\.jsonl( |$)" }).Count -eq 1 -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'rerun-x\.2-holds' }).Count -eq 0
@@ -2136,7 +2148,7 @@ exit 0
   Test-That 'a cost commit the repository refuses leaves main''s table as HEAD has it, not the new one uncommitted (T250)' {
     $ahCode -eq 1 -and $ah -match "COSTS not committed: .*main's table put back as HEAD has it" -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and
       (Invoke-TGit $main @('status', '--porcelain', '--', 'cmake/test-costs.txt')) -eq '' -and -not (@(Get-Content -LiteralPath $tablePath) -match '^y ')
-  }
+  } { "exit $ahCode"; & $afterSaw $ah }
   Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   Set-Scenario 'after2' @{} | Out-Null
   Test-That 'after-gate refuses a red verdict and a verdict for another commit, and does nothing' {
@@ -2163,10 +2175,11 @@ exit 0
   }
   Test-That 'with -Push, after-gate clears its own last copy and pushes main (here to a bare repository in the scratch directory)' {
     Write-Text (Join-Path $copy 'stale-from-an-earlier-batch.txt') 'old'
-    $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push *>&1 | Out-String)
-    $LASTEXITCODE -eq 0 -and $o -match 'PUSH main to origin' -and (& git -C $origin rev-parse main) -eq (Invoke-TGit $main @('rev-parse', 'HEAD')) -and
+    $script:pushOut = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push *>&1 | Out-String)
+    $script:pushCode = $LASTEXITCODE; $o = $script:pushOut
+    $script:pushCode -eq 0 -and $o -match 'PUSH main to origin' -and (& git -C $origin rev-parse main) -eq (Invoke-TGit $main @('rev-parse', 'HEAD')) -and
       -not (Test-Path -LiteralPath (Join-Path $copy 'stale-from-an-earlier-batch.txt')) -and (Test-Path -LiteralPath (Join-Path $copy 'schemac.exe'))
-  }
+  } { "exit $script:pushCode"; & $afterSaw $script:pushOut }
   Test-That 'after-gate refuses a main checkout that is not on main' {
     Invoke-TGit $main @('switch', '-q', '-c', 'side') | Out-Null
     $o = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $c = $LASTEXITCODE

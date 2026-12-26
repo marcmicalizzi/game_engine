@@ -16,6 +16,21 @@
 #include <malloc.h>
 #include <sys/mman.h>
 #include <unistd.h>
+// 1 where a sanitizer's allocator stands in for the C library's (AddressSanitizer,
+// ThreadSanitizer): `heap_totals` then asks that allocator, since glibc's own heap is never used.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ENGINE_HEAP_IS_SANITIZERS 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define ENGINE_HEAP_IS_SANITIZERS 1
+#endif
+#endif
+#ifndef ENGINE_HEAP_IS_SANITIZERS
+#define ENGINE_HEAP_IS_SANITIZERS 0
+#endif
+#if ENGINE_HEAP_IS_SANITIZERS
+#include <sanitizer/allocator_interface.h>
+#endif
 #endif
 
 namespace engine::platform {
@@ -386,6 +401,14 @@ bool heap_totals(HeapTotals& out) noexcept {
     ++out.heaps;
   }
   out.valid = out.heaps > 0;
+#elif ENGINE_HEAP_IS_SANITIZERS
+  // Every `malloc` is the sanitizer's here, so glibc's `mallinfo2` describes a heap nobody uses
+  // and reads zero (the runtime intercepts `mallinfo` alone, and answers zero there too). The
+  // allocator's own interface says what it mapped from the OS and what it has handed out.
+  out.committed = static_cast<u64>(__sanitizer_get_heap_size());
+  out.allocated = static_cast<u64>(__sanitizer_get_current_allocated_bytes());
+  out.heaps = 1;
+  out.valid = true;
 #elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
   const struct mallinfo2 info = ::mallinfo2();
   out.committed = static_cast<u64>(info.arena) + static_cast<u64>(info.hblkhd);

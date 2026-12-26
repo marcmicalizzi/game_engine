@@ -50,8 +50,12 @@ bool squared_in_range(f32 squared) noexcept {
 
 int scale_exponent(Vec3 v) noexcept {
   const f32 m = std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
+  // The exponent `std::frexp` gives, m = f * 2^e with f in [0.5, 1): one more than `std::ilogb`'s,
+  // whose f is in [1, 2), for every positive finite m, a subnormal included. Both are exact in
+  // every C library. Asked of ilogb because frexp's value, the fraction, is not wanted here, and
+  // a call that drops it is a discarded result to a compiler whose library marks it (T385).
   int e = 0;
-  if (m > 0.0f && std::isfinite(m)) std::frexp(m, &e);
+  if (m > 0.0f && std::isfinite(m)) e = std::ilogb(m) + 1;
   return e;
 }
 

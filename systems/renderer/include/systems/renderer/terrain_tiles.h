@@ -258,10 +258,14 @@ class TerrainTileSet final : public TerrainLevelSet {
   // and sizes each level's slots and arenas. False, with a sentence, for a description
   // `validate_terrain_tiles` refuses, a terrain grid `terrain_uv_frame` refuses (its UV frame is
   // the tiles' material's), or a source with no heights. `terrain` and whatever `source` points at
-  // must outlive the set.
+  // must outlive the set: the set keeps `terrain`'s address and reads it at every rebuild, so a
+  // temporary is refused at compile time (roadmap T385: a test handed it one, and read it dead).
   bool build(const TerrainDesc& terrain, const TerrainTilesDesc& tiles,
              const scene_gen::TileSource& source, WorldPos camera, jobs::JobSystem* jobs,
              std::string* error = nullptr);
+  bool build(const TerrainDesc&& terrain, const TerrainTilesDesc& tiles,
+             const scene_gen::TileSource& source, WorldPos camera, jobs::JobSystem* jobs,
+             std::string* error = nullptr) = delete;
 
   // **The tiles the world holds**, and their rings, as its ring hands them over after an update:
   // what the next rebuild draws. Any order; a tile named twice keeps its first ring. True when it
