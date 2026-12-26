@@ -11,6 +11,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -245,6 +246,10 @@ TEST_CASE("engine-view: a load reads the scene's file once, with a live domain o
   // `--offscreen` only: in a window the "scene file" stage runs on the load's own thread, where no
   // stage beside it could hold the count; the window's call is the same expression as this one.
   constexpr usize k_pad = usize{32} << 20;
+  // This load keeps no pipeline cache, in every run (T292; test_environment.h): the case bounds what
+  // a load reads, and a run's cache is this test's own file, tens of megabytes that engine-view
+  // reads in its "device" stage and that say nothing about the scene's.
+  const test::ScopedEnv no_cache(test::k_pipeline_cache_env, "0");
   const test::TempDir tmp("live_water_read_once");
   std::string live;
   REQUIRE(io::read_file(scene_path(), live) == io::Status::Ok);
