@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G304",
+  "reason": "Each page gains what it owns of the canopy law per mesh: the record and what else the law asks of a mesh (geometry), who writes it and what it copies (flora), who reads it (renderer), and the mend with its limits in place of the paragraph that asked for it (grass shadows); the scene holds the table of the meshes canopies",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_h.lines": 5,
+    "page:docs/subsystems/renderer.md": 500,
+    "page:docs/subsystems/geometry.md": 1962,
+    "page:docs/subsystems/flora.md": 966,
+    "page:docs/experiments/grass-shadows-g249.md": 3895
+  }
+}
