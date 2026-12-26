@@ -347,17 +347,21 @@ f64 wide_depth(f64 discharge) {
   }
   return 0.5 * (lo + hi);
 }
-// Writes that ground and a scene over it with one author's line, 110 m^3/s down its middle.
-void write_wide_scene(const test::TempDir& tmp, const char* name, const char* bed_width) {
+// Writes that ground (or, `flat`, one level at 20 m with no bed in it) and a scene over it with one
+// author's line, 110 m^3/s down its middle.
+void write_wide_scene(const test::TempDir& tmp, const char* name, const char* bed_width,
+                      bool flat = false) {
   tileset::Heightfield field;
   field.width = 129;
   field.height = 257;
   field.spacing_mm = 1000;
   field.origin_z_mm = -128000;
   for (u32 z = 0; z < field.height; ++z)
-    for (u32 x = 0; x < field.width; ++x)
-      field.data.push_back(static_cast<f32>(20.0 - 0.002 * static_cast<f64>(x) +
-                                            wide_section(std::fabs(static_cast<f64>(z) - 128.0))));
+    for (u32 x = 0; x < field.width; ++x) {
+      const f64 bed = 20.0 - 0.002 * static_cast<f64>(x) +
+                      wide_section(std::fabs(static_cast<f64>(z) - 128.0));
+      field.data.push_back(static_cast<f32>(flat ? 20.0 : bed));
+    }
   std::string error;
   REQUIRE_MESSAGE(tileset::write_heightfield(tmp.file("wide.json"), field, error), error);
   const std::string scene =
@@ -438,6 +442,21 @@ TEST_CASE("engine-content flow: a line solved to a film is named") {
   REQUIRE_MESSAGE(solved.code == 0, solved.text);
   CHECK(solved.text.find("\"wide\" is written as a film: ") != std::string::npos);
   CHECK(solved.text.find("name the bed's width in the block's bed_width_m") != std::string::npos);
+  CHECK(solved.text.find("\"open_short_of_flow\":0") != std::string::npos);
+  // The same water over level ground: no side has a bank within the 12 m read, so no shoal is the
+  // cause and naming a bed is no remedy. By hand 1.29 m (critical) is written of 11.4 asked.
+  test::TempDir level("flow_open_cmd");
+  REQUIRE(level.ok());
+  write_wide_scene(level, "scene.json", "", true);
+  const auto sheet = run({"flow", "solve", level.file("scene.json"), level.file("flow.json"),
+                          "--ddc", level.file("ddc"), "--resistance", "manning"});
+  REQUIRE_MESSAGE(sheet.code == 0, sheet.text);
+  CHECK(sheet.text.find("\"wide\" runs along an open side: ") != std::string::npos);
+  CHECK(sheet.text.find("read farther with --reach") != std::string::npos);
+  CHECK(sheet.text.find("\"short_of_flow\":0") != std::string::npos);
+  CHECK(sheet.text.find("\"open_short_of_flow\":0") == std::string::npos);
+  CHECK(sheet.text.find("written as a film") == std::string::npos);
+  CHECK(sheet.text.find("bed_width_m") == std::string::npos);
   // The fixture's three lines stand at their depths, and nothing is said of them.
   const std::string dir = tmp.file("fixture");
   const auto made = run({"flow", "fixture", dir});
@@ -447,5 +466,6 @@ TEST_CASE("engine-content flow: a line solved to a film is named") {
   REQUIRE_MESSAGE(quiet.code == 0, quiet.text);
   CHECK(quiet.text.find("\"authored_lines\":3") != std::string::npos);
   CHECK(quiet.text.find("written as a film") == std::string::npos);
+  CHECK(quiet.text.find("runs along an open side") == std::string::npos);
 #endif
 }

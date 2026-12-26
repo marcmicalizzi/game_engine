@@ -228,8 +228,9 @@ struct Totals {
   f64 metres = 0;
   u32 crests = 0, falls = 0, jumps = 0, drowned = 0, hung = 0;
   u32 over_bank = 0, over_bank_lines = 0, open_bank = 0;
-  // W437: of them, lowered under a quarter of the depth their discharge asks (k_short_depth_share).
-  u32 short_of_flow = 0;
+  // W437: of them, lowered under a quarter of the depth their discharge asks (k_short_depth_share):
+  // with a bank on both sides, and with an open side. No station is in both.
+  u32 short_of_flow = 0, open_short_of_flow = 0;
   f64 over_bank_worst = 0;
   WorldPos over_bank_at{};
   std::string over_bank_line;
@@ -260,6 +261,7 @@ struct Totals {
     over_bank += s.over_bank;
     open_bank += s.open_bank;
     short_of_flow += s.short_of_flow;
+    open_short_of_flow += s.open_short_of_flow;
     over_bank_lines += s.over_bank > 0 ? 1u : 0u;
     pools += s.pools;
     pools_open += s.pools_open;
@@ -707,14 +709,20 @@ int flow_solve_command(int argc, char** argv) {
       block.flood_left_m.clear();
       block.flood_right_m.clear();
       totals.add(block.name, profile);
-      // **A river written as a film says so** (W437): most of its stations lowered to a bank that
-      // holds under a quarter of the depth the discharge asks (`channels::k_short_depth_share`),
-      // which on a wide bed is a shoal.
-      if (2 * profile.stats.short_of_flow > profile.stats.stations) {
+      // **A river written thin says so, with its cause** (W437): most of its stations lowered under
+      // a quarter of the depth the discharge asks (`channels::k_short_depth_share`), to a bank,
+      // which on a wide bed is a shoal, or beside an open side, where there is none. Each cause
+      // that holds over a quarter of the stations is named: one always does, and a stray station of
+      // the other kind is not.
+      const u32 all = profile.stats.stations;
+      const u32 at_bank = profile.stats.short_of_flow;
+      const u32 at_edge = profile.stats.open_short_of_flow;
+      const bool thin = 2 * (at_bank + at_edge) > all;
+      if (thin && 4 * at_bank > all) {
         std::fprintf(stderr,
                      "flow solve: %s is written as a film: %u of its %u stations are lowered to a "
                      "bank that holds under a quarter of the depth their discharge asks; ",
-                     where.c_str(), profile.stats.short_of_flow, profile.stats.stations);
+                     where.c_str(), at_bank, all);
         if (line.bed_width_m > 0.0)
           std::fprintf(stderr,
                        "the bed it names (bed_width_m %g) stops short of its banks, or the banks "
@@ -724,6 +732,23 @@ int flow_solve_command(int argc, char** argv) {
           std::fprintf(stderr,
                        "the first rise beside the line was read as its bank: if that is a shoal in "
                        "a wider bed, name the bed's width in the block's bed_width_m\n");
+      }
+      if (thin && 4 * at_edge > all) {
+        // How far the solve read each side: a named bed's section is its own (`solve_profile`).
+        const f64 read_m =
+            line.bed_width_m > 0.0 ? 1.5 * line.bed_width_m + 4.0 * own.lattice_m : own.reach_m;
+        std::fprintf(stderr,
+                     "flow solve: %s runs along an open side: %u of its %u stations have no bank "
+                     "on one side at least (the ground within the %g m read there never rises "
+                     "over the bed), so the water spreads past it and is written no deeper than "
+                     "it leaves that edge, under a quarter of the depth its discharge would ask "
+                     "between banks; %s\n",
+                     where.c_str(), at_edge, all, read_m,
+                     line.bed_width_m > 0.0
+                         ? "cut it a bed or give it a bank there (its section is read by its "
+                           "bed_width_m, not by --reach)"
+                         : "cut it a bed or give it a bank there, or, if a bank stands farther "
+                           "out, read farther with --reach");
       }
       by_slope.add(channels::measure_runs(block));
       if (!lines_path.empty()) line_list.push_back(line_stats(block.name, profile, block));
@@ -1000,6 +1025,7 @@ int flow_solve_command(int argc, char** argv) {
   over["lines"] = JsonValue(totals.over_bank_lines);
   over["open"] = JsonValue(totals.open_bank);  // W131: held at an edge with no bank
   over["short_of_flow"] = JsonValue(totals.short_of_flow);
+  over["open_short_of_flow"] = JsonValue(totals.open_short_of_flow);
   over["worst_m"] = JsonValue(round3(totals.over_bank_worst));
   if (totals.over_bank > 0) {
     over["at"] = place(totals.over_bank_at);

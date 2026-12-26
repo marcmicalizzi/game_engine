@@ -1064,20 +1064,23 @@ discharge** where its level was lowered to its bank and the depth written is und
 crest, or the solved depth where that is less. In a wide section the discharge goes as the depth to
 the five thirds, so a quarter of the depth carries about a tenth of the water, (1/4)^(5/3), and a
 tenth of the depth about a fiftieth. Where more than half of an author's line's stations are short,
-`flow solve` says so on the error stream with the count, the likely cause (a shoal read as the bank)
-and the remedy (`bed_width_m`), or, where a bed is already named, that it stops short of its banks or the banks are
-too low. The printed line counts the stations as `over_bank.short_of_flow`; no written file
-changes. A larger share would name lines that only spill; a tenth missed a river lowered to a shoal
-of 0.3 m, read past its top (`--reach` 24), where its walls ask about 2.1 (0.14 of it). It is not
-the run's `film_m`, which is water under 5.5 mm whatever its discharge.
+these and the open ones below together, `flow solve` says so on the error stream, a sentence with
+its count for each of the two causes that holds over a quarter of the stations. This one's gives the
+likely cause (a shoal read as the bank) and the remedy (`bed_width_m`), or, where a bed is already
+named, that it stops short of its banks or the banks are too low. The printed line counts the
+stations as `over_bank.short_of_flow`; no written file changes. A larger share would name lines that
+only spill; a tenth missed a river lowered to a shoal of 0.3 m, read past its top (`--reach` 24),
+where its walls ask about 2.1 (0.14 of it). It is not the run's `film_m`, which is water under
+5.5 mm whatever its discharge.
 
 **Beside an open side the cause is another** (2026-12-26). Where a side has no bank within the
 section read, the level is held at that edge's critical depth
 ([The section under the line](#the-section-under-the-line)). That passes the whole discharge, so a
 slow line on level ground is always this shallow, and no shoal was read. Such stations are counted
-apart (`open_short_of_flow`). What an author does: cut a bed under the line, raise a bank, or read
-farther with `--reach` where a bank stands past the section. A wide flat bed whose banks stand past
-it shows as open too, and naming its width is as right there, since that lengthens the section.
+apart (`over_bank.open_short_of_flow`), and their sentence names the open side and how far was read.
+What an author does: cut a bed under the line, raise a bank, or read farther with `--reach` where a
+bank stands past the section. A wide flat bed whose banks stand past it shows as open too, and
+naming its width is as right there, since that lengthens the section.
 
 ### The cook
 
