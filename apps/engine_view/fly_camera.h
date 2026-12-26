@@ -336,7 +336,9 @@ struct SessionHeader {
   f32 znear = 0.1f;
   FlyParams params;
   // How many ticks the session ran: a replay runs exactly these, so a camera still moving when
-  // the recording stopped stops at the same place.
+  // the recording stopped stops at the same place. A session its game's `end_run` ended holds the
+  // tick that asked (W442, `run_until`); one that stayed on the result panel holds the panel's
+  // ticks too, which its replay does not run (W443).
   u64 ticks = 0;
   // The walk mode (walk.h): whether the session started walking (`--walk`), and the walker's
   // numbers, written as the header's `walk` block when `has_walk` (every live session since
@@ -724,5 +726,27 @@ class FlySession {
   u32 next_hold_ = 0;
   WindControls wind_;
 };
+
+// **Whether a live session is over because its game's run is** (W442; apps.md, "Ending"): `ended`
+// and `failed` are the game runner's, `panel` whether this session stays on the result panel when
+// a run ends (`--on-end`). A failure never stays there.
+constexpr bool run_leaves(bool ended, bool failed, bool panel) noexcept {
+  return ended && (failed || !panel);
+}
+
+// **A live frame's share of ticks, cut where the session is over** (W442). A live frame runs as
+// many ticks as the wall clock gave it, and a game may end its run on any of them; a replay's
+// frames are cut elsewhere. So `session.run(events, cursor, to)` a tick at a time, `leaves()` asked
+// before each: no tick runs after the one that made it true, none at all when it was true already,
+// and the session's tick is then the count its recording holds and its replay runs. While it stays
+// false the ticks and the return value are `run`'s own, since a trajectory does not depend on how
+// its ticks are cut into calls.
+template <class Leaves>
+u32 run_until(FlySession& session, std::span<const input::RawEvent> events, u32 cursor, SimTick to,
+              const Leaves& leaves) {
+  while (session.tick() < to && !leaves())
+    cursor = session.run(events, cursor, session.next());
+  return cursor;
+}
 
 }  // namespace engine::view
