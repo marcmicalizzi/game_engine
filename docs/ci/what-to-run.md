@@ -428,6 +428,8 @@ handed the tree, twelve lines:
 | `tools.shader_costs`, `tools.shader_cache` | `shader-meter`, through `-DMETER=`; the second runs slangc as well, which the configure fetches and no target builds | a host tool | none: the exception above |
 | `tools.affected`, `tools.no_driver`, `lint.licenses`, `build.test_paths`, `build.test_timeouts`, `build.chain_order`, `build.shader_pool`, `build.cpu_baseline` | handed the tree; they read what the configure wrote (`build.shader_pool` also the cost files beside what is built, counting a shader not built yet) and start nothing | nothing to build | a row with no start |
 | the other 28 (`lint.banned_patterns`, `docs_check`, `structure_check`, the two self-tests, `tools.shader_opt_preset` with slangc alone, and the tools tests over fixtures and stand-ins in their own scratch directories) | nothing of the build, by their registrations' words and a search of each script for a build tree's path | nothing to build | none |
+| `tools.package_notices` (since the survey, T458) | handed the tree; it reads the licence texts in the sources the configure fetched and starts nothing built | nothing to build | a row with no start |
+| `tools.game_sdk_refusals` (since the survey, T489) | nothing of the build and not handed the tree, though its script's other part is `tools.game_sdk` | nothing to build | a row with no start, by choice: the check does not ask for it |
 
 So the build list changes little on this tree: for a tools-only change it gains
 `engine_schemas_impl` with `tools.generate` and `engine_game_walk_poc` with `tools.game_sdk`, both

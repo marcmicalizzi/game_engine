@@ -645,6 +645,7 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/package-notices.Tests.ps1" -BuildDir "${CMAKE_BINARY_DIR}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.package_notices PROPERTIES LABELS "tools")
+  engine_test_starts(tools.package_notices)   # the sources the configure fetched into _deps: starts nothing built (T279)
 
   # The frame-budget gate's rules (tools/lib/FrameBudget.psm1, ADR-0018) over summaries written in
   # the test, and the committed budget file read: no GPU. The gate itself flies the scenes on the
@@ -677,6 +678,9 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/export-game-sdk.Tests.ps1" -Part refusals
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.game_sdk_refusals PROPERTIES LABELS "tools")
+  # Not handed the tree, so the tree check would not ask: said because its script's other part, the
+  # test below, starts five of this build's targets and this part starts none (T279).
+  engine_test_starts(tools.game_sdk_refusals)
 
   # The second, end to end from this build: an SDK exported into the
   # test's scratch directory, the template instantiated from it, its module built with the SDK's
