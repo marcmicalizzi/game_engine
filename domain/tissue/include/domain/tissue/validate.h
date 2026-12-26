@@ -15,9 +15,10 @@
 // diagnostic, the acceptance record). `engine-content tissue validate` exits 1 when any error row
 // fails.
 //
-// **A check that did not check is not a pass.** A region too far from the origin for its thickness
-// to be measured is skipped, and beside that row the report keeps which regions were and how much
-// of the body they are (`reach`): `validate` exits 4 when there is one and no error row failed.
+// **A region too far to measure is not a pass.** One too far from the origin for its thickness to
+// be measured is skipped, and beside that row the report keeps which regions were and how much of
+// the body they are (`reach`): `validate` exits 4 when there is one and no error row failed. A row
+// skipped for any other reason is not in `reach` as unchecked and leaves the exit as it was.
 //
 // **The report is the numbers the rows stand on**, grouped by region, frame, binding and state, in
 // millimetres and millilitres, because that is how the reviews state them: `engine-content tissue
@@ -87,15 +88,15 @@ struct TissueReport {
 // Runs every validator over a definition read from an interchange or a container.
 void validate_tissue(const TissueFile& file, const ValidateOptions& options, TissueReport& out);
 
-// How many regions of `report.reach` were not checked.
+// How many regions of `report.reach` were too far to be checked.
 u32 regions_not_checked(const TissueReport& report) noexcept;
-// What was not checked and how much of the total, in one line without its newline; empty when
-// everything was.
+// Which regions were too far to be checked and how much of the total they are, in one line without
+// its newline; empty when none was.
 std::string not_checked_text(const TissueReport& report);
 
 // {"errors", "warnings", "not_checked": {"regions", "regions_total", "nodes", "nodes_total",
 // "names"}, "rows": [...]} and, with the numbers, {"rows", "numbers", ...}. `not_checked` is
-// always there, its counts zero when everything was checked.
+// always there, its counts zero when no region was too far.
 JsonValue rows_json(const TissueReport& report);
 JsonValue report_json(const TissueReport& report);
 

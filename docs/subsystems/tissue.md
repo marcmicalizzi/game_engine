@@ -107,7 +107,8 @@ exist yet (below, "Not yet").
 `row_capabilities`, `Capabilities` (`has_record`, `has_block`, `has_law`, `row`, `strip`),
 `build_capabilities`, `CapabilityFailure`, `check_requirements_json`, `check_requirements`,
 `capabilities_json`. `domain/tissue/validate.h`: `Severity`, `Verdict`, `ValidationRow`,
-`ValidateOptions`, `TissueReport`, `validate_tissue`, `rows_json`, `report_json`.
+`ValidateOptions`, `RegionReach`, `TissueReport`, `validate_tissue`, `regions_not_checked`,
+`not_checked_text`, `rows_json`, `report_json`.
 `domain/tissue/expect.h`: `k_expect_format`, `k_expect_rule`, `parse_expectation`,
 `read_expectation`, `ExpectationDifference`, `ExpectationResult`, `compare_expectation`,
 `difference_kind_name`, `expectation_json`, `expectation_text`, `expectation_from_report`,
@@ -667,9 +668,10 @@ them yet — and is never emitted; a file that requires it fails the gate.
 `validate_tissue` runs every row; `engine-content tissue validate` prints them as one JSON line and
 exits 1 when an **error** row fails (or, in the fixture mode below, when the outcome is not the
 declared one), 3, with no rows at all, when the file fails the capability gate
-([Capabilities](#capabilities-and-the-requirements-rule)), and 4 when no error row failed and a part
-of the body was not checked
-([the distance from the origin](#the-realized-thickness-and-a-contacts-sign)). Rows with a threshold the plan states but calls a quality gate are **warnings**; rows
+([Capabilities](#capabilities-and-the-requirements-rule)), and 4 when no error row failed and a region
+with a thickness field has a node 0.5 m or more from the origin, where its thickness is not measured
+([the distance from the origin](#the-realized-thickness-and-a-contacts-sign)); a row skipped for any
+other reason leaves it at 0. Rows with a threshold the plan states but calls a quality gate are **warnings**; rows
 the reviews ask to see and never gate are **info**. On a ten-node cage each row that walks cells
 works as "The ten-node cell" says, and on a reference body the two runtime-only limits report
 ("Reference bodies"). The ids:
@@ -847,20 +849,27 @@ parallel surfaces it changes the length to second order.) The tolerance is **not
 distance, which would let the farthest body carry the largest ripple. A region with any coordinate
 at 0.5 m or beyond is **not checked, and named so**: the row is skipped, its note names the region,
 the node and its distance, its value carries `not_checked`, and nothing is measured, so it is
-neither a pass nor a failure whatever its thickness. **A check that did not check is not a pass**:
-`engine-content tissue validate` then exits **4** where no error row failed, and 1 where one did.
+neither a pass nor a failure whatever its thickness. **A region too far to measure is not a
+pass**: `engine-content tissue validate` then exits **4** where no error row failed, and 1 where one
+did.
 What was not checked, and how much, is in the JSON line it prints on stdout, as `not_checked`:
 `regions` of `regions_total` (the regions whose thickness was to be measured), `nodes` of
 `nodes_total` (all of an unchecked region's nodes, since nothing of it is measured), and `names`;
-a sentence on stderr says the same. The object is always there, its counts zero when everything was
-checked. In the rows it is the one whose `id` is `fat.thickness_ripple`: `verdict` `skipped`, a
+a sentence on stderr says the same. The object is always there, its counts zero when no such region
+is too far. In the rows it is the one whose `id` is `fat.thickness_ripple`: `verdict` `skipped`, a
 `note` that begins `not checked:`, and in its `value` `not_checked`, `nodes_not_checked` of `nodes`,
 and `nodes_past_the_distance`, how many of them are too far. A script reads the exit code for
-whether, and the line for what. **Nothing accepts a partial check**: there is no flag for it, and
-`--expect` exits 4 too when the outcome is the declared one and a region was not checked. `report`
+whether, and the line for what. **No option accepts it**: there is no flag for it, and
+`--expect` exits 4 too when the outcome is the declared one and a region was too far. `report`
 judges nothing and exits 0, with the same `not_checked` in its line. A file whose
 `requirements.rows` names the row **fails `definition.requirements`** there, whose `unmet` says the
-row was skipped, so that is exit 1. Rounding tilts chords too: near 0.5 m a flat
+row was skipped, so that is exit 1. **Exit 4 is this one case**, a region a thickness field names
+with a node at or past 0.5 m. Whatever else is not checked is not in `not_checked`, and `validate`
+still exits 0 on it when no error row fails: a region past 0.5 m that no thickness field names,
+which has no such row at all, and a row skipped for another reason, among them a reference surface
+that is curved or all rim, a law or a surface evaluation this build does not evaluate, a region
+without a shell stitch, and a cage without its source. A skipped row's own
+`verdict` and its `note` or `witness` say those. Rounding tilts chords too: near 0.5 m a flat
 surface at a slant whose chords are under about 2.3 mm across can turn past the 1e-9 and be
 skipped as curved, never passed. Measuring a body wherever it stands is roadmap C84.
 
@@ -909,8 +918,8 @@ declares". `engine-content tissue validate <file> --expect <expected.json>` is t
   says nothing, so it must be declared (`"verdict": "Skipped"`) or it is a difference. The v1 rule
   names failures only; a fixture whose rows all run is unaffected.
 - **Exit 0 exactly when nothing differs**, whatever the error count (4 when nothing does and a
-  region was too far from the origin to be checked: declaring that skip does not accept it); 1
-  otherwise, with every
+  region with a thickness field was too far from the origin to be checked:
+  declaring that skip does not accept it); 1 otherwise, with every
   difference printed to stderr in a sentence and in the JSON line's `"expect"` (`matched`,
   `declared`, `outcomes`, `differences`); 1 as well when the declaration cannot be read — a file
   that is not a v1 declaration is refused before anything is validated, never read as empty.
