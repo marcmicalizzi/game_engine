@@ -350,10 +350,10 @@ TEST_CASE("cooked load: a scene of more meshes than the job queues hold runs not
 }
 
 // **A description of several meshes names its instances** (W444; renderer.md, "What the load
-// reads"): with none named the load placed mesh 0 alone and drew nothing of the rest, and a case that
-// compared two such pictures held nothing of its second mesh. Refused, with both counts; one mesh
-// with no instance is still placed once, named instances are the caller's, and a streamed world's
-// list may be empty, since the entries in `streamed` place its meshes by tile. No device.
+// reads"): with none named the load placed mesh 0 alone and drew nothing of the rest, and a case
+// that compared two such pictures held nothing of its second mesh. Refused, with both counts; one
+// mesh with no instance is still placed once, named instances are the caller's, and a streamed
+// world's list may be empty, since the entries in `streamed` place its meshes by tile. No device.
 TEST_CASE("load: several meshes and no instance is refused, a streamed world's empty list is not") {
   const test::TempDir tmp("load_no_instance");
   REQUIRE(tmp.ok());
