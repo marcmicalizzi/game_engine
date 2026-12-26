@@ -301,7 +301,7 @@ enum class ClusterSection : u32 {
   // derived node of their own beside the container (`shape_masks.h`), keyed by the container's
   // content hash, which this section is part of. **Written only when some material asks**, so every
   // other container is the bytes it was. Resident.
-  MaterialShape = G335_MATERIAL_SHAPE_SECTION_OWED,
+  MaterialShape = 60,
 };
 
 // One past the highest kind this build knows, which is how wide a by-kind table has to be.
