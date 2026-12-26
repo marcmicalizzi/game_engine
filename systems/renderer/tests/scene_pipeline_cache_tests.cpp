@@ -147,6 +147,13 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   CHECK(with_snow != bare);
   snowy.terrain.masks->priors->snowline_m = 500.0f;
   CHECK(scene_pipeline_list_key(snowy, resolved, k_target) == with_snow);
+  // So is a decal (R467), whichever it is: the constant says only where the scene's are.
+  SceneDesc painted = hills;
+  painted.decals.push_back(DecalDesc{});
+  const u64 with_decal = scene_pipeline_list_key(painted, resolved, k_target);
+  CHECK(with_decal != key);
+  painted.decals.push_back(DecalDesc{});
+  CHECK(scene_pipeline_list_key(painted, resolved, k_target) == with_decal);
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");
