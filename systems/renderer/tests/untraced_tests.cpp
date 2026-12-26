@@ -74,6 +74,7 @@ struct Picture {
   bool referenced = false;
   bool drawn_only_resolved = false;  // R226's switch in the resolved settings: none without meshes
   bool rasterized = false;           // Stats::drawn_only: the frame drew them over its trace
+  u32 canopies = 0;                  // GpuScene::canopy_area_count: meshes stating theirs (G304)
 };
 
 struct Options {
@@ -252,6 +253,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
   GpuScene scene;
   REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
   out.untraced = scene.flora_stats().untraced;
+  out.canopies = scene.canopy_area_count();
   SceneRenderer renderer;
   SceneRenderer::Desc desc;
   desc.width = k_width;
@@ -1379,6 +1381,8 @@ TEST_CASE("renderer: a mesh that states its leaf area takes the canopy's law bes
       MESSAGE(std::string(name) << " unavailable here: " << off.why);
       return LawCount{};
     }
+    // The premise: the scene holds one mesh that states a canopy, the cube, and not the ground.
+    REQUIRE(off.canopies == 1u);
     options.canopy_lai = 2.0f;
     const Picture on = draw(gpu.device, options);
     CHECK(id_differences_of(on, off) == 0);
