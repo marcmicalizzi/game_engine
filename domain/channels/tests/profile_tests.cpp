@@ -293,18 +293,11 @@ TEST_CASE("profile: a step is critical at its crest, falls, shoots, jumps and me
   // Taken again for W172 (msvc-debug, 2026-12-18), from 8629341850483424636: WaterChannel
   // version 8's two new fields, `bed_sigma_m` and `bed_grain_m`, are written as 0 (to_json writes
   // a default), which moves the text and no number in it. The Linux containers must reproduce it.
-  // Kept for W437 (2026-12-25): version 9's `bed_width_m`, a key an author writes and the solve
-  // does not, is checked for its 0 and taken out of the text before the hash.
-  JsonValue solved = schema::to_json(block);
-  const JsonValue* named = solved.find("bed_width_m");
-  REQUIRE(named != nullptr);
-  f64 bed_width = -1.0;
-  REQUIRE(named->get_f64(bed_width));
-  CHECK(bed_width == 0.0);
-  solved.as_object().erase(std::string("bed_width_m"));
-  const std::string kept = write_json(solved, flat);
-  MESSAGE("profile text hash " << hash_bytes(kept.data(), kept.size()));
-  CHECK(hash_bytes(kept.data(), kept.size()) == 11973442351278408650ull);
+  // Taken again for W437 (msvc-debug, 2026-12-26), from 11973442351278408650: the block gained
+  // version 9's `bed_width_m`, a key an author writes and the solve leaves at 0. The text without
+  // that key still gave the value before, so no number of the solve moved.
+  MESSAGE("profile text hash " << hash_bytes(text.data(), text.size()));
+  CHECK(hash_bytes(text.data(), text.size()) == 10913491171272674212ull);
 }
 
 TEST_CASE("profile: a line with no width on a ground it knows nothing of, by Jarrett's law") {
@@ -1072,14 +1065,11 @@ f64 wide_normal_depth(f64 discharge, f64 n) {
   }
   return 0.5 * (lo + hi);
 }
-// A profile's block as text, without the key a line's author writes: the same text on a tree
-// whose block has no such key.
+// A profile's block as text.
 std::string stations_text(const Profile& p) {
-  JsonValue block = schema::to_json(describe_profile("line", p, 7));
-  block.as_object().erase(std::string("bed_width_m"));
   JsonWriteOptions flat;
   flat.pretty = false;
-  return write_json(block, flat);
+  return write_json(schema::to_json(describe_profile("line", p, 7)), flat);
 }
 }  // namespace
 
@@ -1155,12 +1145,15 @@ TEST_CASE("profile: a river lowered to a shoal of a few decimetres is short of i
   // The wide bed without the ripple beside the line, and no bed named: the bank is the shoal's top,
   // 0.3 m up at 16 m each side, and the river is lowered to it. By hand 110 m^3/s asks about 2.1 m
   // between walls 32 m apart, so the shoal holds 0.14 of the depth: over a tenth, under a quarter.
+  // The section reads 24 m each side, past the shoal's top; at the default 12 its end is the bank.
   WideBed bed;
   bed.ripple = false;
+  ProfileOptions options = wide_options();
+  options.reach_m = 24.0;
   std::string error;
   Profile p;
   REQUIRE_MESSAGE(solve_profile(fixture_line("over a shoal", 0, 120, 0, 110.0), wide_ground(bed),
-                                wide_options(), p, error),
+                                options, p, error),
                   error);
   CHECK(p.stats.over_bank == p.stats.stations);
   CHECK(p.stats.short_of_flow == p.stats.stations);
@@ -1177,8 +1170,7 @@ TEST_CASE("profile: a river lowered to a shoal of a few decimetres is short of i
 
 TEST_CASE("profile: a line that names no bed keeps its stations") {
   // The stations of three grounds from lines that carry no width: the wide bed's film, a trench
-  // too small for its water and the bench by Ferguson's law. `stations_text` leaves out the one
-  // key the block gained, so the case reads the same on the tree before it.
+  // too small for its water and the bench by Ferguson's law.
   std::string error, text;
   const WideBed bed;
   Profile p;
@@ -1201,9 +1193,9 @@ TEST_CASE("profile: a line that names no bed keeps its stations") {
       solve_profile(fixture_line("bench", 0, 40, 0, 0.021), ground, ProfileOptions{}, p, error),
       error);
   text += stations_text(p);
-  // To be taken on the tree before W437 and written here as an equality.
-  FAIL("pin owed at base: the stations of three lines that name no bed; hash "
-       << hash_bytes(text.data(), text.size()));
+  // The tree before W437 gave 12948799962552251699, and so did this one with the key the block
+  // gained, `bed_width_m`, left out of the text (msvc-debug, 2026-12-26); this is the text with it.
+  CHECK(hash_bytes(text.data(), text.size()) == 1956938983146614325ull);
 }
 
 TEST_CASE("profile: a planner's line keeps its stations with its width") {
@@ -1231,9 +1223,9 @@ TEST_CASE("profile: a planner's line keeps its stations with its width") {
   line.width.push_back(1.5);
   REQUIRE_MESSAGE(solve_profile(line, ground, ProfileOptions{}, p, error), error);
   text += stations_text(p);
-  // To be taken on the tree before W437 and written here as an equality.
-  FAIL("pin owed at base: the stations of two lines that carry a width; hash "
-       << hash_bytes(text.data(), text.size()));
+  // The tree before W437 gave 11483143664119514430, and so did this one with `bed_width_m` left out
+  // of the text (msvc-debug, 2026-12-26); this is the text with it.
+  CHECK(hash_bytes(text.data(), text.size()) == 12862540967922752979ull);
 }
 
 TEST_CASE("profile: a hollow past a named bed is not wet") {
