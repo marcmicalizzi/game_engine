@@ -505,7 +505,9 @@ asked for together.
   the move back into the box included, and a level that grew it admits to at least the largest
   sum. A later level's error is never under an earlier one's, so every level's error is at least
   the distance of each such vertex from the corner it stands for. A regular level never gives a
-  closed part its area back (step 4 above), though it may have flattened it to an open sheet.
+  closed part its area back (step 4 above), though a level may have opened it: the sloppy simplifier
+  keeps one of two triangles that name the same three corners the same way round, so a flat part
+  whose two faces are wound alike comes out a sheet with one.
 - **An open island is as it was**: the same growth and the same error, no box and no sum, and a mesh
   with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
   holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
@@ -514,12 +516,12 @@ asked for together.
 
 **For a mesh whose parts are open it does nothing**, and the five real buildings measured
 (2026-12-27) are open by this test, which is not to say that each is an open shell: a T-junction or
-a face in another material is enough. Four have 125, 198, 386 and 115 parts and not one closed. Three of those are
-town houses of 5,458 to 21,631 triangles and 10 to 13 materials: none closed in its own primitive,
-none when the primitives are joined by position, none with positions merged to a millimetre, and
-every level with the rule has the triangles, errors and reach it has without it, up to 4.1, 1.3 and
-8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11 materials, has 6
-closed parts of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m
+a face in another material is enough. Four have 125, 198, 386 and 115 parts and not one closed. Three
+of those are town houses of 5,458 to 21,631 triangles and 10 to 13 materials: none closed in its own
+primitive, none when the primitives are joined by position, none with positions merged to a
+millimetre, and every level with the rule has the triangles, errors and reach it has without it, up
+to 4.1, 1.3 and 8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11
+materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m
 outside at the worst. What keeps the houses and the roof inside today is `--no-loose-islands`, 0 m
 outside for all four, whose coarsest cuts are 363, 473, 406 and 333 triangles where they are 297,
 405, 387 and 301. Finding out that a part is open costs little where it is asked for: 19 to 119 ms
@@ -528,20 +530,21 @@ other work, three runs each, so an upper bound).
 
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
 quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
-of those levels, and no error counts that. Over every cut, the clad wall of the tests keeps at least
-0.72 of its source's area and the house of boxes 0.26. It
-covers the vertices' own moves and not a simplifier's: a level that collapses edges after one that
-grew keeps the larger of the two errors, as every mesh's levels do. A building of single sheets is
-open and still grows, and so does an unlocked piece of a box cut between two materials, each
-primitive being read alone; a sheet whose two faces are cut along different diagonals reads as
-closed. One mesh holding several buildings is held to
-each group's box, which may span the gap between two. A closed part beside grown open ones is held
-to a box those have widened. A removed part is still scored by what it covered and not by how far
-away the rest is. A far tile still stores an error of 0 for the form it takes. **Left for a later
-stage of the row: a bound on the growth of open parts**, which is what the measured buildings need,
-and the sum for open islands, whose errors have the same fault and would move every bought tree;
-`open_short` in the build's summary counts the groups it would touch. With it go the measured cost
-in triangles of a real building and a pile, and pictures of both.
+of those levels, and no error counts that. At the cut that draws the least area, the clad wall of the
+tests keeps 0.719 of its source's with its boards bounded and 0.788 without, so the box costs it
+0.07; the house of boxes keeps 0.263 with and 0.264 without, a loss that is the regular
+simplifier's, which makes 10 of its 11 groups, and not the box's. The sum covers the vertices' own
+moves and not a simplifier's: a level that collapses edges after one that grew keeps the larger
+of the two errors, as every mesh's levels do. A building of single sheets is open and
+still grows, and so does an unlocked piece of a box cut between two materials, each primitive being
+read alone; a sheet whose two faces are cut along different diagonals reads as closed. One mesh
+holding several buildings is held to each group's box, which may span the gap between two. A closed
+part beside grown open ones is held to a box those have widened. A removed part is still scored by
+what it covered and not by how far away the rest is. A far tile still stores an error of 0 for the
+form it takes. **Left for a later stage of the row: a bound on the growth of open parts**, which is
+what the measured buildings need, and the sum for open islands, whose errors have the same fault and
+would move every bought tree; `open_short` in the build's summary counts the groups it would touch.
+With it go the measured cost in triangles of a real building and a pile, and pictures of both.
 
 The build's summary (`loose_islands`) counts `open_short`, the groups whose error is under the moves
 of a corner nothing bounds, in every build; and in one that was asked, `closed_parts` and
@@ -697,15 +700,17 @@ threshold with 95 % of the area; and the words carried through `merge_cluster_lo
 that has none); the crown and the needles held to one hash of their bytes each, whether or not the
 build was asked to bound closed parts, of which they have none; and
 `measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
-image, and with a mask that keeps nothing. `closed_parts_tests.cpp`, asking for the
-bound but where it says otherwise: which parts are closed (a box
-welded, split and one triangle short, a card with one face and with two, boxes that touch and that
-do not); the house and the wall below held to one hash of their bytes each not asked and asked, the
-first outside its box as it was before the rule, with no part counted; a house of 402 boxes and a
-clad wall of 1,536 boards, no vertex of any level outside the source's box, exactly, and none farther from the corner it stands for than its level's error, the
-wall's boards having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of
-their area, every one left alone and counted, and a hair over, grown; and cards and tetrahedra in one
-group, whose first level keeps the closed parts in the box and lets the open ones past it. The key
+image, and with a mask that keeps nothing. `closed_parts_tests.cpp`, which asks for
+the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle
+short, a card with one face and with two, boxes that touch and that do not); the house and the wall
+below held to a hash of their bytes each way, where the build that is not asked leaves the box as it
+did before the rule and counts no part; a house of 402 boxes and a clad wall of 1,536 boards, no
+vertex of any level outside the source's box, exactly, and none farther from the corner it stands
+for than its level's error, the wall's boards having moved over two metres; 64 slabs whose pairs keep a
+hair under three quarters of their area, every one left alone and counted, and a hair over, grown;
+32 thin plates with no room to grow, each with its two faces wound alike, which the sloppy
+simplifier opens into sheets and a regular level then trims, none of them grown back; and cards and
+tetrahedra in one group, whose first level keeps the closed parts in the box and lets the open ones past it. The key
 takes the word only when it is asked for and there is a loose-island rule (`cluster_file_tests.cpp`,
 `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
 only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
@@ -760,8 +765,9 @@ and a closed slab in three materials was open at some of its cuts. So a part tha
 lock (`AttributeSource::locked_by_import`) and has a locked vertex keeps every point its terminal
 groups draw locked at every later depth. Everything else is built as upstream builds it and keeps the
 weakness and its bytes until it asks (G350): the generators that hand over locks of their own, the
-world's terrain tiles, the rim of a terrain hole, an import built with the rule off, and one no two of
-whose parts share a border, a mesh of a single part among them.
+world's terrain tiles, the rim of a terrain hole, an import built with the rule off and one no two of
+whose parts share a border, a mesh of a single part among them, where no node of the file asks for
+its open borders either (below).
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
 it moves no import's or generated mesh's key or bytes, no cached import is built again for it, and
