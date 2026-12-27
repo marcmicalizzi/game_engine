@@ -55,14 +55,23 @@ struct LooseParts {
   // is wound as its upper one is**, as a mesh put together from pieces can be: `k_plate_vertices`
   // vertices and 28 triangles. Its two faces and its rim are three charts of the atlas, so each
   // corner is vertices of two charts whose UVs disagree.
-  // `reach` is the radius in 64ths and `slant` that of a corner between two axes, on each.
   static constexpr u32 k_plate_vertices = 32;
-  void plate(i32 z, i32 reach = 320, i32 slant = 226) {
-    const i32 outline[8][2] = {{reach, 0},  {slant, slant},   {0, reach},  {-slant, slant},
-                               {-reach, 0}, {-slant, -slant}, {0, -reach}, {slant, -slant}};
+  void plate(i32 z) {
+    constexpr i32 outline[8][2] = {{320, 0},  {226, 226},   {0, 320},  {-226, 226},
+                                   {-320, 0}, {-226, -226}, {0, -320}, {226, -226}};
+    plate_of(outline, z);
+  }
+  // The same with four corners, a metre and a half from its centre: 16 vertices and 12 triangles,
+  // and two triangles once a level has opened it.
+  void narrow_plate(i32 z) {
+    constexpr i32 outline[4][2] = {{96, 0}, {0, 96}, {-96, 0}, {0, -96}};
+    plate_of(outline, z);
+  }
+  template <u32 k_corners>
+  void plate_of(const i32 (&outline)[k_corners][2], i32 z) {
     const u32 first = positions.size();
     for (u32 ring = 0; ring < 4; ++ring) {  // the lower face, the upper, the rim's two edges
-      for (u32 k = 0; k < 8; ++k) {
+      for (u32 k = 0; k < k_corners; ++k) {
         const i32 x = outline[k][0], y = outline[k][1];
         vertex(x, y, ring % 2 == 0 ? z : z + 1, true);
         uvs.push_back(
@@ -71,12 +80,13 @@ struct LooseParts {
                      : Vec2{static_cast<f32>(k) / 32.0f, 0.5f + static_cast<f32>(ring) / 16.0f});
       }
     }
-    for (u32 k = 1; k + 1 < 8; ++k) {
+    const u32 upper = first + k_corners, low = upper + k_corners, high = low + k_corners;
+    for (u32 k = 1; k + 1 < k_corners; ++k) {
       triangle(first, first + k, first + k + 1);
-      triangle(first + 8, first + 8 + k, first + 8 + k + 1);
+      triangle(upper, upper + k, upper + k + 1);
     }
-    for (u32 k = 0; k < 8; ++k) {
-      const u32 low = first + 16, high = first + 24, next = (k + 1) % 8;
+    for (u32 k = 0; k < k_corners; ++k) {
+      const u32 next = (k + 1) % k_corners;
       triangle(low + k, low + next, high + next);
       triangle(low + k, high + next, high + k);
     }
@@ -126,9 +136,10 @@ struct LooseParts {
 // As an import builds it, asked to bound its closed parts or, with `bounded` false, as nobody
 // asked.
 bool build_loose(const LooseParts& parts, ClusterLodMesh& lod, bool bounded = true,
-                 bool loose_islands = true) {
+                 bool loose_islands = true, f32 uv_weight = ClusterLodOptions{}.uv_weight) {
   ClusterLodOptions asked;
   asked.bound_closed_parts = bounded;
+  asked.uv_weight = uv_weight;
   ClusterLodOptions options = imported_lod_options(asked);
   options.loose_islands = loose_islands;
   AttributeSource attributes;
@@ -671,9 +682,28 @@ TEST_CASE("closed parts: what a level loses of an opened one is not given to the
   //
   // The stack above, in the order of z and so in pairs: ten pairs of plates and four of a plate and
   // an open sheet of its outline, each with no room for the plate to grow, and two pairs of plates
-  // three tenths as wide. Those have room, but the seven triangles in a hundred they would save are
+  // three tenths as wide. Those have room, but the three triangles in a hundred they would save are
   // too few for a level, so the sloppy simplifier makes the first, which opens the plates; and the
   // regular one the second, which starts with what is least in size, the narrow ones.
+  //
+  // **Why the narrow plates have four corners.** The second level has to lose them whole, and it is
+  // one pass of the regular simplifier: the pass locks both ends of every edge it collapses, and
+  // takes one triangle off an open sheet with each. A sheet of eight corners has six triangles and
+  // no more than four edges of its rim that share no end, so two triangles are left however narrow
+  // it is, and the level is at its target before a second pass. A sheet of four corners is two
+  // triangles and two such edges, so the pass takes both.
+  //
+  // **Why the UVs weigh nothing here.** The sloppy level gives each corner of a sheet one of the
+  // four vertices that stood there, a tie settled by rounding, and they are of three charts. Where
+  // it mixes charts in a sheet, the UV term of the regular simplifier's error outweighs the shape:
+  // corners beside each other go together, which costs more area than corners apart, the level can
+  // keep less than three quarters of its area, and it is then made by islands, which does not come
+  // to the step this case is about. With no such term it keeps 0.784. The seams are still held.
+  //
+  // The fixture was worked out on paper: 744 triangles, 176 and 88 at the first two levels, all
+  // four narrow plates lost at the second, 0.0091 of the area that is left. If a premise below
+  // fails, the fixture is what to tune (how many narrow plates, their corners, their size), never
+  // the rule in `restore_island_area` or the bound at the end.
   LooseParts parts;
   enum class Kind : u8 { plate, narrow, sheet };
   Vector<Kind> kinds;
@@ -688,7 +718,7 @@ TEST_CASE("closed parts: what a level loses of an opened one is not given to the
     if (kind == Kind::sheet)
       parts.sheet(i * 160);
     else if (kind == Kind::narrow)
-      parts.plate(i * 160, 96, 68);
+      parts.narrow_plate(i * 160);
     else
       parts.plate(i * 160);
     part_of.resize(parts.positions.size(), kinds.size());
@@ -697,7 +727,7 @@ TEST_CASE("closed parts: what a level loses of an opened one is not given to the
   REQUIRE(parts.closed_count == 28);
   REQUIRE(parts.open_count == 4);
   ClusterLodMesh lod;
-  REQUIRE(build_loose(parts, lod));
+  REQUIRE(build_loose(parts, lod, true, true, 0.0f));
   report("plates and sheets", parts, lod);
   REQUIRE(lod.aggregate.closed_parts == 28);
   REQUIRE(lod.aggregate.open_parts == 4);

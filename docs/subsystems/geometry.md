@@ -745,9 +745,9 @@ hair under three quarters of their area, every one left alone and counted, and a
 32 thin plates with no room to grow, each with its two faces wound alike, which the sloppy
 simplifier opens into sheets and a regular level then trims, none of them grown back; such plates
 beside open sheets, a level losing the narrow plates and giving the sheets none of their area; and
-cards and tetrahedra in one group, whose first level keeps the closed parts in the box and lets the open ones past it. The key
-takes the word only when it is asked for and there is a loose-island rule (`cluster_file_tests.cpp`,
-`content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
+cards and tetrahedra in one group, whose first level keeps the closed parts in the box and lets the
+open ones past it. The key takes the word only when it is asked for and there is a loose-island rule
+(`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
 only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
 each way with and without the held borders (`part_borders_tests.cpp` in `content_build`,
 `part_borders_load_tests.cpp`): each option does what it does alone.
