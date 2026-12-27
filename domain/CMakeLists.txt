@@ -68,3 +68,4 @@ add_subdirectory(village)
 add_subdirectory(water_state)
 add_subdirectory(wind_field)
 add_subdirectory(fracture)  # after physics, which its tests hand every chunk to where it is built
+add_subdirectory(support)

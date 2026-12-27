@@ -1,0 +1,49 @@
+// support types (ADR-0007, ADR-0027; docs/subsystems/support.md). The capability's own types live
+// with the capability, so adding them touches no shared file, and ENGINE_WITH_SUPPORT=OFF takes
+// them out of the build with everything else it owns.
+//
+// A support graph answers one question: when this element is damaged, what is no longer held up?
+// These are the three things a document, a save or a host can say about it: which material
+// category an element is, the tag that makes an element a node of a graph, and the switches of
+// ADR-0020 (destruction on by default per category, a per-category override, a global switch).
+namespace engine.support
+
+/// What an element is made of, as far as holding things up goes. Whether a category is
+/// destructible by default is whether a published strength has been read for it
+/// (docs/experiments/support-strengths.md); `Settings` overrides either way. Append only: a
+/// category is never renumbered or reused, and `Settings`' masks are bit `1 << category`.
+enum Category : u8 {
+  timber_softwood = 0,
+  timber_hardwood = 1,
+  brick = 2,
+  rubble_stone = 3,
+  thatch = 4,
+  tile = 5
+}
+
+/// The tag that makes an element a node of its object's support graph. An element without it is
+/// in no graph: no node, no bytes, no visit (plan 11 §11.10).
+struct Element @version(1) @kind(component) {
+  category: Category = timber_softwood
+  /// The element's own mass. Its weight is this times the standard acceleration of gravity,
+  /// rounded to a whole newton.
+  mass_kg: u32 = 0 @unit(kg)
+  /// It rests on the ground: a path that reaches it has reached the ground, and what it carries
+  /// goes no further.
+  grounded: bool = false
+  /// ADR-0020's per-object flag on one element (the story-protection guard sets it too): it is
+  /// never damaged and never falls, so what rests on it rests on the ground.
+  indestructible: bool = false
+}
+
+/// ADR-0020's switches, read when a graph is built. The host operator's or the game's to fill;
+/// nothing in the module reads a global.
+struct Settings @version(1) {
+  /// The global switch. Off: no object gets a graph.
+  enabled: bool = true
+  /// Categories switched off whatever their default, bit `1 << category`. Wins over `force_on`.
+  force_off: u32 = 0
+  /// Categories switched on although no default strength is recorded for them: every capacity
+  /// of such an element is then the caller's own number.
+  force_on: u32 = 0
+}

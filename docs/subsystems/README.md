@@ -98,6 +98,7 @@ One page per module, created in the same change that creates the module. Templat
 | water_state | domain | [water_state.md](water_state.md) |
 | wind_field | domain | [wind_field.md](wind_field.md) |
 | fracture | domain | [fracture.md](fracture.md) |
+| support | domain | [support.md](support.md) |
 | renderer | systems | [renderer.md](renderer.md) |
 | animation | systems | [animation.md](animation.md) |
 | audio_system (capability) | systems | [audio_system.md](audio_system.md) |
