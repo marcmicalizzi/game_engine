@@ -500,29 +500,22 @@ H · (S · sky + (1 − S) · ground): **too dark**, by H · S of the sky's ligh
 only sky it is **too bright**, by H · (1 − S) of the same. The crease cannot hide more ground than the
 1 − S there is, nor more sky than S, so either error is at most S(1 − S), a quarter of the sky's light less
 the ground's, and that only with the lobe cut in half by the horizon. It is exact on a level floor, whose S
-is 1 and which has no ground to hide. (The step below is left out of this.) Taking the one extreme or the
+is 1 and which has no ground to hide. Taking the one extreme or the
 other by the side of the horizon the lobe leans to would cost a few operations, and was not done: no sum of
 the lobe under a crease and a horizon at once stands behind it yet.
 
-**The step to the cosine mean.** The light is then taken by α from that mix to R458's own read, the
-harmonics along the same direction: lerp(lerp(ground, sky, share), R458's, α), before what the scene let
-through scales it. At roughness 1 the lobe has no direction and what is meant is the cosine mean
-about the normal, which is what R458's read is there. One read of the table along the normal is not: a
-level floor would take the zenith's light alone, a wall the horizon band's, and a surface turned to the sun
-its glow whole. Under a sky of one radiance the ramps have met that mean already, from F0 0.2 up.
+**The two ramps are the whole answer to roughness.** The design ended with one step more, a blend by α of
+this light towards R458's own read along the lobe. Stage 1a had weighed that [blend](#derived-here) against the
+ramps and chosen the ramps, so it is not in the form. On top of them it would soften the horizon a second
+time, and it puts ground light back on a level floor: up to 0.086 of the ground, at roughness 0.6 and
+n·v 0.05 (computed, 2026-12-27), where the row closes on a floor that shows none.
 
-**So over two flat halves the step is a second softening**, and the tables above print the share without it
-(all of this is arithmetic):
-
-- a level floor's light is no longer all sky. The part of the ground in it is α(1 − d) / 2, d the height of
-  R458's direction: none at roughness 0 and 1, and at the most, by the table's last digit for a blend, 0.086
-  at roughness 0.6 and n·v 0.05; 0.040 there at n·v 0.5. In the card case's floor it is a code of 255 at
-  roughness 0.2, four at 0.4 and three at 0.8. **The row closes on a floor that shows no ground**, so either
-  that clause or the step is still to give way;
-- the horizon's edge comes nearer the sum: at the edge's table's view, F0 1, by +0.023, +0.040 and +0.056 at
-  roughness 0.3, 0.4 and 0.5 where the share alone is out by +0.028, +0.057 and +0.099, and at F0 0.2 by
-  +0.100 for +0.143 at roughness 0.5;
-- its means over the tables' points have not been summed.
+**What that leaves at roughness 1 under a frame's sky.** The lobe has no direction there and what is meant is
+the cosine mean over the upper half. What is taken is one read of the sky, along R458's direction, which is
+the normal by then, lifted to the horizon where it looks down: for its sky a level floor has the zenith's
+light alone, a wall the horizon band's, and a surface turned to the sun the glow whole. Under a sky of one
+radiance there is no difference from F0 0.2 up. Blending the sky's side alone towards a wider read would
+keep a level floor whole. It is a later look, to be weighed with pictures, and is not built.
 
 **What is owed**: the build on three compilers; the twin's case seen red with |Q|² (`qq`) off
 **both** sides of the second guard, since off the right side alone the left still has it; the

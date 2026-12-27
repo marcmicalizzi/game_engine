@@ -3529,14 +3529,16 @@ horizon far too soft. At `horizon`, constant 458 at 2, `highlight_horizon_ambien
 world's horizon, the overlap widened by two ramps, from what `highlight_horizon_tests.cpp` prints of each
 form against the lobe summed ([the form](../experiments/highlight-horizon.md#the-form-chosen),
 [as the shader has it](../experiments/highlight-horizon.md#the-form-in-single-precision)). The sky is one
-read of the frame's table along the lobe, at the horizon where the lobe looks down. By alpha that light
-gives way to `along_lobe`'s, so at roughness 1 it is the cosine mean about the normal and not one read of
-the sky along it; on a level floor that lets a little of the ground in. The opening's share, the
-exchange, the film's line and what is left alone are `along_lobe`'s, and so is the light a ray's fade ends
-in. What a pixel pays, at `horizon` alone: for the share three arc tangents and four roots; two more
-evaluations of the ambient, at the normal and along the lobe, whose direction is a root; under a frame's sky
-one read of its table, four loads with an arc tangent, two arc cosines and two roots, and one root more
-where the lobe looks down; and under an occlusion map a second read of the map and the opening's share,
+read of the frame's table along the lobe, at the horizon where the lobe looks down, and both are scaled by
+what the scene let through at the normal. So at roughness 1 under a frame's sky the sky's side is one read
+along the normal and not the cosine mean of the upper half; a wider read for that side alone is a later look.
+The design's blend by alpha towards `along_lobe`'s light is not in the form: the two ramps stand for it, and
+it put up to 0.086 of the ground back on a level floor (computed, 2026-12-27), which has none now. The
+opening's share, the exchange, the film's line and what is left alone are `along_lobe`'s, and so is the
+light a ray's fade ends in. What a pixel pays, at `horizon` alone: for the share three arc tangents and four
+roots; one more evaluation of the ambient, at the normal; under a frame's sky the lobe's direction, a root,
+and one read of the sky's table, four loads with an arc tangent, two arc cosines and two roots, and one root
+more where the lobe looks down; and under an occlusion map a second read of the map and the opening's share,
 three roots and two logarithms. No texture, no pass and no parameter more.
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against

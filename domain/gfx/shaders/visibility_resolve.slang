@@ -1186,30 +1186,27 @@ float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, Br
 // R539: the light the lobe itself gathers from a sky over a ground (highlight_horizon.slang),
 // scaled by what the scene let through at the normal as the read above is. The sky is one radiance
 // over the lobe, the frame's table along its direction, or at the horizon under one that looks
-// down; the ground is the one radiance the ambient's lower half has. The frame's up is +y. One read
-// of a sky cannot stand for a wide lobe, so by alpha the two give way to the read above, the
-// ambient along the lobe, which is all there is at roughness 1: the cosine mean about the normal.
+// down; the ground is the one radiance the ambient's lower half has. The frame's up is +y.
 float3 highlight_horizon_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface s,
                                  float n_dot_v, float3 ambient) {
   const float alpha = brdf_alpha(s.roughness);
   const HighlightHorizonFrame frame =
       highlight_horizon_frame(s.normal, s.view, float3(0.0, 1.0, 0.0));
   const float share = highlight_horizon_share(frame, brdf_surface_f0(s), alpha);
-  const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, alpha);
   float3 over, under;
   if (has_sky) {
+    const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, alpha);
     over = sky_environment(sky, (SkyFrame*)sky->frame, highlight_horizon_sky_direction(lobe));
     under = ((SkyFrame*)sky->frame)->ground.rgb;
   } else {
     over = sky_radiance(params->sky.rgb);
     under = ground_radiance(params->sky.rgb, params->ground.rgb, params->sun);
   }
-  float3 raw_normal, raw_along, against;
+  float3 raw_normal, against;
   foliage_raw_ambient_pair(params, sky, has_sky, s.normal, raw_normal, against);
-  foliage_raw_ambient_pair(params, sky, has_sky, lobe, raw_along, against);
   const float3 gain =
       select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
-  return gain * lerp(lerp(under, over, share), raw_along, alpha);
+  return gain * lerp(under, over, share);
 }
 
 // **A water pixel** (water.slang; docs/subsystems/water.md, "Shading"): the waves' normal at the

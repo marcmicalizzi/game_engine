@@ -1,15 +1,12 @@
 // The resolve's indirect highlight by the world's horizon, `gfx::k_spec_highlight_occlusion` at
 // `gfx::k_highlight_horizon` (roadmap R539; docs/experiments/highlight-horizon.md, "The form in
 // single precision"), against the CPU: brdf_reference.h's `shade` with the highlight's light put in
-// place of the ambient at the normal, its share of sky the f32 form's own (highlight_horizon.h),
-// and by alpha the hemisphere along the lobe in place of that light.
+// place of the ambient at the normal, its share of sky the f32 form's own (highlight_horizon.h).
 //
 // Two quads under a bright sky over a dark ground, with no sun. A wall seen level, so that the
 // horizon its lobes reflect lies across the picture and the share runs from the ground to the sky;
-// and a level floor, whose share is all sky: the only ground it shows is what the step by alpha
-// brings, a code of 255 on the smooth metal and up to four on the rough ones. Each as metals of
-// three roughnesses, a dielectric, and a metal under an occlusion map, with the constant unset, 0,
-// 1 and 2.
+// and a level floor, which has no ground to show. Each as metals of three roughnesses, a
+// dielectric, and a metal under an occlusion map, with the constant unset, 0, 1 and 2.
 // Skips only without 64-bit buffer atomics.
 #include "brdf_reference.h"
 #include "raster_path.h"
@@ -93,12 +90,9 @@ ref::Dvec3 expected(const Point& at, Picture picture) {
   const ref::Dvec3 over = ref::sky_radiance(ref::dvec3(k_sky));
   const ref::Dvec3 under = ref::ground_radiance(ref::dvec3(k_ground), sun, 0.0, ref::dvec3(k_sky));
   const double n_dot_v = std::max(ref::dot(s.normal, s.view), 0.0);
-  const double alpha = ref::alpha_of(s.roughness);
-  // The two halves by the lobe's share, and by alpha the hemisphere along the lobe in their place.
-  const ref::Dvec3 lobe = ref::highlight_direction(s.normal, s.view, n_dot_v, alpha);
-  const ref::Dvec3 along = ref::hemisphere_ambient(over, under, lobe.y);
-  const ref::Dvec3 light = ref::lerp(ref::lerp(under, over, at.share), along, alpha) *
-                           ref::highlight_open_share(n_dot_v, alpha, at.occlusion);
+  const ref::Dvec3 light =
+      ref::lerp(under, over, at.share) *
+      ref::highlight_open_share(n_dot_v, ref::alpha_of(s.roughness), at.occlusion);
   const ref::Dvec3 ambient = ref::hemisphere_ambient(over, under, s.normal.y);
   return shaded + ref::env_specular_of(s, n_dot_v) * (light - ambient * at.occlusion);
 }
@@ -401,9 +395,7 @@ TEST_CASE("material resolve: the indirect highlight shows a wall the horizon and
       REQUIRE(from_off > k_seen);
     } else {
       REQUIRE(least > 1.0 - 1e-6);
-      // The normal sees the sky alone too. The code is the step by alpha's: at alpha 0.04 it
-      // brings a floor up to 0.0134 of ground here, 1.19 codes before they are rounded.
-      REQUIRE(from_off <= 1);
+      REQUIRE(from_off <= 1);  // the normal sees the sky alone too; a code for the f32 share
     }
   }
 
