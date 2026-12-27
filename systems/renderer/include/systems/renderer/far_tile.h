@@ -20,11 +20,14 @@
 
 namespace engine::renderer {
 
-// Moves whenever what the far tile's build makes from the same members' far forms moves; in the
-// far tile's derived-data key beside the far form's and the recipe's versions. 2: a welded vertex
-// keeps the mean of its copies' own normals; 3: copies weld only within 60 degrees (renderer.md,
-// "The far tile").
-inline constexpr u32 k_far_tile_build_version = 3;
+// Moves whenever what the far tile's build makes from the same members' far forms moves, or what an
+// import's far form is under a key that does not say so; in the far tile's derived-data key, and
+// each offered level's, beside the far form's version. 2: a welded vertex keeps the mean of its
+// copies' own normals; 3: copies weld only within 60 degrees (renderer.md, "The far tile"); 4: an
+// import's grown islands stay inside its source's box (G355; geometry.md, "A grown island stays
+// inside its source"), which moves the coarsest clusters its far form is held at. `far_lod_key` is
+// over a load's own options, where the island rule is off, so the rule's constant is not in it.
+inline constexpr u32 k_far_tile_build_version = 4;
 
 // The derived-data key of what is built **from** members under `lod`: the far tile's own entry and
 // each offered level's (`offer_far_forms`), both of which start from it. `cluster_cache_key` over

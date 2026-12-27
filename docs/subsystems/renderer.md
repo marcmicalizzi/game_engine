@@ -7028,8 +7028,9 @@ thread builds the tile's meshes:
 4. **It keeps itself in the derived-data cache**, a container under a key over the recipe's
    identity (every member's recipe and place), the far form's, the recipe's and the build's
    versions and the load's LOD options, and a word when its members' closed parts are bounded
-   (G351, `far_lod_key`). Activated again it is read whole, no member touched (33 ms for the
-   forest tile below, debug).
+   (G351, `far_lod_key`). The build's version is 4 since G355 moved an import's coarsest clusters,
+   which its far form is held at, under a constant this key does not hold. Activated again it is
+   read whole, no member touched (33 ms for the forest tile below, debug).
 
 So the far tile is **one instance**: one run of pairs, one bottom-level structure, one admission into
 the mesh room, where the meshes it stands for were one each; and **they need not be resident** — a
