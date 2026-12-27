@@ -3067,7 +3067,10 @@ struct FrameWalk @version(4) @additive(4) {
 ///
 /// **Version 4 (W449): the tiles the mesh room refused**, as the last commit left them
 /// (docs/subsystems/world.md, "A tile the room refuses draws what it can"): how many tiles, how
-/// many placements those tiles draw all the same, and how many of their placements nothing draws.
+/// many placements those tiles draw all the same, and how many are left out because the room
+/// refused their tile. A tile that only waits, that gave its meshes up, that is being built again
+/// or that the pair budget withheld (`withheld`) is in none of the three unless the room refused it
+/// too, and what the budget withheld of one it did refuse is not in the last two.
 struct FrameWorld @version(4) @additive(4) {
   total_ms: f64 = 0
   update_ms: f64 = 0
@@ -4158,11 +4161,13 @@ struct FlythroughTimer @version(1) {
 
 /// **What the mesh room refused over a run** (W449; docs/subsystems/world.md, "A tile the room
 /// refuses draws what it can"), from every record's `world`: `records` carried one, `tile_frames`
-/// of them had a tile refused and `left_out_frames` a placement that nothing drew for it. The worst
-/// of each count is given with the first frame that had it (frame 0 where the worst is 0).
-/// `last_left_out_frame` is the frame of the last record with a placement left out, -1 for none: a
-/// held camera whose value is well before its last frame drew everything once the streaming
-/// settled. A record is a frame of a repeat, so a run of two repeats counts each frame twice.
+/// of them had a tile refused and `left_out_frames` a placement left out because the room refused
+/// its tile. The worst of each count is given with the first frame that had it (frame 0 where the
+/// worst is 0). `last_left_out_frame` is the frame of the last record with a placement left out for
+/// that, -1 for none: after it the room refused nothing that was missed. **Neither says that
+/// nothing was missing**: a tile that only waits, that gave its meshes up, that is being built
+/// again or that the pair budget withheld is in neither count. A record is a frame of a repeat, so
+/// a run of two repeats counts each frame twice, and the last is the last flown.
 struct FlythroughRefused @version(1) {
   records: u32 = 0
   tile_frames: u32 = 0
@@ -4224,8 +4229,8 @@ struct FlythroughRefused @version(1) {
 /// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
 /// (`FlythroughTimer`).
 ///
-/// Version 30 (W449): `refused`, the tiles the mesh room refused and what was not drawn for it
-/// (`FlythroughRefused`).
+/// Version 30 (W449): `refused`, the tiles the mesh room refused and what was left out because it
+/// did (`FlythroughRefused`).
 struct FlythroughSummary @version(30) @additive(24, 25, 26, 27, 28, 29, 30) {
   /// "engine.flythrough.v1".
   format: string

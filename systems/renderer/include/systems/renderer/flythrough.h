@@ -282,8 +282,9 @@ void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 thr
 // **What the mesh room refused over a run** (W449; world.md, "A tile the room refuses draws what it
 // can"): every record's `world` counts, each repeat's first frame included, into `out.refused`: the
 // frames with a tile refused, the worst of each count and the first frame that had it, the frames
-// with a placement nothing drew and the last of them; null when no record carries a `world`. The
-// frame numbers are the records' own, in the order they were flown. `summarize_frames` calls it.
+// with a placement left out because the room refused its tile and the last of them (a thing missing
+// for another reason is in neither: apps.md); null when no record carries a `world`. The frame
+// numbers are the records' own, in the order they were flown. `summarize_frames` calls it.
 void summarize_refused(std::span<const scene::FrameRecord> records, scene::FlythroughSummary& out);
 
 // **The bytes written for the card, staged for it and copied back over a run** (R227; renderer.md,
