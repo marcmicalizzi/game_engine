@@ -2,6 +2,7 @@
 // "The tile's build"): registered by name, sixteen sectors resampled onto the tile's cells, a lee
 // behind a block for the wind that makes it and not for the wind across it, and an empty box list
 // the open response with nothing solved.
+#include <core/hash/hash.h>
 #include <domain/gfx/wind_place.h>
 #include <domain/wind_field/wind_field.h>
 
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <utility>
 
 using namespace engine;
 
@@ -313,6 +315,207 @@ TEST_CASE("wind_field: a tile built by multigrid is the line solve's within one 
   CHECK(gusts == 0u);
   CHECK(std::memcmp(cycled.cells.data(), again.cells.data(),
                     cycled.cells.size() * sizeof(gfx::WindCell)) == 0);
+}
+
+namespace {
+
+// The key of a desc from the registered builder (its registration is the first case's to hold).
+u64 key_of(const gfx::WindFieldBuildDesc& d) {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  if (builder == nullptr || builder->tile_key == nullptr) return 0;
+  return builder->tile_key(d).key;
+}
+
+}  // namespace
+
+// **A tile's key is everything its build reads** (W216; wind_field.md, "A built tile kept and read
+// back"): each input `tile_key` takes, moved alone, is another key, in the one-tile form and in the
+// form of a tile of many. An input the build gains has a line here in the same commit.
+TEST_CASE("wind_field: a tile's key moves with each input its build reads") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  REQUIRE(builder->tile_key != nullptr);
+  for (const bool reach : {false, true}) {
+    INFO("reach ", reach);
+    gfx::WindFieldBuildDesc base =
+        reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
+    base.reach = reach;
+    const u64 key = key_of(base);
+    CHECK(key != 0u);
+    CHECK(key_of(base) == key);
+    CHECK(builder->tile_key(base).version == wind_field::k_tile_version);
+    const auto moves = [&](const char* what, const auto& change) {
+      INFO(what);
+      gfx::WindFieldBuildDesc d = base;
+      change(d);
+      CHECK(key_of(d) != key);
+    };
+    using Desc = gfx::WindFieldBuildDesc;
+    moves("corner x", [](Desc& d) { d.corner_x_mm += 4000; });
+    moves("corner z", [](Desc& d) { d.corner_z_mm += 4000; });
+    moves("cells along x", [](Desc& d) { d.nx = 17; });
+    moves("cells along z", [](Desc& d) { d.nz = 17; });
+    moves("the cell", [](Desc& d) { d.cell_m = 5.0; });
+    moves("the ground", [](Desc& d) { d.ground_y = 0.5; });
+    moves("the roughness", [](Desc& d) { d.z0_m = 0.5; });
+    moves("the ceiling", [](Desc& d) { d.max_sector_cells -= 1u; });
+    moves("the form", [](Desc& d) { d.reach = !d.reach; });
+    moves("the solve", [](Desc& d) { d.multigrid = !d.multigrid; });
+    constexpr f64 k_higher[2] = {2.0, 7.0};
+    constexpr f64 k_three[3] = {2.0, 6.0, 9.0};
+    moves("a slice's height", [&](Desc& d) { d.layers_m = std::span<const f64>(k_higher, 2); });
+    moves("a slice more", [&](Desc& d) { d.layers_m = std::span<const f64>(k_three, 3); });
+    moves("a slice fewer", [](Desc& d) { d.layers_m = std::span<const f64>(k_layers, 1); });
+    // The boxes: each number of one that stands in the tile, their count and their order.
+    const auto box_moves = [&](const char* what, const auto& change) {
+      INFO(what);
+      gfx::WindFieldBox street[4] = {k_street[0], k_street[1], k_street[2], k_street[3]};
+      change(street);
+      gfx::WindFieldBuildDesc d = base;
+      d.boxes = std::span<const gfx::WindFieldBox>(street, 4);
+      CHECK(key_of(d) != key);
+    };
+    using Street = gfx::WindFieldBox[4];
+    box_moves("a box's x", [](Street& s) { s[2].x += 0.25; });
+    box_moves("a box's z", [](Street& s) { s[2].z += 0.25; });
+    box_moves("a box's half x", [](Street& s) { s[2].half_x += 0.25; });
+    box_moves("a box's half z", [](Street& s) { s[2].half_z += 0.25; });
+    box_moves("a box's height", [](Street& s) { s[2].top_y += 0.25; });
+    box_moves("a box's base alone", [](Street& s) { s[2].base_y += 0.25; });
+    box_moves("a box's turn", [](Street& s) { s[2].axis_x = 0.6, s[2].axis_z = 0.8; });
+    box_moves("the boxes' order", [](Street& s) { std::swap(s[0], s[2]); });
+    moves("a box fewer", [](Desc& d) { d.boxes = d.boxes.first(3); });
+  }
+}
+
+// **And nothing else**: what the build does not read moves no key, or a kept tile would be built
+// again for a change that cannot show in it.
+TEST_CASE("wind_field: what a tile's build does not read moves no key") {
+  gfx::WindFieldBuildDesc base = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
+  const u64 key = key_of(base);
+  REQUIRE(key != 0u);
+  gfx::WindFieldBuildDesc d = base;
+  int unread = 0;
+  d.stop = [](const void*) { return false; };
+  d.stop_context = &unread;
+  d.sector_done = [](const void*, u32, const gfx::WindFieldBuildReport&) {};
+  d.sector_context = &unread;
+  CHECK(key_of(d) == key);
+  // A box raised whole: the build takes its height from its own base.
+  gfx::WindFieldBox street[6] = {k_street[0], k_street[1], k_street[2], k_street[3]};
+  street[1].base_y += 30.0, street[1].top_y += 30.0;
+  d.boxes = std::span<const gfx::WindFieldBox>(street, 4);
+  CHECK(key_of(d) == key);
+  street[1] = k_street[1];
+  // A box with no height, which the build leaves out, and one 2 km off, which reaches no sector.
+  street[4] = gfx::WindFieldBox{40.0, 50.0, 4.0, 4.0, 1.0, 0.0, 3.0, 3.0};
+  street[5] = gfx::WindFieldBox{2000.0, 30.0, 20.0, 20.0, 1.0, 0.0, 0.0, 60.0};
+  d.boxes = std::span<const gfx::WindFieldBox>(street, 6);
+  CHECK(key_of(d) == key);
+  // The one-tile form's apron is the tallest box's anywhere, so there the far one is read.
+  d.reach = false;
+  base.reach = false;
+  CHECK(key_of(d) != key_of(base));
+  d.boxes = std::span<const gfx::WindFieldBox>(street, 5);
+  CHECK(key_of(d) == key_of(base));
+  // No slice named is the pedestrian layer named.
+  constexpr f64 k_pedestrian[1] = {2.0};
+  gfx::WindFieldBuildDesc none = base, named = base;
+  none.layers_m = {};
+  named.layers_m = std::span<const f64>(k_pedestrian, 1);
+  CHECK(key_of(none) == key_of(named));
+  // A desc the build refuses for having no cells is kept under nothing.
+  none.nx = 0;
+  CHECK(key_of(none) == 0u);
+}
+
+// **One key is one tile's bytes**, at the edge of what the key leaves out: a tower walked away from
+// a small tile 20 m a step until the key is the key without it, and the tile built with it there is
+// the tile built with none. A box left out of the key one step too soon fails here.
+TEST_CASE("wind_field: a box the key leaves out changes no byte of the tile") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  gfx::WindFieldBox boxes[2] = {{16.0, 16.0, 4.0, 4.0, 1.0, 0.0, 0.0, 8.0},
+                                {16.0, 16.0, 6.0, 6.0, 1.0, 0.0, 0.0, 16.0}};
+  gfx::WindFieldBuildDesc one = reach_tile(std::span<const gfx::WindFieldBox>(boxes, 1), 0, 8);
+  one.nz = 8;
+  gfx::WindFieldBuildDesc two = one;
+  two.boxes = std::span<const gfx::WindFieldBox>(boxes, 2);
+  const u64 alone = key_of(one);
+  REQUIRE(alone != 0u);
+  u32 read_at = 0;
+  for (u32 step = 2; step < 100; ++step) {
+    boxes[1].x = 16.0 + 20.0 * step;
+    if (key_of(two) == alone) break;
+    read_at = step;
+  }
+  REQUIRE(key_of(two) == alone);
+  CHECK(read_at >= 2u);  // the walk began where the tower is read
+  MESSAGE("a 16 m tower is in a 32 m tile's key to ", 20u * read_at, " m from its middle");
+  gfx::WindFieldTile a, b;
+  std::string error;
+  REQUIRE(builder->build(one, a, nullptr, &error));
+  REQUIRE(builder->build(two, b, nullptr, &error));
+  REQUIRE(a.cells.size() == b.cells.size());
+  REQUIRE(a.blend_m.size() == b.blend_m.size());
+  CHECK(std::memcmp(a.cells.data(), b.cells.data(), a.cells.size() * sizeof(gfx::WindCell)) == 0);
+  CHECK(std::memcmp(a.blend_m.data(), b.blend_m.data(), a.blend_m.size()) == 0);
+}
+
+// **The key is the same number from every toolchain**, since a derived-data root is shared between
+// them: the street's tile in both forms. To be taken on MSVC and reproduced by GCC 13
+// (linux-gcc-release) and Clang 18 (linux-clang-debug). It moves with `k_tile_version` and with an
+// input the build gains, and with nothing else.
+TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
+  gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
+  const u64 of_many = key_of(d);
+  d.reach = false;
+  const u64 of_one = key_of(d);
+  // W216_TILE_KEY_PIN_OWED: 0 until the builder of this row fills them; the case fails and prints
+  // the values.
+  constexpr u64 k_of_many = 0;
+  constexpr u64 k_of_one = 0;
+  CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_KEY_PIN_OWED: a tile of many's key is ", of_many);
+  CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_KEY_PIN_OWED: the one-tile form's key is ", of_one);
+}
+
+// **A built tile's bytes, pinned**: a kept tile is found by its key alone, so a change of the build
+// that moves its bytes and not `k_tile_version` would leave every kept tile stale and unseen. A
+// small tile of two boxes, one turned: a tile of many by the line solve, and the one-tile form by
+// multigrid, so both forms and both solves are in it. **When a hash here moves, `k_tile_version`
+// goes up in the same commit**, then the pins are taken again; a hash that holds is no proof that
+// no tile moved, two boxes being two boxes. To be taken on MSVC and reproduced by GCC 13
+// (linux-gcc-release) and Clang 18 (linux-clang-debug): a root is shared between them.
+TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchain") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  constexpr gfx::WindFieldBox k_pair[2] = {{12.0, 12.0, 4.0, 4.0, 1.0, 0.0, 0.0, 8.0},
+                                           {23.0, 20.0, 3.0, 5.0, 0.8, 0.6, 0.0, 6.0}};
+  gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_pair, 2), 0, 8);
+  d.nz = 8;
+  const auto built_hash = [builder](const gfx::WindFieldBuildDesc& desc) {
+    gfx::WindFieldTile tile;
+    gfx::WindFieldBuildReport report;
+    std::string error;
+    REQUIRE_MESSAGE(builder->build(desc, tile, &report, &error), error);
+    CHECK(report.cells_solved > 0u);
+    REQUIRE(tile.cells.size() == 2u * 8u * 8u * gfx::k_wind_place_sectors);
+    REQUIRE(tile.blend_m.size() == 8u * 8u);
+    const u64 cells = hash_bytes(tile.cells.data(), tile.cells.size() * sizeof(gfx::WindCell));
+    return hash_bytes(tile.blend_m.data(), tile.blend_m.size(), cells);
+  };
+  const u64 of_many = built_hash(d);
+  d.reach = false;
+  d.multigrid = true;
+  const u64 of_one = built_hash(d);
+  // W216_TILE_BYTES_PIN_OWED: 0 until the builder of this row fills them; the case fails and prints
+  // the values.
+  constexpr u64 k_of_many = 0;
+  constexpr u64 k_of_one = 0;
+  CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_BYTES_PIN_OWED: a tile of many's bytes hash to ",
+                of_many);
+  CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_BYTES_PIN_OWED: the one-tile form's bytes hash to ",
+                of_one);
 }
 
 // **Each sector says where it is** (W277; wind_field.md, "What a city tile costs"): the report
