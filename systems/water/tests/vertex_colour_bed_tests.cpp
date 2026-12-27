@@ -1,4 +1,4 @@
-// engine-lint: allow-test-device-profile every picture here is traced: titanxp has no ray queries
+// engine-lint: allow-test-device-profile every shot has traced shadows, on any rasterizer
 //
 // A mesh's vertex colours at a hit under the water, on a GPU (roadmap R244;
 // docs/subsystems/renderer.md): the resolve's hit shading under a pool (refract_shot.h) takes a
