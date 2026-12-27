@@ -533,6 +533,11 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
+    loose.set("closed_parts", JsonValue(a.closed_parts));
+    loose.set("open_parts", JsonValue(a.open_parts));
+    loose.set("closed_grown", JsonValue(a.closed_grown));
+    loose.set("closed_left", JsonValue(a.closed_left));
+    loose.set("open_short", JsonValue(a.open_short));
     summary.set("loose_islands", std::move(loose));
   }
   // The borders its parts share, held, and the triangles no cut goes under, which holding them can

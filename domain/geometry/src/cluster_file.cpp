@@ -1883,10 +1883,11 @@ u64 cluster_cache_key(u64 source_hash, const ClusterLodOptions& options, bool we
   // wherever a group holds islands. Mixed in only when it is on, so a mesh built without it keeps
   // the key it had; every imported mesh is built with it (`imported_lod_options`), so an entry an
   // import made before the rule is never read again, and no version moved for it. The constant
-  // names the rule as it stands (the error of a removed island its covered size, and coverage
-  // errors for an alpha-tested part); `mask_cover` is not mixed in, because the importer measures
-  // it per part from the source this key already names.
-  if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653032ull);
+  // names the rule as it stands (the error of a removed island its covered size, coverage errors
+  // for an alpha-tested part, and since G351 a closed part held to its group's box with its moves
+  // added up); `mask_cover` is not mixed in, because the importer measures it per part from the
+  // source this key already names.
+  if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653033ull);
   // The borders an import's parts share, held (G346; geometry.md, "Part borders: locked where two
   // parts meet"): mixed in only when it is on, for the same reason. The key is taken before the
   // source is read, so a mesh of one part, whose levels the rule does not change, moves too.

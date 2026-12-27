@@ -1298,6 +1298,11 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     out.loose_islands.islands_restored += a.islands_restored;
     out.loose_islands.vertices_added += a.vertices_added;
     out.loose_islands.errors_raised += a.errors_raised;
+    out.loose_islands.closed_parts += a.closed_parts;
+    out.loose_islands.open_parts += a.open_parts;
+    out.loose_islands.closed_grown += a.closed_grown;
+    out.loose_islands.closed_left += a.closed_left;
+    out.loose_islands.open_short += a.open_short;
     lods.push_back(std::move(part.out));
     part_material.push_back(part.material);
   }

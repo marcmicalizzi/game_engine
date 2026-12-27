@@ -210,6 +210,8 @@ constexpr SectionHash k_golden[] = {
     {11, 0x9ca066f1a4ab2eeaull},  // strings
     {12, 0xe4ecd440ccb432a8ull},  // scalars
     {13, 0xb1f6c1fd71befef8ull},  // quantized
+    // PIN-OWED (G351, row 15 of this case): the build key names the loose-island rule, whose
+    // constant moved. The fixture's surface is open and connected, so this row moves alone.
     {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
     {16, 0xed02e5a0bcc3c24cull},  // pages
     {17, 0xcac3ebbc6dcebd3aull},  // page_children

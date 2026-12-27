@@ -2,6 +2,7 @@
 // roadmap T147): a mesh of parts that share no vertex -- a crown of leaf cards, a pile of stones --
 // cannot be coarsened by collapsing edges, only by removing parts, and a level's error has to say
 // what it removed.
+#include <core/hash/hash.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/stress_mesh.h>
 
@@ -623,6 +624,48 @@ TEST_CASE("aggregate lod: an alpha-tested part carries coverage errors that coun
       ++with;
   }
   CHECK(with == first);
+}
+
+TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
+  // A closed part is held to its group's box (G351; closed_parts_tests.cpp); an open one, which a
+  // card and a needle are, is not, and nothing a build makes of open parts alone has moved.
+  const auto bytes_of = [](const ClusterLodMesh& lod) {
+    const auto add = [](u64 seed, const auto& v) {
+      return hash_bytes(v.data(), v.size() * sizeof(v[0]), seed);
+    };
+    u64 h = add(k_hash_seed, lod.mesh.clusters);
+    h = add(h, lod.lod);
+    h = add(h, lod.mesh.vertices);
+    h = add(h, lod.mesh.vertex_source);
+    h = add(h, lod.mesh.triangles);
+    return add(h, lod.mesh.quantized);
+  };
+  // PIN-OWED (G351, the crown and the needles of this case): both values are the ones the builder
+  // gives without G351's rule, never the ones it gives with it.
+  constexpr u64 k_crown_bytes = 0;
+  constexpr u64 k_needles_bytes = 0;
+  Islands crown, needles;
+  make_crown(2400, 1.5, 7, crown);
+  make_needles(3000, 1.5, 0.2, 0.002, 13, needles);
+  char line[128];
+  for (const bool is_crown : {true, false}) {
+    ClusterLodMesh lod;
+    REQUIRE(build(is_crown ? crown : needles, lod));
+    // The premise: no part is closed, and the island rule made levels of this mesh.
+    REQUIRE(lod.aggregate.closed_parts == 0);
+    REQUIRE(lod.aggregate.open_parts == (is_crown ? 2400u : 3000u));
+    REQUIRE(lod.aggregate.by_islands > 0);
+    REQUIRE(lod.aggregate.islands_grown > 0);
+    CHECK(lod.aggregate.closed_grown == 0);
+    CHECK(lod.aggregate.closed_left == 0);
+    const u64 bytes = bytes_of(lod);
+    std::snprintf(line, sizeof line,
+                  "%s: 0x%016llx; %u of %u groups' errors are under the sum of a part's moves",
+                  is_crown ? "crown" : "needles", static_cast<unsigned long long>(bytes),
+                  lod.aggregate.open_short, lod.aggregate.groups);
+    MESSAGE(line);
+    CHECK(bytes == (is_crown ? k_crown_bytes : k_needles_bytes));
+  }
 }
 
 TEST_CASE("aggregate lod: a part's mask cover is the share of its triangles the test keeps") {

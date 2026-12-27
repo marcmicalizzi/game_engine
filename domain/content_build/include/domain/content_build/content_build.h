@@ -71,7 +71,7 @@ struct MeshOptions {
   f32 uv_weight = geometry::ClusterLodOptions{}.uv_weight;
   geometry::SeamRule uv_seams = geometry::ClusterLodOptions{}.uv_seams;
   geometry::SeamRule normal_seams = geometry::ClusterLodOptions{}.normal_seams;
-  // `build --loose-islands off`: the LOD builder before the loose-island rule (geometry.md, "Loose
+  // `build --no-loose-islands`: the LOD builder before the loose-island rule (geometry.md, "Loose
   // islands: removed whole, the rest grown"), so what the rule does to an asset is a pair of
   // builds. On by default, as every import is (`geometry::imported_lod_options`), and in the key
   // (`geometry::cluster_cache_key`); a manifest never sets it off.
