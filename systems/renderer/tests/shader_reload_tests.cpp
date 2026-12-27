@@ -76,35 +76,40 @@ gfx::PipelineQueueEntryDesc entry_of(u64 key) {
 }  // namespace
 
 // Whichever runner has the job, and until its maker has returned: a region let go does not end the
-// job in flight, which still reads its modules. The revert: `modules_in_use` without its second
-// half, the poll before R527.
+// job in flight, which still reads its modules. The reverts: `modules_in_use` without its second
+// runner, the poll before R527, and without its third, the accumulation switch's (R496).
 TEST_CASE("shader reload: a runner with a job in flight keeps the library's modules in use") {
   HeldCompile compile;
   gfx::PipelineRunner busy(one_job(), gfx::PipelineMaker{&compile, &HeldCompile::make});
   const OpenAtEnd open_at_end{compile};
   gfx::PipelineRunner idle(one_job(), gfx::PipelineMaker{&compile, &HeldCompile::make});
 
-  CHECK_FALSE(renderer::modules_in_use(nullptr, nullptr));
-  CHECK_FALSE(renderer::modules_in_use(&idle, &busy));  // nothing asked of either yet
+  CHECK_FALSE(renderer::modules_in_use(nullptr, nullptr, nullptr));
+  CHECK_FALSE(renderer::modules_in_use(&idle, &busy, &idle));  // nothing asked of any yet
 
   const gfx::PipelineQueueEntryDesc entry = entry_of(1);
   busy.want(10, &entry, 1, gfx::PipelineWantKind::settings);
   compile.wait_started();
-  CHECK(renderer::modules_in_use(&busy, nullptr));
-  CHECK(renderer::modules_in_use(&busy, &idle));
-  CHECK(renderer::modules_in_use(nullptr, &busy));
-  CHECK(renderer::modules_in_use(&idle, &busy));
+  CHECK(renderer::modules_in_use(&busy, nullptr, nullptr));
+  CHECK(renderer::modules_in_use(&busy, &idle, &idle));
+  CHECK(renderer::modules_in_use(nullptr, &busy, nullptr));
+  CHECK(renderer::modules_in_use(&idle, &busy, &idle));
+  CHECK(renderer::modules_in_use(nullptr, nullptr, &busy));
+  CHECK(renderer::modules_in_use(&idle, &idle, &busy));
   busy.release(10);
-  CHECK(renderer::modules_in_use(&idle, &busy));
+  CHECK(renderer::modules_in_use(&busy, &idle, &idle));
+  CHECK(renderer::modules_in_use(&idle, &busy, &idle));
+  CHECK(renderer::modules_in_use(&idle, &idle, &busy));
 
   compile.open();
   busy.drain();
-  CHECK_FALSE(renderer::modules_in_use(&idle, &busy));
+  CHECK_FALSE(renderer::modules_in_use(&busy, &busy, &busy));
 }
 
 // The poll itself: a source saved while the settings swap's runner compiles from its shader is not
 // reloaded under the job and is not lost, and the poll returns with the job still held (one that
-// waited for the runner would never return here). The revert: as above.
+// waited for the runner would never return here). The same runner is handed over in the
+// accumulation switch's place as well. The reverts: as above.
 TEST_CASE("shader reload: a source saved during a settings change's compile is reloaded after it") {
   const std::string build_manifest =
       test::data_path(ENGINE_SHADER_MANIFEST, "shaders/manifest.json");
@@ -160,18 +165,20 @@ TEST_CASE("shader reload: a source saved during a settings change's compile is r
   for (u32 poll = 0; poll < 3; ++poll) {
     changed.push_back("an earlier poll's");
     error = "an earlier poll's";
-    CHECK(renderer::poll_shader_changes(library, nullptr, &swap, changed, &error) == 0);
+    CHECK(renderer::poll_shader_changes(library, nullptr, &swap, nullptr, changed, &error) == 0);
     CHECK(changed.empty());
     CHECK(error.empty());
     CHECK(shader->generation == 0);
   }
+  CHECK(renderer::poll_shader_changes(library, nullptr, nullptr, &swap, changed, &error) == 0);
+  CHECK(shader->generation == 0);
 
   compile.open();
   swap.drain();
   CHECK(compile.hash_at_start == first_hash);
   CHECK(compile.hash_at_end == first_hash);  // the job ended on the module it started from
 
-  CHECK(renderer::poll_shader_changes(library, nullptr, &swap, changed, &error) == 1);
+  CHECK(renderer::poll_shader_changes(library, nullptr, &swap, nullptr, changed, &error) == 1);
   CHECK_MESSAGE(error.empty(), error);
   REQUIRE(changed.size() == 1);
   CHECK(changed[0] == "held");

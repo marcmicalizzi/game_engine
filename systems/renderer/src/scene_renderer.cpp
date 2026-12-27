@@ -2782,14 +2782,12 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 }
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
-  // R496: the accumulation's switch compiles from the library's modules on a thread of its own, so
-  // a poll waits for it as well.
-  if (switch_ != nullptr && switch_->runner != nullptr && switch_->runner->pending() != 0)
-    return true;
-  // R402b, R527: the queue's thread and the settings swap's compile from the modules a poll
-  // replaces, so a poll that finds either at work leaves the library alone and returns; a changed
-  // source is still changed at the next one (shader_reload.h).
-  if (poll_shader_changes(shaders_, runner_.get(), swap_runner_.get(), changed, error) == 0)
+  // R402b, R496, R527: the queue's thread, the settings swap's and the accumulation switch's
+  // compile from the modules a poll replaces, so a poll that finds any at work leaves the library
+  // alone and returns; a changed source is still changed at the next one (shader_reload.h).
+  const gfx::PipelineRunner* accumulation = switch_ != nullptr ? switch_->runner.get() : nullptr;
+  if (poll_shader_changes(shaders_, runner_.get(), swap_runner_.get(), accumulation, changed,
+                          error) == 0)
     return true;
   return reload_pipelines(error);
 }
