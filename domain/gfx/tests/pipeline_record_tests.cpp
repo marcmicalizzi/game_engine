@@ -208,7 +208,7 @@ template <class Change>
 void comes_through(PipelineRecordFile& file, Vector<u64>& keys, const char* what,
                    PipelineRequest (*base)(Recording&), Change change,
                    const gfx::BindlessConfig& granted = granted_table(), u32 facts = k_both_facts) {
-  CAPTURE(what);
+  CAPTURE(std::string(what));
   Recording run(&file);
   run.recorder.key_bits = facts;
   run.grant(granted);
@@ -438,7 +438,7 @@ TEST_CASE("pipeline record: a line of another version, or one its key contradict
 
   // Every member taken away in turn: none is one the reader does without.
   for (const char* name : {"kind", "key", "stages", "table", "device", "constants", "state"}) {
-    CAPTURE(name);
+    CAPTURE(std::string(name));
     CHECK(refusal(with(name, JsonValue())) != "");
   }
 
