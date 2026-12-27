@@ -2230,7 +2230,8 @@ struct TissueNotChecked @version(1) {
   nodes: u64 = 0
   nodes_total: u64 = 0
   /// Each region not checked by name, and beside it in `reasons` why: "position error" (a node too
-  /// far from the origin), "curved reference surface" or "law not evaluated".
+  /// far from the origin), "curved reference surface", "no node off the rim" (nowhere on the
+  /// reference surface to measure at) or "law not evaluated".
   names: string[]
   reasons: string[]
 }
