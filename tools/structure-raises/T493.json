@@ -1,20 +1,20 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T493",
-  "reason": "Rows measured apart meet on one tree: five of them each recorded the same few bytes of slack as a drop of their own, and physics.md stood 3,414 bytes under the default page ceiling when C51 measured, room other rows have used since; the rest is what was corrected here in W286's, C63's, T483's, T452's, R464's and T495's pages",
-  "date": "2026-12-26",
+  "reason": "Rows measured apart meet on one tree: six of them each recorded the same few bytes of slack as a drop of their own, and physics.md stood 3,414 bytes under the default page ceiling when C51 measured, room other rows have used since; the rest is what was corrected here in W286's, C63's, T483's, T452's, R464's and T495's pages",
+  "date": "2026-12-27",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 14,
-    "page:docs/subsystems/apps.md": 216,
+    "page:docs/subsystems/renderer.md": 16,
+    "page:docs/subsystems/apps.md": 220,
     "page:docs/subsystems/flora.md": -1,
     "page:docs/subsystems/protocol.md": 291,
     "page:docs/subsystems/scene_collision.md": 139,
-    "page:docs/ci/what-to-run.md": 59,
-    "page:docs/subsystems/animation.md": 10,
+    "page:docs/ci/what-to-run.md": 66,
+    "page:docs/subsystems/animation.md": 12,
     "page:docs/subsystems/audio.md": 241,
-    "page:docs/experiments/grass-sward.md": 2,
-    "page:docs/experiments/live-water-surface-grounding.md": 35,
+    "page:docs/experiments/grass-sward.md": 3,
+    "page:docs/experiments/live-water-surface-grounding.md": 42,
     "page:docs/subsystems/physics.md": 3414
   }
 }
