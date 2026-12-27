@@ -1,9 +1,10 @@
 # A rough metal in shade: the horizon in its highlight
 
 Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; nothing drawn, and no form chosen.** A
-sum of the engine's own lobe and three closed forms, with three treatments of the rough end, are in
-`domain/gfx/tests`. Their case prints how far each form is from the sum, and the form the resolve will
-draw is chosen from [that table](#the-table). No shader has changed.
+sum of the engine's own lobe and three closed forms, with three treatments of the rough end and two forms
+that know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is from the sum,
+and the form the resolve will draw is chosen from [those tables](#at-four-f0s-and-by-roughness). No shader
+has changed.
 
 ## The question
 
@@ -257,7 +258,8 @@ The forms that can be chosen, those that keep a level floor whole and are not re
 them, over the same points at each F0; the mean over roughness 0.2 to 0.6 is given in its two halves too.
 The split is there twice: with the lobe's own two sums for its weights, which leaves only the forms' error,
 and with the resolve's fit, which is what a pixel would get. Every one of them has a level floor's 1
-everywhere. The case prints all thirteen forms.
+everywhere. The case prints all thirteen forms. This table, the parts' above it and the horizon's edge are
+as MSVC printed them; Clang and GCC have not run the case since they were added.
 
 | F0 | Form | Largest | Where | Mean | Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -286,9 +288,9 @@ everywhere. The case prints all thirteen forms.
 | 1 | the split, the lobe's weights | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | -0.271 | 0.40, 0.05, 30, 0 | 0.034 | 0.019 | 0.050 |
 | 1 | the split, the resolve's weights | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | 0.019 | 0.050 |
 
-- **The order turns with the roughness as well as with F0.** Of the two overlaps
-  the plain one is the nearer or level at every F0 at 0.2 to 0.3; at 0.4 to 0.6 it is the nearer at F0 0.04
-  alone, and the widened one from 0.2 up.
+- **The order turns with the roughness as well as with F0.** Of the two overlaps, at 0.2
+  to 0.3 the plain one is the nearer or level at every F0; at 0.4 to 0.6 it is the nearer at F0 0.04 alone,
+  and the widened one from F0 0.2 up.
 - **The split is the steadiest and the best at no F0 but 0.2.** It is within 0.004 of the better overlap's
   mean at every F0, and at 0.04 over roughness 0.2 to 0.6 it is behind the plain overlap, 0.020 against
   0.012, though each of its parts has the form that fits it best. There the plain overlap's errors on the
