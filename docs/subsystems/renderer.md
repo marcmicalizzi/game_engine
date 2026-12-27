@@ -7027,8 +7027,9 @@ thread builds the tile's meshes:
    one mesh, as every tile mesh's are.
 4. **It keeps itself in the derived-data cache**, a container under a key over the recipe's
    identity (every member's recipe and place), the far form's, the recipe's and the build's
-   versions and the load's LOD options. Activated again — a ring step back, another run, another host — it is read
-   whole and no member is touched (33 ms for the forest tile below, debug).
+   versions and the load's LOD options, and a word when its members' closed parts are bounded
+   (G351, `far_lod_key`). Activated again it is read whole and no member is touched (33 ms for
+   the forest tile below, debug).
 
 So the far tile is **one instance**: one run of pairs, one bottom-level structure, one admission into
 the mesh room, where the meshes it stands for were one each; and **they need not be resident** — a
@@ -7089,9 +7090,9 @@ So the first pass made a warm load of this scene five times longer: every load b
 resident mesh's far form and built every offered level's DAG again. **Each offered level is now kept
 in the derived-data cache** (`far_offered.cpp`): a container of its DAG, its part map and the far
 form it came from, under a key over the mesh's source identity (a glTF's file hash, or the identity
-a container records of what it was built from), the load's LOD options, `k_far_form_version` and
+a container records of what it was built from), `far_lod_key`, `k_far_form_version` and
 `k_far_tile_build_version`; a warm load reads it and neither bakes nor builds. A mesh with no source
-identity at all is baked every load, as before. `far offered: a resident mesh's offered levels are
+identity is baked every load. `far offered: a resident mesh's offered levels are
 kept in the derived-data cache` holds the entries and the same forms on the second load. What a warm
 load still pays, 0.35 s here, is reading 19 containers of which the rule draws 3; offering only the
 levels that can win a ring (the rule's own comparison before a level is built) is the row that

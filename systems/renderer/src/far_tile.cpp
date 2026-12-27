@@ -233,7 +233,18 @@ void write_far_tile(const std::string& path, const scene_gen::PlacementMesh& mes
   }
 }
 
+// "farbound": what `far_lod_key` adds for a load that asks for the bound.
+constexpr u64 k_far_bound_tag = 0x666172626f756e64ull;
+
 }  // namespace
+
+u64 far_lod_key(u64 identity, const geometry::ClusterLodOptions& lod) noexcept {
+  const u64 key = geometry::cluster_cache_key(identity, lod, false, 0);
+  // Asked of the options an import is built with, so the word follows the import's own rule. The
+  // members' options are not keyed whole: that would move every far entry there is.
+  return geometry::imported_lod_options(lod).bound_closed_parts ? hash_combine(key, k_far_bound_tag)
+                                                                : key;
+}
 
 bool far_form_level_mesh(const geometry::FarForm& form, u32 level,
                          const geometry::ClusterLodOptions& lod, geometry::ClusterLodMesh& out,
@@ -293,10 +304,11 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
   const i64 start_ns = time::monotonic_ns();
   // **Its own derived-data entry** (renderer.md, "The far tile"): keyed by the recipe's identity —
   // which covers every member's recipe and place — the far form's and the recipe's versions and the
-  // load's LOD options, so a far tile built once is read back whole, its members never touched.
+  // load's LOD options, the bound its members take among them (`far_lod_key`), so a far tile built
+  // once is read back whole, its members never touched.
   const bool cached = options.cache && !options.ddc.empty();
   const u64 key = hash_combine(
-      geometry::cluster_cache_key(placement_mesh_identity(mesh), options.lod, false, 0),
+      far_lod_key(placement_mesh_identity(mesh), options.lod),
       hash_combine(hash_combine(geometry::k_far_form_version, scene_gen::k_far_tile_version),
                    k_far_tile_build_version));
   const std::string cache_path = cached ? geometry::cluster_cache_path(options.ddc, key) : "";

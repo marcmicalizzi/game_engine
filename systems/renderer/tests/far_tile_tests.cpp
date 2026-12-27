@@ -1,9 +1,11 @@
 // The far tile (far_tile.h; renderer.md, "The far tile"; G198): a tile mesh that is its members'
 // far forms, one rigid mesh. CPU only: no device.
+#include <core/hash/hash.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/far_form.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/scene_gen/far_tile.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/scene.h>
 
@@ -136,6 +138,66 @@ TEST_CASE("far tile: an imported mesh's far forms, placed three times, are one r
            carried.lod.mesh.vertices[v].y == far.lod.mesh.vertices[v].y &&
            carried.lod.mesh.vertices[v].z == far.lod.mesh.vertices[v].z;
   CHECK(same);
+}
+
+// **The far tile's own entry says whether its members were bounded** (G351; `far_lod_key`). A load's
+// own options carry no loose-island rule, so the cluster cache's key drops the bound from them,
+// while the members an import builds are built with both: one entry for the two loads would serve
+// the first one's far tile to the second. A load that does not ask keeps the key it had.
+TEST_CASE("far tile: a load that bounds closed parts has an entry of its own, and no other moves") {
+  const geometry::ClusterLodOptions plain{};
+  geometry::ClusterLodOptions bounded = plain;
+  bounded.bound_closed_parts = true;
+  geometry::ClusterLodOptions other = plain;
+  other.part_borders = true;
+  other.normal_cones = false;
+  for (const u64 identity : {u64{1}, u64{0x5eed0351u}}) {
+    CAPTURE(identity);
+    // As both sites made it before the word: the cache's key over the load's options as they are.
+    const u64 before = geometry::cluster_cache_key(identity, plain, false, 0);
+    REQUIRE(geometry::cluster_cache_key(identity, bounded, false, 0) == before);
+    CHECK(renderer::far_lod_key(identity, plain) == before);
+    CHECK(renderer::far_lod_key(identity, other) ==
+          geometry::cluster_cache_key(identity, other, false, 0));
+    CHECK(renderer::far_lod_key(identity, bounded) != before);
+  }
+
+  // The site itself: which files its loads leave in an empty cache, and which of them it reads.
+  test::TempDir scratch;
+  const std::string path = scratch.path() + "/boulders.clusters";
+  std::string error;
+  REQUIRE_MESSAGE(geometry::write_cluster_file(path, boulders(), &error), error);
+  scene_gen::FarTile tile;
+  tile.level = 0;
+  tile.meshes.push_back(scene_gen::PlacementMesh(path, "boulders"));
+  tile.placements.push_back(scene_gen::FarTilePlacement{});
+  scene_gen::PlacementMesh mesh;
+  REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, scratch.path(), 40.0f, mesh, &error), error);
+  const std::string ddc = scratch.path() + "/ddc";
+  const u64 versions =
+      hash_combine(hash_combine(geometry::k_far_form_version, scene_gen::k_far_tile_version),
+                   renderer::k_far_tile_build_version);
+  const u64 identity = renderer::placement_mesh_identity(mesh);
+  const std::string plain_entry = geometry::cluster_cache_path(
+      ddc, hash_combine(geometry::cluster_cache_key(identity, plain, false, 0), versions));
+  const std::string bounded_entry = geometry::cluster_cache_path(
+      ddc, hash_combine(renderer::far_lod_key(identity, bounded), versions));
+  const auto read_whole = [&](const geometry::ClusterLodOptions& lod) {
+    renderer::PlacementMeshOptions options;
+    options.lod = lod;
+    options.ddc = ddc;
+    renderer::PlacementMeshData loaded;
+    renderer::FarTileStats stats;
+    REQUIRE_MESSAGE(renderer::load_far_tile(mesh, options, loaded, error, &stats), error);
+    return stats.cache_hit;
+  };
+  CHECK_FALSE(read_whole(plain));
+  CHECK(io::exists(plain_entry));  // the name it had
+  CHECK_FALSE(io::exists(bounded_entry));
+  CHECK_FALSE(read_whole(bounded));  // never the other load's
+  CHECK(io::exists(bounded_entry));
+  CHECK(read_whole(plain));
+  CHECK(read_whole(bounded));
 }
 
 // S91 (geometry.md, "Doors"): the leaves a container declares reach the tile's loaded source as

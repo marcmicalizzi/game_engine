@@ -12,6 +12,7 @@
 // `load_placement_mesh` answers a far tile through this; a caller that wants the numbers calls it.
 
 #include <core/base/types.h>
+#include <domain/geometry/cluster_lod.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/scene.h>
 
@@ -24,6 +25,17 @@ namespace engine::renderer {
 // keeps the mean of its copies' own normals; 3: copies weld only within 60 degrees (renderer.md,
 // "The far tile").
 inline constexpr u32 k_far_tile_build_version = 3;
+
+// The derived-data key of what is built **from** members under `lod`: the far tile's own entry and
+// each offered level's (`offer_far_forms`), both of which start from it. `cluster_cache_key` over
+// `identity` and the load's options as they are, and one word more only when an import under those
+// options bounds its closed parts (G351; geometry.md, "A closed part stays inside its group's
+// box"), so every key of a load that does not ask for the bound is the one it was. The key itself
+// drops the bound where `loose_islands` is off, as it is in a load's own options, because a mesh
+// built with such options never reads it; but a member is an import, built with
+// `imported_lod_options`, and its far form is held at the vertices its coarsest clusters kept
+// (`bake_far_form`), which the bound changes.
+u64 far_lod_key(u64 identity, const geometry::ClusterLodOptions& lod) noexcept;
 
 struct FarTileStats {
   u32 members = 0;           // distinct meshes it stands for
