@@ -1640,8 +1640,8 @@ and each kept point is tried against the lines marked in its own cell. By that a
 kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000 marks and
 fifty short tests a point inside it, where the solve takes 0.13 to 0.16 s a kilometre
 ([the cook](#the-cook)). A bed 100 m wide is some 175,000 marks a kilometre and one 500 m wide
-some 4 million, 24 bytes each, and nothing bounds that. So it is always counted, on one thread, and `in_beds.seconds` says what it
-took. `engine-content channels` had no discharge and now asks `network_flow` for it: one pass over
+some 4 million, 24 bytes each, and nothing bounds that. It is always counted, on one thread, and
+`in_beds.seconds` says what it took. `engine-content channels` had no discharge and now asks `network_flow` for it: one pass over
 the lines' points and one more a point source, with no ground read. On the ridged ground
 [above](#one-plan), 63.6 km of line and some 127,000 points, that is about a millisecond with no
 source; and were every metre of it in a bed 18 m wide, the count would sort 570,000 marks and make
