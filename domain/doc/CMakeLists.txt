@@ -5,7 +5,7 @@
 engine_module(NAME doc LAYER domain
   DEPS base containers hash ids json schema time schemas io profiling platform
   SOURCES src/document.cpp src/document_store.cpp src/merge.cpp src/partition.cpp
-          src/blob_store.cpp src/checkpoint.cpp)
+          src/blob_store.cpp src/checkpoint.cpp src/footprint.cpp)
 
 # Object types the partition tests place in a world: a type with a `position`, one with a
 # `transform`, and one with neither, which is how a type opts into (or out of) a tile grid.
@@ -19,7 +19,7 @@ engine_module_tests(NAME doc
           tests/save_tests.cpp tests/blob_tests.cpp tests/checkpoint_tests.cpp tests/size_table.cpp
           tests/rename_tests.cpp tests/hostile_store_tests.cpp tests/json_text_property_tests.cpp
           tests/former_checkpoint_tests.cpp tests/former_partition_tests.cpp tests/former_command_tests.cpp
-          tests/tile_load_tests.cpp
+          tests/tile_load_tests.cpp tests/footprint_tests.cpp
   DEPS doc_test_types)
 # The migration corpus's renamed document (content/migration-corpus/documents/renamed, roadmap D28).
 target_compile_definitions(engine_doc_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

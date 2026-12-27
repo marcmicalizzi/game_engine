@@ -4,7 +4,7 @@
 
 **Owned data.** `JsonValue` trees.
 
-**Model.** `JsonValue` is 24 bytes: a kind byte and a 16-byte payload. Kinds: Null, Bool, Int (i64), Uint (u64), Float (f64), String, Array, Object. Strings are byte vectors exposed as `string_view`; arrays are `Vector<JsonValue>`; objects are `FlatMap<std::string, JsonValue>`, so members are always in sorted key order. Integers keep their exact 64-bit value with a signed/unsigned kind; anything with a fraction or exponent is a double. Numbers of different kinds compare equal by value.
+**Model.** `JsonValue` is 24 bytes: a kind byte and a 16-byte payload. Kinds: Null, Bool, Int (i64), Uint (u64), Float (f64), String, Array, Object. Strings are byte vectors exposed as `string_view`; arrays are `Vector<JsonValue>`; objects are `FlatMap<std::string, JsonValue>`, so members are always in sorted key order. Integers keep their exact 64-bit value with a signed/unsigned kind; anything with a fraction or exponent is a double. Numbers of different kinds compare equal by value. `capacity()` says what a string's, an array's or an object's own block has room for, beside `size()`: for an accounting of memory ([doc](doc.md#what-a-record-costs-in-memory)), since a copied string's block is not its length, and for nothing else.
 
 **Canonical form** (`write_json`, pretty by default): sorted keys, two-space indentation, integers exact, floats in shortest round-trip form with a `.0` suffix when integral so the kind survives, `-0.0` preserved, minimal escaping (`" \ \n \r \t \b \f`, other control characters as `\u00XX`), UTF-8 passed through. Two equal documents produce byte-identical text on every platform, which is what makes diffs meaningful. NaN and infinity are written as `null` and reported as failure.
 
