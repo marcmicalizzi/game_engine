@@ -190,8 +190,9 @@ constexpr u32 k_source_path_kind = 14;
 // rule changes none of its triangles), and the same day its second leg renamed the rule in the
 // key (a removed island's error is its covered size; coverage errors for a `MASK` part), which
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
-// section 39 appears. 723 clusters. The empty
-// sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
+// section 39 appears. On 2026-12-27 G351 renamed the rule in the key again (a closed part held to
+// its group's box), which moved row 15 alone, here and in the table below: the fixture's surface is
+// open. 723 clusters. The empty sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 constexpr SectionHash k_golden[] = {
     {1, 0xcf16170acf2289bdull},   // clusters
     {2, 0x490fb3784ad8b04eull},   // lod
@@ -206,7 +207,7 @@ constexpr SectionHash k_golden[] = {
     {11, 0x9ca066f1a4ab2eeaull},  // strings
     {12, 0xabbe4b9547eecfedull},  // scalars
     {13, 0x8de2d34a8650a3bcull},  // quantized
-    {15, 0xd2c629572352cde7ull},  // source_hash: the source's hash and the build key
+    {15, 0x4b926db914748cb0ull},  // source_hash: the source's hash and the build key
     {16, 0x4e5e346448e74edeull},  // pages
     {17, 0xcac3ebbc6dcebd3aull},  // page_children
     {18, 0x1d46f3ca5f069ef3ull},  // page_scalars
@@ -242,7 +243,7 @@ constexpr SectionHash k_golden_held[] = {
     {8, 0xac91044106ad9272ull},   // cluster_material
     {12, 0xe4ecd440ccb432a8ull},  // scalars
     {13, 0xb1f6c1fd71befef8ull},  // quantized
-    {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
+    {15, 0xbb5c5bf9640e0ee9ull},  // source_hash: the source's hash and the build key
     {16, 0xed02e5a0bcc3c24cull},  // pages
     {30, 0x2fe55811e957e7c3ull},  // vertex_ids
 };

@@ -1889,7 +1889,7 @@ u64 cluster_cache_key(u64 source_hash, const ClusterLodOptions& options, bool we
   // source this key already names.
   if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653033ull);
   // The borders an import's parts share, held (G346; geometry.md, "Part borders: locked where two
-  // parts meet"): mixed in only when it is on, so an import that does not ask keeps the key it had.
+  // parts meet"): mixed in only when it is on, so it moves no key of an import that does not ask.
   // The key is taken before the source is read, so a mesh of one part, whose levels the rule does
   // not change, has a key of its own when it is asked for.
   if (options.part_borders) key = hash_combine(key, 0x70617274626f7264ull);

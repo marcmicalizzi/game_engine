@@ -500,8 +500,19 @@ and by a fifth at the sixth).
   where it was removed before, the group's one error counts the closed parts' sums, and a group that
   leaves too many pairs goes on as step 2 says, open parts and all.
 
+**On the real buildings measured it does nothing** (2026-12-27), because their parts are open. Three
+real town houses of 5,458 to 21,631 triangles and 10 to 13 materials have 125, 198 and 386 parts and
+not one closed: none in its own primitive, none when the primitives are joined by position, none with
+positions merged to a millimetre. Every level has the triangles, errors and reach it had: up to 4.1,
+1.3 and 8.0 m outside the house. A real roof of 53,737 triangles and 11 materials has 6 closed parts
+of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m outside at the
+worst. What keeps those inside today is `--no-loose-islands`, 0 m outside for all four, whose coarsest
+cuts are 363, 473, 406 and 333 triangles where they are 297, 405, 387 and 301.
+
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
-quarter less than its pair did, again at every level that squeezes it, and no error counts that. It
+quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
+of those levels, and no error counts that. Over every cut, the clad wall of the tests keeps at least
+0.72 of its source's area and the house of boxes 0.26. It
 covers the vertices' own moves and not a simplifier's: a level that collapses edges after one that
 grew keeps the larger of the two errors, as every mesh's levels do. A building of single sheets is
 open and still grows, and so does an unlocked piece of a box cut between two materials, each
