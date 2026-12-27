@@ -168,7 +168,7 @@ The page's conclusion holds with other numbers: the sky is not dim and the sand 
 slate because the zenith is a seventh of the metered white, not because the sky is dim.
 **Nothing in the model, a shader, a constant or a test is changed by this row.**
 
-**What a test holds** (R529, 2026-12-25; written, not yet compiled or run).
+**What a test holds** (R529, 2026-12-25; run on MSVC, GCC and Clang by 2026-12-27, and it passes).
 `domain/gfx/tests/sky_zenith_tests.cpp` takes the mirror's zenith, marched and by its sky-view table,
 with the sun 30°, 50°, 66° and 70° up at turbidities of 1.6 and 2 and a regional albedo of 0.3, and
 holds it three ways. Each bound is an inequality, a quotient of published figures or the marches' own
@@ -199,14 +199,14 @@ test:
 | 2, 66° | 6,470 | 4,110 | 1.09 |
 | 2, 70° | 8,460 | 5,670 | 1.23 |
 
-The table's zenith is within 0.3 % of the march's in all eight, so all three are expected to pass.
+The table's zenith is within 0.3 % of the march's in all eight, so all three were expected to pass, and do.
 
 **It also holds the marched zenith to its own figure at each of the eight points**, so that a change of
 the model shows even inside the published bound: 1,536, 2,547, 4,768 and 6,032 cd/m² at a turbidity of
 1.6 and 1,738, 3,091, 6,471 and 8,460 at 2, each within 0.2 %. These are the tree's own and no source's,
 summed by two scripts written apart. As first run the two stood up to 0.04 % apart, which was a rounding
 slip in one; mended, they agree to a ten-thousandth of a cd/m², and the tolerance is five times that
-first difference. The first build confirms them, and a difference outside the tolerance is a finding to
+first difference. The test's runs confirm them, and a difference outside the tolerance is a finding to
 report, not a figure to move quietly. The table's zenith is up to 0.22 % under the march's, past that
 tolerance, so the march alone is pinned.
 
