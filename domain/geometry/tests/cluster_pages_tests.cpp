@@ -356,6 +356,52 @@ TEST_CASE("cluster pages: the permutation keeps the geometry, the DAG, and the c
                     source_of_cluster.size() * sizeof(u32)) == 0);
 }
 
+// W430: a group with no coarser version is laid out with the root, ahead of every coarser group
+// that has one. The terrain of the case below ends its DAG only at the top, where that rule moves
+// nothing, so here it is merged with a patch of two triangles, whose DAG ends at the finest level.
+TEST_CASE("cluster pages: the partition puts a fine group with no parent where the builder does") {
+  ClusterLodMesh parts[2];
+  ClusterLodMesh mesh;
+  std::string error;
+  for (u32 p = 0; p < 2; ++p) {
+    Vector<Vec3> positions;
+    Vector<u32> indices;
+    make_terrain(p == 0 ? 129 : 2, 10.0f, positions, indices);
+    REQUIRE_MESSAGE(build_cluster_lod(positions, indices, ClusterLodOptions{}, parts[p], &error),
+                    error);
+  }
+  REQUIRE(merge_cluster_lod(parts, mesh));
+  const u32 count = mesh.mesh.clusters.size();
+  u32 stuck = count;
+  Vector<u32> bytes(count);
+  for (u32 c = 0; c < count; ++c) {
+    if (mesh.lod[c].level == 0 && mesh.lod[c].parent_error >= k_lod_terminal_error) stuck = c;
+    bytes[c] = cluster_page_bytes(mesh.mesh, c);
+  }
+  REQUIRE(stuck < count);
+  ClusterPagesOptions options;
+  options.page_bytes = 2048;
+  Vector<u32> page_of;
+  u32 page_count = 0;
+  REQUIRE_MESSAGE(partition_cluster_pages(std::span<const ClusterLodDesc>(mesh.lod.data(), count),
+                                          std::span<const u32>(bytes.data(), count), options,
+                                          page_of, page_count, &error),
+                  error);
+  u32 coarser_behind = 0;
+  for (u32 c = 0; c < count; ++c)
+    if (mesh.lod[c].level > 0 && page_of[c] > page_of[stuck]) ++coarser_behind;
+  CHECK(coarser_behind > 0);
+
+  ClusterPages pages;
+  Vector<u32> source_of_cluster;
+  REQUIRE_MESSAGE(build_cluster_pages(mesh, options, pages, &error, &source_of_cluster), error);
+  CHECK(page_count == pages.pages.size());
+  u32 differ = 0;
+  for (u32 c = 0; c < count; ++c)
+    differ += page_of[source_of_cluster[c]] != pages.page_of_cluster[c] ? 1u : 0u;
+  CHECK(differ == 0);
+}
+
 // W430: the reach census counts pages in a scene that was loaded whole and kept no page table, so
 // the partition is asked of the descriptors alone: of the DAG as the builder left it, of the DAG
 // after its layout renumbered its clusters and groups, and of one mesh of a merged scene, whose
