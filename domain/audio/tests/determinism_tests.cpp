@@ -377,6 +377,182 @@ TEST_CASE("a streamed clip mixes to the stored clip's pinned bytes") {
   CHECK(hash == 0xe614cc3f511842e7ull);
 }
 
+namespace {
+
+// A session through submixes (S41): three of them, one under another and one beside, a low-pass
+// from the tree, others switched on, moved and taken off, gains ramping on a submix and on the
+// plain master above it, a submix that falls silent with its low-pass still ringing, one that is
+// muted, a voice that changes its bus, and the master clipping. Voices play on sfx itself beside
+// its child, and on ambient through two plain buses under it, so the order that voices and submixes
+// are summed in is in the bytes.
+constexpr ChannelMapping k_front = ChannelMapping::FrontPair;
+constexpr u8 k_bus_steps = 5;
+constexpr u8 k_bus_rain = 6;
+constexpr u8 k_bus_near_rain = 7;
+constexpr BusDesc k_submix_tree[] = {
+    {"master", k_no_parent, 1.0f, false, k_front, false, 0.0f},
+    {"music", k_bus_master, 1.0f, true, k_front, false, 0.0f},
+    {"sfx", k_bus_master, 0.8f, false, k_front, true, 0.0f},
+    {"voice", k_bus_master, 1.0f, false, k_front, false, 0.0f},
+    {"ambient", k_bus_master, 0.9f, false, k_front, true, 2500.0f},
+    {"steps", k_bus_sfx, 0.7f, false, k_front, true, 0.0f},
+    {"rain", k_bus_ambient, 0.6f, false, k_front, false, 0.0f},
+    {"near rain", 6, 1.1f, false, k_front, false, 0.0f},
+};
+
+Vector<f32> run_submix_session(ChannelLayout layout, std::span<const u32> calls = k_whole) {
+  const Vector<f32> tone = exact_sine(12000, 48, 0.5f);
+  const Vector<f32> pad = exact_sine(9600, 96, 0.4f, 2);
+  const Vector<f32> hiss = lcg_noise(6000, 42, 0.3f);
+  ClipStore clips;
+  MixerConfig config;
+  config.voices = 8;
+  config.layout = layout;
+  config.ramp_frames = 480;
+  config.limiter = LimiterMode::Off;
+  config.buses = k_submix_tree;
+  Mixer mixer(clips, config);
+  REQUIRE(mixer.layout() == layout);
+  REQUIRE(mixer.bus_count() == 8u);
+  REQUIRE(mixer.submix_count() == 3u);
+  const ClipHandle tone_clip = clips.add_pcm(Id128{8, 1}, tone, 1);
+  const ClipHandle pad_clip = clips.add_pcm(Id128{8, 2}, pad, 2);
+  const ClipHandle hiss_clip = clips.add_pcm(Id128{8, 3}, hiss, 1);
+
+  VoiceHandle walker;
+  VoiceHandle rain;
+  VoiceHandle drops;
+  const u32 channels = mixer.channels();
+  Vector<f32> all;
+  Vector<f32> block;
+  block.resize_exact(k_block_frames * channels);
+  for (u32 b = 0; b < k_blocks; ++b) {
+    mixer.update();
+    if (b == 0) {
+      PlayParams p;
+      p.clip = pad_clip;
+      p.gain = 0.5f;
+      p.loop = true;
+      p.bus = k_bus_music;
+      mixer.play(p);
+      p = PlayParams{};
+      p.clip = tone_clip;
+      p.pitch = 1.21f;
+      p.loop = true;
+      p.bus = k_bus_steps;
+      p.source.position = Vec3{2.0f, 0.0f, -1.0f};
+      walker = mixer.play(p);
+      p = PlayParams{};
+      p.clip = hiss_clip;
+      p.loop = true;
+      p.bus = k_bus_rain;
+      p.source.position = Vec3{-3.0f, 0.0f, 1.0f};
+      rain = mixer.play(p);
+      p.bus = k_bus_near_rain;
+      p.pitch = 0.83f;
+      p.source.position = Vec3{1.0f, 0.5f, 2.0f};
+      drops = mixer.play(p);
+      p = PlayParams{};
+      p.clip = hiss_clip;  // on sfx itself, beside its child, and over in 7,692 frames
+      p.pitch = 0.78f;
+      p.source.position = Vec3{4.0f, 0.0f, -2.0f};
+      mixer.play(p);
+    }
+    if (b == 4) mixer.set_bus_lowpass(k_bus_sfx, 900.0f);
+    if (b == 6) mixer.set_bus_lowpass(k_bus_ambient, 300.0f);
+    if (b == 7) mixer.set_bus_gain(k_bus_sfx, 0.4f);
+    if (b == 10) mixer.set_bus_lowpass(k_bus_sfx, 12000.0f);
+    if (b == 12) mixer.set_bus_gain(k_bus_master, 0.7f);
+    if (b == 14) {
+      VoiceParams v;
+      v.pitch = 1.21f;
+      v.loop = true;
+      v.bus = k_bus_ambient;
+      mixer.set_params(walker, v);
+    }
+    if (b == 17) mixer.set_bus_lowpass(k_bus_ambient, 0.0f);
+    if (b == 20) mixer.set_bus_lowpass(k_bus_ambient, 60.0f);
+    if (b == 22) {
+      mixer.stop(walker);
+      mixer.stop(rain);
+      mixer.stop(drops);  // nothing plays on ambient: 60 Hz of tail
+    }
+    if (b == 26) {
+      PlayParams p;
+      p.clip = tone_clip;
+      p.loop = true;
+      p.bus = k_bus_steps;
+      p.pan = 0.4f;
+      p.source.flags = k_source_2d;
+      walker = mixer.play(p);
+    }
+    if (b == 28) mixer.set_bus_gain(k_bus_steps, 0.0f);
+    if (b == 33) mixer.set_bus_gain(k_bus_steps, 0.9f);
+    if (b == 36) mixer.set_bus_gain(k_bus_master, 5.0f);  // into the clip
+    if (b == 40) mixer.set_bus_gain(k_bus_master, 1.0f);
+    u32 done = 0;
+    for (const u32 n : calls) {
+      mixer.render(block.data() + static_cast<usize>(done) * channels, n);
+      done += n;
+    }
+    REQUIRE(done == k_block_frames);
+    all.append(std::span<const f32>(block.data(), block.size()));
+  }
+
+  // The session has to have done what it says.
+  const MixerStats stats = mixer.stats();
+  const ControlStats& control = mixer.control_stats();
+  CHECK(control.plays == 6u);
+  CHECK(control.bus_lowpasses == 5u);
+  CHECK(control.bus_gains == 6u);
+  CHECK(control.refused_params == 0u);
+  CHECK(control.events == 4u);  // the one-shot ran out and three voices faded
+  CHECK(stats.stale_commands == 0u);
+  CHECK(stats.clipped_samples > 0u);
+  return all;
+}
+
+// **S41_PIN_OWED**: the two hashes below are owed by the first MSVC build of this session
+// (msvc-debug, as the pins above), which prints them; GCC and Clang must then reproduce them. 0
+// stands for a pin not taken yet and fails the case.
+constexpr u64 S41_PIN_OWED = 0;
+constexpr u64 k_submix_stereo_pin = S41_PIN_OWED;
+constexpr u64 k_submix_51_pin = S41_PIN_OWED;
+
+}  // namespace
+
+// Buses that carry a signal keep the claim: the same bytes from every toolchain, pinned for two
+// layouts, and from any division of the frames into calls.
+TEST_CASE("a session through submixes and their low-passes is its own pinned output") {
+  const struct {
+    ChannelLayout layout;
+    u64 pinned;
+  } sessions[] = {{ChannelLayout::Stereo, k_submix_stereo_pin},
+                  {ChannelLayout::Surround51, k_submix_51_pin}};
+  for (const auto& s : sessions) {
+    CAPTURE(layout_name(s.layout));
+    const Vector<f32> first = run_submix_session(s.layout);
+    REQUIRE(first.size() == k_blocks * k_block_frames * layout_channels(s.layout));
+    CHECK(run_submix_session(s.layout) == first);
+    const u64 hash = hash_mix(s.layout, {first.data(), first.size()});
+    MESSAGE(std::string(layout_name(s.layout)) << " submix session hash " << hex64(hash));
+    CHECK(hash == s.pinned);
+  }
+}
+
+TEST_CASE("a session through submixes is the same bytes whatever the render calls' sizes") {
+  constexpr u32 thirds[] = {160, 160, 160};
+  constexpr u32 ragged[] = {7, 473};
+  constexpr u32 many[] = {1, 64, 63, 64, 128, 32, 128};
+  for (const ChannelLayout layout : {ChannelLayout::Stereo, ChannelLayout::Surround51}) {
+    CAPTURE(layout_name(layout));
+    const Vector<f32> whole = run_submix_session(layout);
+    CHECK(run_submix_session(layout, thirds) == whole);
+    CHECK(run_submix_session(layout, ragged) == whole);
+    CHECK(run_submix_session(layout, many) == whole);
+  }
+}
+
 TEST_CASE("under the ceiling the limited session is the plain one, 5 ms later, bit for bit") {
   Options limited;
   limited.limiter = true;
