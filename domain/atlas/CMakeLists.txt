@@ -5,7 +5,7 @@
 # docs/experiments/e10-generated-props.md). A content-build step, not a runtime one: nothing in the
 # renderer links it.
 engine_module(NAME atlas LAYER domain
-  DEPS base containers math hash time jobs io image geometry assets
+  DEPS base containers math hash time jobs io image geometry assets texture
   EXTERNAL_DEPS xatlas meshoptimizer
   SOURCES src/repack.cpp src/rebake.cpp src/proxy_charts.cpp)
 

@@ -5,10 +5,11 @@ add_subdirectory(geometry)
 add_subdirectory(materials)
 add_subdirectory(anim)
 add_subdirectory(assets)
-# After assets: the atlas step rewrites an imported mesh (`assets::MeshData`) in place.
-add_subdirectory(atlas)
 # After geometry: the built texture, whose per-image records a `.clusters` container carries.
 add_subdirectory(texture)
+# After assets: the atlas step rewrites an imported mesh (`assets::MeshData`) in place. After
+# texture: the rebake's sRGB tables are the texture build's (roadmap G7).
+add_subdirectory(atlas)
 # After atlas and texture: the content build calls the atlas step and the texture build, so it
 # sits above geometry, assets, atlas and texture, and engine-content and engine-host both link it.
 add_subdirectory(content_build)

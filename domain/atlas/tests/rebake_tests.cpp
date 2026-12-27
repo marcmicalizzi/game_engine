@@ -2,13 +2,19 @@
 // a rotated and a mirrored layout, the normal-map conversion against a known answer, the dilation,
 // and the same bytes at any thread count.
 
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <domain/atlas/repack.h>
+#include <domain/texture/texture_build.h>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 using namespace engine;
 using namespace engine::atlas;
@@ -119,6 +125,63 @@ TEST_CASE(
   CHECK(interior == 36);  // the diagonal's 8 centres lie on the edge and count as inside
   CHECK(ring == 13);      // the next two diagonals, 0.71 and 1.41 texels out; the third is 2.12
   CHECK(none == 15);
+}
+
+// Roadmap G7. The rebake's two sRGB tables are made with no C library call, so their bytes are one
+// value on every toolchain, and this pins it. **What the pin proves here is little**: the two Linux
+// presets that produced it (Clang 18 and GCC 13, 2026-12-23) share one C library, glibc 2.39, so
+// their agreement says nothing about another library. It is there for the build that has another
+// one (MSVC's): that build reproduces these two words, or the tables are not what the row says.
+TEST_CASE("atlas: the rebake's sRGB tables are the same bytes from every toolchain") {
+  const std::span<const f32> decode = texture::srgb_decode_table();
+  const std::span<const u8> encode = rebake_srgb_encode_table();
+  REQUIRE(decode.size() == 256);
+  REQUIRE(encode.size() == 65536);
+  const u64 decode_hash = hash_bytes(decode.data(), decode.size() * sizeof(f32));
+  const u64 encode_hash = hash_bytes(encode.data(), encode.size());
+  char words[64];
+  std::snprintf(words, sizeof(words), "decode 0x%016llx, encode 0x%016llx",
+                static_cast<unsigned long long>(decode_hash),
+                static_cast<unsigned long long>(encode_hash));
+  MESSAGE("sRGB tables: " << std::string(words));
+  CHECK(decode_hash == 0x1a0ebe3a13e6ce9bull);
+  CHECK(encode_hash == 0x907e97374ebfa124ull);
+
+  // The bound the `pow` tables met, and these meet: codes never fall as light rises, both ends are
+  // exact, and every code survives the trip to linear and back through the 16-bit index the
+  // rebake's encode makes of it.
+  CHECK(encode[0] == 0);
+  CHECK(encode[65535] == 255);
+  for (u32 i = 1; i < 65536; ++i)
+    CHECK(encode[i] >= encode[i - 1]);
+  for (u32 n = 0; n < 256; ++n) {
+    const u32 index = static_cast<u32>(std::floor(decode[n] * 65535.0f + 0.5f));
+    CHECK(encode[index] == n);
+  }
+
+  // Against this C library's `pow`, as the tables were made until G7: how many entries differ and
+  // by how much. Zero and zero on glibc 2.39. A library that rounds an entry the other way shows
+  // here as a count, not a failure, up to what a `pow` within an ulp can move: a decode entry by
+  // one f32 step, an encode entry by one code.
+  u32 decode_moved = 0;
+  u32 encode_moved = 0;
+  for (u32 n = 0; n < 256; ++n) {
+    const f64 c = static_cast<f64>(n) / 255.0;
+    const f32 old = static_cast<f32>(c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4));
+    if (old == decode[n]) continue;
+    ++decode_moved;
+    CHECK((std::nextafter(old, 2.0f) == decode[n] || std::nextafter(old, -1.0f) == decode[n]));
+  }
+  for (u32 i = 0; i < 65536; ++i) {
+    const f64 l = static_cast<f64>(i) / 65535.0;
+    const f64 c = l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
+    const i32 old = static_cast<i32>(std::floor(std::clamp(c, 0.0, 1.0) * 255.0 + 0.5));
+    if (old == static_cast<i32>(encode[i])) continue;
+    ++encode_moved;
+    CHECK(std::abs(old - static_cast<i32>(encode[i])) == 1);
+  }
+  MESSAGE("entries that differ from this C library's pow: decode "
+          << decode_moved << " of 256, encode " << encode_moved << " of 65536");
 }
 
 TEST_CASE("atlas: an identity layout rebakes to the source, sRGB through linear light and back") {
