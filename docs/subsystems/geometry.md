@@ -480,8 +480,8 @@ library, `SceneDesc::lod` for the renderer's own import, and one constant for al
 would build every import again to do it; it comes on by default only on the owner's word, after
 pictures. Not asked for, a build is the one before the rule: the same bytes under the same key, the
 source never asked which of its parts are closed, so it costs nothing; the rule's counts are then
-left out of the build's summary. It bounds the loose-island rule and does nothing without it. The part borders (below) are asked for apart from it, and the two may be
-asked for together.
+left out of the build's summary. It bounds the loose-island rule and does nothing without it. The
+part borders (below) are asked for apart from it, and the two may be asked for together.
 
 **What it does, by the kind of part**, read from the triangles alone:
 
@@ -525,10 +525,10 @@ of those are town houses of 5,458 to 21,631 triangles and 10 to 13 materials: no
 primitive, none when the primitives are joined by position, none with positions merged to a
 millimetre, and every level with the rule has the triangles, errors and reach it has without it, up
 to 4.1, 1.3 and 8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11
-materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m
-outside at the worst. What keeps the houses and the roof inside today is `--no-loose-islands`, 0 m
-outside for all four, whose coarsest cuts are 363, 473, 406 and 333 triangles where they are 297,
-405, 387 and 301. Finding out that a part is open costs little where it is asked for: 19 to 119 ms
+materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the
+triangle, 1.9 m outside at the worst. What keeps the houses and the roof inside today is
+`--no-loose-islands`, 0 m outside for all four, whose coarsest cuts are 363, 473, 406 and 333
+triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs little where it is asked for: 19 to 119 ms
 summed over the parts of three of these files, 2.5 to 6 % of their builds (a debug build beside
 other work, three runs each, so an upper bound).
 

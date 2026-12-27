@@ -101,7 +101,7 @@ const char* k_usage =
     "      --bound-closed-parts  hold each closed loose part (a box, a stone) inside its group's\n"
     "                            box where the loose-island rule grows it (off by default; no\n"
     "                            effect on open parts; loose_islands then counts closed_parts)\n"
-    "      --no-hold-borders    ignore the nodes whose extras.hold_borders asks that their open\n"
+    "      --no-hold-borders     ignore the nodes whose extras.hold_borders asks that their open\n"
     "                            borders be held (the 'before' of a pair; the summary's\n"
     "                            held_borders says what is held)\n"
     "      --generator-loose-islands  a measurement: build a generated mesh's decimated levels\n"
