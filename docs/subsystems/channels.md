@@ -1630,11 +1630,12 @@ it as the bed is wide. It alone would miss a course of a hundred metres in a bed
 no course is left out and each prints its metres beside the width. With a `flow.stage` or a runoff
 of 0 and no source no stream is larger than another, so all three counts are 0 though the beds
 overlap as they did. The clipped step is for a larger stream that winds, where the nearest place
-jumps from one limb to the next. A tributary in its own trunk's bed is counted, and so is a dry link, whose cut is laid all the same. **Not counted**: an author's line,
-which has no flood bed and is no link; two entries' links against each other; and a course inside a
-larger link's channel where that link has no flood bed. A larger stream is a link from junction to
-junction with no bed near either, so a course that runs on past a junction comes out as two, each
-held against its own link's bed.
+jumps from one limb to the next. A tributary in its own trunk's bed is counted, and so is a dry
+link, whose cut is laid all the same. **Not counted**: an author's line, which has no flood bed and
+is no link; two entries' links against each other; and a course inside a larger link's channel where
+that link has no flood bed. A larger stream is a link from junction to junction with no bed near
+either, so a course that runs on past a junction comes out as two, each held against its own link's
+bed.
 
 **What it costs** follows the lines' length, never every point against every bed: each cell's length
 of a line with a bed marks the cells its box touches, the marks are sorted, and each kept point is
