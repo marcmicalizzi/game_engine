@@ -481,6 +481,9 @@ TEST_CASE("closed parts: a build that is not asked makes the levels it made befo
     CHECK(lod.aggregate.closed_parts == (pin.bounded ? pin.parts->closed_count : 0u));
     CHECK((lod.aggregate.closed_grown > 0) == pin.bounded);
     CHECK((reach.outside > 0.25) == !pin.bounded);
+    // No part here is open, so an asked build has none to count; and one that was not asked keeps
+    // no sums. With them the wall's would count 4 groups.
+    CHECK(lod.aggregate.open_short == 0);
     const u64 bytes = bytes_of(lod);
     char line[96];
     std::snprintf(line, sizeof line, "%s: 0x%016llx", pin.name,

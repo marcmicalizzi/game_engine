@@ -479,7 +479,7 @@ library, `SceneDesc::lod` for the renderer's own import, and one constant for al
 `k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
 would build every import again to do it. Not asked for, a build is the one before the rule: the same
 bytes under the same key, the source never asked which of its parts are closed, so it costs nothing;
-the closed-part counts of the build's summary are then left out. It bounds the loose-island rule and
+the rule's counts are then left out of the build's summary. It bounds the loose-island rule and
 does nothing without it. The part borders (below) are asked for apart from it, and the two may be
 asked for together.
 
@@ -543,13 +543,13 @@ part beside grown open ones is held to a box those have widened. A removed part 
 what it covered and not by how far away the rest is. A far tile still stores an error of 0 for the
 form it takes. **Left for a later stage of the row: a bound on the growth of open parts**, which is
 what the measured buildings need, and the sum for open islands, whose errors have the same fault and
-would move every bought tree; `open_short` in the build's summary counts the groups it would touch.
+would move every bought tree; `open_short`, below, counts the groups it would touch.
 With it go the measured cost in triangles of a real building and a pile, and pictures of both.
 
-The build's summary (`loose_islands`) counts `open_short`, the groups whose error is under the moves
-of a corner nothing bounds, in every build; and in one that was asked, `closed_parts` and
-`open_parts` of the source, `closed_grown` of `islands_grown`, and `closed_left`, the pairs left for
-want of room in every group the rule was tried on.
+The summary of a build that was asked (`loose_islands`) counts `closed_parts` and `open_parts` of the
+source, `closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in every
+group the rule was tried on, and `open_short`, the groups whose error is under the sum of the moves
+of an open part's corner. A build that was not asked adds up no moves and has none of the five.
 
 ### Coverage errors for an imported alpha-tested part
 

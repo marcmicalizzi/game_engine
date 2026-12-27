@@ -601,6 +601,10 @@ struct VertexPool {
   std::vector<float> attributes;           // the simplifier's record, when it has one
   std::vector<unsigned char> vertex_lock;  // the caller's tags, when it has any
   std::vector<unsigned int> origin;        // the source vertex each vertex stands for
+  // Whether `moved` and the two maxima below are kept: only where the build bounds its closed parts
+  // (`LooseBuild::bound_closed`), the one thing that reads them. Every other build leaves them
+  // empty and pays for none of it.
+  bool sums = false;
   // How far each vertex has been moved from the one it stands for: the sum of its moves, one a
   // level that grew it, so never less than the distance between the two. 0 for a source vertex.
   std::vector<f64> moved;
@@ -834,9 +838,10 @@ f64 grow_least(f64 ratio, f64 radius, f64 half_width, const f64 axis[3], Growth&
 // names the copies. A copy stands for the corner it was made from (`pool.origin` names the source
 // vertex at the root of the chain), whose attribute record and tags it keeps, and two corners of
 // one island at one position are one position still (`remap`). The pool takes the source's arrays
-// over the first time anything grows. Returns the vertices added, and leaves in the pool how far
-// the farthest of them now stands from its source vertex by the sum of its moves
-// (`VertexPool::moved`). `island_of` is per triangle, ~0u for one that belongs to no island.
+// over the first time anything grows. Returns the vertices added, and, where the pool keeps the
+// sums (`VertexPool::sums`), leaves in it how far the farthest of them now stands from its source
+// vertex by the sum of its moves. `island_of` is per triangle, ~0u for one that belongs to no
+// island.
 u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& triangles,
                  const std::vector<u32>& island_of, const std::vector<Growth>& growth,
                  std::vector<unsigned char>& locks, std::vector<unsigned int>& remap) {
@@ -878,7 +883,7 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
     pool.origin.resize(base);
     for (size_t v = 0; v < base; ++v)
       pool.origin[v] = static_cast<unsigned int>(v);
-    pool.moved.assign(base, 0.0);
+    if (pool.sums) pool.moved.assign(base, 0.0);
   }
   for (size_t i = 0; i < corners.size(); ++i) {
     const Corner& corner = corners[i];
@@ -888,15 +893,19 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
       p[axis] = static_cast<f64>(pool.positions[corner.vertex * stride + axis]);
     grown_point(g, p, q);
     float grown[3];
-    f64 step_sq = 0.0;
-    for (size_t axis = 0; axis < 3; ++axis) {
+    for (size_t axis = 0; axis < 3; ++axis)
       grown[axis] = static_cast<float>(q[axis]);
-      const f64 d = static_cast<f64>(grown[axis]) - p[axis];
-      step_sq += d * d;
+    if (pool.sums) {
+      f64 step_sq = 0.0;
+      for (size_t axis = 0; axis < 3; ++axis) {
+        const f64 d = static_cast<f64>(grown[axis]) - p[axis];
+        step_sq += d * d;
+      }
+      const f64 moved = pool.moved[corner.vertex] + std::sqrt(step_sq);
+      f64& farthest = g.held ? pool.closed_moved : pool.open_moved;
+      farthest = std::max(farthest, moved);
+      pool.moved.push_back(moved);
     }
-    const f64 moved = pool.moved[corner.vertex] + std::sqrt(step_sq);
-    f64& farthest = g.held ? pool.closed_moved : pool.open_moved;
-    farthest = std::max(farthest, moved);
     // The position's class among the copies: the island's first corner at the same position.
     unsigned int canonical = static_cast<unsigned int>(base + i);
     for (size_t j = i; j > 0 && corners[j - 1].island == corner.island; --j) {
@@ -910,7 +919,6 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
       pool.attributes.push_back(pool.attributes[corner.vertex * attribute_stride + k]);
     if (mesh.vertex_lock != nullptr) pool.vertex_lock.push_back(pool.vertex_lock[corner.vertex]);
     pool.origin.push_back(pool.origin[corner.vertex]);
-    pool.moved.push_back(moved);
     remap.push_back(canonical);
     locks.push_back(
         static_cast<unsigned char>(locks[corner.vertex] & meshopt_SimplifyVertex_Protect));
@@ -1682,7 +1690,8 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
       bounds.error = std::max(bounds.error * config.simplify_error_merge_previous, error) +
                      error * config.simplify_error_merge_additive;
       // Counted and not mended (G351): the moves of an open island add up as a closed one's do,
-      // and the error keeps the largest of them. A part in a thousand is not a finding.
+      // and the error keeps the largest of them. A part in a thousand is not a finding. Never true
+      // in a build that keeps no sums (`VertexPool::sums`).
       if (loose.pool.open_moved > static_cast<f64>(bounds.error) * 1.001) ++loose.stats.open_short;
       *group_cover = std::max(below * config.simplify_error_merge_previous, cover) +
                      cover * config.simplify_error_merge_additive;
@@ -2385,6 +2394,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   LooseBuild loose;
   loose.enabled = options.loose_islands;
   loose.bound_closed = options.loose_islands && options.bound_closed_parts;
+  loose.pool.sums = loose.bound_closed;
   BuildContext ctx;
   ctx.mesh = &mesh;
   ctx.origin = &loose.pool.origin;

@@ -539,14 +539,14 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
-    loose.set("open_short", JsonValue(a.open_short));
     // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
-    // or the other, and a build that was not asked has not looked.
+    // or the other, and a build that was not asked has not looked, nor added up any moves.
     if (a.closed_parts + a.open_parts != 0) {
       loose.set("closed_parts", JsonValue(a.closed_parts));
       loose.set("open_parts", JsonValue(a.open_parts));
       loose.set("closed_grown", JsonValue(a.closed_grown));
       loose.set("closed_left", JsonValue(a.closed_left));
+      loose.set("open_short", JsonValue(a.open_short));
     }
     summary.set("loose_islands", std::move(loose));
   }

@@ -664,6 +664,9 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     REQUIRE(lod.aggregate.islands_grown > 0);
     CHECK(lod.aggregate.closed_grown == 0);
     CHECK(lod.aggregate.closed_left == 0);
+    // The moves are added up only where the build was asked: the needles have a group whose error
+    // is under a sum, and only the asked build knows of it.
+    CHECK((lod.aggregate.open_short > 0) == (bounded && !is_crown));
     const u64 bytes = bytes_of(lod);
     std::snprintf(line, sizeof line,
                   "%s: 0x%016llx; %u of %u groups' errors are under the sum of a part's moves",

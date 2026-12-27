@@ -264,6 +264,21 @@ u64 positions_held(const Output& built) {
   return positions;
 }
 
+// Whether a build's summary counts what bounding closed parts did (G351): all five counts, which
+// only a build that was asked has, or none, which is the summary from before the rule.
+void check_bound_counts(const Output& built, bool asked) {
+  JsonValue line;
+  REQUIRE(parse_json(built.text, line).ok);
+  const JsonValue* loose = line.find("loose_islands");
+  REQUIRE(loose != nullptr);
+  REQUIRE(loose->find("groups") != nullptr);
+  for (const char* key :
+       {"closed_parts", "open_parts", "closed_grown", "closed_left", "open_short"}) {
+    CAPTURE(std::string(key));
+    CHECK((loose->find(key) != nullptr) == asked);
+  }
+}
+
 void check_sections(const std::string& out, const std::vector<SectionHash>& golden) {
   const Output info = run({"info", out});
   REQUIRE_MESSAGE(info.exit_code == 0, info.text);
@@ -322,6 +337,7 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   const Output built = run({"build", mesh, out, "--jobs", "2"});
   REQUIRE_MESSAGE(built.exit_code == 0, built.text);
   CHECK(positions_held(built) == 0);  // nothing is held that was not asked for
+  check_bound_counts(built, false);
   check_sections(out, golden);
 
   std::vector<SectionHash> bound = golden;
@@ -331,6 +347,7 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   const std::string bound_out = tmp.file("bound.clusters");
   const Output bounded = run({"build", mesh, bound_out, "--bound-closed-parts", "--jobs", "2"});
   REQUIRE_MESSAGE(bounded.exit_code == 0, bounded.text);
+  check_bound_counts(bounded, true);
   check_sections(bound_out, bound);
 
   for (SectionHash& row : golden) {

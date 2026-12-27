@@ -184,7 +184,8 @@ struct ClusterLodOptions {
   // the loose-island rule only inside the box of its group, and the level's error is at least the
   // sum of the moves its corners have made. An open part, which a leaf card is, has neither. Read
   // only with `loose_islands`; `cluster_cache_key` takes it when both are set. False is the build
-  // before the rule, byte for byte: the source is not asked which of its parts are closed.
+  // before the rule, byte for byte: the source is not asked which of its parts are closed, and no
+  // corner's moves are added up.
   bool bound_closed_parts = false;
 };
 
@@ -226,7 +227,7 @@ struct AggregateStats {
       0;  // regular or sloppy results raised to the extent of an island they removed
   // The source's own parts, counted once a build and not a level: closed when every edge joins at
   // least two triangles whose third corners are not all one point, open for one edge that does not.
-  // These two and the next two are 0 unless the build was asked to bound its closed parts
+  // These two and the next three are 0 unless the build was asked to bound its closed parts
   // (`bound_closed_parts`).
   u32 closed_parts = 0;
   u32 open_parts = 0;
@@ -234,9 +235,9 @@ struct AggregateStats {
   // Pairs left as they were, the closed survivor having no room to grow, in every group the island
   // rule was tried on, one that then left all its pairs among them.
   u32 closed_left = 0;
-  // Groups whose error is under the sum of the moves of a corner of an island that is **not
-  // bounded** (an open one, or any where the build was not asked): the error a cut goes by says
-  // less than that corner has moved. Counted in every build, and nothing done about it.
+  // Groups whose error is under the sum of the moves of a corner of an open island, which nothing
+  // bounds: the error a cut goes by says less than that corner has moved. Counted, and nothing
+  // done about it; a build that was not asked keeps no sums to count it by.
   u32 open_short = 0;
 };
 
