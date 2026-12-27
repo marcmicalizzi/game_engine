@@ -969,8 +969,8 @@ f64 grown_area(const clodMesh& mesh, const std::vector<unsigned int>& indices,
 //  - **It is moved back inside** by the least that will do on each axis, whole.
 //  - `moved` is measured, corner by corner, the move back included.
 //
-// Returns the area the island then has: `wanted`, or less where the box or that ratio stops it. What
-// is short is the caller's to refuse or to count.
+// Returns the area the island then has: `wanted`, or less where the box or that ratio stops it.
+// What is short is the caller's to refuse or to count.
 f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
                   const std::vector<unsigned int>& indices, const IslandTriangles& of, u32 id,
                   f64 wanted, Growth& growth) noexcept {

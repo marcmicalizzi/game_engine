@@ -422,10 +422,11 @@ TEST_CASE("island bounds: a sheet's slight relief is raised by no more than the 
   // upright cards 22 by 40 m, as tall as the box, at its middle on z.
   //
   // The order and the one group are the last case's: every centre is on one line along x, ten
-  // cards, the two, twelve cards. A card's corners stand on odd whole metres to the left, 1 more than a
-  // multiple of four at one end and 3 at the other, and on halves to the right, 22 m apart where
-  // the cards step by 3, so no two parts share one. A card can only be widened, to 44 m, and has
-  // its pair's area. The cards are 19,360 m2, over half of the mesh, and have the shortest sides.
+  // cards, the two, twelve cards. A card's corners stand on odd whole metres to the left, 1 more
+  // than a multiple of four at one end and 3 at the other, and on halves to the right, 22 m apart
+  // where the cards step by 3, so no two parts share one. A card can only be widened, to 44 m, and
+  // has its pair's area. The cards are 19,360 m2, over half of the mesh, and have the shortest
+  // sides.
   const auto make = [](f32 length) {
     Source out;
     const auto card = [&](f32 centre) {

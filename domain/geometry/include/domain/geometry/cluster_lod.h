@@ -244,11 +244,12 @@ struct AggregateStats {
   // done about it; a build that was not asked keeps no sums to count it by.
   u32 open_short = 0;
   // What the source's box left no room for (geometry.md, "A grown island stays inside its source"),
-  // or room only where it would have bent a part for little area, on every build with the rule on. Pairs left as they were because the survivor, one no group's
-  // box holds, could have had under three quarters of the area of both, counted as `closed_left`
-  // is; islands given less than the area they were to have, by a pairing or by a regular level's
-  // giving back; and the area those are short of, in square metres of the mesh. The last two are
-  // summed over every group of every level, so a loss a level hands to the next is not the mesh's.
+  // or room only where it would have bent a part for little area, on every build with the rule on.
+  // Pairs left as they were because the survivor, one no group's box holds, could have had under
+  // three quarters of the area of both, counted as `closed_left` is; islands given less than the
+  // area they were to have, by a pairing or by a regular level's giving back; and the area those
+  // are short of, in square metres of the mesh. The last two are summed over every group of every
+  // level, so a loss a level hands to the next is not the mesh's.
   u32 pairs_left = 0;
   u32 cut_short = 0;
   f64 area_lost = 0.0;
