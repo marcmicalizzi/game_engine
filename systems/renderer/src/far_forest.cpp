@@ -33,15 +33,17 @@ tunables::Float far_min_height{
 tunables::Int far_max_triangles{
     "renderer.far_forest.max_triangles", static_cast<i64>(k_far_max_triangles), 1, 1 << 20,
     "A mesh whose coarsest form has more triangles than this is never merged into a far tile, and "
-    "draws nothing past the ring unless unfit_as_ring_form is on (renderer.md, \"The far "
+    "draws nothing past the ring unless unfit_as_ring_form draws it there (renderer.md, \"The far "
     "forest\")"};
 // R537 (renderer.md, "A mesh its coarsest form does not stand for").
 tunables::Bool far_unfit_as_ring_form{
     "renderer.far_forest.unfit_as_ring_form", false,
-    "Past the world's ring, draw a mesh whose coarsest form's error is too large for the distance, "
-    "or that is over max_triangles, as instances of its outermost ring form in place of merging or "
-    "dropping it; read at the load, and counted there either way (renderer.md, \"The far "
-    "forest\")"};
+    "Past the world's ring, draw each instance of a mesh whose coarsest form's error is too large "
+    "for the distance, or that is over max_triangles, as its outermost ring form; a mesh whose ring "
+    "form carries motion stays as it was, merged or not drawn. Read at the load. Each one drawn so "
+    "also takes pairs of the cap, parked or not, a second collision body, a second crown sound "
+    "where it has leaves and a place on the overhead map (renderer.md, \"A mesh its coarsest form "
+    "does not stand for\")"};
 // R412 (renderer.md, "How it casts"): indexed by `FarStandLight`.
 constexpr const char* k_stand_light_choices[] = {"off", "untraced", "statistics"};
 static_assert(std::size(k_stand_light_choices) ==
