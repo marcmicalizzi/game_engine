@@ -191,6 +191,9 @@ struct Shot {
   u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
   u32 live = 0;    // and its live grids
   u32 ground = 0;  // and the block's ground word (`GpuScene::water_ground_mesh`)
+  // W445: the level each texture of the scene is resident from, and the bound's late count.
+  std::vector<u32> texture_tops;
+  u64 texture_late = 0;
 };
 
 struct Restore {
@@ -212,7 +215,8 @@ struct ShotDesc {
   bool volume = true;
   bool objects = false;  // W369: `renderer.water.refract_objects`
   bool light_volumes = true;
-  bool linear = false;  // capture the linear radiance (`DisplayEncoding::Linear`)
+  bool linear = false;                    // capture the linear radiance (`DisplayEncoding::Linear`)
+  const std::string* log_gltf = nullptr;  // W445: the `log` mesh's whole file, null for the box
   const char* log_color = "0.85, 0.8, 0.2";
   // The `log` mesh's half width, height and half depth (W369's stone, post and plank use the slot).
   f32 log_hx = 0.6f;
@@ -240,7 +244,9 @@ inline void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& da
                                                    : "renderer.material.vertex_color=false"));
   {
     std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
-    file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color, d.log_vertex_color);
+    file << (d.log_gltf != nullptr
+                 ? *d.log_gltf
+                 : box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color, d.log_vertex_color));
   }
   {
     std::ofstream file(tmp.file("plate.gltf"), std::ios::binary);
@@ -309,6 +315,12 @@ inline void shoot_scene(const gfx::Device& device, const ShotDesc& d, const Scen
     out[s].shores = scene.water_shore_count();
     out[s].live = scene.water_live_count();
     out[s].ground = scene.water_ground_mesh();
+    Vector<GpuScene::TextureRecord> textures;
+    scene.texture_records(textures);
+    out[s].texture_tops.clear();
+    for (const GpuScene::TextureRecord& texture : textures)
+      out[s].texture_tops.push_back(texture.top);
+    out[s].texture_late = scene.texture_bound_active() ? scene.texture_bound_use().late : 0;
   }
 }
 
