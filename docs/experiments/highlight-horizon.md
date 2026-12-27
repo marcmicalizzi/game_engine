@@ -1,10 +1,10 @@
 # A rough metal in shade: the horizon in its highlight
 
-Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; the plain overlap chosen, and nothing
-drawn.** A sum of the engine's own lobe and three closed forms, with three treatments of the rough end and
-three forms that know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is
-from the sum, and [the form the resolve will draw](#the-form-chosen) is taken from those tables by a
-criterion set before the last of them was printed. No shader has changed.
+Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; the overlap widened by two ramps
+chosen, and nothing drawn.** A sum of the engine's own lobe and three closed forms, with three treatments of
+the rough end and three forms that know the surface's F0, are in `domain/gfx/tests`. Their case prints how
+far each form is from the sum, and [the form the resolve will draw](#the-form-chosen) is taken from those
+tables. No shader has changed.
 
 ## The question
 
@@ -327,9 +327,10 @@ What each costs, by reading, to a pixel that has the three cosines and the lobe'
 
 ### The form chosen
 
-**The resolve will draw the plain overlap.** The overlap widened by two ramps was the last form tried, and
-the criterion was set before it was printed. It would be the form if it kept both of these, and the plain
-overlap if it failed either; the ramps were not to be moved to pass:
+**The form stage 1b builds is the overlap widened by two ramps** (2026-12-27), with the ramps as they were
+printed. It was the last form tried, and a criterion was set before it was printed. It was to be the form if
+it kept both of these, and the plain overlap if it failed either; the ramps were not to be moved to
+pass, and none has been:
 
 1. at each of six F0s its mean, and its means over roughness 0.2 to 0.3, over 0.4 to 0.6 and over 0.8 and 1,
    are each no more than 0.003 behind the nearer of the two overlaps there;
@@ -337,7 +338,19 @@ overlap if it failed either; the ramps were not to be moved to pass:
 
 **It fails the first in two of its 24 places**: over roughness 0.8 and 1, at F0 0.08 by 0.0147 and at 0.12
 by 0.0096. The F0 ramp is a quarter and a half up there, and at a rough surface the widened form is already
-the nearer one. It keeps the second, by 0.002 at roughness 0.3.
+the nearer one. It keeps the second: its worst is +0.0279 of the 0.03, at roughness 0.3.
+
+**So by the rule as set the plain overlap was the form, and that clause is withdrawn**, because the print
+shows it naming the worse of the two by the criterion's own measure. The comparison stands as printed:
+
+- in every one of the 24 places the two ramps are nearer the sum than the plain overlap or level with it to
+  the third decimal (at the most 0.0003 behind, over roughness 0.2 to 0.3 at F0 0.08). The plain overlap
+  fails the first part itself, by up to 0.088, at F0 1 over roughness 0.8 and 1. The first part weighs a form
+  against the better of the two overlaps, and a rule whose fallback is nowhere nearer, by more than that,
+  than the form it refuses does not choose a form;
+- by the mean over all the points, the two ramps are level with or nearer than **both** overlaps at every one
+  of the six F0s;
+- the second part, the horizon's edge on a metal up to roughness 0.3, they keep.
 
 | F0 | Form | Largest | Where | Mean | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 | Mean, 0.8 and 1 |
 |---|---|---|---|---|---|---|---|
@@ -384,23 +397,25 @@ The horizon's edge, the mirror on it, n·v 0.5, tilt 30, azimuth 0:
 | 0.2 | 0.4 | 0.5800 | 0.5334 | -0.0466 | 0.7605 | 0.6785 | +0.0985 |
 | 0.2 | 0.5 | 0.6503 | 0.5695 | -0.0808 | 0.7934 | 0.7934 | +0.1432 |
 
-What is given up, and what is taken:
+What it costs:
 
-- **The criterion weighs a form against the nearer overlap place by place, and the plain overlap would not
-  keep it either.** In the two places that refuse the two ramps the plain overlap is further out, 0.085 and
-  0.094 against 0.069 and 0.056, and from F0 0.2 up it is the furthest of the three in every mean but those
-  over 0.2 to 0.3. What it has is a derivation with no constant chosen by hand, the least cost of the three,
-  and the right half at the smooth end.
-- **On a metal the plain overlap's horizon has too little sky at its edge**, so it is too dark there under a
-  sky brighter than the ground: at the table's view by 0.05 of the way from ground to sky at roughness 0.3,
-  0.09 at 0.4 and 0.12 at 0.5. By two ramps the edge is too bright instead, from
-  roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
-- At F0 0.2 the two ramps are 0.06 too bright there already at roughness 0.3, which the criterion, set for
-  F0 1, did not ask.
+- **A rough surface between a dielectric and a metal**, where the widened form is the nearer: over roughness
+  0.8 and 1 the mean error is 0.069 at F0 0.08, where the widened form has 0.054 and the plain overlap
+  0.085, and 0.056 at F0 0.12, where they have 0.047 and 0.094. If pictures show that band wrong, the lever
+  is the lower end of the ramp in F0, and it is moved only with pictures.
+- **The horizon's edge on a rough metal is too bright** under a sky brighter than the ground: at the table's
+  view by 0.057 of the way from ground to sky at roughness 0.4, and by 0.100 at 0.5, where the form is the
+  widened one. The plain overlap is too dark there, by 0.052, 0.088 and 0.125 at roughness 0.3, 0.4 and 0.5.
+- **At F0 0.2 the edge is too bright already at roughness 0.3**, by 0.0595, over the 0.03 that the second
+  part allows at F0 1; the plain overlap is 0.021 too dark there.
+- Two constants chosen by hand, the ramps' ends, and the ten or so operations they take; the plain overlap
+  has neither.
 
-**What it decides.** The form goes into the resolve as a third value of the constant 458
+**What it decides.** The form goes into the resolve as value 2 of the constant 458
 (`renderer.ambient.highlight` becoming a choice of three), behind that setting and **off by default**, at
-the primary surface alone, with the sky read along the lobe. A traced hit and a clear coat follow it. A ray
+the primary surface alone, with the sky read along the lobe. Pictures decide whether it is ever on: no card
+has drawn it, stage 1b is not started, and the tables that choose it are MSVC's alone, not yet printed by
+GCC or Clang. A traced hit and a clear coat follow it. A ray
 carried further for metals is R71's glossy stage. Stage 1b owes the form in single precision beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
 arguments are differences of nearly equal numbers.

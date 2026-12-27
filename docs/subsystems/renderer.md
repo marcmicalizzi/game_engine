@@ -3524,7 +3524,7 @@ to move, on a card, and first with no device that what it would move could be se
 **The horizon in a rough highlight** (roadmap R539, stage 1a, 2026-12-27; no shader changed). The light
 along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a horizon far
 too soft. The answer is the share of the lobe above the world's horizon in closed form. The form that is to
-go in, as a third value of this switch and off by default, is the plain overlap, picked from what
+go in, as a third value of this switch and off by default, is the overlap widened by two ramps, from what
 `highlight_horizon_tests.cpp` prints of each form against the lobe summed
 ([the page](../experiments/highlight-horizon.md#the-form-chosen)).
 
