@@ -333,9 +333,8 @@ TEST_CASE("refused tiles: a tile the room refuses draws the load's placements an
 
   Stage s(scene, one_ring(), 3);
   s.step(at(0, 0));
-  // The premise: the room is full of the nearest tiles' rocks, and it was asked for more.
+  // The premise: the room is full of the nearest tiles' rocks, and it refused the other six.
   REQUIRE(s.host.held.size() == 3u);
-  REQUIRE(s.placements.meshes().stats().refused != 0u);
   REQUIRE(s.stats().mesh_starved == 6u);
 
   u32 whole = 0;
@@ -581,7 +580,7 @@ TEST_CASE("refused tiles: a room that is never full hands each tile once, whole"
     s.step(at(x, 0));
     handed_whole();
   }
-  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(s.stats().mesh_starved_peak == 0u);
   REQUIRE(s.stats().mesh_waiting == 0u);
   REQUIRE(s.stats().reformed == 0u);
   u64 newest = 0;
@@ -604,7 +603,7 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
   Stage all(scene, rings, 64);  // whole updates, where no tile ever waits
   all.step(at(4, 0));
   REQUIRE(all.stats().mesh_waiting == 0u);
-  REQUIRE(all.placements.meshes().stats().refused == 0u);
+  REQUIRE(all.stats().mesh_starved_peak == 0u);
 
   Stage s(scene, rings, 64, 1);  // one rock a budgeted commit
   s.step(at(-6, 0));
@@ -645,7 +644,7 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
     }
   }
   REQUIRE(waited != 0u);  // the premise: rocks came later than their tiles, and none was refused
-  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(s.stats().mesh_starved_peak == 0u);
   REQUIRE(whole.size() == held);
   CHECK(inside.size() >= 8u);  // the nine, but for one whose rock may come in its first commit
   CHECK(inside.size() <= 9u);
@@ -715,7 +714,7 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
   // And: tiles waited on the way, none was refused, and each one that came was built once.
   REQUIRE(came != 0u);
   REQUIRE(waited != 0u);
-  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(s.stats().mesh_starved_peak == 0u);
   REQUIRE(s.stats().mesh_waiting == 0u);
   REQUIRE(s.stats().reformed == 0u);
   REQUIRE(s.stats().tiles_built == built + came);
