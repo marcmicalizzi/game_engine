@@ -2,7 +2,7 @@
 // docs/experiments/highlight-horizon.md), with no device: the share of a specular lobe that comes
 // from above the horizon, by the lobe summed and by each closed form that could stand for it. The
 // one case holds what the derivations say and nothing else, and prints how far each form is from
-// the sum at four F0s and from each of the sum's two parts, as the tables the page wants (without
+// the sum at six F0s and from each of the sum's two parts, as the tables the page wants (without
 // -s, which prints every check that passes as well):
 //
 //   engine_gfx_tests --test-case="gfx: the share of a highlight above the horizon*"
@@ -91,16 +91,33 @@ constexpr FormByF0 k_forms_by_f0[] = {
         const horizon::Weights& fitted) {
        return horizon::horizon_by_fresnel(alpha, v, a, y, f0, fitted);
      }},
+    // Refused by the page's criterion: at F0 0.08 and 0.12 it is behind the overlap widened over
+    // roughness 0.8 and 1 (`behind_table`). It is here to show by how much, and where it is not.
+    {"refused: the overlap, widened by two ramps",
+     [](double alpha, double v, double a, double y, double f0, const horizon::Weights&,
+        const horizon::Weights&) { return horizon::horizon_two_ramps(alpha, v, a, y, f0); }},
 };
 constexpr std::size_t k_form_count = k_plain_count + std::size(k_forms_by_f0);
+
+// The last of them and the two forms it goes between, for the tables that lay the three together.
+constexpr std::size_t k_overlap = 4;
+constexpr std::size_t k_widened = 9;
+constexpr std::size_t k_two_ramps = k_form_count - 1;
+static_assert(k_forms[k_overlap].share == horizon::horizon_split_overlap);
+static_assert(k_forms[k_widened].share == horizon::horizon_wide_overlap);
 
 const char* name_of(std::size_t form) {
   return form < k_plain_count ? k_forms[form].name : k_forms_by_f0[form - k_plain_count].name;
 }
 
-// The engine's dielectric, a gem's, a dark metal's, and white.
-constexpr double k_f0s[] = {0.04, 0.2, 0.5, 1.0};
+// The engine's dielectric, two between it and the next, a gem's, a dark metal's, and white.
+constexpr double k_f0s[] = {0.04, 0.08, 0.12, 0.2, 0.5, 1.0};
 constexpr std::size_t k_f0_count = std::size(k_f0s);
+
+// A coloured metal, copper's order of channels: one share by its largest, against each channel's
+// own sum.
+constexpr ref::Dvec3 k_metal{0.95, 0.64, 0.54};
+constexpr double k_metal_f0s[] = {k_metal.x, k_metal.y, k_metal.z};
 
 // A point of the grid.
 struct Place {
@@ -130,12 +147,15 @@ struct Row {
   Misses mid;    // roughness 0.2 to 0.6
   Misses satin;  // of that, 0.2 to 0.3
   Misses dull;   // and 0.4 to 0.6
+  Misses rough;  // what is over it, 0.8 and 1
   Misses level;  // a level floor, facing up, whose share is 1: the whole grid
   void add(double share, double truth, const Place& place) {
     all.add(share - truth, place);
     if (place.roughness <= 0.6) {
       mid.add(share - truth, place);
       (place.roughness <= 0.3 ? satin : dull).add(share - truth, place);
+    } else {
+      rough.add(share - truth, place);
     }
     if (place.up.tilt == 0.0) level.add(share - 1.0, place);  // the sum's is 1 there, exactly
   }
@@ -173,6 +193,166 @@ void put_worst(std::ostringstream& out, const Misses& misses) {
       << std::setprecision(3);
 }
 
+// A level floor's share, the worst, and its place: roughness, n.v.
+void put_floor(std::ostringstream& out, const Row& row) {
+  out << 1.0 + row.level.worst << " | ";
+  if (row.keeps_a_floor())
+    out << "everywhere |";
+  else
+    out << std::setprecision(2) << row.level.at.roughness << ", " << row.level.at.n_dot_v << " |";
+}
+
+// A row in the columns the form by two ramps is judged by.
+void put_judged(std::ostringstream& out, const Row& row) {
+  put_worst(out, row.all);
+  out << " | " << row.all.mean() << " | " << row.satin.mean() << " | " << row.dull.mean() << " | "
+      << row.rough.mean() << " | ";
+  put_floor(out, row);
+}
+constexpr const char* k_judged =
+    " | Largest | Where: roughness, n.v, tilt, azimuth | Mean | Mean, 0.2 to 0.3 | "
+    "Mean, 0.4 to 0.6 | Mean, 0.8 and 1 | A level floor's share, the worst | "
+    "Where: roughness, n.v |\n|---|---|---|---|---|---|---|---|---|---|";
+
+// The two overlaps and the form that goes between them by two ramps, F0 by F0.
+std::string judged_table(const std::vector<std::vector<Row>>& tables) {
+  std::ostringstream out;
+  out << std::fixed << "| F0 | Form" << k_judged;
+  for (std::size_t i = 0; i < k_f0_count; ++i)
+    for (const std::size_t f : {k_overlap, k_widened, k_two_ramps}) {
+      out << "\n| " << std::setprecision(2) << k_f0s[i] << " | " << name_of(f) << " | ";
+      put_judged(out, tables[i][f]);
+    }
+  return out.str();
+}
+
+// How far the form by two ramps is behind the nearer of the two overlaps in each of those means:
+// under zero, it is nearer than both.
+std::string behind_table(const std::vector<std::vector<Row>>& tables) {
+  std::ostringstream out;
+  out << std::fixed << "| F0 | Mean | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 | Mean, 0.8 and 1 |\n"
+      << "|---|---|---|---|---|";
+  for (std::size_t i = 0; i < k_f0_count; ++i) {
+    out << "\n| " << std::setprecision(2) << k_f0s[i] << " |" << std::setprecision(4)
+        << std::showpos;
+    for (Misses Row::* const band : {&Row::all, &Row::satin, &Row::dull, &Row::rough})
+      out << " "
+          << (tables[i][k_two_ramps].*band).mean() -
+                 std::min((tables[i][k_overlap].*band).mean(), (tables[i][k_widened].*band).mean())
+          << " |";
+    out << std::noshowpos;
+  }
+  return out.str();
+}
+
+// The coloured metal, one share by its largest channel against each channel's own sum.
+std::string metal_table(const std::vector<Row>& metal) {
+  std::ostringstream out;
+  out << std::fixed << "| Channel | F0" << k_judged;
+  for (std::size_t c = 0; c < metal.size(); ++c) {
+    out << "\n| " << c << " | " << std::setprecision(2) << k_metal_f0s[c] << " | ";
+    put_judged(out, metal[c]);
+  }
+  return out.str();
+}
+
+// The horizon's edge, the mirror on it, up over the eye's side, as the surface gets rougher: the
+// two overlaps and the form between them beside the lobe summed.
+std::string edge_table() {
+  constexpr double k_edge_roughnesses[] = {0.05, 0.2, 0.3, 0.4, 0.5};
+  const Place edge{0.0, 0.5, {30.0, 0.0}};
+  const ref::Dvec3 up = horizon::up_at(edge.up.tilt, edge.up.azimuth);
+  const double mirror_up =
+      edge.n_dot_v * up.z - std::sqrt(1.0 - edge.n_dot_v * edge.n_dot_v) * up.x;
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(4)
+      << "| Roughness | F0 | The lobe summed | The overlap | Less the sum | The overlap widened | "
+         "Widened by two ramps | Less the sum |\n|---|---|---|---|---|---|---|---|";
+  for (const double f0 : {1.0, 0.2})
+    for (const double roughness : k_edge_roughnesses) {
+      const double alpha = ref::alpha_of(roughness);
+      const double sum = horizon::horizon_light(roughness, edge.n_dot_v, edge.up.tilt,
+                                                edge.up.azimuth, f0, 1.0, 0.0)
+                             .sky_share;
+      const double plain = horizon::horizon_split_overlap(alpha, edge.n_dot_v, up.z, mirror_up);
+      const double ramps = horizon::horizon_two_ramps(alpha, edge.n_dot_v, up.z, mirror_up, f0);
+      out << "\n| " << std::setprecision(2) << roughness << " | " << f0 << " | "
+          << std::setprecision(4) << sum << " | " << plain << " | " << std::showpos << plain - sum
+          << std::noshowpos << " | "
+          << horizon::horizon_wide_overlap(alpha, edge.n_dot_v, up.z, mirror_up) << " | " << ramps
+          << " | " << std::showpos << ramps - sum << std::noshowpos << " |";
+    }
+  return out.str();
+}
+
+// What the form by two ramps is at its ends, the largest it is out by over every view and up. The
+// lobe is in none of it: these are the form against the two it goes between.
+struct Ramps {
+  double none = 0.0;    // against the plain overlap, where a ramp is 0
+  double whole = 0.0;   // against the overlap widened, where both are 1
+  double smooth = 0.0;  // against a half, the mirror on the horizon and alpha going to 0
+  double by_f0 = 0.0;   // the change across an end of a ramp, as a share of the ramp's own step
+  double by_alpha = 0.0;
+};
+Ramps ramp_ends(const std::vector<ref::Dvec3>& directions) {
+  constexpr double k_step = 1e-4;  // to each side of an end
+  constexpr double k_f0_step = k_step / (horizon::k_whole_f0 - horizon::k_dielectric_f0);
+  constexpr double k_alpha_step = k_step / horizon::k_whole_alpha;
+  Ramps ends;
+  const auto raise = [](double& worst, double off) { worst = std::max(worst, std::fabs(off)); };
+  for (const double v : k_views) {
+    const double across = std::sqrt(1.0 - v * v);
+    for (const ref::Dvec3& up : directions) {
+      const double a = up.z;
+      const double y = v * up.z - across * up.x;
+      const auto ramps = [&](double alpha, double f0) {
+        return horizon::horizon_two_ramps(alpha, v, a, y, f0);
+      };
+      const auto plain = [&](double alpha) {
+        return horizon::horizon_split_overlap(alpha, v, a, y);
+      };
+      const auto wide = [&](double alpha) { return horizon::horizon_wide_overlap(alpha, v, a, y); };
+      for (const double roughness : k_roughnesses) {
+        const double alpha = ref::alpha_of(roughness);
+        // The F0 ramp is 0 up to the dielectric's: nothing widens, so the axis is the mirror and
+        // the half width 2 alpha.
+        for (const double f0 : {0.0, 0.02, horizon::k_dielectric_f0})
+          raise(ends.none, ramps(alpha, f0) - plain(alpha));
+        // From F0 0.2 and alpha a quarter both are 1, and all of alpha widens.
+        if (alpha >= horizon::k_whole_alpha)
+          for (const double f0 : {horizon::k_whole_f0, 0.5, 1.0})
+            raise(ends.whole, ramps(alpha, f0) - wide(alpha));
+        // Across the two ends of the F0 ramp.
+        for (const double end : {horizon::k_dielectric_f0, horizon::k_whole_f0})
+          raise(ends.by_f0, (ramps(alpha, end + k_step) - ramps(alpha, end - k_step)) / k_f0_step);
+      }
+      for (const double f0 : k_f0s) {
+        // A mirror: the roughness ramp is 0 and so is the alpha it scales. By alpha itself, since
+        // `alpha_of` stops at the engine's least roughness.
+        raise(ends.none, ramps(0.0, f0) - plain(0.0));
+        // Across the two ends of the roughness ramp. The lobe widens with alpha as well, whatever
+        // the ramp does, so what the form's neighbour there changes by is taken out: the plain
+        // overlap at 0, and at a quarter the overlap widened.
+        raise(ends.by_alpha, (ramps(k_step, f0) - plain(k_step)) / k_alpha_step);
+        if (f0 < horizon::k_whole_f0) continue;
+        const double above = horizon::k_whole_alpha + k_step;
+        const double below = horizon::k_whole_alpha - k_step;
+        raise(ends.by_alpha,
+              ((ramps(above, f0) - wide(above)) - (ramps(below, f0) - wide(below))) / k_alpha_step);
+      }
+    }
+    // **The smooth end, which the overlap widened misses.** With the mirror on the horizon, y = 0,
+    // and the ramp t, the leaned axis stands alpha t a over the horizon and S is
+    // 1/2 (1 + alpha t a / (2 alpha sqrt(a^2 + v^2))) to first order: a half and at most t / 4.
+    // With t = 4 alpha that goes to a half as alpha does, and at an alpha of 1e-14 it is there
+    // to 1e-14. A ramp by the roughness, alpha's root, would still be 1e-7 out. The surface's own
+    // plane is v / (2 alpha) widths away and cuts nothing off. a is s times a cosine when y is 0.
+    for (const double turn : {-1.0, -0.5, 0.0, 0.5, 1.0})
+      raise(ends.smooth, horizon::horizon_two_ramps(1e-14, v, across * turn, 0.0, 1.0) - 0.5);
+  }
+  return ends;
+}
+
 std::string table(const std::vector<Row>& rows, double f0) {
   std::ostringstream out;
   out << std::fixed << std::setprecision(2) << "| F0 " << f0;
@@ -185,12 +365,9 @@ std::string table(const std::vector<Row>& rows, double f0) {
     put_worst(out, row.all);
     out << " | " << row.all.mean() << " | ";
     put_worst(out, row.mid);
-    out << " | " << row.mid.mean() << " | " << row.satin.mean() << " | " << row.dull.mean() << " | "
-        << 1.0 + row.level.worst << " | ";
-    if (row.keeps_a_floor())
-      out << "everywhere |";
-    else
-      out << std::setprecision(2) << row.level.at.roughness << ", " << row.level.at.n_dot_v << " |";
+    out << " | " << row.mid.mean() << " | " << row.satin.mean() << " | " << row.dull.mean()
+        << " | ";
+    put_floor(out, row);
   }
   return out.str();
 }
@@ -266,6 +443,7 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
     directions.push_back(horizon::up_at(up.tilt, up.azimuth));
 
   std::vector<std::vector<Row>> tables(k_f0_count, std::vector<Row>(k_form_count));
+  std::vector<Row> metal(std::size(k_metal_f0s));
   std::vector<PartRow> parts(2 * k_plain_count);  // a form's scale, then its bias
   double worst_albedo = 0.0;
   double worst_exact = 0.0;  // the limits a form is exact at
@@ -353,7 +531,10 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
                                              place);
           }
         }
-        // What the new forms are at their ends: the width by F0 the plain overlap up to the
+        const double one_share = horizon::horizon_two_ramps(alpha, n_dot_v, a, y, k_metal);
+        for (std::size_t c = 0; c < metal.size(); ++c)
+          metal[c].add(one_share, above.at(k_metal_f0s[c]) / sums.whole.at(k_metal_f0s[c]), place);
+        // What the forms by F0 are at their ends: the width by F0 the plain overlap up to the
         // dielectric's F0 and the overlap widened at 1, and the split either of them where the
         // other's weight is zero, at any F0.
         const double plain = horizon::horizon_split_overlap(alpha, n_dot_v, a, y);
@@ -408,6 +589,16 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   CHECK(worst_width < 1e-12);
   CHECK(worst_split_end < 1e-12);
   CHECK(worst_weights < 1e-12);
+  const Ramps ramps = ramp_ends(directions);
+  CHECK(ramps.none < 1e-12);
+  CHECK(ramps.whole < 1e-12);
+  CHECK(ramps.smooth < 1e-12);
+  // Neither ramp puts a step in the form: across each end it moves by no more than the ramp does.
+  CHECK(ramps.by_f0 <= 1.0);
+  CHECK(ramps.by_alpha <= 1.0);
+  MESSAGE("the overlap widened by two ramps: across the F0 ramp's ends it moves by at most "
+          << ramps.by_f0 << " of the ramp's step, across the roughness ramp's by "
+          << ramps.by_alpha);
   MESSAGE("the fit's bias is held at zero at " << floored << " of "
                                                << std::size(k_roughnesses) * std::size(k_views)
                                                << " points; at F0 1 the split by the lobe's own "
@@ -451,13 +642,14 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
       const horizon::LobeSums fine = horizon::sum_lobe(
           roughness, n_dot_v, directions, 2 * horizon::k_heights, 2 * horizon::k_turns);
       const double across = std::sqrt(1.0 - n_dot_v * n_dot_v);
-      // Two passes sum the lobe at the four F0s themselves, a pass's `white` at one of them and its
-      // `grazing` at another.
+      // Three passes sum the lobe at the six F0s themselves, a pass's `white` at one of them and
+      // its `grazing` at another.
       const auto off_the_line = [&](const horizon::Parts& split, double direct, double f0) {
         const double off = std::fabs(direct - (f0 * split.scale() + split.bias()));
         worst_line = std::max(worst_line, off / coarse.whole.white);
       };
-      for (const horizon::Ends& ends : {horizon::Ends{0.2, 0.04}, horizon::Ends{1.0, 0.5}}) {
+      for (const horizon::Ends& ends :
+           {horizon::Ends{0.2, 0.04}, horizon::Ends{0.12, 0.08}, horizon::Ends{1.0, 0.5}}) {
         const horizon::LobeSums direct = horizon::sum_lobe(
             roughness, n_dot_v, directions, horizon::k_heights, horizon::k_turns, ends);
         off_the_line(coarse.whole, direct.whole.white, ends.white);
@@ -525,4 +717,11 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
             << tables[i].front().all.count << " points:\n"
             << table(tables[i], k_f0s[i]));
   MESSAGE("the sky share itself, point by point, for F0 1:\n" << point_table());
+  MESSAGE("the two overlaps and the one widened by two ramps, each less the lobe summed:\n"
+          << judged_table(tables));
+  MESSAGE("the one widened by two ramps, its means less the nearer overlap's:\n"
+          << behind_table(tables));
+  MESSAGE("a coloured metal, one share by its largest channel, less each channel's own sum:\n"
+          << metal_table(metal));
+  MESSAGE("the horizon's edge, n.v 0.5, tilt 30, azimuth 0:\n" << edge_table());
 }

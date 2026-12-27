@@ -3,8 +3,9 @@
 // A highlight across the world's horizon, on the CPU in double (roadmap R539, stage 1a;
 // docs/experiments/highlight-horizon.md): what the engine's specular lobe returns from an
 // environment that is one radiance above the world's horizon and another below it, summed, and the
-// closed forms that could stand for that sum in the resolve. No shader reads any of them yet: the
-// form is chosen from the table highlight_horizon_tests.cpp prints.
+// closed forms that could stand for that sum in the resolve. The plain overlap is the one the
+// resolve is to draw, by the page's criterion over the tables highlight_horizon_tests.cpp prints;
+// no shader reads any of them yet.
 //
 // The frame is highlight_occlusion_reference.h's: the normal N is +z and the view V leans towards
 // +x, so with v = n.v and s = sqrt(1 - v^2) the view is (s, 0, v) and its mirror R is (-s, 0, v).
@@ -304,28 +305,62 @@ inline double horizon_wide(double alpha, double v, double a, double y) {
 // horizon's edge stays displaced by a fixed share of the lobe. With the mirror on the horizon
 // (y = 0) both go to 1/2 (1 + a / sqrt(5 a^2 + 4 v^2)) and the lobe summed to a half: 0.699 against
 // 0.502 at roughness 0.05, n.v 0.5, tilt 30, azimuth 0. Only a horizon many widths away is right.
+//
+// `overlap_widened_by` takes the alpha that widens apart from the lobe's own: all of it is this
+// form, and none of it is the overlap, whose axis is the mirror and whose half width 2 alpha.
+inline double overlap_widened_by(double much, double alpha, double v, double a, double y) {
+  const Leaned d = lean(much, v, a, y);
+  return horizon_split_overlap(alpha / (1.0 + much), d.normal, a, d.up);
+}
 inline double horizon_wide_overlap(double alpha, double v, double a, double y) {
-  const Leaned d = lean(alpha, v, a, y);
-  return horizon_split_overlap(alpha / (1.0 + alpha), d.normal, a, d.up);
+  return overlap_widened_by(alpha, alpha, v, a, y);
 }
 
 // ---- the forms that know the surface's F0 ------------------------------------------------------
 //
 // Of the forms with a level floor's 1, the overlap widened is the nearest for a metal and the plain
-// overlap for a dielectric (the page's table). Both candidates below go from the one to the other.
+// overlap for a dielectric (the page's table). The candidates below go from the one to the other.
 
 // The F0 of the engine's dielectric (brdf.slang, `brdf_f0`), where the first candidate starts.
 inline constexpr double k_dielectric_f0 = 0.04;
 
-// The overlap with its widening scaled by F0: none at 0.04 and under, whole at 1, a straight line
-// between. What is scaled is the alpha the widening uses, both for how far the axis leans from the
-// mirror to the normal and for what the width 2 alpha / (1 + alpha) is held down by, so the two
-// ends are `horizon_split_overlap` and `horizon_wide_overlap` themselves. One evaluation, for one
-// F0: a coloured metal has three.
+// The first candidate. The overlap with its widening scaled by F0: none at 0.04 and under, whole at
+// 1, a straight line between. What is scaled is the alpha the widening uses, both for how far the
+// axis leans from the mirror to the normal and for what the width 2 alpha / (1 + alpha) is held
+// down by, so the two ends are `horizon_split_overlap` and `horizon_wide_overlap` themselves. One
+// evaluation, for one F0: a coloured metal has three.
 inline double horizon_width_by_f0(double alpha, double v, double a, double y, double f0) {
   const double much = alpha * brdf_ref::clamp01((f0 - k_dielectric_f0) / (1.0 - k_dielectric_f0));
-  const Leaned d = lean(much, v, a, y);
-  return horizon_split_overlap(alpha / (1.0 + much), d.normal, a, d.up);
+  return overlap_widened_by(much, alpha, v, a, y);
+}
+
+// The overlap, widened by two ramps: `horizon_width_by_f0` with its straight line whole already at
+// F0 0.2, where the overlap widened is the nearer form in the mean, and that times a second ramp in
+// the roughness. The second is for the horizon's edge: the widened form's fault there, at the
+// smooth end, comes of an axis that leans in proportion to the width, and with a ramp that is
+// itself in proportion to alpha the lean falls as alpha squared, so the edge goes to its half. Four
+// alpha is whole at roughness 0.5.
+//
+// With either ramp at 0 it is `horizon_split_overlap` and with both at 1 `horizon_wide_overlap`.
+//
+// **Refused, and kept so that the table says why.** In the middle of the F0 ramp, over roughness
+// 0.8 and 1, it is behind the overlap widened by more than the page's criterion allows. At all six
+// F0s printed it is as near as the plain overlap in the mean, or nearer.
+inline constexpr double k_whole_f0 = 0.2;
+inline constexpr double k_whole_alpha = 0.25;
+inline double ramp_by_f0(double f0) {
+  return brdf_ref::clamp01((f0 - k_dielectric_f0) / (k_whole_f0 - k_dielectric_f0));
+}
+inline double ramp_by_alpha(double alpha) { return std::min(1.0, alpha / k_whole_alpha); }
+inline double horizon_two_ramps(double alpha, double v, double a, double y, double f0) {
+  const double much = alpha * (ramp_by_f0(f0) * ramp_by_alpha(alpha));
+  return overlap_widened_by(much, alpha, v, a, y);
+}
+
+// A coloured surface takes its largest channel's F0, once, and the one share serves all three: a
+// metal's channels are mostly over 0.2, where the ramp is whole for each of them.
+inline double horizon_two_ramps(double alpha, double v, double a, double y, Dvec3 f0) {
+  return horizon_two_ramps(alpha, v, a, y, std::max({f0.x, f0.y, f0.z}));
 }
 
 // What the lobe returns of a white surrounding in Schlick's two parts, F0 * scale + bias.

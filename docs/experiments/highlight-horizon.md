@@ -1,10 +1,10 @@
 # A rough metal in shade: the horizon in its highlight
 
-Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; nothing drawn, and no form chosen.** A
-sum of the engine's own lobe and three closed forms, with three treatments of the rough end and two forms
-that know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is from the sum,
-and the form the resolve will draw is chosen from [those tables](#at-four-f0s-and-by-roughness). No shader
-has changed.
+Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; the plain overlap chosen, and nothing
+drawn.** A sum of the engine's own lobe and three closed forms, with three treatments of the rough end and
+three forms that know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is
+from the sum, and [the form the resolve will draw](#the-form-chosen) is taken from those tables by a
+criterion set before the last of them was printed. No shader has changed.
 
 ## The question
 
@@ -156,12 +156,13 @@ where the lobe goes to a half. What the case prints there, at n·v 0.5, tilt 30,
 | 0.3 | 0.564 | 0.512 | 0.722 | 0.732 |
 
 The horizon's edge on a satin metal is what this row is for, so these count beside the means below.
-The two candidates that follow have the fault as far as they widen.
+The first two forms that follow have the fault as far as they widen; the third is made to lose it at the
+smooth end.
 
 **The surface's F0.** Schlick's reflectance is a straight line in F0, so the lobe's sum is F0 times a
 scale plus a bias: the scale is the lobe weighed by 1 − (1 − v·h)⁵ and the bias by (1 − v·h)⁵, whose
 lobe leans to grazing. The sky share of the whole is then the two lobes' shares, weighed by what each
-returns. Two candidates know it, both between the overlap and the overlap widened:
+returns. Three forms know it, all between the overlap and the overlap widened:
 
 - **the width by F0**: the α that leans the axis and holds the width down is scaled, by nothing up to F0
   0.04 and by one at F0 1, on a straight line between. One evaluation, for one F0: a coloured metal has
@@ -171,7 +172,13 @@ returns. Two candidates know it, both between the overlap and the overlap widene
   weights already: its ambient highlight is F0 times a fitted scale plus a fitted bias (`brdf_env_fit`).
   The fit's bias falls under zero at the rough end, to −0.0024, where it is held at zero and the split is
   the overlap widened. With no scale it is the overlap; at F0 1 it is **not** the overlap widened, since
-  a white metal's sum has the bias in it as well.
+  a white metal's sum has the bias in it as well;
+- **the overlap widened by two ramps**: the α that widens is scaled by the product of two. One is in F0, 0
+  up to 0.04, 1 from 0.2, straight between. The other is 4α held to 1, so it is whole from roughness 0.5.
+  With either at 0 the form is the overlap and with both at 1 the overlap widened. The second ramp is for
+  the horizon's edge: the lean then falls as α², faster than the lobe narrows, and with the mirror on the
+  horizon the share goes to a half as α does. One evaluation, by the largest channel's F0, serves all three
+  channels of a coloured surface.
 
 ## What the sum is, and what the case holds
 
@@ -184,11 +191,13 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 - facing up the share is 1 and facing down 0, at every roughness and view;
 - the whole is the lobe's directional albedo by [R386's integral](brdf-energy-fit.md);
-- the sum made with a surface's own F0 in every sample, 0.04, 0.2, 0.5 and 1, is F0 times the scale plus
-  the bias, whole and over every horizon, to the rounding of its 32,768 terms (3e-11 of the white lobe
+- the sum made with a surface's own F0 in every sample, six of them from 0.04 to 1, is F0 times the scale
+  plus the bias, whole and over every horizon, to the rounding of its 32,768 terms (3e-11 of the white lobe
   allowed, 7e-15 found);
-- the two candidates that know F0 are what they are made of at their ends, and the resolve's two weights
+- the three forms that know F0 are what they are made of at their ends, and the resolve's two weights
   are its own reflectance;
+- the one by two ramps is a half with the mirror on the horizon as α goes to 0, and across each end of a
+  ramp it moves by no more than the ramp does (0.86 of the ramp's step at the most in F0, 0.39 in α);
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
   an allowance across the azimuths of one over their number for each grid, which is argued in the case and
   not proved;
@@ -198,7 +207,7 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 ## The table
 
-What the case printed on 2026-12-27 (about 2 s in msvc-debug; Clang and GCC print the same digits): each
+What the case printed on 2026-12-27 (about 3 s in msvc-debug; Clang and GCC print the same digits): each
 form less the sum, over 2,944 points, for a metal of F0 1 but in the last two columns. A place is
 roughness, n·v, tilt and azimuth in degrees. The mean is of the error's size.
 
@@ -258,8 +267,9 @@ The forms that can be chosen, those that keep a level floor whole and are not re
 them, over the same points at each F0; the mean over roughness 0.2 to 0.6 is given in its two halves too.
 The split is there twice: with the lobe's own two sums for its weights, which leaves only the forms' error,
 and with the resolve's fit, which is what a pixel would get. Every one of them has a level floor's 1
-everywhere. The case prints all thirteen forms. This table, the parts' above it and the horizon's edge are
-as MSVC printed them; Clang and GCC have not run the case since they were added.
+everywhere. The case prints all fourteen forms, at six F0s. This table, the parts' above it, the horizon's
+edge and the tables of the next section are as MSVC printed them; Clang and GCC have not run the case since
+they were added.
 
 | F0 | Form | Largest | Where | Mean | Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -309,15 +319,87 @@ What each costs, by reading, to a pixel that has the three cosines and the lobe'
 - the width by F0: as the overlap widened, and four plain operations more. For **one** F0: a coloured
   metal's three channels take three evaluations, or one F0 to stand for them;
 - the Fresnel split: both overlaps, so six arc tangents, seven roots and thirteen divisions, whatever the
-  colour, and a few multiplications. The two weights are in the resolve already.
+  colour, and a few multiplications. The two weights are in the resolve already;
+- the two ramps: as the overlap widened, and about ten plain operations more, once for any colour.
 
-**The choice between the forms is not made.** That needs the pictures' eye as much as the means.
+### The form chosen
+
+**The resolve will draw the plain overlap.** The overlap widened by two ramps was the last form tried, and
+the criterion was set before it was printed. It would be the form if it kept both of these, and the plain
+overlap if it failed either; the ramps were not to be moved to pass:
+
+1. at each of six F0s its mean, and its means over roughness 0.2 to 0.3, over 0.4 to 0.6 and over 0.8 and 1,
+   are each no more than 0.003 behind the nearer of the two overlaps there;
+2. with the mirror on the horizon, F0 1, it is within 0.03 of the sum at roughness 0.05, 0.2 and 0.3.
+
+**It fails the first in two of its 24 places**: over roughness 0.8 and 1, at F0 0.08 by 0.0147 and at 0.12
+by 0.0096. The F0 ramp is a quarter and a half up there, and at a rough surface the widened form is already
+the nearer one. It keeps the second, by 0.002 at roughness 0.3.
+
+| F0 | Form | Largest | Where | Mean | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 | Mean, 0.8 and 1 |
+|---|---|---|---|---|---|---|---|
+| 0.04 | the overlap | +0.306 | 1.00, 0.05, 90, 120 | 0.027 | 0.005 | 0.018 | 0.073 |
+| 0.04 | the overlap widened | +0.401 | 1.00, 0.05, 45, 0 | 0.042 | 0.016 | 0.046 | 0.074 |
+| 0.04 | widened by two ramps | +0.306 | 1.00, 0.05, 90, 120 | 0.027 | 0.005 | 0.018 | 0.073 |
+| 0.08 | the overlap | +0.371 | 1.00, 0.05, 90, 120 | 0.032 | 0.005 | 0.024 | 0.085 |
+| 0.08 | the overlap widened | +0.286 | 1.00, 0.05, 45, 0 | 0.034 | 0.014 | 0.039 | 0.054 |
+| 0.08 | widened by two ramps | -0.276 | 1.00, 0.10, 105, 0 | 0.027 | 0.005 | 0.021 | **0.069** |
+| 0.12 | the overlap | +0.403 | 1.00, 0.05, 90, 120 | 0.038 | 0.006 | 0.033 | 0.094 |
+| 0.12 | the overlap widened | +0.230 | 0.40, 0.35, 45, 60 | 0.031 | 0.014 | 0.036 | 0.047 |
+| 0.12 | widened by two ramps | +0.206 | 1.00, 0.05, 60, 180 | 0.026 | 0.006 | 0.026 | **0.056** |
+| 0.2 | the overlap | +0.435 | 1.00, 0.05, 90, 120 | 0.046 | 0.008 | 0.045 | 0.105 |
+| 0.2 | the overlap widened | +0.201 | 0.25, 0.50, 30, 0 | 0.029 | 0.014 | 0.036 | 0.040 |
+| 0.2 | widened by two ramps | +0.172 | 1.00, 0.05, 45, 0 | 0.026 | 0.008 | 0.034 | 0.040 |
+| 0.5 | the overlap | +0.478 | 1.00, 0.05, 90, 180 | 0.058 | 0.015 | 0.062 | 0.118 |
+| 0.5 | the overlap widened | -0.201 | 0.50, 0.05, 45, 0 | 0.031 | 0.016 | 0.042 | 0.036 |
+| 0.5 | widened by two ramps | -0.215 | 0.30, 0.05, 15, 60 | 0.029 | 0.013 | 0.042 | 0.036 |
+| 1 | the overlap | +0.496 | 1.00, 0.05, 90, 180 | 0.065 | 0.019 | 0.071 | 0.123 |
+| 1 | the overlap widened | -0.262 | 0.40, 0.05, 30, 0 | 0.034 | 0.019 | 0.048 | 0.035 |
+| 1 | widened by two ramps | -0.287 | 0.30, 0.05, 15, 0 | 0.033 | 0.017 | 0.048 | 0.035 |
+
+All three have a level floor's 1 everywhere. One share for a coloured metal, of F0 0.95, 0.64 and 0.54, by
+its largest channel through the two ramps, against each channel's own sum:
+
+| F0 | Largest | Where | Mean | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 | Mean, 0.8 and 1 |
+|---|---|---|---|---|---|---|
+| 0.95 | -0.282 | 0.30, 0.05, 15, 0 | 0.033 | 0.017 | 0.048 | 0.035 |
+| 0.64 | -0.242 | 0.40, 0.05, 30, 0 | 0.031 | 0.014 | 0.044 | 0.035 |
+| 0.54 | -0.224 | 0.40, 0.05, 30, 0 | 0.030 | 0.013 | 0.042 | 0.036 |
+
+The horizon's edge, the mirror on it, n·v 0.5, tilt 30, azimuth 0:
+
+| F0 | Roughness | The lobe summed | The overlap | Less the sum | The overlap widened | By two ramps | Less the sum |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.05 | 0.5021 | 0.5000 | -0.0021 | 0.6993 | 0.5022 | +0.0000 |
+| 1 | 0.2 | 0.5283 | 0.5024 | -0.0260 | 0.7114 | 0.5373 | +0.0090 |
+| 1 | 0.3 | 0.5640 | 0.5116 | -0.0524 | 0.7315 | 0.5919 | +0.0279 |
+| 1 | 0.4 | 0.6217 | 0.5334 | -0.0883 | 0.7605 | 0.6785 | +0.0568 |
+| 1 | 0.5 | 0.6940 | 0.5695 | -0.1245 | 0.7934 | 0.7934 | +0.0995 |
+| 0.2 | 0.05 | 0.5009 | 0.5000 | -0.0009 | 0.6993 | 0.5022 | +0.0012 |
+| 0.2 | 0.2 | 0.5114 | 0.5024 | -0.0090 | 0.7114 | 0.5373 | +0.0260 |
+| 0.2 | 0.3 | 0.5324 | 0.5116 | -0.0208 | 0.7315 | 0.5919 | +0.0595 |
+| 0.2 | 0.4 | 0.5800 | 0.5334 | -0.0466 | 0.7605 | 0.6785 | +0.0985 |
+| 0.2 | 0.5 | 0.6503 | 0.5695 | -0.0808 | 0.7934 | 0.7934 | +0.1432 |
+
+What is given up, and what is taken:
+
+- **The criterion weighs a form against the nearer overlap place by place, and the plain overlap would not
+  keep it either.** In the two places that refuse the two ramps the plain overlap is further out, 0.085 and
+  0.094 against 0.069 and 0.056, and from F0 0.2 up it is the furthest of the three in every mean but those
+  over 0.2 to 0.3. What it has is a derivation with no constant chosen by hand, the least cost of the three,
+  and the right half at the smooth end.
+- **On a metal the plain overlap's horizon is too dark at its edge** where the surface is seen as in the
+  table: 0.05 of the way from ground to sky at roughness 0.3, 0.09 at 0.4 and 0.12 at 0.5. By two ramps the
+  edge is too bright instead, from roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
+- At F0 0.2 the two ramps are 0.06 too bright there already at roughness 0.3, which the criterion, set for
+  F0 1, did not ask.
 
 **What it decides.** The form goes into the resolve as a third value of the constant 458
-(`renderer.ambient.highlight` becoming a choice of three, off still the default), at the primary surface
-alone, with the sky read along the lobe. A traced hit and a clear coat follow it. A ray carried further
-for metals is R71's glossy stage. The table is judged with a level floor and grazing views in mind, where
-S alone is wrong by construction, and against its cost.
+(`renderer.ambient.highlight` becoming a choice of three), behind that setting and **off by default**, at
+the primary surface alone, with the sky read along the lobe. A traced hit and a clear coat follow it. A ray
+carried further for metals is R71's glossy stage. Stage 1b owes the form in single precision beside this
+double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
+arguments are differences of nearly equal numbers.
 
 ## Not found
 
