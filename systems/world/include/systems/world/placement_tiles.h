@@ -625,6 +625,7 @@ class PlacementTiles {
   // instance.
   bool resident_of(const TileBlock& block);
   void draw_resident(TileBlock& block);  // a waiting tile draws that part from here
+  // Reserved by `create` to the most the finite entries put on one tile, when tiles hand meshes.
   Vector<renderer::SceneInstance> resident_instances_;
   Vector<u8> resident_tags_;
   Handoff resident_handoff_;

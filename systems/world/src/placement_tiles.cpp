@@ -327,6 +327,13 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   tail_.reserve(total);
   tail_tags_.reserve(total);
   earlier_.reserve(largest);
+  if (scene.tile_meshes) {
+    // W449: the part of a build a tile draws while its meshes are not in is some of that build's
+    // placements, so the most the finite entries put on one tile hold theirs. An entry that
+    // declares no count still grows these, as it does the split's lists (F43).
+    resident_instances_.reserve(largest);
+    resident_tags_.reserve(largest);
+  }
   if (cells_on()) reserve_split(largest);  // F43
   return true;
 }
