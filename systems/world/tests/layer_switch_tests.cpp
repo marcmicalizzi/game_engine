@@ -886,11 +886,27 @@ TEST_CASE("world layers: a switch that asks for OnceLeft is refused by name on e
   doc::Document asks = village();
   layer_switch(asks, 103, "camp", "base", true, "OnceLeft");
   Rig none(asks);
+  // The premises: no gate and no state yet, and a side that a bind which held would hide.
+  REQUIRE_FALSE(none.driver.gated());
+  REQUIRE(none.states() == 0);
+  const JsonValue* after_shown = asks.property(id_of(k_after_switch), "shown");
+  REQUIRE(after_shown != nullptr);
+  REQUIRE(write_json(*after_shown) == "false");
+  const u64 revision = asks.revision();
+  const StateHash before = none.hash();
   std::string error;
   CHECK_FALSE(none.switches.bind(none.binding(), error));
   CHECK(says(error, "OnceLeft"));
   CHECK(says(error, "'camp'"));
   CHECK(none.switches.size() == 0);
+  CHECK_FALSE(none.driver.gated());
+  CHECK(asks.revision() == revision);
+  CHECK(none.states() == 0);
+  CHECK(none.hash().value == before.value);  // the document and every row of the store
+  // No switch is half in force: both sides of the place come in.
+  none.look_from(0.0f, 0.0f);
+  CHECK(none.holds(k_hut));
+  CHECK(none.holds(k_ruin));
 
   // And as an author's edit of a running world's document, with a change of `shown` beside it: the
   // edit is not half taken, and the hut stands.
