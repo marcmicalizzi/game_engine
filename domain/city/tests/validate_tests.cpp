@@ -433,7 +433,8 @@ Stressed stressed(void (*change)(BuildingRules&)) {
   REQUIRE_MESSAGE(params_from_schema(source, p, error), error);
   Stressed s{make_plan(p), {}};
   choose_yield_lots(s.plan, 200, s.lots);
-  // The plan reads no building rule but the module, so these are the default island's 200 lots.
+  // The plan reads no building rule but the module where no district weighs the point tower, and a
+  // default island's weigh none, so these are the default island's 200 lots.
   Vector<u32> same;
   choose_yield_lots(default_plan(), 200, same);
   REQUIRE(s.lots.size() == same.size());
