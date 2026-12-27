@@ -640,10 +640,9 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     h = add(h, lod.mesh.triangles);
     return add(h, lod.mesh.quantized);
   };
-  // PIN-OWED (G351, the crown and the needles of this case): both values are the ones the builder
-  // gives without G351's rule, never the ones it gives with it.
-  constexpr u64 k_crown_bytes = 0;
-  constexpr u64 k_needles_bytes = 0;
+  // Both taken on MSVC, 2026-12-27, from the builder as it was before G351's rule.
+  constexpr u64 k_crown_bytes = 0x65cb326777c03e90ull;
+  constexpr u64 k_needles_bytes = 0x3092e4cab79347b8ull;
   Islands crown, needles;
   make_crown(2400, 1.5, 7, crown);
   make_needles(3000, 1.5, 0.2, 0.002, 13, needles);
