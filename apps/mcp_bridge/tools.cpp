@@ -2155,9 +2155,13 @@ bool schema_run_tests(Bridge& b, JsonValue& s, std::string& e) {
 void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   JsonValue r;
   if (!b.call("engine.run_tests", args, r, out)) return;
-  const bool unchecked = text_of(r, "outcome") == "not_checked";
-  out.summary = std::string(bool_of(r, "ok") ? "OK" : (unchecked ? "NOT CHECKED" : "FAILED")) +
-                ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
+  // A host at version 1 of the result sends no outcome, and its `ok` says only that no error check
+  // failed: that is not "OK" here.
+  const std::string outcome = text_of(r, "outcome");
+  const char* verdict = "FAILED";
+  if (outcome == "not_checked") verdict = "NOT CHECKED";
+  if (bool_of(r, "ok")) verdict = outcome.empty() ? "OUTCOME NOT REPORTED" : "OK";
+  out.summary = std::string(verdict) + ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
                 std::to_string(uint_of(r, "failed")) + " failed (" +
                 std::to_string(uint_of(r, "errors")) + " errors, " +
                 std::to_string(uint_of(r, "warnings")) + " warnings), " +
@@ -2171,6 +2175,10 @@ void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
     }
   }
   // Said beside a failure too: a body that failed one check may also not be checked whole.
+  if (outcome.empty()) {
+    out.summary += "\n  the host is an older one and reported no outcome: a tissue body it was "
+                   "given may not have been checked whole";
+  }
   const JsonValue* part = r.find("not_checked");
   if (part != nullptr && uint_of(*part, "regions") > 0) {
     out.summary += "\n  not checked, so neither passed nor failed: the thickness of " +
@@ -3178,7 +3186,7 @@ constexpr ToolDef k_tools[] = {
      "Run the document, tissue and content validators that are safe inside the host and get one "
      "structured report. It is OK, FAILED or NOT CHECKED: the last means no error check failed but "
      "a part of the tissue could not be checked, which is not a pass; not_checked names each "
-     "region and why.",
+     "region and why. An older host reports no outcome, which is said and is not a pass either.",
      "engine.run_tests", true, false, true, &schema_run_tests, &run_run_tests},
     {"acquire_lease", "Acquire a lease",
      "Claim tiles (or object types) of a layer for a time before editing them. Refused at once, "
