@@ -6835,7 +6835,11 @@ an instance shorter than `renderer.far_forest.min_height_m` (4 m: the fitted mes
 largest scale) takes none — **the understory does not fit**: a fern or a shrub is under 4 m and a
 pixel at 1.3 km, and the proof of concept's ground cover alone is 115,629 grass instances — and a
 mesh whose coarsest form passes `renderer.far_forest.max_triangles` (512) takes none: **a rock's
-coarsest rung fits**, at a few dozen triangles, and is taken like a tree's when it is that tall.
+coarsest rung fits**, at a few dozen triangles, and is taken like a tree's when it is that tall. **A
+building may not fit**: an import that holds the borders its parts share keeps up to about two
+triangles for every held position in its coarsest form
+([geometry](geometry.md#part-borders-locked-where-two-parts-meet)), and one that is over the limit
+draws nothing in the far forest and is counted there (`skipped_heavy`).
 
 **Why a star and not a sprite.** A camera-facing quad has no shader here, and the visibility buffer's
 masked variants need geometry whose coverage every rasterizer, the ray loops and the cascades compute

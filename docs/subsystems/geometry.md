@@ -648,8 +648,10 @@ to move the border they share with it: a crack inside one part. It is upstream's
 while everything thins; with its border held, a narrow strip or a reveal is the group that does not,
 and a closed slab in three materials was open at some of its cuts. So a part that takes an import's
 lock (`AttributeSource::locked_by_import`) and has a locked vertex keeps every point its terminal
-groups draw locked at every later depth. The generators that hand over locks of their own have the
-same weakness and keep their bytes until they ask (G350).
+groups draw locked at every later depth. Everything else is built as upstream builds it and keeps the
+weakness and its bytes until it asks (G350): the generators that hand over locks of their own, the
+world's terrain tiles, the rim of a terrain hole, and an import no two of whose parts share a border,
+one of a single part among them.
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so a generated
 mesh keeps its key and `k_cluster_cache_version` stays 16. Every import's key moves once, a mesh of
@@ -667,8 +669,15 @@ is the row that would let a border thin. Measured on one made-up house (`content
 2026-12-26): 44,128 triangles on an eighth-of-a-unit lattice in thirteen materials, plaster, corner
 stones, a course and three rings round every opening, 5,416 positions held. Its coarsest cut is
 11,250 triangles, where the same house with `--no-part-borders` goes down to 517; what is held for
-the finished groups (above) adds nothing to it. A lattice that fine in that many materials is near
-the worst such a mesh does, and no real import was measured.
+the finished groups (above) adds nothing to it. **So up to about two triangles stay for every held
+position, at every distance**, and the cost follows the count of positions the parts share: 1.98 a
+position on that house. A coarser lattice holds fewer positions and keeps a larger share of its mesh.
+
+**The far forest takes no mesh over its limit.** It draws a streamed instance past the last ring by
+its coarsest cut, and a mesh whose coarsest cut is over `renderer.far_forest.max_triangles` (512 by
+default) draws nothing there and is counted in `skipped_heavy`
+([renderer](renderer.md#the-far-forest)). At two triangles a position about 256 held positions
+reach that limit by themselves.
 
 **Testing.** `part_borders_tests.cpp`, over `tests/support/part_border_wall.h`: a wall in two and
 three materials, its borders straight and stepped, its vertices shared and doubled. Every border edge
