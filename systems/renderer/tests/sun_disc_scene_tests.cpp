@@ -176,6 +176,7 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = k_width;
     rd.height = k_height;
+    rd.accumulation_budget = renderer_test::unstated_budget();
     if (!renderer.create(device, scene, resolved, rd, &error)) return false;
     return !with_reference || reference.create(device, scene, renderer, {}, &error);
   }
