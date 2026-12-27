@@ -13,8 +13,8 @@
 // edge**: an edge between two distinct positions that exactly one triangle of that part uses.
 // Positions are compared by value (`position_weld_ids`), so the two parts may number their
 // vertices apart, as an exporter does wherever the normals or the UVs differ. Every vertex at
-// such a position is marked, in whichever part: the simplifier reads a lock per vertex and does
-// not carry it to another vertex at the same place, so a copy left out would move.
+// such a position is marked, in whichever part: the simplifier carries a lock to another vertex at
+// the same place only from the first of them by index, so a copy left out could move.
 //
 // What it does not reach, each by its nature: a border no other part shares, two borders that run
 // side by side without a position in common (a vertex on the other's edge, positions a rounding

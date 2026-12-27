@@ -1274,12 +1274,21 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // pass as a group whose simplification was refused is output, terminal and unsimplified, so the
 // loop ends after one pass with the source's clusters alone.
 //
+// `hold_terminal` (G346; geometry.md, "Part borders: locked where two parts meet") is the one thing
+// here upstream does not do. A group that could not be simplified is drawn at every cut from its
+// own error on and leaves `pending`, and `lockBoundary` reads the pending groups alone, so from the
+// next depth on its neighbours may move the border they share with it: a crack inside the part.
+// With this set the vertices of such a group stay locked at every later depth, by position. It is
+// set for an import's part that takes locks, where a group that is mostly held border is terminal
+// often; every other mesh builds upstream's bytes.
+//
 // The source is meshoptimizer v1.2's demo/clusterlod.h: MIT License, Copyright (c) 2016-2026 Arseny
 // Kapoulkine; the licence was read at raw.githubusercontent.com on 2026-12-24. Its notice is kept
 // in third_party/LICENSES.md, "Routines that follow a source".
 size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuard* guard,
                         FoldGuardStats& stats, LooseBuild& loose, f32* group_cover,
-                        void* output_context, clodOutput output_callback, bool finest_only) {
+                        void* output_context, clodOutput output_callback, bool finest_only,
+                        bool hold_terminal) {
   using namespace clod;
 
   std::vector<unsigned char> locks(mesh.vertex_count);
@@ -1309,12 +1318,18 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
     pending[i] = int(i);
   // Each cluster's coverage error, as `Cluster::bounds.error` is its geometric one.
   std::vector<float> cluster_cover(clusters.size(), 0.0f);
+  // One entry a position (a `remap` id): whether a terminal group draws it. Empty until one does.
+  std::vector<unsigned char> terminal;
 
   int depth = 0;
   while (pending.size() > 1) {
     std::vector<std::vector<int>> groups = partition(config, mesh, clusters, pending, remap);
     pending.clear();
     lockBoundary(locks, groups, clusters, remap, mesh.vertex_lock);
+    for (size_t v = 0; !terminal.empty() && v < locks.size(); ++v) {
+      if (remap[v] < terminal.size() && terminal[remap[v]] != 0)
+        locks[v] |= static_cast<unsigned char>(meshopt_SimplifyVertex_Lock);
+    }
 
     for (size_t i = 0; i < groups.size(); ++i) {
       std::vector<unsigned int> merged;
@@ -1346,6 +1361,12 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
       if (simplified.size() > merged.size() * config.simplify_threshold) {
         bounds.error = FLT_MAX;
         *group_cover = k_lod_terminal_error;
+        if (hold_terminal) {
+          // The mesh can have grown vertices since the last such group (`simplify_loose`).
+          terminal.resize(mesh.vertex_count, 0);
+          for (const unsigned int v : merged)
+            terminal[remap[v]] = 1;
+        }
         outputGroup(config, mesh, clusters, groups[i], bounds, depth, output_context,
                     output_callback);
         continue;
@@ -2034,15 +2055,21 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
     mesh.vertex_lock = vertex_lock.data();
   }
 
-  // Vertices the caller locks (a part's border, when parts are built apart and merged). Each is
-  // locked on its own: clusterlod's `lockBoundary` takes the bits per index and the simplifier
-  // reads them per index, so the caller marks every vertex at a position it means to hold.
+  // Vertices the caller locks (a part's border, when parts are built apart and merged). The caller
+  // marks every vertex at a position it means to hold: clusterlod's `lockBoundary` carries a lock
+  // to the others only from the first vertex at the position, whichever part's that is, and a lock
+  // on any later one is that vertex's alone.
+  bool hold_terminal = false;
   if (attributes.locked.size() == positions.size()) {
     vertex_lock.resize(vertex_count, 0u);
     for (u32 v = 0; v < vertex_count; ++v) {
       if (attributes.locked[v] != 0) vertex_lock[v] |= seam_bit(SeamRule::lock);
     }
     mesh.vertex_lock = vertex_lock.data();
+    // An import's part with a vertex of its own locked: a part beside others that share borders,
+    // and shares none itself, is the build it was.
+    for (u32 i = 0; attributes.locked_by_import && !hold_terminal && i < indices.size(); ++i)
+      hold_terminal = attributes.locked[indices[i]] != 0;
   }
 
   LooseBuild loose;
@@ -2071,7 +2098,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   const FoldGuard guard = heightfield ? fold_guard_of(options, positions, indices) : FoldGuard{};
   const size_t produced =
       build_lod_groups(config, mesh, heightfield ? &guard : nullptr, fold_guard, loose,
-                       &ctx.pending_cover, &ctx, &emit_group, options.finest_only);
+                       &ctx.pending_cover, &ctx, &emit_group, options.finest_only, hold_terminal);
   if (ctx.failed) {
     if (error != nullptr) *error = "build_cluster_lod: a cluster exceeded the format limits";
     out = ClusterLodMesh{};

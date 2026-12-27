@@ -190,33 +190,30 @@ constexpr u32 k_source_path_kind = 14;
 // rule changes none of its triangles), and the same day its second leg renamed the rule in the
 // key (a removed island's error is its covered size; coverage errors for a `MASK` part), which
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
-// section 39 appears. 723 clusters. The empty
-// sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
+// section 39 appears. The empty sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 //
-// G346 (2026-12-25): the fixture's two primitives share column 64, whose 129 points are now held
-// at every level, so every section the coarse levels are in moves, and row 15 with the build key.
-// Those rows are owed, and the cluster count above with them: MSVC's, taken from this case's own
-// message, then the same from GCC and Clang. The rest are the hashes they were, and a row among
-// them that moves is a fault.
-constexpr u64 k_pin_owed = 0;
+// G346 (2026-12-26): the fixture's two primitives share column 64, whose 129 points are now held
+// at every level, so every section the coarse levels are in moved, and row 15 with the build key:
+// rows 1 to 8, 12, 13, 15 to 17 and 30, taken on MSVC. 729 clusters, from 723. The rest are the
+// hashes they were.
 constexpr SectionHash k_golden[] = {
-    {1, k_pin_owed},              // clusters
-    {2, k_pin_owed},              // lod
-    {3, k_pin_owed},              // vertices
-    {4, k_pin_owed},              // attributes
-    {5, k_pin_owed},              // triangles
-    {6, k_pin_owed},              // vertex_source
-    {7, k_pin_owed},              // level_cluster_counts
-    {8, k_pin_owed},              // cluster_material
+    {1, 0xb09f4a8e83eaf363ull},   // clusters
+    {2, 0x3a69e5629a2102c1ull},   // lod
+    {3, 0x41117847ac21f967ull},   // vertices
+    {4, 0xad636632527f0fddull},   // attributes
+    {5, 0x42e1fdb35f86f919ull},   // triangles
+    {6, 0x0da110a36179a518ull},   // vertex_source
+    {7, 0x6d201fb6f5fc0938ull},   // level_cluster_counts
+    {8, 0xac91044106ad9272ull},   // cluster_material
     {9, 0xe1847fa60a0ef6c3ull},   // materials
     {10, 0x9ca066f1a4ab2eeaull},  // image_paths
     {11, 0x9ca066f1a4ab2eeaull},  // strings
-    {12, k_pin_owed},             // scalars
-    {13, k_pin_owed},             // quantized
-    {15, k_pin_owed},             // source_hash: the source's hash and the build key
-    {16, k_pin_owed},             // pages
-    {17, k_pin_owed},             // page_children
-    {18, k_pin_owed},             // page_scalars
+    {12, 0xe4ecd440ccb432a8ull},  // scalars
+    {13, 0xb1f6c1fd71befef8ull},  // quantized
+    {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
+    {16, 0xed02e5a0bcc3c24cull},  // pages
+    {17, 0xcac3ebbc6dcebd3aull},  // page_children
+    {18, 0x1d46f3ca5f069ef3ull},  // page_scalars: the page target alone, which no lock moves
     {19, 0x9ca066f1a4ab2eeaull},  // skin
     {20, 0x1e3a02855f6b4e6bull},  // skin_scalars
     {21, 0x9ca066f1a4ab2eeaull},  // images
@@ -228,7 +225,7 @@ constexpr SectionHash k_golden[] = {
     {27, 0x9ca066f1a4ab2eeaull},  // morph_indices
     {28, 0x9ca066f1a4ab2eeaull},  // morph_deltas
     {29, 0x0893bb8449506c8bull},  // morph_scalars
-    {30, k_pin_owed},             // vertex_ids
+    {30, 0x2fe55811e957e7c3ull},  // vertex_ids
     {31, 0x89af6b25f28e6045ull},  // vertex_id_scalars
     {32, 0x9ca066f1a4ab2eeaull},  // textures: none, since the fixture has no images
     {33, 0x58857a9ce8175a5eull},  // material_sampling: the fixture's materials, at the defaults
@@ -280,9 +277,6 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   REQUIRE(summary.find("clusters") != nullptr);
   REQUIRE(summary.find("clusters")->get_u64(clusters));
   MESSAGE("fixture: " << clusters << " clusters");
-  for (const SectionHash& g : k_golden) {
-    if (g.hash == k_pin_owed) FAIL_CHECK("pin owed: the hash of section " << g.kind);
-  }
 
   bool same = got.size() == std::size(k_golden);
   for (usize i = 0; same && i < got.size(); ++i)

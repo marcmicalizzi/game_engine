@@ -22,7 +22,6 @@
 #include <fstream>
 #include <iterator>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace engine::test {
@@ -214,7 +213,7 @@ struct GridEdge {
   u64 from = 0;
   u64 to = 0;
   friend bool operator<(const GridEdge& a, const GridEdge& b) {
-    return std::tie(a.from, a.to) < std::tie(b.from, b.to);
+    return a.from != b.from ? a.from < b.from : a.to < b.to;
   }
   friend bool operator==(const GridEdge& a, const GridEdge& b) {
     return a.from == b.from && a.to == b.to;
@@ -323,9 +322,11 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
       if (edges_drawn(lod.mesh, cut, border) != border) ++report.cuts_short;
     }
 
-    // A group is the clusters with one parent bound; its coarser version the clusters whose own
-    // bound that is.
+    // A group is the clusters of one level with one parent bound; its coarser version the clusters
+    // of the next whose own bound that is. The level is in the key because a step that costs no
+    // error carries both unchanged, so two groups a level apart can have one bound.
     struct Member {
+      u32 level;  // the group's
       f32 key[5];
       u32 cluster;
       bool coarser;
@@ -334,13 +335,18 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
     for (const u32 c : clusters_of[p]) {
       const geometry::ClusterLodDesc& d = lod.lod[c];
       if (d.parent_error != geometry::k_lod_terminal_error) {
-        members.push_back(Member{
-            {d.parent.x, d.parent.y, d.parent.z, d.parent.w, d.parent_error}, c, false});
+        members.push_back(Member{d.level,
+                                 {d.parent.x, d.parent.y, d.parent.z, d.parent.w, d.parent_error},
+                                 c,
+                                 false});
       }
-      if (d.level != 0)
-        members.push_back(Member{{d.own.x, d.own.y, d.own.z, d.own.w, d.own_error}, c, true});
+      if (d.level != 0) {
+        members.push_back(Member{
+            d.level - 1, {d.own.x, d.own.y, d.own.z, d.own.w, d.own_error}, c, true});
+      }
     }
     const auto less = [](const Member& a, const Member& b) {
+      if (a.level != b.level) return a.level < b.level;
       return std::lexicographical_compare(a.key, a.key + 5, b.key, b.key + 5);
     };
     std::sort(members.begin(), members.end(), less);
@@ -358,6 +364,129 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
     }
   }
   return report;
+}
+
+// ---- a closed solid ------------------------------------------------------------------------------
+
+// **The slab**: closed on every side, in three materials: the front, with narrow strips of the
+// third let into its right half so that tongues of the front stand between them; the back; and the
+// rim, one part with the strips. A group of a tongue or a strip is mostly border, so with the border
+// held it is the group the simplifier cannot thin, beside groups of the same part that it can.
+inline constexpr u32 k_slab_wide = 96;
+inline constexpr u32 k_slab_high = 48;
+inline constexpr u32 k_slab_deep = 4;
+
+inline PartBorderWall make_closed_slab(u32 tongue, u32 strip) {
+  PartBorderWall slab;
+  constexpr u32 k_unset = ~0u;
+  Vector<u32> vertex_of((k_slab_wide + 1) * (k_slab_high + 1) * (k_slab_deep + 1), k_unset);
+  const auto vertex = [&](u32 x, u32 y, u32 z) {
+    u32& slot = vertex_of[(z * (k_slab_high + 1) + y) * (k_slab_wide + 1) + x];
+    if (slot == k_unset) {
+      slot = slab.positions.size();
+      const f32 relief = wall_relief(k_slab_wide, x, y);
+      const f32 out = z == 0 ? -relief : (z == k_slab_deep ? relief : 0.0f);
+      slab.positions.push_back(
+          Vec3{static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(z) + out});
+      slab.uvs.push_back(Vec2{static_cast<f32>(x + z) / 128.0f, static_cast<f32>(y + z) / 128.0f});
+    }
+    return slot;
+  };
+  const auto in_strip = [&](u32 x, u32 y) {
+    return x >= k_slab_wide / 2 && y >= 4 && y + 4 < k_slab_high &&
+           (x - k_slab_wide / 2) % (tongue + strip) >= tongue;
+  };
+  const auto front = [&](bool strips) {
+    for (u32 y = 0; y < k_slab_high; ++y) {
+      for (u32 x = 0; x < k_slab_wide; ++x) {
+        if (in_strip(x, y) != strips) continue;
+        add_wall_quad(slab, vertex(x, y, k_slab_deep), vertex(x + 1, y, k_slab_deep),
+                      vertex(x + 1, y + 1, k_slab_deep), vertex(x, y + 1, k_slab_deep));
+      }
+    }
+  };
+  const auto close_part = [&](u32 begun) {
+    slab.parts.push_back(PartBorderWallPart{begun, slab.indices.size() - begun});
+  };
+  u32 first = 0;
+  front(false);
+  close_part(first);
+  first = slab.indices.size();
+  for (u32 y = 0; y < k_slab_high; ++y) {
+    for (u32 x = 0; x < k_slab_wide; ++x) {
+      add_wall_quad(slab, vertex(x, y, 0), vertex(x, y + 1, 0), vertex(x + 1, y + 1, 0),
+                    vertex(x + 1, y, 0));
+    }
+  }
+  close_part(first);
+  first = slab.indices.size();
+  front(true);
+  for (u32 z = 0; z < k_slab_deep; ++z) {
+    for (u32 y = 0; y < k_slab_high; ++y) {
+      add_wall_quad(slab, vertex(0, y, z), vertex(0, y, z + 1), vertex(0, y + 1, z + 1),
+                    vertex(0, y + 1, z));
+      add_wall_quad(slab, vertex(k_slab_wide, y, z), vertex(k_slab_wide, y + 1, z),
+                    vertex(k_slab_wide, y + 1, z + 1), vertex(k_slab_wide, y, z + 1));
+    }
+    for (u32 x = 0; x < k_slab_wide; ++x) {
+      add_wall_quad(slab, vertex(x, 0, z), vertex(x + 1, 0, z), vertex(x + 1, 0, z + 1),
+                    vertex(x, 0, z + 1));
+      add_wall_quad(slab, vertex(x, k_slab_high, z), vertex(x, k_slab_high, z + 1),
+                    vertex(x + 1, k_slab_high, z + 1), vertex(x + 1, k_slab_high, z));
+    }
+  }
+  close_part(first);
+  return slab;
+}
+
+struct ClosedReport {
+  u32 cuts = 0;             // the distinct cuts of the whole mesh
+  u32 cuts_open = 0;        // of those, the ones with an edge whose reverse nothing draws
+  usize edges_open = 0;     // such edges, over every cut
+  u32 terminal_below = 0;   // clusters always drawn, below the top level of their part
+  u32 fewest_leaves = ~0u;  // clusters of the finest level, in the part with the fewest
+};
+
+// **Whether a closed solid is closed at every cut**: over the merged mesh, at every own error, every
+// directed edge drawn has its reverse. It finds a crack inside a part, which `check_part_borders`
+// cannot, since that compares the edges two parts share.
+inline ClosedReport check_closed(const geometry::ClusterLodMesh& lod,
+                                 const Vector<u32>& part_of_cluster, u32 part_count) {
+  ClosedReport out;
+  std::vector<u32> top(part_count, 0);
+  std::vector<u32> leaves(part_count, 0);
+  std::vector<f32> thresholds{0.0f};
+  for (u32 c = 0; c < lod.lod.size(); ++c) {
+    const u32 part = part_of_cluster[c];
+    top[part] = std::max(top[part], lod.lod[c].level);
+    if (lod.lod[c].level == 0) ++leaves[part];
+    thresholds.push_back(lod.lod[c].own_error);
+  }
+  for (const u32 count : leaves)
+    out.fewest_leaves = std::min(out.fewest_leaves, count);
+  for (u32 c = 0; c < lod.lod.size(); ++c) {
+    if (lod.lod[c].parent_error == geometry::k_lod_terminal_error &&
+        lod.lod[c].level < top[part_of_cluster[c]])
+      ++out.terminal_below;
+  }
+  std::sort(thresholds.begin(), thresholds.end());
+  thresholds.erase(std::unique(thresholds.begin(), thresholds.end()), thresholds.end());
+  for (const f32 threshold : thresholds) {
+    std::vector<u32> cut;
+    for (u32 c = 0; c < lod.lod.size(); ++c) {
+      if (lod.lod[c].own_error <= threshold && threshold < lod.lod[c].parent_error)
+        cut.push_back(c);
+    }
+    const std::vector<GridEdge> edges = grid_edges(lod.mesh, cut);
+    usize open = 0;
+    for (const GridEdge& edge : edges) {
+      if (!std::binary_search(edges.begin(), edges.end(), GridEdge{edge.to, edge.from})) ++open;
+    }
+    ++out.cuts;
+    if (open != 0) ++out.cuts_open;
+    out.edges_open += open;
+  }
+  return out;
 }
 
 }  // namespace engine::test

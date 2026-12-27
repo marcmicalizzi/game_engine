@@ -1112,7 +1112,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   std::string cache_path;
   u64 source_hash = 0;  // what a cache entry written below records it was built from (T78)
   u64 cache_key = 0;
-  // An import's levels: the loose-island rule always, one level where the placement asks (W226).
+  // An import's levels: the loose-island rule and the borders its parts share held (G346) always,
+  // one level where the placement asks (W226).
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
@@ -1137,8 +1138,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     if (desc.cache) {
       // The page target is part of the key, so this has to be the one the build below uses —
       // and the one engine-content uses by default, or the two apps would stop sharing entries.
-      // An import's levels are built with the loose-island rule, here and in engine-content alike
-      // (`geometry::imported_lod_options`), and the key says so.
+      // An import's levels are built with the loose-island rule and its parts' shared borders held,
+      // here and in engine-content alike (`geometry::imported_lod_options`), and the key says so.
       cache_key = geometry::cluster_cache_key(source_hash, import_options, true,
                                               geometry::ClusterPagesOptions{}.page_bytes);
       // A classified source's entry is its own (C62's rule, C64 at the load): the class by name,

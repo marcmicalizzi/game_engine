@@ -14,7 +14,7 @@ paged with vertices, and validated for stride/count on full read. Unknown reader
 
 **Builder.** `weld_vertices` comes first when the source is an exported file: it merges vertices whose position, normal, UV, skin binding, morph deltas, and canonical id are identical and drops unreferenced ones (meshoptimizer's multi-stream remap), because exporters write unindexed or seam-split meshes and the 64-vertex cluster limit then caps clusters at 21 triangles with no shared edges for the LOD builder to collapse (Suzanne: 11,808 vertices become 2,012 and 188 leaf clusters become 42; the SciFiHelmet: 70,074 become 14,085). Vertices that differ in any attribute stay apart, so seams keep their normals and UVs. It renumbers every vertex by first use in the index buffer, so **every per-vertex stream has to go through it** or be left in the old numbering; both builders therefore reach it through `assets::weld_vertices(MeshData&)`, which hands it everything the imported mesh owns ([assets](assets.md#the-weld), and "The builders' half, which was missing" under "Morph channels" below for what happened while they did not). `build_clusters` runs `meshopt_buildMeshlets`, `meshopt_optimizeMeshlet`, and `meshopt_computeMeshletBounds`, then lays the result out in the format above; the LOD builder computes the same meshlet bounds on each cluster's local indices because clusterlod's own bounds carry no cone. `validate_clusters` checks the invariants tests rely on: ranges and limits, every source triangle present exactly once (by sorted corner triple), every vertex inside its cluster's sphere, and every non-degenerate face normal inside its cluster's cone (within the half-angle whose sine is the cutoff, with slack for the snorm8 packing).
 
-**LOD DAG.** `build_cluster_lod` (`cluster_lod.h`) runs meshoptimizer's reference cluster LOD builder (`demo/clusterlod.h`: clusterize, partition clusters into groups, simplify each group, repeat until one cluster remains) and lays every level out in the shared format, level 0 first. **What it hands that builder is the subject of its own section below** ("What the simplifier is given, and why"): the positions, the UVs as a weighted attribute, and a tag on every vertex that sits on an atlas seam — and deliberately not the normals, which cost between 28% and four times the triangles for nothing this defect cares about. Each cluster carries a `ClusterLodDesc` (48 bytes, GPU-mirrored) with two spheres and two errors: `own` is the bound of the group the cluster was simplified from (error 0 for original geometry) and `parent` the bound of its own group's simplified output (infinite when the group could not be simplified further). A view-dependent cut is one test per cluster with no hierarchy traversal: render when the projected own error is at or under the threshold and the projected parent error is over it. Errors are monotonic along every DAG path, so exactly one cluster per path passes for any threshold and the cut is crack-free by construction. `lod_selects`, `select_lod`, and `projected_error` are the CPU reference for the GPU pass in `domain/gfx/shaders/cluster_cull.slang` (error / max(distance - radius, znear) * cot(fov/2) * height / 2, in pixels). A 129×129 heightfield (32,768 triangles) becomes 727 clusters in 10 levels (341 leaves down to 1) in about 200 ms; engine-view's 257×257 terrain (131,072 triangles) takes 860 ms for 2,898 clusters in 12 levels. `merge_cluster_lod` joins DAGs built over parts of one mesh into one (streams concatenated, offsets and group indices shifted, level counts added, every level-0 cluster first) and reports which part each cluster came from; engine-view builds one DAG per glTF primitive so that every cluster has a single material, at the price of clustering and simplifying each material's triangles on their own. **Parts that must meet: `AttributeSource::locked`.** Parts built apart simplify their own borders, and two parts that share a border then disagree about it at every coarse level — a crack. A non-zero entry of `locked` is a vertex the simplifier never moves (`meshopt_SimplifyVertex_Lock`), and it is read by vertex index: a lock on one vertex does not hold another at the same position, so a caller that marks every vertex at a position two parts share, every copy of it, gets parts that meet exactly at every level. The price is that a part's coarsest level keeps its locked border. The terrain rings are the first user: a ring is built in 128-cell chunks on the job pool and merged ([terrain](terrain.md#rings) has the numbers). Empty locks nothing and costs nothing; it is an attribute of the source, not an option, so it is no part of `cluster_cache_key`. An import's builders set it under an option that is ([part borders](#part-borders-locked-where-two-parts-meet)).
+**LOD DAG.** `build_cluster_lod` (`cluster_lod.h`) runs meshoptimizer's reference cluster LOD builder (`demo/clusterlod.h`: clusterize, partition clusters into groups, simplify each group, repeat until one cluster remains) and lays every level out in the shared format, level 0 first. **What it hands that builder is the subject of its own section below** ("What the simplifier is given, and why"): the positions, the UVs as a weighted attribute, and a tag on every vertex that sits on an atlas seam — and deliberately not the normals, which cost between 28% and four times the triangles for nothing this defect cares about. Each cluster carries a `ClusterLodDesc` (48 bytes, GPU-mirrored) with two spheres and two errors: `own` is the bound of the group the cluster was simplified from (error 0 for original geometry) and `parent` the bound of its own group's simplified output (infinite when the group could not be simplified further). A view-dependent cut is one test per cluster with no hierarchy traversal: render when the projected own error is at or under the threshold and the projected parent error is over it. Errors are monotonic along every DAG path, so exactly one cluster per path passes for any threshold and the cut is crack-free by construction. `lod_selects`, `select_lod`, and `projected_error` are the CPU reference for the GPU pass in `domain/gfx/shaders/cluster_cull.slang` (error / max(distance - radius, znear) * cot(fov/2) * height / 2, in pixels). A 129×129 heightfield (32,768 triangles) becomes 727 clusters in 10 levels (341 leaves down to 1) in about 200 ms; engine-view's 257×257 terrain (131,072 triangles) takes 860 ms for 2,898 clusters in 12 levels. `merge_cluster_lod` joins DAGs built over parts of one mesh into one (streams concatenated, offsets and group indices shifted, level counts added, every level-0 cluster first) and reports which part each cluster came from; engine-view builds one DAG per glTF primitive so that every cluster has a single material, at the price of clustering and simplifying each material's triangles on their own. **Parts that must meet: `AttributeSource::locked`.** Parts built apart simplify their own borders, and two parts that share a border then disagree about it at every coarse level — a crack. A non-zero entry of `locked` is a vertex the simplifier never moves (`meshopt_SimplifyVertex_Lock`), and a caller cannot leave the spreading to the builder: a lock reaches the other vertices at its position only from the first of them by index, so a caller that marks every vertex at a position two parts share, every copy of it, gets parts that meet exactly at every level. The price is that a part's coarsest level keeps its locked border. The terrain rings are the first user: a ring is built in 128-cell chunks on the job pool and merged ([terrain](terrain.md#rings) has the numbers). Empty locks nothing and costs nothing; it is an attribute of the source, not an option, so it is no part of `cluster_cache_key`. An import's builders set it under an option that is ([part borders](#part-borders-locked-where-two-parts-meet)).
 
 **A scene's meshes: one set of buffers, a grid each.** `merge_cluster_meshes` joins DAGs built over *separate meshes* into the one set of buffers a scene draws from, and differs from `merge_cluster_lod` in the two ways a scene needs. Each mesh **keeps its own 16-bit grid**: `quantized` is concatenated untouched (three `u16` at the merged vertex index, the whole stream padded to an even count once at the end) and `ClusterMeshPart` reports the origin and step to decode that mesh's vertices with, because quantizing a scene on one grid would spend the 16 bits on the distance between meshes rather than on each mesh's own detail — a 2 cm avocado beside a 20 m terrain would quantize to the terrain's step. And every mesh's clusters stay **contiguous**, so `{first_cluster, cluster_count}` names them and an instance reaches a cluster as `first_cluster + local`; within a mesh the level-0 clusters still come first, so a direct draw of the leaves is still the first `leaf_cluster_count` of them. **That reorders a mesh**, whenever its leaves were not already first — and a mesh laid out in pages, which is every mesh read from a `.clusters` container, has them last — so a caller's own per-cluster arrays have to be reordered with it: the optional `source_of_cluster` receives, for every merged cluster, the index it had in its own mesh, and mesh *m*'s run of it is what `permute_cluster_array` takes. The renderer's material map is such an array and was not reordered until 2026-09-24, which drew every multi-material mesh of every multi-mesh scene with other clusters' materials ([renderer](renderer.md#invariants), [the write-up](../experiments/first-interactive-session-2026-09-24.md)); `cluster_lod_tests.cpp` checks that every merged cluster is the one its entry names, that a paged mesh moves under `leaves_first` and nothing moves under `keep`, and that a per-cluster array permuted by the run lines up with the merge. `out.quant_origin`/`quant_scale` are the first mesh's, so a one-mesh merge behaves as before and `dequantize_position` on the merged mesh is only correct for that mesh. `gfx::MeshDesc` mirrors a `ClusterMeshPart` on the GPU.
 
@@ -619,8 +619,9 @@ which its first level changed.
 **The rule** (`ClusterLodOptions::part_borders`, which `imported_lod_options` sets): before the first
 part is built, `lock_part_borders` reads the whole mesh and locks every position at which **two or
 more parts end an open edge**, an edge one triangle of its part uses. Every vertex at the position is
-marked, whichever part's. A locked vertex never collapses, so each part draws all of a shared border
-at every level, and any level of one part meets any level of the next. What takes part:
+marked, whichever part's. A locked vertex never collapses, so on a closed surface each part draws all
+of a shared border at every level, and any level of one part meets any level of the next (the limit
+below says where a piece can still go). What takes part:
 
 - A part is a primitive. Two primitives of one material that share a border are held as well.
 - An alpha-tested (`MASK`) primitive neither gives a border nor takes a lock: its cards are coarsened
@@ -628,30 +629,55 @@ at every level, and any level of one part meets any level of the next. What take
 - Positions are compared exactly. Borders a rounding apart are two borders and are not held, and
   where one part has a vertex along the other's longer edge only the ends both have are held.
 - Two closed solids that touch have no open edge and lock nothing.
+- A sheet modelled with both its faces in one part uses every edge of its border twice, so it has no
+  open edge either and nothing on it is locked.
 
 **A known limit: an open border no other part shares is not held.** The rim of an open-backed box
 standing on a wall is one. Its border costs the simplifier more to move but may move, and the
 loose-island rule may remove the box or grow it, exactly as before; `part_borders_tests.cpp` states
 what is left of such boxes at every level. A border another *mesh* meets is the same case (G348).
+**So a piece that hangs on one shared edge**, the rest of its border open and shared with nothing (a
+flap, a single triangle), can still vanish and take its side of that edge with it: the two ends are
+held, the corners beyond them are not. On a wall that is closed all round it cannot happen, because
+the triangle beyond a border edge takes the edge over when its own collapses.
+
+**Inside a part: what a finished group draws is held too** (2026-12-26). A group the simplifier
+cannot thin is output terminal and drawn at every coarser level. The builder locks what two groups
+of one depth share, and a finished group is in none of the later depths, so its neighbours were free
+to move the border they share with it: a crack inside one part. It is upstream's behaviour and rare
+while everything thins; with its border held, a narrow strip or a reveal is the group that does not,
+and a closed slab in three materials was open at some of its cuts. So a part that takes an import's
+lock (`AttributeSource::locked_by_import`) and has a locked vertex keeps every point its terminal
+groups draw locked at every later depth. The generators that hand over locks of their own have the
+same weakness and keep their bytes until they ask (G350).
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so a generated
-mesh keeps its key and `k_cluster_cache_version` stays 16. Every import's key moves once. An import
-with no shared border is otherwise the container it was, section 15 (which records the key) apart; an
-import with one has new coarse levels. Both builders, `engine-content build` and the renderer's glTF
-path, call `assets::part_border_locks` and `part_attribute_source` at the same point, because they
-share cache entries. `--no-part-borders` turns the rule off for a comparison.
+mesh keeps its key and `k_cluster_cache_version` stays 16. Every import's key moves once, a mesh of
+one part's included, so the first load of every cached import after the change is cold: it builds the
+mesh again, as a first load does. An import with no shared border is otherwise the container it was,
+section 15 (which records the key) apart; an import with one has new coarse levels. Both builders,
+`engine-content build` and the renderer's glTF path, call `assets::part_border_locks` and
+`part_attribute_source` at the same point, because they share cache entries. `--no-part-borders`
+turns the rule off for a comparison.
 
 **The price** is that a coarsest cut keeps every shared border's finest edges, so an import with many
 materials, or with finely divided borders, stops thinning sooner. `build`'s summary gives the
 positions held (`part_borders`) and the triangles no cut goes under (`coarsest_triangles`), and G347
-is the row that would let a border thin. Not measured on a real import (2026-12-25).
+is the row that would let a border thin. Measured on one made-up house (`content_tests.cpp`,
+2026-12-26): 44,128 triangles on an eighth-of-a-unit lattice in thirteen materials, plaster, corner
+stones, a course and three rings round every opening, 5,416 positions held. Its coarsest cut is
+11,250 triangles, where the same house with `--no-part-borders` goes down to 517; what is held for
+the finished groups (above) adds nothing to it. A lattice that fine in that many materials is near
+the worst such a mesh does, and no real import was measured.
 
 **Testing.** `part_borders_tests.cpp`, over `tests/support/part_border_wall.h`: a wall in two and
 three materials, its borders straight and stepped, its vertices shared and doubled. Every border edge
 of the finest level is in every cut of its part, and in both of any group and its coarser version, on
-the 16-bit grid; the same walls unlocked fail that, as does a lock on one copy of each vertex. The
-content build's file of the same name has the thread counts, the one-part identity and the masked
-part, and the renderer's `part_borders_load_tests.cpp` that a load's container is the build's.
+the 16-bit grid; the same walls unlocked fail that, as does a lock on the last copy of each vertex. A
+closed slab in three materials with narrow strips has, at every own error of the merged mesh, the
+reverse of every edge it draws, which is what finds a crack inside a part. The content build's file
+of the same name has the thread counts, the one-part identity and the masked part, and the
+renderer's `part_borders_load_tests.cpp` that a load's container is the build's.
 
 ## A mesh built at one level
 
@@ -810,7 +836,11 @@ version (`parent_error` is `k_lod_terminal_error`). The container does not recor
 roots do, so the bake locks every finest vertex at a point a root holds. It is measured from the mesh
 alone, as the rest of the far form is: an import's roots hold the borders its parts share
 ([part borders](#part-borders-locked-where-two-parts-meet)), and where they share none its builder
-locked nothing and the roots are only its coarsest form. It locks more than the builder did — each
+locked nothing and the roots are only its coarsest form. An import in many materials pays for it: no
+far form of it draws less than its held borders ask, and the roots of a made-up house in thirteen
+materials are 11,250 of its 44,128 triangles where they were 517 with the borders free (2026-12-26;
+its cuts were measured, not its far form, and no real import was). It locks more than the builder
+did — each
 part's coarsest vertices — which alone cost the forest tile 15 % more triangles at level 0 (61,738 to
 70,842). A neighbour's point is never moved, so two far forms meet wherever their near forms did.
 

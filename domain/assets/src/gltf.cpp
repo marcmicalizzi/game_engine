@@ -2184,8 +2184,10 @@ geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Prim
                                                 const geometry::AttributeSource& source,
                                                 const Vector<u8>& locked) noexcept {
   geometry::AttributeSource part = source;
-  if (!locked.empty() && !alpha_tested(mesh, primitive))
+  if (!locked.empty() && !alpha_tested(mesh, primitive)) {
     part.locked = std::span<const u8>(locked.data(), locked.size());
+    part.locked_by_import = true;
+  }
   return part;
 }
 

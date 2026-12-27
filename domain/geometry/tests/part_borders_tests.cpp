@@ -68,7 +68,7 @@ bool at(Vec3 p, f32 x, f32 y) { return p.x == x && p.y == y; }
 
 // ---- the wall, built as an import is -----------------------------------------------------------
 
-enum class Locks { none, shared, one_copy };
+enum class Locks { none, shared, last_copy };
 
 struct Built {
   ClusterLodMesh mesh;
@@ -85,11 +85,11 @@ Built build_wall(const test::PartBorderWall& wall, Locks locks) {
   Vector<u8> locked;
   if (locks != Locks::none)
     lock_part_borders(wall.positions, wall.indices, ranges, locked, out.stats);
-  if (locks == Locks::one_copy) {
+  if (locks == Locks::last_copy) {
     Vector<u32> position_of;
     const u32 distinct = position_weld_ids(wall.positions, position_of);
     Vector<u8> seen(distinct, u8{0});
-    for (u32 v = 0; v < locked.size(); ++v) {
+    for (u32 v = locked.size(); v-- > 0;) {
       if (seen[position_of[v]] != 0) locked[v] = 0;
       seen[position_of[v]] = 1;
     }
@@ -97,6 +97,7 @@ Built build_wall(const test::PartBorderWall& wall, Locks locks) {
   AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(wall.uvs.data(), wall.uvs.size());
   attributes.locked = std::span<const u8>(locked.data(), locked.size());
+  attributes.locked_by_import = !locked.empty();
   const ClusterLodOptions options = imported_lod_options(ClusterLodOptions{});
   std::string error;
   for (const PartBorderRange& range : ranges) {
@@ -233,14 +234,14 @@ TEST_CASE("part borders: any level of one part meets any level of the next") {
                         {"three materials, meeting at points", 3, true, false},
                         {"three materials, vertices of their own", 3, true, true}};
   for (const Case& c : cases) {
-    CAPTURE(c.name);
+    CAPTURE(std::string(c.name));
     test::PartBorderWallOptions options;
     options.materials = c.materials;
     options.stepped = c.stepped;
     options.split = c.split;
     const test::PartBorderWall wall = test::make_part_border_wall(options);
     const test::PartBorderReport held = check(wall, Locks::shared);
-    MESSAGE(c.name << ": " << held.edges << " border edges, " << held.cuts << " cuts, "
+    MESSAGE(std::string(c.name) << ": " << held.edges << " border edges, " << held.cuts << " cuts, "
                    << held.groups << " groups, " << held.levels << " levels");
     REQUIRE(held.edges > 0);
     REQUIRE(held.edges % 2 == 0);  // every edge and its twin
@@ -256,14 +257,47 @@ TEST_CASE("part borders: any level of one part meets any level of the next") {
   }
 }
 
+// The last copy, which is the second part's: the builder does carry a lock from the first vertex at
+// a position to the rest (clusterlod's `lockBoundary` reads it back as the position's), so locking
+// the first copy alone holds both parts here, and a rule that leant on that would hold a border or
+// not by the order the exporter wrote its vertices in.
 TEST_CASE("part borders: a lock on one copy of a vertex does not hold the other part's") {
   test::PartBorderWallOptions options;
   options.stepped = true;
   options.split = true;
   const test::PartBorderReport one =
-      check(test::make_part_border_wall(options), Locks::one_copy);
+      check(test::make_part_border_wall(options), Locks::last_copy);
   REQUIRE(one.edges > 0);
   CHECK(one.cuts_short > 0);
+}
+
+// ---- a closed solid: no crack inside a part either ---------------------------------------------
+
+// What the check above cannot see, because it compares the edges two parts share. A group the
+// simplifier cannot thin is drawn at every coarser level, and nothing but `locked_by_import` holds
+// its neighbours in the same part to the border they share with it: built without that, this slab
+// is open at a few of its cuts (geometry.md, "Part borders: locked where two parts meet").
+TEST_CASE("part borders: a closed solid in three materials is closed at every cut") {
+  const auto slab_at = [](u32 strip, Locks locks) {
+    const test::PartBorderWall slab = test::make_closed_slab(4 - strip, strip);
+    const Built built = build_wall(slab, locks);
+    const test::ClosedReport report =
+        test::check_closed(built.mesh, built.part_of_cluster, slab.parts.size());
+    MESSAGE("strips of " << strip << (locks == Locks::none ? ", not held: " : ", held: ")
+                         << report.cuts_open << " of " << report.cuts << " cuts open ("
+                         << report.edges_open << " edges), " << report.terminal_below
+                         << " clusters terminal below the top");
+    return report;
+  };
+  for (const u32 strip : {1u, 2u}) {
+    CAPTURE(strip);
+    const test::ClosedReport held = slab_at(strip, Locks::shared);
+    REQUIRE(held.fewest_leaves > 16);
+    REQUIRE(held.terminal_below > 0);
+    CHECK(held.cuts_open == 0);
+  }
+  // The same slab with nothing held, which the check has to refuse.
+  CHECK(slab_at(1, Locks::none).cuts_open > 0);
 }
 
 // **What the rule leaves alone, stated**: an open border no other part shares. A box with no back
@@ -309,6 +343,6 @@ TEST_CASE("part borders: an open border no other part shares is not held") {
     row += std::to_string(triangles) + ":" + std::to_string(kept) + " ";
   }
   CHECK(fewest < rims.size());
-  FAIL_CHECK("pin owed: the open-backed boxes' triangles and rim edges at every level; this build: "
-             << row);
+  // Taken on MSVC, 2026-12-26: every rim is gone at the first coarser level.
+  CHECK(row == "1152:256 576:0 284:0 142:0 74:0 40:0 20:0 ");
 }

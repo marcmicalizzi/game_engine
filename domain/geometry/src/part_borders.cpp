@@ -42,8 +42,11 @@ void lock_part_borders(std::span<const Vec3> positions, std::span<const u32> ind
   // One part has nothing to share a border with, and most imported meshes are one part: nothing
   // is welded for them.
   u32 sharing = 0;
+  u32 largest = 0;
   for (const PartBorderRange& part : parts) {
-    if (!part.excluded && part.index_count >= 3) ++sharing;
+    if (part.excluded || part.index_count < 3) continue;
+    ++sharing;
+    largest = std::max(largest, part.index_count);
   }
   if (sharing < 2) return;
 
@@ -52,6 +55,7 @@ void lock_part_borders(std::span<const Vec3> positions, std::span<const u32> ind
   Vector<u32> opened_by(distinct, k_no_part);  // the first part with an open edge at the position
   Vector<u8> shared(distinct, u8{0});
   Vector<u64> edges;
+  edges.reserve(largest);  // one edge an index, at most
   for (u32 p = 0; p < static_cast<u32>(parts.size()); ++p) {
     if (parts[p].excluded) continue;
     collect_edges(indices, parts[p], position_of, edges);

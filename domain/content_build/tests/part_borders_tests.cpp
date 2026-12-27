@@ -86,6 +86,22 @@ TEST_CASE("content_build: an import's parts meet at every pair of levels, on any
         0);
 }
 
+// The import says that its locks are an import's, and the builder then holds a part's neighbours to
+// what its finished groups draw as well. Without that word this container is open at a few cuts.
+TEST_CASE("content_build: a closed solid of three materials is imported closed at every cut") {
+  const test::TempDir tmp("part_borders_closed");
+  REQUIRE(tmp.ok());
+  const test::PartBorderWall slab = test::make_closed_slab(3, 1);
+  const std::string path = test::write_part_border_gltf(slab, tmp.path(), "slab");
+  REQUIRE(!path.empty());
+  Import held;
+  import_wall(path, tmp.file("held.clusters"), true, 2, held);
+  const test::ClosedReport report =
+      test::check_closed(held.data.mesh, held.data.cluster_material, slab.parts.size());
+  REQUIRE(report.terminal_below > 0);
+  CHECK(report.cuts_open == 0);
+}
+
 TEST_CASE("content_build: a mesh of one part is the container it was but for its key") {
   const test::TempDir tmp("part_borders_one");
   REQUIRE(tmp.ok());

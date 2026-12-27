@@ -270,13 +270,19 @@ struct AttributeSource {
   std::span<const u32> vertex_ids;
   VertexIdSource vertex_id_source = VertexIdSource::none;
   // Optional per-vertex locks over the same source vertices: a non-zero entry is a vertex the LOD
-  // simplifier never moves (`meshopt_SimplifyVertex_Lock`). **It is that vertex's alone**: another
-  // vertex at the same position is not locked with it, so a caller marks every one. For a mesh
-  // built in parts whose DAGs are merged (`merge_cluster_lod`): lock every vertex at the positions
-  // two parts share and the parts meet exactly at every level (`lock_part_borders`, part_borders.h,
-  // finds them for an import). Empty locks nothing, and costs nothing. Only `build_cluster_lod`
-  // reads it.
+  // simplifier never moves (`meshopt_SimplifyVertex_Lock`). **A caller marks every vertex at a
+  // position it means to hold**: a lock reaches the others there only from the first of them, by
+  // index, and on any other it is that vertex's alone. For a mesh built in parts whose DAGs are
+  // merged (`merge_cluster_lod`): lock every vertex at the positions two parts share and the parts
+  // meet exactly at every level (`lock_part_borders`, part_borders.h, finds them for an import).
+  // Empty locks nothing, and costs nothing. Only `build_cluster_lod` reads it.
   std::span<const u8> locked;
+  // The locks are an import's (`assets::part_attribute_source` sets it with them). A part that has
+  // a locked vertex then also keeps what its finished groups draw: a group the simplifier could not
+  // thin is drawn at every coarser level, and its neighbours may not move the border they share
+  // with it (geometry.md, "Part borders: locked where two parts meet"). A word of its own, because
+  // a generator that locks its borders keeps its bytes until it asks (G350).
+  bool locked_by_import = false;
   // Optional imported streams over the same source vertices (G2; `VertexExtra`): the author's
   // tangents (xyz, w the handedness; w = 0 for a vertex with none), a second UV set and a linear
   // RGBA colour. A stream is used only when it is parallel to the positions; when none of the
