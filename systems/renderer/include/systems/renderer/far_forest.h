@@ -111,7 +111,10 @@ struct FarForestStats {
   u32 unfit_instances = 0;
   u32 heavy_meshes = 0;      // `skipped_heavy`'s, as meshes
   u32 stand_ins = 0;         // instances drawn as their ring form (0 with the setting off)
-  u32 left_unfit = 0;        // unfit or heavy ones the setting, when on, had no form to draw for
+  // The unfit or heavy instances the setting, when on, had no form to stand in with, by what is
+  // drawn of each past the ring: its coarsest form, merged as it was, or nothing.
+  u32 left_merged = 0;
+  u32 left_undrawn = 0;
   f32 worst_error_m = 0.0f;  // the largest geometric error of an unfit root, at `scale_max`
   u32 worst_mesh = ~0u;      // the scene mesh it is of
 };

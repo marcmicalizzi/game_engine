@@ -6848,7 +6848,7 @@ triangles, by mesh and by instance, and logs both once (`FarForestStats`).
 instances as their outermost ring form instead (`FarForestData::stand_ins`): prefix instances of
 meshes the tail already has, parked and restored with their tile. **Off, nothing is mended**: an
 unfit mesh is still merged and a heavy one still missing. On, a form with the motion contract is left
-as it was (`left_unfit`), since the prefix would pose every one; a larger target, a longer lens or a
+as it was (`left_merged`, or `left_undrawn` for one that draws nothing), since the prefix would pose every one; a larger target, a longer lens or a
 finer threshold after the load is not tested again; a tile withheld inside the ring is nearer than
 the test; and, until the row's second stage leaves them out, collision, the crowns' sounds and the
 overhead map read the prefix and meet a stand-in beside its streamed instance: a second body (its

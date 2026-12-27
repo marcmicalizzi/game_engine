@@ -353,7 +353,8 @@ TEST_CASE("far forest fit: a mesh whose roots fail is counted, and stands for it
   // On: the three that fail follow the tiles in the prefix, each where the scene placed it.
   CHECK(on.data.stats.trees == 2u);
   CHECK(on.data.stats.stand_ins == 3u);
-  CHECK(on.data.stats.left_unfit == 0u);
+  CHECK(on.data.stats.left_merged == 0u);
+  CHECK(on.data.stats.left_undrawn == 0u);
   REQUIRE(on.data.tiles.size() == 2u);
   CHECK(on.data.tiles[0].key == far_tile_key(10, 0));
   CHECK(on.data.tiles[1].key == far_tile_key(12, 0));
@@ -434,6 +435,13 @@ TEST_CASE("far forest fit: a mesh over the triangle limit is counted, and drawn 
   REQUIRE(handoff.hand_over(std::span<const DynamicBlock>(held, 1)) == 1u);
   CHECK(handoff.indices()[0] == on.data.stand_ins[1].instance);
   CHECK(parked(handoff.placements()[0]));
+  // With no form to stand in with it draws nothing, as with the setting off, and is counted so.
+  rig.fits[mesh].ring_form = k_no_stand_in_form;
+  Built left;
+  build(rig, true, std::string(), left);
+  CHECK(left.data.empty());
+  CHECK(left.data.stats.left_undrawn == 2u);
+  CHECK(left.data.stats.left_merged == 0u);
 }
 
 TEST_CASE("far forest fit: the distance is taken into the mesh's units by its largest instance") {
@@ -478,7 +486,8 @@ TEST_CASE("far forest fit: a mesh with no form that may stand still is left as i
     Built on;
     build(rig, true, std::string(), on);
     CHECK(on.data.stats.unfit_instances == 3u);
-    CHECK(on.data.stats.left_unfit == 3u);
+    CHECK(on.data.stats.left_merged == 3u);
+    CHECK(on.data.stats.left_undrawn == 0u);
     CHECK(on.data.stand_ins.empty());
     CHECK(on.prefix.size() == off.prefix.size());
     REQUIRE(on.tiles.size() == off.tiles.size());

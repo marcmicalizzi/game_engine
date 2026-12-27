@@ -737,7 +737,8 @@ void log_fitness(const FarForestOptions& options, const FarForestScene& scene,
                   log::field("heavy_meshes", stats.heavy_meshes),
                   log::field("heavy_instances", stats.skipped_heavy),
                   log::field("stand_ins", stats.stand_ins),
-                  log::field("left_unfit", stats.left_unfit),
+                  log::field("left_merged", stats.left_merged),
+                  log::field("left_undrawn", stats.left_undrawn),
                   log::field("unfit_as_ring_form", options.unfit_as_ring_form));
 }
 
@@ -848,7 +849,10 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
         standing.push_back(Taken{tile_of(instance, options.tile_size), i, height});
         continue;
       }
-      ++out.stats.left_unfit;
+      if (heavy || textured[m] == 0)
+        ++out.stats.left_undrawn;
+      else
+        ++out.stats.left_merged;
     }
     if (heavy) continue;
     if (textured[m] == 0) {
