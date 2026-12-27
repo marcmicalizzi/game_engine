@@ -106,7 +106,9 @@ void host_mesh_of(const geometry::ClusterFileData& container, GeneratorHostMesh&
 // `geometry::cluster_cache_key(source_hash, lod, false, page_bytes)` — no weld, since a generator's
 // vertices are shared where it means them — combined with the pack's key when the inputs carry a
 // pack with roles, so a mesh built with a pack's defaults and one built without never share an
-// entry, and a build with no pack keys exactly as it did before packs existed.
+// entry, and a build with no pack keys exactly as it did before packs existed. `lod.part_borders`
+// is an import's (G346) and no generator reads it, so it does not move the key: a scene loaded with
+// it finds the generated meshes the content build wrote.
 u64 generated_mesh_build_key(u64 source_hash, const MeshGeneratorInputs& inputs,
                              const geometry::ClusterLodOptions& lod, u32 page_bytes) noexcept;
 
