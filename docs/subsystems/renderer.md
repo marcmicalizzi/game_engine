@@ -6953,11 +6953,12 @@ at any job count**.
 
 **The arithmetic.** A far tile's pairs are its clusters: a star is 16 quads, 32 triangles over 64
 vertices, so a cluster holds one tree's star (or two trees' crosses), and a tile of *n* starred
-trees is about *n* clusters at the finest and *n*/2 at the cross. **Over the proof of concept's v23 region** ([the measurement](../experiments/far-forest-2026-10-31.md)):
+trees is about *n* clusters at the finest and *n*/2 at the cross. The renderer's test forest (120
+trees of 6–10 m over 160 m, 32 m tiles) is 25 tiles, 4,860 triangles and 189 prefix pairs. **Over the proof of concept's v23 region** ([the measurement](../experiments/far-forest-2026-10-31.md)):
 of 243,808 streamed instances it takes 59,178 (most of the rest are under 4 m, and 37 have a
 coarsest form past 512 triangles) into **1,812 far tiles of 2,761,477 triangles and 93,454
-clusters**: 46.7 triangles and 1.58 pairs a tree, 0.56% of the visibility id's 2^24, where the same
-trees streamed are millions of pairs. The device memory grew by 110–190 MiB, measured device-wide.
+clusters**: 46.7 triangles and 1.58 pairs a tree (the conifers had no star until G120, and their
+decimated tops are heavier than one), 0.56% of the visibility id's 2^24, where the same trees streamed are millions of pairs. The device memory grew by 110–190 MiB, measured device-wide.
 
 **What it measured** (2026-10-31; [the page](../experiments/far-forest-2026-10-31.md) has the
 cameras, the table and the machine's state). At 1080p on a shared RTX 5090 it cost up to 0.4 ms of
