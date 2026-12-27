@@ -677,12 +677,16 @@ stones, a course and three rings round every opening, 5,416 positions held. Its 
 the finished groups (above) adds nothing to it. **So up to about two triangles stay for every held
 position, at every distance**, and the cost follows the count of positions the parts share: 1.98 a
 position on that house. A coarser lattice holds fewer positions and keeps a larger share of its mesh.
+Three real town houses of 5,458 to 21,631 triangles and 10 to 13 materials (2026-12-27) hold 85, 289
+and 342 positions and end at 308, 797 and 934 triangles where they end at 297, 405 and 387 with their
+borders free: 0.13, 1.36 and 1.60 a position.
 
 **The far forest takes no mesh over its limit, and this is why the rule is off.** It draws a streamed
 instance past the last ring by its coarsest cut, and a mesh whose coarsest cut is over
 `renderer.far_forest.max_triangles` (512 by default) draws nothing there and is counted in
 `skipped_heavy` ([renderer](renderer.md#the-far-forest)). At two triangles a position about 256 held
-positions reach that limit by themselves.
+positions reach that limit by themselves. All three real houses above fit it with their borders free,
+and two of the three do not with them held.
 
 **Testing.** `part_borders_tests.cpp`, over `tests/support/part_border_wall.h`: a wall in two and
 three materials, its borders straight and stepped, its vertices shared and doubled. Every border edge
