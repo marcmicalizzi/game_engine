@@ -28,32 +28,39 @@
 # every resolve variant. Before the optimizer change the same build measured the largest at
 # 29,982 MiB and 464.3 s (docs/experiments/resolve-cold-compile.md, "Where slangc's memory goes").
 occupancy_icache_k1024 516 5.7  # b91-R290, the occupancy bench's 1,024-copy step, 16 noinline blocks at -O2 (the 4,096-copy step, 1125 MiB and 25.1 s, builds only with ENGINE_GFX_BENCH_ICACHE_4096=ON)
-visibility_resolve_rt_water_terrain_stochastic 2384 277.6  # b80-F31, large-function optimizer
-visibility_resolve_rt_water_terrain 1798 137.5  # b80-F31, large-function optimizer
-visibility_resolve_rt_water_stochastic 1542 81.1  # b90-R347, the lamps at the reflection's hit (was 1285 at b80-F31)
-visibility_resolve_rt_water 1574 136.6  # W164 (2026-12-16), the bed's top counted once (was 1157 at b80-F31)
-visibility_resolve_water_terrain_stochastic 804 54.0  # b80-F31, large-function optimizer
-visibility_resolve_water_terrain 676 32.3  # b80-F31, large-function optimizer
-visibility_resolve_rt_terrain_stochastic 666 18.4  # b80-F31, large-function optimizer
-visibility_resolve_rt_terrain 538 12.2  # b80-F31, large-function optimizer
-visibility_resolve_rt_stochastic 516 9.3  # b80-F31, large-function optimizer
-visibility_resolve_water_stochastic 515 18.1  # b80-F31, large-function optimizer
-visibility_resolve_water 511 15.5  # b80-F31, large-function optimizer
-visibility_resolve_rt 484 7.7  # b80-F31, large-function optimizer
+visibility_resolve_rt_water_terrain_stochastic 2781 361.0  # T495 (2026-12-26), the joined tree, msvc-debug (was 2384 at b80-F31)
+visibility_resolve_rt_water_terrain 2620 289.6  # T495 (2026-12-26), the joined tree, msvc-debug (was 1798 at b80-F31)
+visibility_resolve_rt_water_stochastic 1856 196.2  # T495 (2026-12-26), the joined tree, msvc-debug (was 1542 at b90-R347)
+visibility_resolve_rt_water 1695 154.2  # T495 (2026-12-26), the joined tree, msvc-debug (was 1574 at W164)
+visibility_resolve_water_terrain_stochastic 953 55.0  # T495 (2026-12-26), the joined tree, msvc-debug (was 804)
+visibility_resolve_water_terrain 927 56.5  # T495 (2026-12-26), the joined tree, msvc-debug (was 676)
+visibility_resolve_rt_terrain_stochastic 708 21.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 666)
+visibility_resolve_rt_terrain_stochastic_parts 740 18.6  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+visibility_resolve_rt_terrain 675 19.1  # T495 (2026-12-26), the joined tree, msvc-debug (was 538)
+visibility_resolve_rt_stochastic 597 15.1  # T495 (2026-12-26), the joined tree, msvc-debug (was 516)
+visibility_resolve_water_stochastic 772 37.2  # T495 (2026-12-26), the joined tree, msvc-debug (was 515)
+visibility_resolve_water 740 45.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 511)
+visibility_resolve_rt 560 13.2  # T495 (2026-12-26), the joined tree, msvc-debug (was 484)
 visibility_resolve_water_terrain_stochastic_march 1574 152.8  # R461 (2026-12-25), with R469, msvc-debug, four other builds beside it (was 1382 at R462)
-visibility_resolve_water_terrain_march 1381 68.0  # R462 (2026-12-24), compiled alone, msvc-debug, others' builds beside it
-visibility_resolve_water_stochastic_march 933 38.6  # R462 (2026-12-24), the same
-visibility_resolve_water_march 901 36.0  # R462 (2026-12-24), the same
-visibility_resolve_terrain_stochastic 420 8.1  # b80-F31, large-function optimizer
-visibility_resolve_terrain 420 6.2  # b80-F31, large-function optimizer
-visibility_resolve 419 4.0  # b80-F31, large-function optimizer
-visibility_resolve_stochastic 388 4.6  # b80-F31, large-function optimizer
-visibility_resolve_rt_water_ground 1574 123.8  # W164 (2026-12-16), the bed's top counted once (was 1285 at b91-R373)
-visibility_resolve_rt_water_sky 1574 93.2  # W164 (2026-12-16), the bed's top counted once (was 1285 at b91-R373)
-visibility_resolve_rt_terrain_stochastic_sky 639 7.1  # b91-R373, a class's own module (msvc-release, cache stored)
-visibility_resolve_rt_terrain_stochastic_ground 637 10.4  # b91-R373, a class's own module (msvc-release, cache stored)
-gi_update_terrain 725 12.8  # b80-F31, the shader cache's stored measurement
-gi_update 708 10.7  # b80-F31, the shader cache's stored measurement
-terrain_footprint_reads 689 10.5  # b80-F31, the shader cache's stored measurement
-terrain_full_reads 689 10.8  # b80-F31, the shader cache's stored measurement
-path_trace_terrain 644 4.0  # b80-F31, the shader cache's stored measurement
+visibility_resolve_water_terrain_march 1478 124.5  # T495 (2026-12-26), the joined tree, msvc-debug, 58 under the line (was 1381 at R462)
+visibility_resolve_water_stochastic_march 1049 73.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 933 at R462)
+visibility_resolve_water_march 965 77.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 901 at R462)
+visibility_resolve_terrain_stochastic 439 10.7  # T495 (2026-12-26), the joined tree, msvc-debug (was 420)
+visibility_resolve_terrain 438 9.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 420)
+visibility_resolve 420 7.3  # T495 (2026-12-26), the joined tree, msvc-debug (was 419)
+visibility_resolve_stochastic 396 7.6  # T495 (2026-12-26), the joined tree, msvc-debug (was 388)
+visibility_resolve_rt_water_ground 1695 143.4  # T495 (2026-12-26), the joined tree, msvc-debug (was 1574 at W164)
+visibility_resolve_rt_water_sky 1695 110.5  # T495 (2026-12-26), the joined tree, msvc-debug (was 1574 at W164)
+visibility_resolve_rt_terrain_stochastic_sky 708 15.1  # T495 (2026-12-26), the joined tree, msvc-debug (was 639 at b91-R373)
+visibility_resolve_rt_terrain_stochastic_ground 708 21.3  # T495 (2026-12-26), the joined tree, msvc-debug (was 637 at b91-R373)
+gi_update_terrain 988 15.8  # T495 (2026-12-26), the joined tree, msvc-debug (was 725)
+gi_update 690 12.7  # T495 (2026-12-26), the joined tree, msvc-debug (was 708)
+terrain_footprint_reads 727 9.7  # T495 (2026-12-26), the joined tree, msvc-debug (was 689)
+terrain_full_reads 727 9.6  # T495 (2026-12-26), the joined tree, msvc-debug (was 689)
+path_trace_terrain 593 8.9  # T495 (2026-12-26), the joined tree, msvc-debug (was 644)
+path_trace_water 901 12.8  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+path_trace 483 6.7  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+water_reflect_pass_terrain_stochastic 548 13.6  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+water_reflect_pass_terrain 548 13.3  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+water_reflect_pass_stochastic 453 8.3  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+water_reflect_pass 452 8.1  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
