@@ -526,7 +526,12 @@ TEST_CASE("water_live: a small wave crosses a slow tile within a longer step's e
   MESSAGE("the bound " << bound / k_a << " of the wave's height; with the crest in the slow tile "
                        << inside / k_a << " apart, past it " << outside / k_a << "; the crest "
                        << crest / k_a);
-  FAIL("pin owed: the two differences above, as parts of the wave's height");
+  // The two as parts of the wave's height, read on 2026-12-27, to a ten-thousandth of themselves:
+  // a third of the bound each. (doctest's Approx adds one to what its epsilon multiplies.)
+  constexpr f64 k_inside = 0.00275033;
+  constexpr f64 k_outside = 0.00306824;
+  CHECK(std::fabs(inside / k_a - k_inside) <= 1e-4 * k_inside);
+  CHECK(std::fabs(outside / k_a - k_outside) <= 1e-4 * k_outside);
 }
 
 TEST_CASE("water_live: which tiles may be slow, and that a tick's set alone makes them so") {

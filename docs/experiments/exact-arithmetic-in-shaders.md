@@ -45,7 +45,7 @@ Inline SPIR-V is what Slang calls an internal compiler feature, open to change b
 | `light_cap_weight` (`visibility_resolve.slang`) | itself, in the walk that ranks and the walk that fills | the keyword, and its dots would stay bare under a release that honours it; a light on the cut may change sides and is still added once |
 | `terrain_uv_offset` (`scene.slang`) | `gfx::terrain_uv_offset` | the keyword; its terms are whole millimetres, so its sum is exact within 16.7 km |
 | `water_step.slang`, `water_fall.slang`, `water_fall_toe.slang` | the same bytes on every device, which is not shown yet | `-fp-mode precise` |
-| `water_tiles.slang` | `water_live::read_tile` on the CPU (`systems/water_live/src/tile_table.cpp`) | `-fp-mode precise`; `water_live_tests.cpp` reads the module, `device_tiles_tests.cpp` compares the bits, neither built or run yet (2026-12-25) |
+| `water_tiles.slang` | `water_live::read_tile` on the CPU (`systems/water_live/src/tile_table.cpp`) | `-fp-mode precise`; `water_live_tests.cpp` reads the module, `device_tiles_tests.cpp` compares the bits, not yet run on a card (2026-12-27) |
 | `particle_step.slang` | `particles::step_particle` on the CPU (`systems/particles/src/kernel.cpp`) | `-fp-mode precise`; `kernel_tests.cpp` reads the module, `device_particles_tests.cpp` compares the bytes, not yet on any card |
 
 ## What the test reads
