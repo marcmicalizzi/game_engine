@@ -140,7 +140,7 @@ TEST_CASE("far tile: an imported mesh's far forms, placed three times, are one r
   CHECK(same);
 }
 
-// **The far tile's own entry says whether its members were bounded** (G351; `far_lod_key`). A load's
+// **The far tile's entry says whether its members were bounded** (G351; `far_lod_key`). A load's
 // own options carry no loose-island rule, so the cluster cache's key drops the bound from them,
 // while the members an import builds are built with both: one entry for the two loads would serve
 // the first one's far tile to the second. A load that does not ask keeps the key it had.
