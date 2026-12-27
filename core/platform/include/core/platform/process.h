@@ -24,6 +24,46 @@ inline constexpr i32 k_exit_gpu_lock_gave_up = 75;
 // failure (1). It is not a skip: CTest reports it as a failure.
 inline constexpr i32 k_exit_device_lost = 76;
 
+// **What a process that gives up waiting for the GPU lock ends with** (roadmap T423). 75 says "not
+// run, try again", which is false of a process that has already seen something fail: a test whose
+// first case failed and whose second gave up was reported as skipped. So whoever ends a process
+// for a wait that ran out — its own (foundation/gpu_lock/device_hold.h) or a child's
+// (`Process::wait` below, tests/support/test_desktop.h) — asks `gave_up_exit_code()` for the code,
+// as the last thing before the end. With no hook it is k_exit_gpu_lock_gave_up, which is every
+// app, tool and bench; the shared test main sets one that knows the run's failed cases.
+//
+// The hook is called on whatever thread learned of the give-up, possibly on two at once, may print
+// its account to stderr, and must not wait for another process. Returns the previous hook; null for
+// none.
+using GaveUpExit = i32 (*)() noexcept;
+GaveUpExit set_gave_up_exit(GaveUpExit hook) noexcept;
+i32 gave_up_exit_code() noexcept;
+
+// **The word a process leaves before it ends with that 75** (ADR-0093): an empty file named by its
+// pid, `gave-up-<pid>`, in the scratch directory of the test run it belongs to. The shared test
+// main makes that directory new for every run and removes it, and every process the run starts
+// inherits its name. The word is there before anything of the process closes, so whoever sees its
+// connection drop finds out at once, with no wait, whether a give-up is the reason
+// (`Process::any_gave_up`). For the two that end a process this way: the lock's device hold and
+// `end_with_a_child_that_gave_up`. A process that ends with another code leaves none. Best effort:
+// outside a run, or where the file cannot be made, nothing is said, and a failure counts.
+inline constexpr const char* k_env_test_run = "ENGINE_TEST_RUN";
+void say_it_gave_up() noexcept;
+
+// Called each time a `Process` is about to block on its child (`wait`, a read, a write), on the
+// thread that will. The shared test main sets it: an exception on its way out of a case runs
+// `~Process`, which waits for the child, before doctest hears of the exception, so the start of
+// that wait is where the exception can be seen to have come before a give-up. It may end the
+// process, and must not wait or throw. Returns the previous hook; null for none, as in every app.
+using BeforeAWait = void (*)() noexcept;
+BeforeAWait set_before_a_wait(BeforeAWait hook) noexcept;
+
+// Ends this process for a child that gave up, `child_code` being k_exit_gpu_lock_gave_up, when this
+// process takes part in the lock (ENGINE_GPU_LOCK_ON_DEVICE=1): one line on stderr, then
+// `gave_up_exit_code()`. Returns when it does not take part, or `child_code` is another. For
+// whoever starts a child without `Process` (tests/support/test_desktop.h), or asked `any_gave_up`.
+void end_with_a_child_that_gave_up(i32 child_code) noexcept;
+
 class Process {
  public:
   Process() noexcept = default;
@@ -54,17 +94,40 @@ class Process {
   //
   // A child that exits with k_exit_gpu_lock_gave_up while this process takes part in the GPU
   // lock (ENGINE_GPU_LOCK_ON_DEVICE=1, which a test's processes inherit) ends this process
-  // with the same code, after one line on stderr, instead of returning: the child's wait for
-  // the GPU ran out before it did anything, so whatever this process asked of it did not
-  // happen, and the code has to reach the test at the root of the tree for CTest to report a
-  // skip rather than whatever failure the missing answer would otherwise turn into
-  // (docs/subsystems/gpu_lock.md, "A wait is bounded"). Everywhere else it is returned like any
-  // code.
+  // with `gave_up_exit_code()` (the same 75, or a test's failure if a case had failed before),
+  // after one line on stderr, instead of returning: the child's wait for the GPU ran out before
+  // it did anything, so whatever this process asked of it did not happen, and the code has to
+  // reach the test at the root of the tree for CTest to report a skip rather than whatever
+  // failure the missing answer would otherwise turn into (docs/subsystems/gpu_lock.md, "A wait is
+  // bounded"). Everywhere else it is returned like any code.
+  //
+  // **The end of the child's output, and a refused write, are asked the same question first**
+  // (roadmap T423): `read_line`, `read_all` and `write` look whether the child has given up before
+  // they return, because a caller that asserts on the answer would otherwise record a failure
+  // which is only the give-up's shadow, and then end as failed.
   i32 wait() noexcept;
   void kill() noexcept;
 
+  // **For whoever is about to record a failure that a child's give-up may have caused** where no
+  // call above could see it: a child spoken to over a socket, or judged by a file it never wrote.
+  // Whether a child of this process that `wait` has not collected has left the word that it gave up
+  // (`say_it_gave_up`). Waits for nothing, and a child that is only about to give up has not. False
+  // when this process takes no part in the lock. A child `wait` has collected does not count: its
+  // 75 went to a caller that wanted it. Any thread. The shared test main asks it at the first
+  // failure of a run (tests/support/test_main.cpp).
+  static bool any_gave_up() noexcept;
+
  private:
+  enum class Seen : u8 { Running, GaveUp, Ended };
+
   bool fill_pending();
+  // What the child is at this moment, without waiting for it or collecting it.
+  Seen look() const noexcept;
+  // At the end of the child's output or after a refused write: ends this process if the child gave
+  // up (see `wait`). Changes nothing of this object, so a reader on another thread may call it.
+  void end_if_the_child_gave_up() const noexcept;
+  void enter_the_live_list() noexcept;
+  void leave_the_live_list() noexcept;
   void close_handles() noexcept;
 
 #if ENGINE_PLATFORM_WINDOWS
@@ -72,10 +135,11 @@ class Process {
   void* stdin_write_ = nullptr;
   void* stdout_read_ = nullptr;
 #else
-  i64 pid_ = -1;
   int stdin_write_ = -1;
   int stdout_read_ = -1;
 #endif
+  i64 pid_ = -1;
+  Process* next_live_ = nullptr;  // from spawn until `wait` has the exit code
   std::string pending_;
   i32 exit_code_ = -1;
   bool spawned_ = false;

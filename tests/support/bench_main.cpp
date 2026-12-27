@@ -21,5 +21,9 @@ int main(int argc, char** argv) {
   // `keep_the_runs_pipeline_cache`): a bench reads no ENGINE_TEST_PIPELINE_CACHE.
   [[maybe_unused]] const engine::test::ScopedEnv no_pipeline_cache(
       engine::test::k_pipeline_cache_env, "0");
+  // No `platform::set_gave_up_exit` here (roadmap T423): a benchmark that fails ends the run at
+  // once (ENGINE_VERIFY, or run_main's 2), so when a wait for the GPU lock runs out nothing has
+  // failed before it, and 75, a skip, is the truth. A harness that learns to go on after a failed
+  // benchmark owes the hook the test main sets.
   return engine::bench::run_main(argc, argv);
 }
