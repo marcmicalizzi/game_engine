@@ -417,15 +417,15 @@ void compare_direct(WaterQuality quality) {
 
 // ---- R540: the highlight a film stands in place of ----------------------------------------------
 
-// A switch set for a scope and put back as it was.
+// A setting made for a scope and put back as it was.
 struct ScopedSwitch {
   tunables::Tunable* tunable = nullptr;
   std::string previous;
-  ScopedSwitch(const char* name, bool on) {
+  ScopedSwitch(const char* name, const char* value) {
     tunable = tunables::find(name);
     REQUIRE_MESSAGE(tunable != nullptr, name);
     tunable->append_value(previous);
-    REQUIRE(tunable->set_from_text(on ? "true" : "false"));
+    REQUIRE(tunable->set_from_text(value));
   }
   ScopedSwitch(const ScopedSwitch&) = delete;
   ScopedSwitch& operator=(const ScopedSwitch&) = delete;
@@ -541,10 +541,10 @@ TEST_CASE("wet reference: a whole film leaves none of the highlight along the lo
     REQUIRE_MESSAGE(scene.create(device, data, night, &error), error);
     REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
     for (u32 film = 0; film < 2; ++film) {
-      const ScopedSwitch drawn("renderer.water.wet_film", film == 1);
+      const ScopedSwitch drawn("renderer.water.wet_film", film == 1 ? "true" : "false");
       for (u32 along = 0; along < 2; ++along) {
         // Read when the resolve's pipelines are made, so each picture has a renderer of its own.
-        const ScopedSwitch lobe("renderer.ambient.highlight", along == 1);
+        const ScopedSwitch lobe("renderer.ambient.highlight", along == 1 ? "along_lobe" : "off");
         resolve_light(device, scene, night, shots[film][along]);
       }
     }
