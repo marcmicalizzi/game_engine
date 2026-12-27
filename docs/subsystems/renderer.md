@@ -6882,8 +6882,9 @@ twice or not at all; a refused move is logged and leaves the far tiles as they w
 allocates nothing after load (its lists are sized for every tile). **A far tile's and a stand-in's
 instance index is carried through an omission** (R538) by the load's own table, as `loaded_of_read`
 is: they follow the scene's instances in the prefix, so each one [left out for its content
-class](#content-classes-at-load) moves them down by one. A stale index names another mesh's instance,
-the move is refused whole, and the far tiles stay drawn over the ring's own trees.
+class](#content-classes-at-load) moves them down by one. A tile's stale index names another mesh's
+instance: the move is refused whole, and the far tiles stay drawn over the ring's own trees. A
+stand-in's can name its neighbour of the same mesh, which no check refuses.
 
 **Parked, not hidden.** A far tile the tail draws is moved a million kilometres below its corner
 (`k_far_park_depth_m`): outside every view's frustum, every cascade's (which reach toward the light,
