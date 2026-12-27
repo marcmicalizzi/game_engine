@@ -1,9 +1,10 @@
 // A highlight across the world's horizon (roadmap R539, stage 1a; highlight_horizon_reference.h,
 // docs/experiments/highlight-horizon.md), with no device: the share of a specular lobe that comes
 // from above the horizon, by the lobe summed and by each closed form that could stand for it. The
-// one case holds what the derivations say and nothing else, and prints how far each form is from
-// the sum at six F0s and from each of the sum's two parts, as the tables the page wants (without
-// -s, which prints every check that passes as well):
+// one case holds what the derivations say, and of the form chosen its constants, its channel and
+// what it costs; and it prints how far each form is from the sum at six F0s and from each of the
+// sum's two parts, as the tables the page wants (without -s, which prints every check that passes
+// as well):
 //
 //   engine_gfx_tests --test-case="gfx: the share of a highlight above the horizon*"
 #include "energy_fit.h"
@@ -107,6 +108,13 @@ constexpr std::size_t k_widened = 9;
 constexpr std::size_t k_two_ramps = k_form_count - 1;
 static_assert(k_forms[k_overlap].share == horizon::horizon_split_overlap);
 static_assert(k_forms[k_widened].share == horizon::horizon_wide_overlap);
+
+// The form's three constants, as the page has them and stage 1b's shader is to. Every check of the
+// ramps' ends below reads them from the header and moves with them, so they are held here: the F0
+// ramp from 0.04 to 0.2, and the roughness ramp, 4 alpha, whole at an alpha of 0.25.
+static_assert(horizon::k_dielectric_f0 == 0.04);
+static_assert(horizon::k_whole_f0 == 0.2);
+static_assert(horizon::k_whole_alpha == 0.25);
 
 const char* name_of(std::size_t form) {
   return form < k_plain_count ? k_forms[form].name : k_forms_by_f0[form - k_plain_count].name;
@@ -258,11 +266,26 @@ std::string metal_table(const std::vector<Row>& metal) {
   return out.str();
 }
 
-// The horizon's edge, the mirror on it, up over the eye's side, as the surface gets rougher: the
-// two overlaps and the form between them beside the lobe summed.
+// The horizon's edge, the mirror on it, up over the eye's side.
+constexpr Place k_edge{0.0, 0.5, {30.0, 0.0}};
+
+// What the form by two ramps gives the sky there, less the lobe summed.
+double edge_error(double roughness, double f0) {
+  const ref::Dvec3 up = horizon::up_at(k_edge.up.tilt, k_edge.up.azimuth);
+  const double mirror_up =
+      k_edge.n_dot_v * up.z - std::sqrt(1.0 - k_edge.n_dot_v * k_edge.n_dot_v) * up.x;
+  const double sum = horizon::horizon_light(roughness, k_edge.n_dot_v, k_edge.up.tilt,
+                                            k_edge.up.azimuth, f0, 1.0, 0.0)
+                         .sky_share;
+  return horizon::horizon_two_ramps(ref::alpha_of(roughness), k_edge.n_dot_v, up.z, mirror_up, f0) -
+         sum;
+}
+
+// The edge as the surface gets rougher: the two overlaps and the form between them beside the lobe
+// summed.
 std::string edge_table() {
   constexpr double k_edge_roughnesses[] = {0.05, 0.2, 0.3, 0.4, 0.5};
-  const Place edge{0.0, 0.5, {30.0, 0.0}};
+  const Place edge = k_edge;
   const ref::Dvec3 up = horizon::up_at(edge.up.tilt, edge.up.azimuth);
   const double mirror_up =
       edge.n_dot_v * up.z - std::sqrt(1.0 - edge.n_dot_v * edge.n_dot_v) * up.x;
@@ -600,9 +623,32 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   // is several times the ramp's (the page), and still a kink, not a step.
   CHECK(ramps.by_f0 <= 1.0);
   CHECK(ramps.by_alpha <= 1.0);
-  MESSAGE("the overlap widened by two ramps: across the F0 ramp's ends it moves by at most "
-          << ramps.by_f0 << " of the ramp's step, across the roughness ramp's by "
-          << ramps.by_alpha);
+  MESSAGE(
+      "the overlap widened by two ramps: across the F0 ramp's ends it moves, at the points "
+      "walked, by at most "
+      << ramps.by_f0 << " of the ramp's step, across the roughness ramp's by " << ramps.by_alpha);
+
+  // The ramps' values, by literals, at points that move with either end.
+  CHECK(std::fabs(horizon::ramp_by_f0(0.08) - 0.25) < 1e-12);
+  CHECK(std::fabs(horizon::ramp_by_f0(0.12) - 0.5) < 1e-12);
+  CHECK(horizon::ramp_by_alpha(0.125) == 0.5);
+  // A colour is taken by its largest channel, whichever that is. One channel here is under the F0
+  // ramp, one low on it and one at its middle, so the mean and the smallest give other shares: at
+  // roughness 0.5, where the second ramp is whole, on the horizon's edge.
+  {
+    const double alpha = ref::alpha_of(0.5);
+    const ref::Dvec3 up = horizon::up_at(k_edge.up.tilt, k_edge.up.azimuth);
+    const double v = k_edge.n_dot_v;
+    const double y = v * up.z - std::sqrt(1.0 - v * v) * up.x;
+    const double largest = horizon::horizon_two_ramps(alpha, v, up.z, y, 0.12);
+    for (const ref::Dvec3& colour :
+         {ref::Dvec3{0.02, 0.12, 0.06}, ref::Dvec3{0.06, 0.02, 0.12}, ref::Dvec3{0.12, 0.06, 0.02}})
+      CHECK(horizon::horizon_two_ramps(alpha, v, up.z, y, colour) == largest);
+    const double mean = horizon::horizon_two_ramps(alpha, v, up.z, y, (0.02 + 0.12 + 0.06) / 3.0);
+    const double smallest = horizon::horizon_two_ramps(alpha, v, up.z, y, 0.02);
+    CHECK(std::fabs(largest - mean) > 0.01);
+    CHECK(std::fabs(largest - smallest) > 0.01);
+  }
   MESSAGE("the fit's bias is held at zero at " << floored << " of "
                                                << std::size(k_roughnesses) * std::size(k_views)
                                                << " points; at F0 1 the split by the lobe's own "
@@ -728,4 +774,25 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   MESSAGE("a coloured metal, one share by its largest channel, less each channel's own sum:\n"
           << metal_table(metal));
   MESSAGE("the horizon's edge, n.v 0.5, tilt 30, azimuth 0:\n" << edge_table());
+
+  // **What the chosen form costs, held as facts and as no rule's pass or fail**: over roughness 0.8
+  // and 1 it is behind the overlap widened at F0 0.08 and 0.12, and nearer than the plain overlap
+  // in both; and it is too bright at the horizon's edge. All that can differ between two C
+  // libraries is a sample's side of a horizon, one of 32,768.
+  MESSAGE("the checks that follow are the costs the page states for the form by two ramps");
+  constexpr double k_printed = 5e-4;
+  struct Behind {
+    std::size_t f0;
+    double widened;
+  };
+  for (const Behind& cell : {Behind{1, 0.0147}, Behind{2, 0.0096}}) {
+    CAPTURE(k_f0s[cell.f0]);
+    const std::vector<Row>& rows = tables[cell.f0];
+    const double ramped = rows[k_two_ramps].rough.mean();
+    CHECK(std::fabs(ramped - rows[k_widened].rough.mean() - cell.widened) < k_printed);
+    CHECK(ramped - rows[k_overlap].rough.mean() < 0.0);
+  }
+  CHECK(std::fabs(edge_error(0.3, 1.0) - 0.0279) < k_printed);
+  CHECK(std::fabs(edge_error(0.5, 1.0) - 0.0995) < k_printed);
+  CHECK(std::fabs(edge_error(0.5, 0.2) - 0.1432) < k_printed);
 }

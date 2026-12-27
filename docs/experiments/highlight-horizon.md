@@ -188,7 +188,8 @@ returns. Three forms know it, all between the overlap and the overlap widened:
 not lie in the view's plane, and drops what falls under the surface. It gives the light returned of any
 two radiances and the share from above the horizon. The one case (`highlight_horizon_tests.cpp`, no
 device) walks roughness 0.2 to 1, n·v 0.05 to 1, the normal from facing up to facing down by 15 degrees,
-and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what follows from the derivations:
+and up at 0, 60, 120 and 180 degrees round from the eye. It holds what follows from the derivations, and
+in its last two points what was chosen and what that costs:
 
 - facing up the share is 1 and facing down 0, at every roughness and view;
 - the whole is the lobe's directional albedo by [R386's integral](brdf-energy-fit.md);
@@ -209,7 +210,13 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
   not proved;
 - S and the overlap are the stretched cosine lobe's, summed separately; each treatment reaches its rough
   end, and the three forms with the surface's plane in them that are not blended have a level floor's 1 and
-  a ceiling's 0. Nothing in it holds a widened form at the smooth end, where it is not exact.
+  a ceiling's 0. Nothing in it holds a widened form at the smooth end, where it is not exact;
+- the form by two ramps has the constants [chosen](#the-form-chosen), 0.04 and 0.2 in F0 and 0.25 in α, by
+  literals, and takes a colour by its largest channel;
+- it costs what the page says, to 0.0005, as facts and as no rule's pass or fail: 0.0147 and 0.0096 behind
+  the overlap widened over roughness 0.8 and 1 at F0 0.08 and 0.12, and nearer than the plain overlap in
+  both; and at the horizon's edge +0.0279 and +0.0995 at F0 1, roughness 0.3 and 0.5, and +0.1432 at F0
+  0.2, roughness 0.5.
 
 ## The table
 
