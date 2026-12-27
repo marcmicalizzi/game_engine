@@ -191,7 +191,9 @@ TEST_CASE("reads from a child that gives up") {
 
 TEST_CASE("writes to a child that gives up") {
 #if !defined(_WIN32)
-  // Until a write to a child that has gone returns false by itself (roadmap T422).
+  // Not needed since roadmap T422: `write` keeps the signal of a refused write from its caller. Left
+  // so that this case asks about the give-up alone, whatever becomes of the signal, which
+  // core/platform/tests/process_tests.cpp holds.
   (void)std::signal(SIGPIPE, SIG_IGN);
 #endif
   const Child child;
