@@ -260,8 +260,8 @@ gfx world_eye_tests.cpp 1  # b108-msvc-debug
 renderer accumulation_memory_tests.cpp 403  # estimate, R495 (2026-12-26), to measure
 renderer accumulation_budget_tests.cpp 376  # estimate, R495 (2026-12-26), to measure
 renderer accumulation_switch_tests.cpp 348  # estimate, R496 (2026-12-26), to measure
-renderer gi_cache_tests.cpp 313  # b108-msvc-debug
 renderer sward_steps_tests.cpp 311  # b108-msvc-debug
+renderer gi_cache_grain_tests.cpp 242  # estimate, T476 (2026-12-27), to measure
 renderer terrain_tiles_gpu_tests.cpp 189  # b108-msvc-debug
 renderer light_trail_tests.cpp 169  # b108-msvc-debug
 renderer flora_motion_tests.cpp 168  # b108-msvc-debug
@@ -274,6 +274,7 @@ renderer accumulation_tests.cpp 59  # b108-msvc-debug
 renderer sky_glow_scene_tests.cpp 58  # b108-msvc-debug
 renderer trail_field_tests.cpp 56  # b108-msvc-debug
 renderer motion_tests.cpp 53  # b108-msvc-debug
+renderer gi_cache_fill_tests.cpp 52  # estimate, T476 (2026-12-27), to measure
 renderer rt_capacity_tests.cpp 48  # b108-msvc-debug
 renderer reflect_city_tests.cpp 45  # b108-msvc-debug
 renderer flora_scene_tests.cpp 40  # b108-msvc-debug
@@ -288,6 +289,7 @@ renderer mesh_texture_tests.cpp 29  # b108-msvc-debug
 renderer surface_transmit_tests.cpp 28  # b108-msvc-debug
 renderer shadow_caster_tests.cpp 27  # b108-msvc-debug
 renderer shadow_map_tests.cpp 27  # b108-msvc-debug
+renderer gi_cache_tests.cpp 25  # estimate, T476 (2026-12-27), to measure
 renderer ground_detail_rings_tests.cpp 25  # b108-msvc-debug
 renderer untraced_tests.cpp 24  # b108-msvc-debug
 renderer caster_volume_tests.cpp 23  # b108-msvc-debug

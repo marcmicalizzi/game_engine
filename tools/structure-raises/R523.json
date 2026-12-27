@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R523",
+  "reason": "The page says when the bounce's two readings of the shadow bits can differ, which is the row's own ask",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": -2,
+    "page:docs/subsystems/renderer.md": 616
+  }
+}

@@ -5442,7 +5442,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // `shadow_bias_steps` of the surface's own grid, shared with the reference for the same reason
     // the lights are.
     resolve.scene = shadows ? scene.tlas_slot() : gfx::k_no_scene;
-    resolve.shadow_flags = shadows ? gfx::k_shadow_sun | gfx::k_shadow_lights : 0u;
+    resolve.shadow_flags = traced_shadow_flags(shadows);
     // A masked caster is built non-opaque, so the shadow rays test masks (renderer.md,
     // "Alpha-tested geometry").
     // `renderer.shadow.opaque_rays` (measurement only) leaves the masks out and every caster solid.
@@ -5516,11 +5516,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       resolve.shadow_ray_band = settings.shadow_ray_band_m;
     } else if (csm) {
       // Or the sun's cascaded maps: the same query, filtered out of the atlas, and the sun alone.
-      resolve.shadow_flags = gfx::k_shadow_sun | gfx::k_shadow_cascades;
       // On a sky's night the maps are the moon's, a light of the array, which the query then asks.
       // So are the lamps, where any has a map of its own (R461).
-      if (frame_sky_.moon_key || lamp_maps_.count != 0)
-        resolve.shadow_flags |= gfx::k_shadow_lights;
+      resolve.shadow_flags = mapped_shadow_flags(frame_sky_.moon_key || lamp_maps_.count != 0);
       resolve.shadow_maps = shadow_maps_address;
     }
     // The water's reflection rays (R129; water_reflect.slang), and the rate their hits' shadow

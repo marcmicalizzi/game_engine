@@ -62,6 +62,18 @@ bool light_can_reach(const scene_gen::Atmosphere& air, f32 towards_y, f32 angula
 f64 shaded_top_m(const SceneData& scene, const scene_gen::Atmosphere& air, bool moved,
                  f64 eye_y) noexcept;
 
+// **The lights' two bits as a view's block is given them**, `gfx::k_shadow_sun` and
+// `gfx::k_shadow_lights`; the block's other shadow bits are set beside these. With traced shadows
+// both, and without them neither. Under the cascaded maps alone the sun's always, with the maps',
+// and the lights' where a map is a light's of the array (the moon by night, a lamp's own).
+//
+// So the lights' bit never comes without the sun's (roadmap R523). The bounce's pass rests on it:
+// it reads either bit as "this frame traces" where it read the sun's (gi_update.slang,
+// `k_gi_traced`), and the two readings are one until `clear_sun_queries` below. A path that sets
+// the lights' bit goes through one of these two, which light_reach_tests.cpp holds to it.
+u32 traced_shadow_flags(bool traced) noexcept;
+u32 mapped_shadow_flags(bool array_light) noexcept;
+
 // Takes the sun out of what a view's block asks shadows for: `gfx::k_shadow_sun`, and the far
 // field's own sun ray (`gfx::k_far_word_sun`), which is asked where the first ray met nothing.
 // `gfx::k_shadow_lights` stays: it is what the bounce's pass reads to know the frame traces.

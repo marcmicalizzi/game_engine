@@ -126,6 +126,36 @@ all four of `world_translation_tests.cpp`) are the next gate's to run.
 time out as this one did, and the step after the gate can still refuse the table. A run's own pipeline
 cache (T292) is what is meant to answer that, not more parts; by 2026-12-25 no gate had flown it.
 
+## The bounce cache's file, split (T476)
+
+Split 2026-12-27, for the night of repeats above: a file is never dealt across parts, so the 935 s of
+that night fitted no number of them. `gi_cache_tests.cpp`'s 24 cases stand in three files, and no
+case's body, name or tolerance changed:
+
+| file | cases | what they are |
+|---|---:|---|
+| `gi_cache_tests.cpp` | 15 | the bounce against the reference, its levers and terms, the sample pass's place, the volume round the eye, what a read counts |
+| `gi_cache_grain_tests.cpp` | 4 | the box's plain wall at 512 × 512: its grain with cosine rays and with the guide, a moved light, a dark wall |
+| `gi_cache_fill_tests.cpp` | 5 | what a viewer may see of the cache filling: a turn, the stand of trees, the load and the cut |
+
+**By subject, with the dear cases apart.** Of the four cases that grew on that night, the three that
+draw many settings (101, 70 and 42 s) stay under the old name and the moved light (184 s) is with the
+wall it is drawn on. What more than one of the files needs is in `gi_cache_rig.h` beside them: the
+glTF writer and its meshes, the tunable set for a scope, the device, the scene with its renderer, and
+the box. What one file alone uses stays in it.
+
+**The table holds three estimates.** The one row, 313 s, had been measured over all 24 cases. It is now
+242 s for the grain file, 52 for the fill file and 25 for `gi_cache_tests.cpp`, written by hand: each is
+the sum of its cases' own seconds in one night's `msvc-debug` suite (2026-12-26), marked an estimate
+and to be measured on a card, since no device case has run there since the split. They could not wait
+for the next merge's seconds: a file with no row counts 0 s, so the deal put the grain file on a part
+already at 399 s, 641 s by these figures, and the configure cannot refuse what it cannot see. With the
+rows the ten parts are 399 to 403 s.
+
+**On a night of repeats each file fits a part.** By the kept log of the night that gave the 935 s, the
+fifteen cases took 499 s, the four 480 and the five 174, waits for the card included, so upper bounds,
+and each under a part's 600 s. That is by file: a part that holds one of them beside others can still pass it.
+
 ## The water's three long files, split (T454)
 
 The gate of 2026-12-23 gave `resolve_class_water_tests.cpp` 741 s in `msvc-debug`, more than a part's
@@ -584,7 +614,7 @@ gate's to measure.
 
 - T394's wall clock with a driver: the renderer's parts at four jobs, from their CTest log, beside a
   run without one (259 s when they were seven; they are ten since T476).
-- The renderer's rows from one whole gate, and `gi_cache_tests.cpp` split (T476).
+- The renderer's rows from one whole gate, with a row for each of the bounce cache's three files (T476).
 - A suite's log under T398's order, both chains begun in the first minute.
 - One gate flown with `-Line split` and read against the table (T274).
 - The eight `engine_view` parts' measured seconds, work and wait, from the first merge gate that runs

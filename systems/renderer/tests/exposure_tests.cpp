@@ -100,7 +100,7 @@ struct MeshBuilder {
   }
 };
 
-// Two primitives over one set of vertices, u32 indices (as gi_cache_tests.cpp writes its box): the
+// Two primitives over one set of vertices, u32 indices (as gi_cache_rig.h writes its box): the
 // indices before `split` take the first material, the rest the second.
 bool write_glb(const std::string& path, const MeshBuilder& m, u32 split, Vec3 first_color,
                Vec3 second_color, f32 roughness) {
