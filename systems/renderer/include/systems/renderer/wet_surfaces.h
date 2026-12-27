@@ -57,7 +57,7 @@ void seat_wet_surfaces(const SceneData& data, Vector<gfx::ResolveMaterial>& tabl
 // Then, once every mesh's rows are laid (`mesh_base[m]` the first of mesh m's), the words and the
 // bands behind them and the record written. **A word is a surface's**: a row of water, of a layered
 // ground or of foliage keeps none, counted in the log. A row with a word whose roughness the most
-// water the scene can bring takes under `gfx::k_reflect_roughness_end` is marked one that may
+// water the scene can bring takes under `surface_reflect_roughness_end()` is marked one that may
 // reflect, or a film would never ask its ray. Nothing where the scene holds none.
 void fill_wet_surfaces(const SceneData& data, const Vector<u32>& mesh_base,
                        Vector<gfx::ResolveMaterial>& table, Vector<u8>& marks);

@@ -2,6 +2,7 @@
 
 #include <core/base/assert.h>
 #include <core/math/world.h>
+#include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/wet_surfaces.h>
 
 #include <algorithm>
@@ -214,10 +215,11 @@ void fill_wet_surfaces(const SceneData& data, const Vector<u32>& mesh_base,
       if (gfx::material_reflects(material)) continue;
       // The least its dry roughness can be: the factor, or, under a map, the bound the upload just
       // found it not to be under (`gfx::set_may_reflect`), else it would carry the bit.
+      const f32 end = surface_reflect_roughness_end();  // R456: the mirror's, or the glossy band's
       const f32 least = material.metallic_roughness_texture == gfx::k_no_texture
                             ? material.albedo.w
-                            : gfx::k_reflect_roughness_end;
-      if (gfx::wet_surface_roughness(least, most, porosity[k]) < gfx::k_reflect_roughness_end) {
+                            : end;
+      if (gfx::wet_surface_roughness(least, most, porosity[k]) < end) {
         material.flags |= gfx::k_material_may_reflect;
         ++reflect;
       }
