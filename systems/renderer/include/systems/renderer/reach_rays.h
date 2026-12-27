@@ -8,11 +8,12 @@
 //
 // **It is a second set of rays, not the frame's own.** A mark inside the passes that draw would be
 // a store in every module that traces, in every frame; these cost only a frame somebody counts.
-// They ask the same structures for the same kinds of ray, so what they reach is what the frame's
-// rays reach up to the bounce's directions, which are drawn afresh; what they do not trace is the
-// world-space cache's own rays, a smooth surface's or water's reflection and refraction as passes
-// of their own, and a wet film's. **A shadow ray names the one occluder it stopped on**, as the
-// frame's does, not every one along it.
+// They ask the same structures, and they are not the same set. More than the frame's: the scattered
+// ray is traced whatever `renderer.gi.mode` says, in directions drawn afresh, and every light that
+// reaches a hit has a shadow ray, where a pixel's are capped (`renderer.shadow.light_rays`). Fewer:
+// the world-space cache's own rays, a smooth surface's or water's reflection and refraction as
+// passes of their own, and a wet film's are not traced. **A shadow ray names the one occluder it
+// stopped on**, as the frame's does, not every one along it.
 //
 // **The frame is traced as it was flown**, where the reference tracer asks for one of its own (no
 // cross-fade, every structure: reference.cpp), and that bends the count three ways. In the foliage
