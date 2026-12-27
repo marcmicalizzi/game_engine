@@ -370,6 +370,7 @@ TEST_CASE("refused tiles: a tile the room refuses draws the load's placements an
   CHECK(stats.ring_instances[0] == 3u * k_whole_tile + 6u * k_posts_a_tile);
   CHECK(stats.ring_mesh_starved[0] == 6u);
   CHECK(stats.ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
+  CHECK(stats.ring_mesh_early[0] == 0u);  // refused, not only waiting
   CHECK(stats.mesh_starved_ring == 0u);
   CHECK(static_cast<f64>(stats.mesh_starved_m) == doctest::Approx(32.0));
   // Their pairs are what they draw, and so are their things: the entry that hands no mesh has one.
@@ -522,6 +523,8 @@ TEST_CASE("refused tiles: when the room grows the tail is the one a room never f
     for (u32 k = 0; k < 64 && s.host.held.size() < 9u; ++k) {
       s.step(at(0, 0), budget);
       only_waiting += s.stats().mesh_waiting != 0u && s.stats().mesh_starved == 0u ? 1u : 0u;
+      // Each was refused before, so each that only waits now draws its posts and is counted.
+      CHECK(s.stats().ring_mesh_early[0] == s.stats().mesh_waiting - s.stats().mesh_starved);
       // On the way every tile draws its posts, or all of it: none goes dark while its rock comes.
       each_of_nine(0, [&](TileCoord t) {
         INFO("tile " << t.x << " " << t.z << " after " << k);
@@ -568,6 +571,7 @@ TEST_CASE("refused tiles: a room that is never full hands each tile once, whole"
     CHECK(s.stats().ring_tiles[0] == s.host.blocks.size());
     CHECK(s.stats().ring_mesh_starved[0] == 0u);
     CHECK(s.stats().ring_mesh_left_out[0] == 0u);
+    CHECK(s.stats().ring_mesh_early[0] == 0u);  // nor is one handed on early
     waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
   };
   for (u32 k = 0; k < 32 && s.host.blocks.size() < 9u; ++k) {
@@ -622,10 +626,12 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
   for (u32 k = 0; k < 256 && (k == 0 || whole.size() < held); ++k) {
     s.step(at(4, 0), 64);  // ten tiles east: none of these was held before
     waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
+    u32 early = 0;
     for (const Host::Block& b : s.host.blocks) {
       const TileCoord t = tile_of_key(b.key);
       INFO("tile " << t.x << " " << t.z << " after " << k);
       if (rocks_in(b) == 0u) {
+        ++early;
         CHECK(b.ring == 0u);  // no outermost tile is handed before it is whole
         CHECK(b.instances.size() == k_posts_a_tile);
         CHECK_FALSE(listed(whole, b.key));
@@ -637,6 +643,8 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
       whole.push_back(b.key);
       whole_version.push_back(b.version);
     }
+    CHECK(s.stats().ring_mesh_early[0] == early);  // the figure is what is drawn in part now
+    CHECK(s.stats().ring_mesh_early[1] == 0u);
     // From the first commit that has their builds, all nine draw.
     if (k == 0) {
       REQUIRE(s.stats().tiles_built == built + held);
@@ -707,6 +715,8 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
       }
     }
     waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
+    CHECK(s.stats().ring_mesh_early[0] == 0u);
+    CHECK(s.stats().ring_mesh_early[1] == 0u);
     handed_whole();
   }
   s.step(at(6, 0));

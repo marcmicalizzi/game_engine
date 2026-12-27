@@ -214,10 +214,10 @@ struct PlacementTilesStats {
   u32 withheld = 0;
   u32 instances = 0;
   u32 pairs = 0;
-  // Now: the tiles whose last build waits for its meshes (drawn as they were before it), and of
-  // those the ones the mesh room refused at the last commit — the residency budget's withheld
-  // tiles (world.md, "A tile's meshes: residency by reference"). Over the run: the tiles that gave
-  // their meshes up to a nearer one.
+  // Now: the tiles whose last build waits for its meshes (drawn as they were before it, or a part
+  // of it, W449), and of those the ones the mesh room refused at the last commit — the residency
+  // budget's withheld tiles (world.md, "A tile's meshes: residency by reference"). Over the run:
+  // the tiles that gave their meshes up to a nearer one.
   u32 mesh_waiting = 0;
   u32 mesh_starved = 0;
   u64 mesh_yielded = 0;
@@ -227,9 +227,12 @@ struct PlacementTilesStats {
   // placements those tiles leave out — a refused tile draws the ones whose meshes the load made, or
   // the whole of what it drew before, which leaves out none — with the innermost ring that has one
   // (`k_inactive`: none) and the nearest one's distance in the ring's own measure, metres over the
-  // observer's weight (below zero: none, or no ring to ask).
+  // observer's weight (below zero: none, or no ring to ask). And **the tiles handed on early**, by
+  // ring: the ones that wait with none of their meshes refused and draw those placements meanwhile,
+  // each of which is handed on once more when its meshes are in.
   u32 ring_mesh_starved[k_max_rings] = {};
   u32 ring_mesh_left_out[k_max_rings] = {};
+  u32 ring_mesh_early[k_max_rings] = {};
   u8 mesh_starved_ring = k_inactive;
   f32 mesh_starved_m = -1.0f;
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld

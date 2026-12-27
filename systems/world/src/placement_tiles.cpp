@@ -1570,7 +1570,7 @@ void PlacementTiles::admit_meshes() {
   stats_.mesh_waiting = 0;
   stats_.mesh_starved = 0;
   for (u32 r = 0; r < k_max_rings; ++r)
-    stats_.ring_mesh_starved[r] = stats_.ring_mesh_left_out[r] = 0;
+    stats_.ring_mesh_starved[r] = stats_.ring_mesh_left_out[r] = stats_.ring_mesh_early[r] = 0;
   stats_.mesh_starved_ring = k_inactive;
   stats_.mesh_starved_m = -1.0f;
   if (!meshes_.enabled()) return;
@@ -1689,11 +1689,11 @@ void PlacementTiles::admit_meshes() {
     const bool part = refused || block.waits_inside;
     if (block.partial ? block.partial_stale : (part && block.held_instances.empty()))
       draw_resident(block);
+    const u32 ring = block.ring < k_max_rings ? block.ring : k_max_rings - 1;
     if (refused) {
       ++starved;
       newly += block.starved ? 0u : 1u;
       block.starved = true;
-      const u32 ring = block.ring < k_max_rings ? block.ring : k_max_rings - 1;
       ++stats_.ring_mesh_starved[ring];
       // A part leaves out what the room refused; what a tile drew before is whole, its last ring's.
       const u32 out = block.partial
@@ -1709,6 +1709,8 @@ void PlacementTiles::admit_meshes() {
       }
     } else {
       block.starved = false;
+      // Handed on early: it only waits, and what it draws meanwhile is a part of its build.
+      if (block.partial && !block.held_instances.empty()) ++stats_.ring_mesh_early[ring];
     }
   }
   for (const u64 key : emptied_) {
