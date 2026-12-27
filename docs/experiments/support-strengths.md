@@ -19,7 +19,6 @@ defines none. The rows below say so one by one, with what to read to close each.
 |---|---|---|
 | 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. **The reading is of that commit only**, where the library is under the MIT License (its `LICENSE` file there); an older release or commit of it may have carried another licence, and nothing was or is to be taken from one. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
 | 2 | A search engine's summary of two pages on the weight of roofing (a roofing reference chart and an engineering reference table) and of an FAO farm-structures chapter | The summary only; none of the three pages could be opened. Nothing from it is used |
-| 3 | A third-party dataset of deck joist spans (`cleartoolhub/woodworking-code-and-material-data` on GitHub, `data/deck-joist-spans.csv`, commit `0ccb17b6`, 2026-12-21), which says it transcribes the 2024 International Residential Code's deck joist table | The file's rows for the code's baseline jurisdiction. A transcription by a tool vendor, **not checked against the code**; recorded for the next stage, used by nothing |
 
 Not found and not read: any table of masonry strength (brick in lime mortar, rubble stone), any
 thatching reference for the weight of a coat, any floor joist span table, and EN 1995-1-1's
@@ -30,6 +29,10 @@ modification and partial factors.
 EN 338 gives, for each strength class, characteristic values. **Characteristic means the 5th
 percentile, not an average**: 95 of 100 pieces of the class are stronger. Every strength below
 is one; density is given both ways, and the two rows say which.
+
+**Every timber value on this page and in the code's defaults is taken from a transcription, to
+be checked against the standard**: EN 338:2016 itself was not read (source 1), and the values
+stand so marked until someone reads it.
 
 A reader checked the C16 row against two publications that reprint the 2016 table, and it
 agrees. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
@@ -46,7 +49,8 @@ the code takes one.
 | Density, **mean**, kg/m^3 | rho_mean | 370 | 420 | 640 | 660 | 1 |
 
 What the code takes (`k_strengths` in `domain/support/src/graph.cpp`, pinned by the test "the
-defaults are the cited figures"):
+defaults are the cited figures"), each figure taken from a transcription, to be checked against
+the standard:
 
 | Category | `bearing_kpa`: compression perpendicular to the grain, characteristic | `bending_kpa`: bending strength, characteristic | `density_kg_m3`: mean density | From |
 |---|---|---|---|---|
@@ -100,7 +104,8 @@ already uses (`k_flora_gravity_m_s2`); no source for it was opened here.
 | `rubble_stone` | no strength: off by default | **unread** | The same code's row for irregular or rubble stone masonry, which is several times weaker than its stone |
 | `thatch` | no strength: off by default | **unread** | A covering bears nothing; what it needs is a weight per square metre of roof at a stated coat depth ([the shell's grounding](vernacular-shell.md) has the depth, 225 to 375 mm, and no weight). Source 2's summary reported about 7 lb/ft^2, which it converted to about 34 kg/m^2 while noting a unit error in the page's own metric column: **not read, not used** |
 | `tile` | no strength: off by default | **unread** | A dead-load table (EN 1991-1-1's annex, or a national loading code). Source 2's summary reported 52.7 and 65 kg/m^2 for clay tile from two pages: **not read, not used** |
-| Joist spans | none | **a transcription read, unchecked** | Source 3 gives, for nominal 2x8 deck joists at 16 in (406 mm) centres under the code's 40 lb/ft^2 deck live load, 11.83 ft (3.61 m) in southern pine and 11.08 ft (3.38 m) in Douglas fir, and for nominal 2x10 14.0 ft (4.27 m) and 13.58 ft (4.14 m). These are deck joists, not floor joists, from an unchecked copy; the next stage should read a floor span table itself |
+| Joist spans | none | **unread** | A floor joist span table, read for the purpose |
+| The timber values (`timber_softwood`, `timber_hardwood`, and every figure of the Timber section) | the two categories' defaults | **taken from a transcription, to be checked against the standard** | EN 338:2016 itself, Tables 1 and 3: the timber values checked against the standard itself |
 
 A category switched on with `Settings::force_on` while its row is unread takes every capacity
 from its caller. That is the override ADR-0020 asks for, and it is how a game with its own
@@ -108,7 +113,8 @@ numbers has stone that falls today.
 
 ## What a reader should not take from this page
 
-That the timber figures were verified against EN 338: they were read from a transcription of it.
+That the timber figures were verified against EN 338: they were taken from a transcription, to
+be checked against the standard, which was not read.
 That any masonry or roofing number exists in the engine: none does. That a frame whose paths
 carry these capacities would stand or fall as its real one would: the rule divides load evenly
 and knows no moment ([support](../subsystems/support.md), "It is not a structural analysis").
