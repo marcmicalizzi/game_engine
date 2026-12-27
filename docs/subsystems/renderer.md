@@ -6998,7 +6998,7 @@ pixels 1,090 against 174), **no far pixel in a tile the tail holds**, none at al
 held, and more with none held (RTX 5090, `msvc-debug`, 2026-10-31). `far_forest_fit_tests.cpp`, no
 device: what passes is merged to the same bytes under either setting, what fails or is too heavy is
 counted under both and stands in under the one, a tile's stand-ins move with it (R537), and both name
-their own instance past one left out for its class (R538).
+their own instance past one, and past two, left out for their class (R538).
 
 **What of it keys on its generator** (read for G198, which does not copy it): its coarsest form is
 the DAG's terminal clusters, which is the whole-tree star only because the flora capability bakes

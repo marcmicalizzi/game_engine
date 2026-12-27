@@ -727,15 +727,15 @@ Vector<u8> omitted_record() {
   return record;
 }
 
-// Every index the far forest hands on, of a load that left one instance out before its tiles: the
-// instance it names is the tile's or the stand-in's own, and the hand-off's moves are ones
-// `GpuScene::place_instances` takes.
-void check_far_indices(const SceneData& scene) {
+// Every index the far forest hands on, of a load that left `omitted` instances out before its
+// tiles: the instance it names is the tile's or the stand-in's own, and the hand-off's moves are
+// ones `GpuScene::place_instances` takes.
+void check_far_indices(const SceneData& scene, u32 omitted) {
   u32 left_out = 0;
   for (const SubstitutedCount& r : scene.load.substituted)
     if (r.category == "fixture_glow") left_out += r.omitted;
-  REQUIRE_MESSAGE(left_out == 1u, "one instance was left out for its class");
-  REQUIRE_MESSAGE(scene.authored.kept_actors == 1u, "and it was in the prefix, not in the tail");
+  REQUIRE_MESSAGE(left_out == omitted, "the classified instances were left out for their class");
+  REQUIRE_MESSAGE(scene.authored.kept_actors == omitted, "and were in the prefix, not in the tail");
   REQUIRE_MESSAGE(!scene.far_forest.tiles.empty(), "the far forest built a tile");
   REQUIRE(scene.motion_keys.size() == scene.instances.size());
   for (const FarForestTile& tile : scene.far_forest.tiles) {
@@ -750,8 +750,8 @@ void check_far_indices(const SceneData& scene) {
     }
     REQUIRE_MESSAGE(drawing == 1u, "one instance draws the tile's mesh");
     // An instance with no key of its own takes its place in the prefix as its key.
-    REQUIRE_MESSAGE(scene.motion_keys[at] == at + 1u,
-                    "the tile followed the omitted instance in the prefix");
+    REQUIRE_MESSAGE(scene.motion_keys[at] == at + omitted,
+                    "the tile followed every omitted instance in the prefix");
     CHECK(tile.instance == at);
   }
   for (const FarStandIn& stand : scene.far_forest.stand_ins) {
@@ -796,7 +796,9 @@ void check_far_indices(const SceneData& scene) {
 }  // namespace
 
 // R538: an instance left out for its content class goes from the prefix after the far forest was
-// built behind it, so every index the far forest wrote is one too high unless the load carries it.
+// built behind it, so every index the far forest wrote is one too high for each unless the load
+// carries it. One left out and two, since the far forest follows the whole scene: a carry that took
+// the same number off every index would pass either alone.
 TEST_CASE("far forest fit: tiles and stand-ins name their own instances past an omitted one") {
   if (scene_gen::GeneratorRegistry::global().find_placement("authored") == nullptr) {
     MESSAGE("no authored generator in this build");
@@ -811,41 +813,47 @@ TEST_CASE("far forest fit: tiles and stand-ins name their own instances past an 
   write_block(tmp, "passing.clusters", passing);
   write_block(tmp, "failing.clusters", failing);
   write_block(tmp, "classified.clusters", passing, omitted_record());
-  {
-    std::ofstream file(tmp.file("scene.json"), std::ios::binary);
-    file << R"({"format":"engine.scene.v1","name":"far-omitted",)"
-            R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
-            R"("meshes":[{"name":"passing","path":"passing.clusters"},)"
-            R"({"name":"failing","path":"failing.clusters"},)"
-            R"({"name":"classified","path":"classified.clusters"}],)"
-            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
-            R"({"mesh":2,"translation":[-20,0,-20]},)"
-            R"({"mesh":1,"translation":[20,0,20]},)"
-            R"({"mesh":1,"translation":[50,0,10],"tint":[1,0.5,0.25]}],)"
-            R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
-    REQUIRE(file.good());
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    const char* name = omitted == 1u ? "one.json" : "two.json";
+    {
+      std::ofstream file(tmp.file(name), std::ios::binary);
+      file << R"({"format":"engine.scene.v1","name":"far-omitted",)"
+              R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
+              R"("meshes":[{"name":"passing","path":"passing.clusters"},)"
+              R"({"name":"failing","path":"failing.clusters"},)"
+              R"({"name":"classified","path":"classified.clusters"}],)"
+              R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+              R"({"mesh":2,"translation":[-20,0,-20]},)"
+              R"({"mesh":1,"translation":[20,0,20]},)"
+              R"({"mesh":1,"translation":[50,0,10],"tint":[1,0.5,0.25]})";
+      if (omitted == 2u) file << R"(,{"mesh":2,"translation":[-20,0,20]})";
+      file << R"(],"world":{"tile_size":32,)"
+              R"("rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
+      REQUIRE(file.good());
+    }
+    const auto load = [&](SceneData& out) {
+      SceneDesc desc;
+      std::string error;
+      REQUIRE_MESSAGE(read_scene_file(tmp.file(name), desc, error), error);
+      desc.cache = false;
+      desc.load_jobs = 1;
+      desc.authored.far_forest = true;
+      desc.authored.proj_scale = k_default_form_proj_scale;
+      REQUIRE_MESSAGE(load_scene(desc, out, error), error);
+    };
+    {
+      SceneData off;
+      load(off);
+      REQUIRE(off.authored.streamed == 3u);
+      REQUIRE(off.far_forest.tiles.size() == 2u);
+      check_far_indices(off, omitted);
+    }
+    const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
+    SceneData on;
+    load(on);
+    REQUIRE(on.authored.streamed == 3u);
+    REQUIRE_MESSAGE(on.far_forest.stand_ins.size() == 2u, "with it on, two blocks stand in");
+    check_far_indices(on, omitted);
   }
-  const auto load = [&](SceneData& out) {
-    SceneDesc desc;
-    std::string error;
-    REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), desc, error), error);
-    desc.cache = false;
-    desc.load_jobs = 1;
-    desc.authored.far_forest = true;
-    desc.authored.proj_scale = k_default_form_proj_scale;
-    REQUIRE_MESSAGE(load_scene(desc, out, error), error);
-  };
-  {
-    SceneData off;
-    load(off);
-    REQUIRE(off.authored.streamed == 3u);
-    REQUIRE(off.far_forest.tiles.size() == 2u);
-    check_far_indices(off);
-  }
-  const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
-  SceneData on;
-  load(on);
-  REQUIRE(on.authored.streamed == 3u);
-  REQUIRE_MESSAGE(on.far_forest.stand_ins.size() == 2u, "with the setting on two blocks stand in");
-  check_far_indices(on);
 }
