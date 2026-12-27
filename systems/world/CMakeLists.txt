@@ -54,6 +54,8 @@ set(_world_tests tests/world_tests.cpp tests/tile_store_tests.cpp tests/consumer
                  # T131 with W118: when a tile is admitted, released and built, and on which
                  # thread, over fixture generators of the test's own.
                  tests/tile_admission_tests.cpp
+                 # W453: the surface the tiles stand on owns the description its sampler reads.
+                 tests/placement_stand_tests.cpp
                  # G201 stage 2: a streamed tile's trees seated where the whole read seats them,
                  # over a ground and a generator of the test's own.
                  tests/seat_tiles_tests.cpp
