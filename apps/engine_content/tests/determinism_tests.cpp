@@ -278,6 +278,16 @@ void check_bound_counts(const Output& built, bool asked) {
   REQUIRE(loose->find("emptied") != nullptr);
   REQUIRE(loose->find("emptied")->get_u64(emptied));
   MESSAGE("groups simplified to nothing: " << emptied);
+  // And in every import's, the levels' vertices outside their source's box (G355). None here: no
+  // part of the fixture is loose, so nothing of it is ever grown.
+  u64 outside = 0;
+  REQUIRE(loose->find("outside") != nullptr);
+  REQUIRE(loose->find("outside")->get_u64(outside));
+  CHECK(outside == 0);
+  f64 farthest = 0.0;
+  REQUIRE(loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(loose->find("outside_farthest_m")->get_f64(farthest));
+  CHECK(farthest == 0.0);
   for (const char* key :
        {"closed_parts", "open_parts", "closed_grown", "closed_left", "open_short"}) {
     CAPTURE(std::string(key));

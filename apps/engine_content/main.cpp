@@ -541,6 +541,11 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("errors_raised", JsonValue(a.errors_raised));
     // Counted in every import, the rule on or off (geometry.md, "A group simplified to nothing").
     loose.set("emptied", JsonValue(a.emptied));
+    // The levels' vertices outside their primitive's own box, and the farthest of them
+    // (geometry.md, "A grown island stays inside its source"); `stats` prints the two for a whole
+    // container.
+    loose.set("outside", JsonValue(a.vertices_outside));
+    loose.set("outside_farthest_m", JsonValue(a.farthest_outside));
     // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
     // or the other, and a build that was not asked has not looked, nor added up any moves.
     if (a.closed_parts + a.open_parts != 0) {

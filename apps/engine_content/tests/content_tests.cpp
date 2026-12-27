@@ -1344,6 +1344,20 @@ TEST_CASE("engine-content: stats reports the metrics of a container") {
   REQUIRE(grid_step->get_f64(step));
   CHECK(step == doctest::Approx(static_cast<f64>(data.mesh.mesh.quant_scale)));
 
+  // The levels' vertices outside the finest one's box (G355): read back from the container, they
+  // are what the build of this one primitive counted.
+  const JsonValue* stats_loose = stats.result.find("loose_islands");
+  const JsonValue* built_loose = built.result.find("loose_islands");
+  REQUIRE(stats_loose != nullptr);
+  REQUIRE(built_loose != nullptr);
+  CHECK(number(*stats_loose, "outside") == number(*built_loose, "outside"));
+  f64 stats_farthest = -1.0, built_farthest = -2.0;
+  REQUIRE(stats_loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(stats_loose->find("outside_farthest_m")->get_f64(stats_farthest));
+  REQUIRE(built_loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(built_loose->find("outside_farthest_m")->get_f64(built_farthest));
+  CHECK(stats_farthest == built_farthest);
+
   // The bytes add up to the file, section by section, with the header and the alignment named.
   const JsonValue* bytes = stats.result.find("bytes");
   REQUIRE(bytes != nullptr);

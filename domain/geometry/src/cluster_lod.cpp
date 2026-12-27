@@ -2439,6 +2439,12 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   out.group_count = ctx.group_bounds.size();
   out.fold_guard = fold_guard;
   out.aggregate = loose.stats;
+  if (options.loose_islands) {
+    // Before the authored levels go on: they are the caller's own shapes, and no rule's doing.
+    const LodReach reach = measure_lod_reach(out);
+    out.aggregate.vertices_outside = reach.vertices;
+    out.aggregate.farthest_outside = reach.farthest;
+  }
   if (!levels.empty() && !append_authored_levels(positions, levels, options, out, error)) {
     out = ClusterLodMesh{};
     return false;
@@ -2580,6 +2586,45 @@ void fill_cover(Vector<u8>& bitmap, const f64 a[2], const f64 b[2], const f64 c[
 }
 
 }  // namespace
+
+LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept {
+  LodReach out;
+  const u32 count = std::min(mesh.mesh.clusters.size(), mesh.lod.size());
+  // Calls `visit` with each vertex of the finest level's clusters, or of every other level's.
+  const auto each_vertex = [&](bool finest, const auto& visit) {
+    for (u32 c = 0; c < count; ++c) {
+      if (lod_caster_only(mesh.lod[c]) || (mesh.lod[c].level == 0) != finest) continue;
+      const ClusterDesc& desc = mesh.mesh.clusters[c];
+      for (u32 v = 0; v < desc.vertex_count; ++v) {
+        const Vec3 p = mesh.mesh.vertices[desc.vertex_offset + v];
+        const f64 q[3] = {static_cast<f64>(p.x), static_cast<f64>(p.y), static_cast<f64>(p.z)};
+        visit(q);
+      }
+    }
+  };
+  f64 lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  each_vertex(true, [&](const f64* q) {
+    for (u32 k = 0; k < 3; ++k) {
+      lo[k] = std::min(lo[k], q[k]);
+      hi[k] = std::max(hi[k], q[k]);
+    }
+  });
+  if (lo[0] > hi[0]) return out;  // no finest level to measure against
+  each_vertex(false, [&](const f64* q) {
+    f64 squared = 0.0;
+    bool outside = false;
+    for (u32 k = 0; k < 3; ++k) {
+      const f64 past = std::max(lo[k] - q[k], q[k] - hi[k]);
+      if (!(past > 0.0)) continue;
+      outside = true;
+      squared += past * past;
+    }
+    if (!outside) return;
+    ++out.vertices;
+    out.farthest = std::max(out.farthest, std::sqrt(squared));
+  });
+  return out;
+}
 
 bool measure_lod_cover(const ClusterLodMesh& mesh, std::span<const u32> cut, LodCutCover& out,
                        std::string* error) {

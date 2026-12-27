@@ -242,6 +242,11 @@ struct AggregateStats {
   // bounds: the error a cut goes by says less than that corner has moved. Counted, and nothing
   // done about it; a build that was not asked keeps no sums to count it by.
   u32 open_short = 0;
+  // Where the levels above the finest stand against it (`measure_lod_reach`): the vertices outside
+  // the source's box, and how far out the farthest is, in the mesh's own metres. Measured on every
+  // build with the rule on, of the levels it made and not of a caller's authored ones.
+  u32 vertices_outside = 0;
+  f64 farthest_outside = 0.0;
 };
 
 // What the heightfield guard saw during one build (`ClusterLodOptions::up`), counted by the
@@ -285,6 +290,19 @@ f32 measure_mask_cover(std::span<const Vec3> positions, std::span<const Vec2> uv
                        std::span<const u32> indices, std::span<const u8> alpha, u32 width,
                        u32 height, f32 alpha_factor, f32 alpha_cutoff, Vec2 scale = {1.0f, 1.0f},
                        Vec2 offset = {0.0f, 0.0f}) noexcept;
+
+// How far a mesh's coarser levels reach outside its finest (G355; geometry.md, "A grown island
+// stays inside its source"). The box is that of the level 0 clusters' vertices, which are the
+// source's exactly, so a mesh read from a container is measured as well as one just built; the
+// compare is exact, with no tolerance. `vertices` counts the cluster vertices of every other level
+// that lie outside it, one a cluster that names the corner, and `farthest` is the largest straight
+// distance from one of them to the box, in mesh units. A caster rung (`lod_caster_only`), which
+// says level 0 and is not the source, is in neither.
+struct LodReach {
+  u32 vertices = 0;
+  f64 farthest = 0.0;
+};
+LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept;
 
 bool build_cluster_lod(std::span<const Vec3> positions, std::span<const u32> indices,
                        const ClusterLodOptions& options, ClusterLodMesh& out,

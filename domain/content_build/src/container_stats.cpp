@@ -645,6 +645,14 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
   quantization.set("step", JsonValue(mesh.quant_scale));
   quantization.set("origin", std::move(origin));
 
+  // The coarser levels' vertices outside the finest level's box, which stretch that grid (G355;
+  // geometry.md, "A grown island stays inside its source"). `build` prints the same two keys, each
+  // primitive against its own box; here the box is the whole mesh's.
+  const geometry::LodReach reach = geometry::measure_lod_reach(data.mesh);
+  JsonValue loose_islands = JsonValue::object();
+  loose_islands.set("outside", JsonValue(reach.vertices));
+  loose_islands.set("outside_farthest_m", JsonValue(reach.farthest));
+
   // Vertex duplication: the cluster-ordered vertices against the source vertices they came from.
   // The denominator is the number of distinct `vertex_source` entries, not the container's
   // `source_vertex_count`, because for a mesh merged from several primitives the latter counts the
@@ -740,6 +748,7 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
   summary.set("vertex_duplication", JsonValue(duplication));
   summary.set("bytes", std::move(bytes));
   summary.set("quantization", std::move(quantization));
+  summary.set("loose_islands", std::move(loose_islands));
   summary.set("materials", JsonValue(data.materials.size()));
   // The images, slot by slot: a container is only drawable on its own when every image either
   // names a file or carries its bytes, so the per-image line says which it is and what it costs.

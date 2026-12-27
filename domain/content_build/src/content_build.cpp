@@ -1329,6 +1329,10 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     out.loose_islands.closed_grown += a.closed_grown;
     out.loose_islands.closed_left += a.closed_left;
     out.loose_islands.open_short += a.open_short;
+    // Each primitive against its own box, which the merged mesh's holds.
+    out.loose_islands.vertices_outside += a.vertices_outside;
+    out.loose_islands.farthest_outside =
+        std::max(out.loose_islands.farthest_outside, a.farthest_outside);
     lods.push_back(std::move(part.out));
     part_material.push_back(part.material);
   }

@@ -584,7 +584,31 @@ A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
 `--bound-closed-parts`: `closed_parts` and `open_parts` of the source, `closed_grown` of
 `islands_grown`, `closed_left`, the pairs left for want of room in every group the rule was tried
 on, and `open_short`, the groups whose error is under the sum of the moves of an open part's corner.
-A build that was not asked adds up no moves. `emptied` is there whatever was asked: the next section.
+A build that was not asked adds up no moves. `emptied`, `outside` and `outside_farthest_m` are there
+whatever was asked: the next two sections.
+
+### A grown island stays inside its source
+
+**The fault** (G355, reported of an imported ground tile, 2026-12-27). A grown island's corners are
+the only positions a build makes that its source does not have, and nothing held them to the source.
+The corners move with the part's *extent* while what it has to gain is *area*, so a thin outline
+hundreds of metres across moves by hundreds of metres to gain a little, and by more at each level
+that grows it again. A cut chosen by distance hardly shows it, since the level's error is as large.
+Two things read every level at once and do show it: the mesh's one 16-bit position grid is fitted to
+every vertex of every level, so the far corners widen the grid's step for the source's own vertices
+too; and the instance pass's sphere covers every cluster, so the instance is culled less often.
+
+**The statistic.** `measure_lod_reach` counts the vertices of every level that lie outside the box
+of the finest one, by an exact compare, and the farthest such distance in metres.
+`engine-content build` prints them as `loose_islands.outside` and
+`loose_islands.outside_farthest_m`: each primitive against its own box, the count summed and the
+distance the largest, in primitive order, so the thread count has no part in them. They are kept in
+no container and need none: a container's level 0 is its source, so `engine-content stats` prints
+the same two keys for any container already built, against the box of the whole mesh, which is what
+the grid ought to span. A mesh of several primitives can so count fewer in `stats` than in `build`.
+A vertex is counted once for each cluster that names it. In `build` a generated mesh reads 0, its
+generator building its own levels; in `stats` it reads what its authored levels do, impostor cards
+among them, which no island rule made.
 
 ### A group simplified to nothing
 
