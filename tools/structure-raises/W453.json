@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W453",
+  "reason": "world.md says what owns the description a stand reads, where the surface is kept for a job in flight, and names its test",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world.md": 509
+  }
+}
