@@ -523,7 +523,7 @@ TEST_CASE("closed parts: a part is closed when every edge of it joins two differ
   }
 }
 
-TEST_CASE("closed parts: a build that is not asked makes the levels it made before") {
+TEST_CASE("closed parts: the bytes of a build that is asked and of one that is not") {
   LooseParts house, wall;
   make_house(house);
   make_clad_wall(wall);
@@ -583,7 +583,8 @@ TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves"
   // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. That
   // is for growth with no box; here a move back into the box and a squeeze onto it are travel too,
   // so the distance does not say which doubling a board is at. Measured, a corner goes 9.359 m
-  // (5.260 m in a build that is not asked), and without the sum it goes 2.484 times its error.
+  // (5.260 m in a build that is not asked, before that one was held to the source's box), and
+  // without the sum it goes 2.484 times its error.
   LooseParts wall;
   make_clad_wall(wall);
   REQUIRE(wall.closed_count == 1536);
