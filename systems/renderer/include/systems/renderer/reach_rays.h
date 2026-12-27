@@ -14,6 +14,14 @@
 // of their own, and a wet film's. **A shadow ray names the one occluder it stopped on**, as the
 // frame's does, not every one along it.
 //
+// **The frame is traced as it was flown**, where the reference tracer asks for one of its own (no
+// cross-fade, every structure: reference.cpp), and that bends the count three ways. In the foliage
+// cross-fade both members are in the structures, and these rays have no fade table, so either may
+// be marked. An instance the caster policy leaves untraced is in no structure under a rasterized
+// picture, nor under `renderer.trace.raster_drawn_only`, so it cannot be hit and the camera's ray
+// marks what stands behind it. And what the capacity dropped cannot be hit, which raises what "no
+// ray hit": read the count of a frame whose `Stats` shows nothing dropped.
+//
 // Its buffers are made once and grow only with the scene's cluster array.
 
 #include <core/base/macros.h>
