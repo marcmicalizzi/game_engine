@@ -6858,7 +6858,9 @@ in the prefix's pairs for the whole run, parked or drawn, so many of them leave 
 past the cap the load is refused; and on the traced path the clusters of those drawn are built every
 frame, since only the tail's instances take a rigid form's static structure
 (`k_instance_static_rt`) and the resident cache leaves such a mesh out. That is settled before any
-frame time of the setting is quoted. **Either way** a mesh that passes but has an image with no built
+frame time of the setting is quoted. Under `stand_light=untraced` a stand-in still casts as any
+rigid instance does, by rays and by cascades: that setting finds the tiles' meshes alone, and the
+row's second stage settles it. **Either way** a mesh that passes but has an image with no built
 texture draws nothing past the ring, counted in `skipped_textures`.
 
 **Why a star and not a sprite.** A camera-facing quad has no shader here, and the visibility buffer's
