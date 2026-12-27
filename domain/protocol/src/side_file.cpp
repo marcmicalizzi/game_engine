@@ -142,8 +142,8 @@ bool SideFileLock::held() const noexcept {
 #endif
 }
 
-bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& lock,
-                    RpcError& error) {
+bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& lock, RpcError& error,
+                    i64 timeout_ms) {
   std::string native;
   const io::Status s = vfs.resolve(path, native, /*for_write=*/true);
   if (s != io::Status::Ok) {
@@ -158,7 +158,7 @@ bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& loc
     return false;
   }
   std::string message;
-  if (!lock.acquire(native, k_side_file_lock_timeout_ms, message)) {
+  if (!lock.acquire(native, timeout_ms, message)) {
     error = make_error(codes::k_io_error, std::move(message));
     return false;
   }

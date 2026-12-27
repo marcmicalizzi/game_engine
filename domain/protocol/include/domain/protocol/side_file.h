@@ -63,7 +63,8 @@ class SideFileLock {
 };
 
 // The lock for the side file at `path` (a Vfs path), as the RPC error a call answers (1005).
-bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& lock, RpcError& error);
+bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& lock, RpcError& error,
+                    i64 timeout_ms = k_side_file_lock_timeout_ms);
 
 // An id in [1, 2^53) that `taken(context, id)` refuses to call taken.
 u64 fresh_side_file_id(bool (*taken)(const void* context, u64 id), const void* context);

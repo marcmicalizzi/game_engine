@@ -13,6 +13,7 @@
 #include <domain/protocol/leases.h>
 #include <domain/protocol/policy.h>
 #include <domain/protocol/proposals.h>
+#include <domain/protocol/record_classes.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/side_file.h>
 #include <foundation/io/roots.h>
@@ -351,7 +352,26 @@ class Session {
   // ------------------------------ docs/subsystems/protocol.md, "Blobs and checkpoints".
 
   // Bytes into the document's blob store (domain/doc/blob_store.h). Changes no document.
-  bool put_blob(std::string_view bytes, std::string_view media, BlobResult& out, RpcError& error);
+  // `classes` (C63; protocol.md, "A blob's class") is what the putter says the bytes are, against
+  // `categories()`: kept beside the blob, joined with what an earlier put of the same bytes left
+  // there and never lowered, so the same bytes put again as `none` keep the class they had. Two
+  // hosts putting the same bytes end at the join of the two (`raise_blob_class`).
+  bool put_blob(std::string_view bytes, std::string_view media, BlobResult& out, RpcError& error,
+                const content_class::ContentClasses& classes = {});
+  // The class kept beside blob `name`: `none` when no put gave it one. False, `out` the unreadable
+  // class, when what is kept there cannot be read.
+  bool blob_classes(std::string_view name, content_class::ContentClasses& out, RpcError& error);
+
+  // --- content classes (C63; record_classes.h; docs/content-classes.md) ------------------------
+  // The categories this session orders a class by: the engine's three, and each ladder the data
+  // it read brought (a placed container's section 54, a blob's kept class). A host is given no
+  // categories file, so a game's category it has not met is ordered by name alone.
+  content_class::Categories& categories() noexcept { return categories_; }
+  const content_class::Categories& categories() const noexcept { return categories_; }
+  // Whether any record of the document may hold a `content_classes`: false for a document that
+  // never held one, and then the fall check costs a transaction this one test and a look at each
+  // command for the property's name, and never a look in the document. It only ever turns true.
+  bool holds_classes() const noexcept { return classes_met_; }
   // Removes the blobs nothing can bring back: no layer, no journal patch and no open proposal's
   // merge base names them, and they are older than `params.min_age_s`.
   bool collect_blobs(const CollectBlobsParams& params, CollectBlobsResult& out, RpcError& error);
@@ -375,9 +395,41 @@ class Session {
     test_fail_rollback_at_ = layer;
     test_fail_take_back_ = take_back_too;
   }
+  // Tests only (content_class_tests.cpp): `hook` runs once, inside the next put that declares a
+  // class, after it has read the class kept and before it writes one, which is where another host's
+  // put would have to come between to be lost.
+  using BlobClassHook = void (*)(void* context);
+  void set_blob_class_hook_for_test(BlobClassHook hook, void* context) noexcept {
+    test_blob_class_hook_ = hook;
+    test_blob_class_context_ = context;
+  }
+  // Tests only: how long this session waits for another host's put, so a case need not wait 10 s.
+  void set_blob_class_wait_for_test(i64 ms) noexcept { blob_class_wait_ms_ = ms; }
 
  private:
+  // Joins `classes` into the class kept beside blob `name`: the read, the join and the write under
+  // one lock between processes, `blob_classes.lock` in the document's directory, since a write made
+  // from a read another host has since overtaken would lower the class. False, with the class kept
+  // as it was, when the lock, the read or the write fails.
+  bool raise_blob_class(const std::string& name, const content_class::ContentClasses& classes,
+                        RpcError& error);
   class Guard;
+  // The fall check over the placements a write touches (session.cpp): what `Guard` holds for every
+  // road with a caller, and what a promotion and a rejection ask before they commit anything.
+  class ClassWatch;
+  // A placement's composed class two ways: through the whole stack, and through the accepted
+  // layers alone (every layer that is not a proposal), which is what a promotion changes.
+  void class_views(doc::ObjectId id, RecordClass& whole, RecordClass& accepted) const;
+  // Sets `classes_met_` when a layer already holds a class (a load's one pass) or a command
+  // brings one.
+  void look_for_classes();
+  void note_classes(std::span<const doc::Command> commands) noexcept;
+  // A promotion's or a rejection's two patches, applied and taken back, with the fall check over
+  // every record either touches: `target_commands` into layer `target` (none for a rejection),
+  // then the proposal layer `proposal` emptied. False with 1008 when a placement's class would
+  // fall and `caller` is not a person; nothing is committed either way.
+  bool check_class_fall(u32 target, std::span<const doc::Command> target_commands, u32 proposal,
+                        const Caller& caller, RpcError& error);
   // A check-only pass of `commit_commands` for a staging call: the first `held` commands are the
   // transaction's, applied again, and the rest are the call's; nothing is committed, and the
   // indices of the call's commands that applied are appended to `accepted`.
@@ -472,6 +524,8 @@ class Session {
   // `host_mark_path`): what another host's open tells this host's live leases by.
   SideFileLock host_mark_;
   ProposalTable proposals_;
+  content_class::Categories categories_;  // the engine's three and what the data taught
+  bool classes_met_ = false;              // holds_classes
   TransactionsFile transactions_;
   Vector<TransactionHold> transaction_holds_;
   Subscriptions* events_ = nullptr;
@@ -481,6 +535,10 @@ class Session {
   bool test_fail_take_back_ = false;
   bool test_fail_transactions_write_ = false;  // fail_transactions_write_for_test
   bool test_fail_save_ = false;                // fail_save_for_test
+  // set_blob_class_hook_for_test, and how long `raise_blob_class` waits for its lock.
+  BlobClassHook test_blob_class_hook_ = nullptr;
+  void* test_blob_class_context_ = nullptr;
+  i64 blob_class_wait_ms_ = k_side_file_lock_timeout_ms;
   // A save failed after the document in memory changed, so the files hold less than `doc_` does
   // until a save succeeds: nothing in the journal counts as `landed` meanwhile.
   bool unsaved_ = false;
