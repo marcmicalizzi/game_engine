@@ -171,7 +171,7 @@ void begin(Accumulator& acc, std::span<const geometry::ClusterFileMaterial> mate
   acc.density.assign(image_count, ImageDensity{});
 }
 
-// ---- LeastDensity::anisotropic -------------------------------------------------------------------
+// ---- LeastDensity::anisotropic ------------------------------------------------------------------
 // A path of its own beside `add_triangle`, whose figures a cap and a cache key hold to the bit.
 
 struct F3 {
@@ -205,11 +205,11 @@ F3 grid_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
 }
 
 // The density of one triangle for one slot, per unit of its edges a and b, `area2` the squared
-// length of their cross product (over 0): max(lesser singular value, D / 16), D the root mean square
-// of the two. `add_triangle`'s terms, but each taken as the squares it is made of, so none cancels:
-// B is |h1.x b - h2.x a|^2 + |h1.y b - h2.y a|^2 for the scaled UV edges h1, h2, and over `area2` is
-// the sum of the squared singular values. The hit's floor (hit_shade.slang, `hit_density_floor`) is
-// the same expression.
+// length of their cross product (over 0): max(lesser singular value, D / 16), D the root mean
+// square of the two. `add_triangle`'s terms, but each taken as the squares it is made of, so none
+// cancels: B is |h1.x b - h2.x a|^2 + |h1.y b - h2.y a|^2 for the scaled UV edges h1, h2, and over
+// `area2` is the sum of the squared singular values. The hit's floor (hit_shade.slang,
+// `hit_density_floor`) is the same expression.
 f64 anisotropic_density(const F3& a, const F3& b, f64 area2, Vec2 e1, Vec2 e2, f64 scale_u,
                         f64 scale_v) noexcept {
   const f64 u1 = static_cast<f64>(e1.x) * scale_u, v1 = static_cast<f64>(e1.y) * scale_v;
@@ -229,8 +229,8 @@ f64 anisotropic_density(const F3& a, const F3& b, f64 area2, Vec2 e1, Vec2 e2, f
 
 // **On the 16-bit grid** where the mesh has one, which is where a pixel and a ray's hit read a
 // triangle's corners. A triangle with no area there is drawn by no pixel, but a ray meets the float
-// one: with its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it reads the
-// coarsest level (`hit_density_floor`), so it is left out.
+// one: with its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it reads
+// the coarsest level (`hit_density_floor`), so it is left out.
 void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32> cluster_material,
                        std::span<const MaterialSlots> materials, Vector<f64>& out) {
   Vector<u8> sampled;

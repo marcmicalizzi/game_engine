@@ -29,11 +29,11 @@
 // `renderer.textures.bound_margin`, 1.53125 levels by default (1.5 for the two implementation
 // freedoms, 1/32 for the grid and the LOD's fixed point).
 //
-// **With `renderer.textures.hit_floor`** (W445, off) `sigma` is no less than D / 16, D the root mean
-// square of the triangle's two singular values: rho_max >= n D r cos^2 phi / (f s) for any pose, and
-// N is at most the sampler's 16. Where that decides, only the first freedom is left (half a level).
-// What a ray meets is sampled by the geometric mean of the two, which can be under D / 16, so the
-// same switch floors a hit's width there (hit_shade.slang, `hit_density_floor`).
+// **With `renderer.textures.hit_floor`** (W445, off) `sigma` is no less than D / 16, D the root
+// mean square of the triangle's two singular values: rho_max >= n D r cos^2 phi / (f s) for any
+// pose, and N is at most the sampler's 16. Where that decides, only the first freedom is left (half
+// a level). What a ray meets is sampled by the geometric mean of the two, which can be under
+// D / 16, so the same switch floors a hit's width there (hit_shade.slang, `hit_density_floor`).
 
 #include "texture_bound_state.h"
 

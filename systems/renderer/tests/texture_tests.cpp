@@ -179,8 +179,8 @@ struct Harness {
   Vector<SceneInstance> instances;
   Vector<SceneProp> props;
   bool dynamic = false;
-  // A second mesh of the scene (its file; mesh 1 of `instances`), and the shaded picture with traced
-  // shadows, which is what traces a smooth surface's reflection.
+  // A second mesh of the scene (its file; mesh 1 of `instances`), and the shaded picture with
+  // traced shadows, which is what traces a smooth surface's reflection.
   std::string second_mesh;
   bool traced = false;
 
@@ -1261,12 +1261,12 @@ u32 resident_top(const GpuScene& scene) {
 }  // namespace
 
 // **A quad whose UVs lie on a line is held by level, and every pixel is the whole scene's** (W445;
-// texture.md, "Stage 1: the bound, built", item 6). Its v is constant and its u repeats 16 times over
-// 2 m: 8 repeats a metre and none, so its density under `renderer.textures.hit_floor` is 8 over the
-// root of 2 over 16, 0.354, and 362 texels a metre of the 1,024-texel map. With a pixel of 1/245.9
-// radian, the corner's cos^2 of 0.649, the sphere's 1.42 m and the lead's 2 m, the levels kept at
-// 11, 20 and 30 m are log2 of 7.24, 15.8 and 25.4 less the margin: 1, 2 and 3. Without the switch
-// the density is 0 and the map is whole at 30 m.
+// texture.md, "Stage 1: the bound, built", item 6). Its v is constant and its u repeats 16 times
+// over 2 m: 8 repeats a metre and none, so its density under `renderer.textures.hit_floor` is 8
+// over the root of 2 over 16, 0.354, and 362 texels a metre of the 1,024-texel map. With a pixel of
+// 1/245.9 radian, the corner's cos^2 of 0.649, the sphere's 1.42 m and the lead's 2 m, the levels
+// kept at 11, 20 and 30 m are log2 of 7.24, 15.8 and 25.4 less the margin: 1, 2 and 3. Without the
+// switch the density is 0 and the map is whole at 30 m.
 TEST_CASE("renderer: a quad with its UVs on a line is held by level and draws the whole scene's") {
   const test::TempDir tmp("renderer_texture_line");
   const std::filesystem::path dir = tmp.native();
@@ -1337,12 +1337,12 @@ bool write_mirror(const std::filesystem::path& dir) {
 
 }  // namespace
 
-// **And seen in a mirror** (W445): this is the case that holds hit_shade.slang's `hit_density_floor`
-// to the density the CPU measures. The mirror stands 4 m before the eye and the quad of the case
-// above 14 m behind it, so the quad is on the screen by its reflection alone, about 22 pixels across
-// at 22 m of path. The bound keeps level 1 there (log2 of 10.1 less the margin, 1.8). A hit without
-// the floor reads level 0 at any distance, and the picture would differ from the whole scene's; with
-// it a hit asks for level 5. Both scenes draw with the switch on.
+// **And seen in a mirror** (W445): this is the case that holds hit_shade.slang's
+// `hit_density_floor` to the density the CPU measures. The mirror stands 4 m before the eye and the
+// quad of the case above 14 m behind it, so the quad is on the screen by its reflection alone,
+// about 22 pixels across at 22 m of path. The bound keeps level 1 there (log2 of 10.1 less the
+// margin, 1.8). A hit without the floor reads level 0 at any distance, and the picture would differ
+// from the whole scene's; with it a hit asks for level 5. Both scenes draw with the switch on.
 TEST_CASE("renderer: a quad with its UVs on a line reads the same in a mirror with the bound on") {
   const test::TempDir tmp("renderer_texture_line_mirror");
   const std::filesystem::path dir = tmp.native();
@@ -1393,7 +1393,8 @@ TEST_CASE("renderer: a quad with its UVs on a line reads the same in a mirror wi
   }
   {
     // The premise: hits on the quad are in the picture and the floor decides what they read. The
-    // whole scene with the switch off reads level 0 at them, over the reflection's 480 pixels or so.
+    // whole scene with the switch off reads level 0 at them, over the reflection's 480 pixels or
+    // so.
     BoundSwitch off(false);
     const TunableScope without("renderer.textures.hit_floor", "false");
     Harness sharp;

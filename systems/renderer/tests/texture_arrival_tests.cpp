@@ -12,10 +12,10 @@
 // the bound on as under a ceiling; a projected material's texture is whole on either kind of mesh
 // (W446); and a tile's mesh built with the bound on carries its images' densities and the sphere
 // round it, and built with it off carries neither. The pictures are mesh_texture_tests.cpp's.
-// Beside them, the frame that waits for its reads (T475), which is the same state's; and the density
-// under `renderer.textures.hit_floor` (W445): the level kept is never coarser than one a pixel or a
-// ray's hit asks for, on random triangles; the fixture's simplified rocks have a density; and the
-// sampler takes no more taps than that density counts on.
+// Beside them, the frame that waits for its reads (T475), which is the same state's; and the
+// density under `renderer.textures.hit_floor` (W445): the level kept is never coarser than one a
+// pixel or a ray's hit asks for, on random triangles; the fixture's simplified rocks have a
+// density; and the sampler takes no more taps than that density counts on.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
@@ -603,9 +603,10 @@ TEST_CASE("texture arrivals: the device case's four rocks are dense enough to be
 }
 
 // ---- the density under `renderer.textures.hit_floor` (W445; texture.md, "Stage 1: the bound,
-// built", item 6) ----------------------------------------------------------------------------------
+// built", item 6) ---------------------------------------------------------------------------------
 
-// The density counts on a sampler of at most sixteen taps. One of more would read finer than it says.
+// The density counts on a sampler of at most sixteen taps. One of more would read finer than it
+// says.
 TEST_CASE("texture hit floor: the material sampler takes no more taps than the density counts on") {
   using geometry::TextureFilter;
   for (const TextureFilter min : {TextureFilter::linear, TextureFilter::nearest}) {
@@ -684,12 +685,12 @@ constexpr u32 k_kinds = 4;
 }  // namespace
 
 // **No sample asks for a finer level than the bound keeps**, by the anisotropic density. A triangle
-// a trial, on the 16-bit grid of a mesh sixteen metres across (a step of a quarter of a millimetre),
-// placed by a random turn and three scales, seen through a random pixel of a 320 x 200 view. The
-// pixel's derivatives are exact, those of the plane through the grid's corners. The hit is
-// hit_shade.slang's width in f64, with `hit_density_floor`, along a path at least as long as the eye
-// is far. Not held here: the shader's own f32 arithmetic (the device's reflected quad is), and a
-// texture transform of two unequal scales at a hit, where the width without the floor already
+// a trial, on the 16-bit grid of a mesh sixteen metres across (a step of a quarter of a
+// millimetre), placed by a random turn and three scales, seen through a random pixel of a 320 x 200
+// view. The pixel's derivatives are exact, those of the plane through the grid's corners. The hit
+// is hit_shade.slang's width in f64, with `hit_density_floor`, along a path at least as long as the
+// eye is far. Not held here: the shader's own f32 arithmetic (the device's reflected quad is), and
+// a texture transform of two unequal scales at a hit, where the width without the floor already
 // disagrees with the density (texture.md, item 6).
 TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than the density keeps") {
   constexpr u32 k_trials = 20'000;
@@ -931,8 +932,8 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
                                         << finer_without_floor[line] << " on a line and "
                                         << finer_without_floor[sliver] << " slivers");
   // What the case is about came up: triangles of three kinds the bound holds past level 0; UVs on a
-  // line that the rule without the switch holds whole; and hits on them that, with no floor, ask for
-  // a level the bound does not keep.
+  // line that the rule without the switch holds whole; and hits on them that, with no floor, ask
+  // for a level the bound does not keep.
   REQUIRE(coarse[healthy] > 0);
   REQUIRE(coarse[sliver] > 0);
   REQUIRE(coarse[line] > 0);

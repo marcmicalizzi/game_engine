@@ -187,8 +187,8 @@ f64 least_of(const geometry::ClusterLodMesh& lod, LeastDensity rule) {
 }  // namespace
 
 // W445 (texture.md, "Stage 1: the bound, built", item 6). By hand: the upright triangle's UVs run
-// one repeat over its 4 m along x and not at all up, so its two singular values are 1/4 and 0, their
-// root mean square 1/4 over the root of 2, and a sixteenth of that is 0.0110485.
+// one repeat over its 4 m along x and not at all up, so its two singular values are 1/4 and 0,
+// their root mean square 1/4 over the root of 2, and a sixteenth of that is 0.0110485.
 TEST_CASE("texel density: UVs on a line have a sixteenth of the mean stretch and on a point none") {
   const Corner flat[3] = {{Vec3{0.0f, 0.0f, 0.0f}, Vec2{0.0f, 0.0f}},
                           {Vec3{4.0f, 0.0f, 0.0f}, Vec2{1.0f, 0.0f}},
