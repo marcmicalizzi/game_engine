@@ -55,10 +55,11 @@ struct LooseParts {
   // is wound as its upper one is**, as a mesh put together from pieces can be: `k_plate_vertices`
   // vertices and 28 triangles. Its two faces and its rim are three charts of the atlas, so each
   // corner is vertices of two charts whose UVs disagree.
+  // `reach` is the radius in 64ths and `slant` that of a corner between two axes, on each.
   static constexpr u32 k_plate_vertices = 32;
-  void plate(i32 z) {
-    constexpr i32 outline[8][2] = {{320, 0},  {226, 226},   {0, 320},  {-226, 226},
-                                   {-320, 0}, {-226, -226}, {0, -320}, {226, -226}};
+  void plate(i32 z, i32 reach = 320, i32 slant = 226) {
+    const i32 outline[8][2] = {{reach, 0},  {slant, slant},   {0, reach},  {-slant, slant},
+                               {-reach, 0}, {-slant, -slant}, {0, -reach}, {slant, -slant}};
     const u32 first = positions.size();
     for (u32 ring = 0; ring < 4; ++ring) {  // the lower face, the upper, the rim's two edges
       for (u32 k = 0; k < 8; ++k) {
@@ -80,6 +81,21 @@ struct LooseParts {
       triangle(low + k, high + next, high + k);
     }
     ++closed_count;
+  }
+  // The upper face of a full-sized plate and nothing else: an open part of eight vertices and six
+  // triangles, which is what a level leaves of a plate it has opened.
+  void sheet(i32 z) {
+    constexpr i32 outline[8][2] = {{320, 0},  {226, 226},   {0, 320},  {-226, 226},
+                                   {-320, 0}, {-226, -226}, {0, -320}, {226, -226}};
+    const u32 first = positions.size();
+    for (const auto& at : outline) {
+      vertex(at[0], at[1], z, false);
+      uvs.push_back(Vec2{static_cast<f32>(at[0] + 1024) / 2048.0f,
+                         static_cast<f32>(at[1] + 320) / 2048.0f});
+    }
+    for (u32 k = 1; k + 1 < 8; ++k)
+      triangle(first, first + k, first + k + 1);
+    ++open_count;
   }
   // Four triangles over four vertices: the alternate corners of a cube of side 2 `h`.
   void tetrahedron(i32 x, i32 y, i32 z, i32 h) {
@@ -302,6 +318,52 @@ u32 trimmed_sheets(const LooseParts& parts, const ClusterLodMesh& lod, u32 verti
     for (u32 at = plate * levels + 1; at + 1 < (plate + 1) * levels; ++at)
       trimmed = trimmed || (open[at] != 0 && area[at + 1] > 0.0 && area[at + 1] < 0.998 * area[at]);
     out += trimmed ? 1u : 0u;
+  }
+  return out;
+}
+
+// What one level draws of each part of a fixture, `part_of` naming a source vertex's: its area, and
+// how many of its edges are one triangle's alone.
+struct PartDrawn {
+  f64 area = 0.0;
+  u32 open_edges = 0;
+};
+
+Vector<PartDrawn> drawn_at(const ClusterLodMesh& lod, u32 level, const Vector<u32>& part_of,
+                           u32 count) {
+  Vector<PartDrawn> out(count);
+  Vector<std::array<f64, 7>> edges;  // whose, and its two ends in order
+  for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+    if (lod.lod[c].level != level) continue;
+    const ClusterDesc& desc = lod.mesh.clusters[c];
+    for (u32 t = desc.triangle_offset; t < desc.triangle_offset + desc.triangle_count; ++t) {
+      std::array<f64, 3> p[3];
+      u32 part = 0;
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 v = desc.vertex_offset + ClusterMesh::unpack(lod.mesh.triangles[t], k);
+        const Vec3 q = lod.mesh.vertices[v];
+        p[k] = {static_cast<f64>(q.x), static_cast<f64>(q.y), static_cast<f64>(q.z)};
+        part = part_of[lod.mesh.vertex_source[v]];
+      }
+      f64 e[3], f[3];
+      for (u32 axis = 0; axis < 3; ++axis) {
+        e[axis] = p[1][axis] - p[0][axis];
+        f[axis] = p[2][axis] - p[0][axis];
+      }
+      const f64 x = e[1] * f[2] - e[2] * f[1], y = e[2] * f[0] - e[0] * f[2],
+                z = e[0] * f[1] - e[1] * f[0];
+      out[part].area += 0.5 * std::sqrt(x * x + y * y + z * z);
+      for (u32 k = 0; k < 3; ++k) {
+        const std::array<f64, 3>& a = std::min(p[k], p[(k + 1) % 3]);
+        const std::array<f64, 3>& b = std::max(p[k], p[(k + 1) % 3]);
+        edges.push_back({static_cast<f64>(part), a[0], a[1], a[2], b[0], b[1], b[2]});
+      }
+    }
+  }
+  std::sort(edges.begin(), edges.end());
+  for (u32 i = 0; i < edges.size(); ++i) {
+    if ((i == 0 || edges[i - 1] != edges[i]) && (i + 1 == edges.size() || edges[i + 1] != edges[i]))
+      ++out[static_cast<u32>(edges[i][0])].open_edges;
   }
   return out;
 }
@@ -599,6 +661,98 @@ TEST_CASE("closed parts: one a level has opened is not grown back by a regular o
   CHECK(reach.over_error <= 1.0 + 1e-9);
   // Said last, so that a build that grows them back says first what that did.
   REQUIRE(trimmed > 0);
+}
+
+TEST_CASE("closed parts: what a level loses of an opened one is not given to the open parts") {
+  // The other half of the case above. A regular level also hands the area of the islands it lost
+  // whole to the islands of their kind that are left, by their share of it. A closed part a level
+  // has opened, and the next one removes, is not of that kind: its area must not turn up in the
+  // open parts beside it, which would grow past what they have.
+  //
+  // The stack above, in the order of z and so in pairs: ten pairs of plates and four of a plate and
+  // an open sheet of its outline, each with no room for the plate to grow, and two pairs of plates
+  // three tenths as wide. Those have room, but the seven triangles in a hundred they would save are
+  // too few for a level, so the sloppy simplifier makes the first, which opens the plates; and the
+  // regular one the second, which starts with what is least in size, the narrow ones.
+  LooseParts parts;
+  enum class Kind : u8 { plate, narrow, sheet };
+  Vector<Kind> kinds;
+  Vector<u32> part_of;  // one a source vertex
+  for (i32 i = 0; i < 32; ++i) {
+    const i32 pair = i / 2;
+    Kind kind = Kind::plate;
+    if (pair % 4 == 1 && i % 2 == 1)
+      kind = Kind::sheet;
+    else if (pair == 6 || pair == 10)
+      kind = Kind::narrow;
+    if (kind == Kind::sheet)
+      parts.sheet(i * 160);
+    else if (kind == Kind::narrow)
+      parts.plate(i * 160, 96, 68);
+    else
+      parts.plate(i * 160);
+    part_of.resize(parts.positions.size(), kinds.size());
+    kinds.push_back(kind);
+  }
+  REQUIRE(parts.closed_count == 28);
+  REQUIRE(parts.open_count == 4);
+  ClusterLodMesh lod;
+  REQUIRE(build_loose(parts, lod));
+  report("plates and sheets", parts, lod);
+  REQUIRE(lod.aggregate.closed_parts == 28);
+  REQUIRE(lod.aggregate.open_parts == 4);
+  REQUIRE(lod.aggregate.sloppy > 0);
+  REQUIRE(lod.aggregate.regular > 0);
+  // The first two levels are each made of one group, so the parts below are each other's
+  // neighbours.
+  REQUIRE(lod.level_cluster_counts.size() > 2);
+  for (const u32 level : {0u, 1u}) {
+    u32 group = ~0u;
+    for (u32 c = 0; c < lod.lod.size(); ++c) {
+      if (lod.lod[c].level != level) continue;
+      if (group == ~0u) group = lod.lod[c].group;
+      REQUIRE(lod.lod[c].group == group);
+    }
+  }
+
+  const Vector<PartDrawn> source = drawn_at(lod, 0, part_of, kinds.size());
+  const Vector<PartDrawn> first = drawn_at(lod, 1, part_of, kinds.size());
+  const Vector<PartDrawn> second = drawn_at(lod, 2, part_of, kinds.size());
+  f64 sheets_source = 0.0, sheets_first = 0.0, sheets_second = 0.0;
+  f64 lost = 0.0, left = 0.0;  // the area at the first level, of what the second lost and kept
+  u32 opened_and_lost = 0;
+  for (u32 p = 0; p < kinds.size(); ++p) {
+    if (kinds[p] == Kind::sheet) {
+      sheets_source += source[p].area;
+      sheets_first += first[p].area;
+      sheets_second += second[p].area;
+    }
+    if (first[p].open_edges == 0) continue;
+    if (second[p].area > 0.0) {
+      left += first[p].area;
+    } else if (kinds[p] != Kind::sheet) {
+      lost += first[p].area;
+      ++opened_and_lost;
+    }
+  }
+  char line[200];
+  std::snprintf(line, sizeof line,
+                "sheets: %.3f m2 in the source, %.3f and %.3f at the first two levels; %u opened "
+                "plates lost, %.4f of what is left",
+                sheets_source, sheets_first, sheets_second, opened_and_lost,
+                left > 0.0 ? lost / left : 0.0);
+  MESSAGE(line);
+  // The premise: the first level left the sheets as they were, the second still draws them, and it
+  // removed plates the first had opened, whose area, shared out, would show in the sheets'.
+  REQUIRE(std::abs(sheets_first - sheets_source) < 1e-6 * sheets_source);
+  REQUIRE(sheets_second > 0.0);
+  REQUIRE(opened_and_lost > 0);
+  REQUIRE(lost > 0.004 * left);
+  // The sheets have what they had, and no more: a sheet the level trimmed is grown back to its own
+  // area and one it removed is given to the other sheets. The slack is the rule's own, which leaves
+  // alone what is within two parts in a thousand.
+  CHECK(sheets_second <= 1.002 * sheets_source);
+  CHECK(reach_of(parts, lod, true).outside == 0.0);
 }
 
 TEST_CASE("closed parts: a closed and an open part of one group each keep their own rule") {
