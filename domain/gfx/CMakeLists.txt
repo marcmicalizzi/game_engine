@@ -94,7 +94,9 @@ engine_module(NAME gfx LAYER domain
           src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
           src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp
           # R495: a buffer or an image refused its memory, for a test (memory_refusal.h).
-          src/memory_refusal.cpp)
+          src/memory_refusal.cpp
+          # T417: the record of a run's pipeline requests (pipeline_record.h).
+          src/pipeline_record.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
@@ -225,8 +227,10 @@ if(TARGET engine_gfx_tests)
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp
                                           tests/pipeline_cache_tests.cpp
                                           # T417: a creation's key with no device, and on one the
-                                          # log's line and the record of slow creations.
+                                          # log's line and the record of slow creations; the record
+                                          # of requests, mostly without a device.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
+                                          tests/pipeline_record_tests.cpp
                                           # R501: the constants a pipeline may set, and one more.
                                           tests/specialization_tests.cpp
                                           # T448: a full timer counts the zones it drops.
