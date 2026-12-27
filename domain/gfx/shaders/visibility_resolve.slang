@@ -3248,7 +3248,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float3 mirrored = wet_film_mirror(params, sky, has_sky, s, surface.normal, surface.view,
                                               surface.roughness, ray_bias);
       const float3 lobe_spec = brdf_env_specular_of(surface, n_dot_v);
-      color = max(color + film_w * (mirrored - ambient * lobe_spec), float3(0.0));
+      // The highlight the film's mirror stands in place of: with the switch off, `ambient`'s.
+      float3 held = ambient * lobe_spec;
+      // R540: with it on, the one the pixel holds, whatever light `along_lobe` is: what
+      // `highlight_indirect` put in, or what a ray brought (R71), under the coat's share (R469).
+      if (k_highlight_occlusion != 0u) {
+        held = along_lobe * lobe_spec;
+        if (k_scene_coat && coat.weight > 0.0) held *= 1.0 - coat.share;
+#ifdef RESOLVE_RAY_SHADOWS
+        if (k_scene_reflect && traced) held = traced_specular;  // the coat's share is in it already
+#endif
+      }
+      color = max(color + film_w * (mirrored - held), float3(0.0));
     }
     if (wet_foam > 0.0) {
       float3 foam_light = foam_ambient;  // under a sheet, the level surface's, as the water's foam

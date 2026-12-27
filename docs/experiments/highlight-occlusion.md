@@ -1,8 +1,8 @@
 # An indirect highlight that respects creases and the direction it reflects
 
 Roadmap R458, the grounding and a first stage (2026-12-24): sources read, forms derived and checked by
-small sums outside the engine. **The code beside it is built and its cases without a device pass; no
-card has drawn it yet.** It is off by default (`renderer.ambient.highlight`).
+small sums outside the engine. **The code beside it is built and its cases pass, the two that need a card
+on one since 2026-12-27; no picture has been judged.** It is off by default (`renderer.ambient.highlight`).
 
 Today the resolve multiplies the whole indirect term by one occlusion value, and gives a rough
 highlight the ambient at the surface's normal. Both are right for the diffuse part and wrong for the
@@ -168,16 +168,18 @@ smoothest lobe, whose share changes 1 / (4α) as fast as the opening's cosine. T
 display code, so the resolve is expected to meet `brdf_reference.h` within the 2 of 255 every other
 shading case is held to. `highlight_resolve_tests.cpp` asks it, and `highlight_fade_tests.cpp` asks it
 of a traced pixel at the end of R71's fade and of its neighbour past it, where the shader and the
-reference should agree within one code by the formulas. How far they do agree is not known: neither has
-met a card.
+reference should agree within one code by the formulas. Both ran on a card on 2026-12-27, and the worst pixel is
+1 of 255 from the reference in each.
 
 ## What is left out
 
 - **The ambient is a cosine's.** Every read is of light already spread over a cosine lobe, wider than
   the highlight's below full roughness, so a sharp horizon in a smooth highlight is too soft. This is
   most of what is left in the last table. The lobe's mean vector, at n·v 0.5, is 0.97 long at roughness
-  0.3, 0.84 at 0.5 and 0.61 at 1, where a cosine lobe's is ⅔; the same harmonics convolved with a
-  narrower lobe would sharpen it, and need a second set.
+  0.3, 0.84 at 0.5 and 0.61 at 1, where a cosine lobe's is ⅔. The same harmonics would sharpen with a
+  narrower lobe's constants, and no second set as this said before 2026-12-27, but the engine keeps too
+  few orders of them for these widths ([R539's page](highlight-horizon.md#what-is-known)), whose stage
+  takes the horizon in closed form.
 - **The bounce's share is the normal's.** The cache is read once, at the normal, and its ratio scales
   the light along D. A wall's bounce on the reflected side is not seen. Where the bounce lifts a dark
   side, the ratio is over one, and a lobe that leans to the sky takes the sky times that: an underside

@@ -10,7 +10,10 @@
 //  - a scene with no shore record and no live body takes the module it always had, and the same seed
 //    is the same bytes; a live body with no water in it draws that scene's ground;
 //  - what comes back of a closed uniform environment: from the volume tier's whole sheet what the
-//    double-precision references say, from every other wet ground no more than was given.
+//    double-precision references say, from every other wet ground no more than was given;
+//  - the resolve against itself with the highlight read along its lobe (R540): under a whole film
+//    there is no highlight left for that switch to change, and what it would have changed is worked
+//    out first with no device.
 // **How the sun's direct light is told from the rest.** The path tracer with no bounce is the direct
 // light alone. The resolve's is its picture with the sun less its picture with the sun under the
 // horizon: on a level ground the sky's hemisphere, the film's mirror and the sheet's are the same in
@@ -28,6 +31,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
@@ -411,6 +415,91 @@ void compare_direct(WaterQuality quality) {
   CHECK(worst[2] <= k_agree_dry);
 }
 
+// ---- R540: the highlight a film stands in place of ----------------------------------------------
+
+// A switch set for a scope and put back as it was.
+struct ScopedSwitch {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedSwitch(const char* name, bool on) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(on ? "true" : "false"));
+  }
+  ScopedSwitch(const ScopedSwitch&) = delete;
+  ScopedSwitch& operator=(const ScopedSwitch&) = delete;
+  ~ScopedSwitch() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+// The dry sand's roughness, the terrain's own surface away from every ridge and basin.
+f64 sand_roughness() {
+  const TerrainDesc desc{};
+  const TerrainSampler field(desc);
+  return static_cast<f64>(terrain_surface(field, 0.0f, 0.0f).roughness);
+}
+
+// Both wet thirds stand at saturation 1, and free water over full pores is a whole film whatever
+// the depth hands in (`wet_ground_film`). A negative film is none: `renderer.water.wet_film` off.
+constexpr f64 k_whole_film = 1.0;
+constexpr f64 k_no_film = -1.0;
+
+// How far `renderer.ambient.highlight` moves the ambient highlight of the level sand at (x, z), dry
+// roughness `dry`, at saturation 1 under `film`: the lobe's reflectance times the light along the
+// lobe less the light about the normal, by the stand-in's hemisphere with the sun under it. All of
+// it is less than nothing: the normal sees the sky alone, the lobe some of the ground.
+brdf_ref::Dvec3 highlight_move(f64 x, f64 z, f64 dry, f64 film) {
+  const f64 roughness = gfx::wet_reference::roughness(dry, 1.0, film);
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  const brdf_ref::Dvec3 view =
+      brdf_ref::normalize(brdf_ref::Dvec3{k_eye[0] - x, k_eye[1], k_eye[2] - z});
+  const brdf_ref::Dvec3 lobe =
+      brdf_ref::highlight_direction(up, view, view.y, brdf_ref::alpha_of(roughness));
+  const brdf_ref::Dvec3 clear{static_cast<f64>(k_sky.x), static_cast<f64>(k_sky.y),
+                              static_cast<f64>(k_sky.z)};
+  const brdf_ref::Dvec3 sky = brdf_ref::sky_radiance(clear);
+  const brdf_ref::Dvec3 ground =
+      brdf_ref::ground_radiance(brdf_ref::dvec3(terrain_sand_albedo()), up, 0.0, clear);
+  return brdf_ref::env_specular(brdf_ref::splat(0.04), roughness, view.y) *
+         (brdf_ref::hemisphere_ambient(sky, ground, lobe.y) -
+          brdf_ref::hemisphere_ambient(sky, ground, up.y));
+}
+
+// The picture is half floats: a value is rounded to 11 bits, so two pictures of one light may be
+// 1 / 1024 of it apart, and a move has to be some times that to be seen.
+constexpr f64 k_half_apart = 1.0 / 1024.0;
+constexpr f64 k_seen = 3.0;
+
+bool wet_third(Third third) { return third == Third::Whole || third == Third::Partial; }
+
+// **The premise, with no device**: the least move, in size, over the two wet thirds' pixels under
+// their whole film, which is what R540's fault left in each. Blue is where the sky and this sand's
+// ground are furthest apart. It is held to `k_seen` times what the halves could hide of the sky's
+// own radiance, more than the ground's diffuse light can be.
+f64 require_highlight_move_is_seen() {
+  const f64 dry = sand_roughness();
+  f64 least = 1.0;
+  u32 count = 0;
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      const brdf_ref::Dvec3 move = highlight_move(x, z, dry, k_whole_film);
+      REQUIRE(move.z < 0.0);
+      least = std::min(least, -move.z);
+      ++count;
+    }
+  }
+  const f64 brightest = brdf_ref::sky_radiance(brdf_ref::splat(static_cast<f64>(k_sky.z))).z;
+  REQUIRE(count > 600u);
+  REQUIRE(least > k_seen * k_half_apart * brightest);
+  return least;
+}
+
 }  // namespace
 
 TEST_CASE("wet reference: the path tracer's sheeted ground is the resolve's under the sun") {
@@ -419,6 +508,99 @@ TEST_CASE("wet reference: the path tracer's sheeted ground is the resolve's unde
 
 TEST_CASE("wet reference: the path tracer's filmed ground is the resolve's under the sun") {
   compare_direct(WaterQuality::Low);
+}
+
+// R540. A film's mirror takes the place of its share of the ground's ambient highlight. Where the
+// film is whole nothing of that highlight is left, so reading it along its lobe
+// (`renderer.ambient.highlight`, R458) cannot change the pixel. It did: the resolve put the light
+// along the lobe in and took the light about the normal out.
+TEST_CASE("wet reference: what the highlight's switch moves under a film could be seen") {
+  const f64 least = require_highlight_move_is_seen();
+  MESSAGE("the least the switch would move a filmed pixel's blue, left in: " << least);
+}
+
+TEST_CASE("wet reference: a whole film leaves none of the highlight along the lobe") {
+  (void)require_highlight_move_is_seen();
+  gfx::Device device;
+  if (!open_device(device)) return;
+  const test::TempDir tmp("wet_reference_highlight");
+  SceneData data;
+  load(tmp, "wet", k_wet_scene, data);
+  const u32 water = water_instance_of(data);
+  REQUIRE(water != ~0u);
+  // The low tier, whose wet ground keeps its film, with the sun under the horizon: the ambient and
+  // the film's mirror are all the light there is.
+  ResolvedSettings night;
+  resolve_for(device, data, WaterQuality::Low, k_sun_down_deg, night);
+  State state;
+  state.upload(device);
+  CapturedFrame shots[2][2];  // [the film drawn][the highlight along its lobe]
+  {
+    GpuScene scene;
+    std::string error;
+    REQUIRE_MESSAGE(scene.create(device, data, night, &error), error);
+    REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
+    for (u32 film = 0; film < 2; ++film) {
+      const ScopedSwitch drawn("renderer.water.wet_film", film == 1);
+      for (u32 along = 0; along < 2; ++along) {
+        // Read when the resolve's pipelines are made, so each picture has a renderer of its own.
+        const ScopedSwitch lobe("renderer.ambient.highlight", along == 1);
+        resolve_light(device, scene, night, shots[film][along]);
+      }
+    }
+  }
+  state.destroy(device);
+
+  const f64 dry = sand_roughness();
+  u32 count = 0;
+  u32 hidden = 0;           // that draw the body's mesh
+  u32 left = 0;             // filmed pixels the switch changed by more than the halves' rounding
+  f64 worst = 0.0;          // of that, past the rounding
+  f64 film_moved = 0.0;     // blue, summed
+  f64 bare_moved = 0.0;     // the same with no film drawn
+  f64 bare_expected = 0.0;  // and by the references
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      const u32 p = py * k_width + px;
+      if (shots[1][0].ids[p * k_id_words] == water) {
+        ++hidden;
+        continue;
+      }
+      ++count;
+      bool changed = false;
+      for (u32 ch = 0; ch < 3; ++ch) {
+        const f64 off = static_cast<f64>(shots[1][0].light[p * 3 + ch]);
+        const f64 on = static_cast<f64>(shots[1][1].light[p * 3 + ch]);
+        const f64 hides = k_half_apart * std::max(std::fabs(on), std::fabs(off));
+        const f64 past = std::fabs(on - off) - hides;
+        worst = std::max(worst, past);
+        changed = changed || past > 0.0;
+      }
+      left += changed ? 1u : 0u;
+      film_moved += static_cast<f64>(shots[1][1].light[p * 3 + 2]) -
+                    static_cast<f64>(shots[1][0].light[p * 3 + 2]);
+      bare_moved += static_cast<f64>(shots[0][1].light[p * 3 + 2]) -
+                    static_cast<f64>(shots[0][0].light[p * 3 + 2]);
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      bare_expected += highlight_move(x, z, dry, k_no_film).z;
+    }
+  }
+  REQUIRE(count > 600u);
+  REQUIRE(hidden == 0u);
+  MESSAGE("the switch on " << count << " px of wet ground, blue: " << film_moved / count
+                           << " under the film; " << bare_moved / count << " with none, "
+                           << bare_expected / count << " by the references; " << left
+                           << " filmed px changed, by at most " << worst
+                           << " past the halves' rounding");
+  // The switch was on: with no film to stand in its place the same ground's highlight moves, by at
+  // least half of what the references say.
+  REQUIRE(bare_moved < 0.5 * bare_expected);
+  // Under the film nothing is left to move. With the light about the normal taken out in place of
+  // the light put in, every one of these moves by the premise's amount or more.
+  CHECK(left == 0u);
 }
 
 TEST_CASE("wet reference: a scene with no record keeps its module and its bytes") {

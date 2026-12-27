@@ -169,6 +169,10 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # highlight_occlusion_reference.h, R458): the f32 form the shader runs against the lobe
           # summed over its half vectors; no device.
           tests/highlight_occlusion_tests.cpp
+          # The share of a highlight from above the world's horizon (highlight_horizon_reference.h,
+          # R539): the lobe summed, and each closed form that could stand for it printed beside it;
+          # no device.
+          tests/highlight_horizon_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp

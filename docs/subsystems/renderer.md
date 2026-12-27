@@ -3131,7 +3131,8 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   measurement). Neither takes the film's mirror from the light the coat already returned. It can be
   reached only with the switch on, by a coated material on an unlayered terrain, a world tile or
   under ground detail, beside water. A film lies over a coat, and ordering the two layers in both
-  readers is the row's next stage.
+  readers is the row's next stage. With `renderer.ambient.highlight` on, the resolve too takes out only
+  what the coat left of the highlight (R540, [below](#the-indirect-highlights-own-occlusion)).
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
 by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default
@@ -3548,8 +3549,7 @@ zero inside a triangle.
 
 ### The indirect highlight's own occlusion
 
-Roadmap R458, first stage (2026-12-24; **its cases without a device pass, and no card has drawn it
-yet**); off. With
+Roadmap R458, first stage (2026-12-24; its cases pass, the two on a card since 2026-12-27); off. With
 `renderer.ambient.highlight` on, the highlight's share of the indirect term stops following the
 diffuse's: it reads the ambient along its lobe's own direction, between the reflected view and the
 normal by roughness, and an occlusion map takes from it the part of that lobe the crease hides. The
@@ -3573,6 +3573,24 @@ capture from each side is still to show. **On**, every resolve pipeline is anoth
 pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
 of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
 before the renderer is made.
+
+**Under a film of water** (roadmap R540, 2026-12-27; its card case green, not yet seen red without the
+mend). The film's mirror stands in place of its share of the ground's highlight
+([the swash](water.md#the-swash)), and the resolve went on taking out the light about the normal after
+this switch had put the light along the lobe in: under a sky brighter than the ground, wet ground lost
+more than it held and came out too dark. It takes out what the pixel holds now, whatever light that is:
+the highlight along the lobe with its share of the opening, or the traced one, under the coat's share.
+Off, the line is the expression it was. That one takes the whole of `ambient`'s highlight, though an
+occlusion map or a coat left less of it and a ray may have brought another: that fault is R541's.
+`wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
+to move, on a card, and first with no device that what it would move could be seen.
+
+**The horizon in a rough highlight** (roadmap R539, stage 1a, 2026-12-27; no shader changed). The light
+along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a horizon far
+too soft. The answer is the share of the lobe above the world's horizon in closed form. The form that is to
+go in, as a third value of this switch and off by default, is the overlap widened by two ramps, from what
+`highlight_horizon_tests.cpp` prints of each form against the lobe summed
+([the page](../experiments/highlight-horizon.md#the-form-chosen)).
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
