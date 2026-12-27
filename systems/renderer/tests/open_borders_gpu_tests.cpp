@@ -11,7 +11,8 @@
 //     step, under a millimetre here, on the paths that draw the grid. The count is said, and held
 //     only to be under the count of the strips that did not ask.
 //
-// Each path skips with a message where the device has not got it.
+// A path is passed over, with a message, only where the device has not got what it needs; a scene
+// that does not load or is not created fails, and so does a run in which no path was drawn.
 #include "test_device.h"
 
 #include <core/math/math.h>
@@ -27,6 +28,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <iterator>
 #include <numbers>
 #include <open_border_module.h>
 #include <string>
@@ -47,19 +49,25 @@ struct Rig {
   SceneRenderer renderer;
   std::string error;
 
+  // False for one thing only, a device that has not got what the path needs. A scene that does not
+  // load and one that cannot be created are failures and not a path to skip.
   bool build(const gfx::Device& device, const SceneDesc& desc, const RenderSettings& settings) {
-    if (!load_scene(desc, data, error)) return false;
+    const bool loaded = load_scene(desc, data, error);
+    REQUIRE_MESSAGE(loaded, "the scene did not load: " << error);
     resolve_settings(settings, device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
     if (availability != RenderAvailability::Ok) {
       error = unavailable_reason(availability, device);
       return false;
     }
-    if (!scene.create(device, data, resolved, &error)) return false;
+    const bool scene_made = scene.create(device, data, resolved, &error);
+    REQUIRE_MESSAGE(scene_made, "the GPU scene was not created: " << error);
     SceneRenderer::Desc rd;
     rd.width = k_picture_width;
     rd.height = k_picture_height;
-    return renderer.create(device, scene, resolved, rd, &error);
+    const bool renderer_made = renderer.create(device, scene, resolved, rd, &error);
+    REQUIRE_MESSAGE(renderer_made, "the renderer was not created: " << error);
+    return true;
   }
 };
 
@@ -116,12 +124,39 @@ Camera looking(WorldPos eye, WorldPos at, f32 fov_y) {
   return camera;
 }
 
-// The pixels that name no strip.
-u32 gap_pixels(const CapturedFrame& shot, u32 strips) {
-  u32 gaps = 0;
-  for (u32 p = 0; p < shot.width * shot.height; ++p)
-    gaps += shot.ids[p * k_id_words] >= strips ? 1u : 0u;
-  return gaps;
+// What one picture says of the strips.
+struct Counts {
+  u32 gaps = 0;    // pixels that name no strip
+  u32 strips = 0;  // pixels that name one
+  // Pixels beside or above one of another strip that is drawn at another level, by the clusters
+  // the two name: a joint whose two sides are different cuts, which is where a gap can be.
+  u32 uneven = 0;
+};
+
+Counts count_pixels(const CapturedFrame& shot, const SceneData& data, u32 strips) {
+  Counts out;
+  const auto strip_at = [&](u32 p) { return shot.ids[p * k_id_words]; };
+  const auto level_at = [&](u32 p) {
+    const u32 cluster = shot.ids[p * k_id_words + 1];
+    return cluster < data.lod.lod.size() ? data.lod.lod[cluster].level : ~0u;
+  };
+  const auto uneven = [&](u32 a, u32 b) {
+    return strip_at(b) < strips && strip_at(a) != strip_at(b) && level_at(a) != level_at(b);
+  };
+  for (u32 y = 0; y < shot.height; ++y) {
+    for (u32 x = 0; x < shot.width; ++x) {
+      const u32 p = y * shot.width + x;
+      if (strip_at(p) >= strips) {
+        ++out.gaps;
+        continue;
+      }
+      ++out.strips;
+      if ((x + 1 < shot.width && uneven(p, p + 1)) ||
+          (y + 1 < shot.height && uneven(p, p + shot.width)))
+        ++out.uneven;
+    }
+  }
+  return out;
 }
 
 struct Path {
@@ -133,11 +168,14 @@ constexpr Path k_paths[] = {{"mesh", RasterMode::Hardware},
                             {"software", RasterMode::Software},
                             {"ray visibility", RasterMode::RayTrace}};
 constexpr f32 k_cuts_px[] = {1.0f, 2.0f, 4.0f};
+constexpr u32 k_cut_count = static_cast<u32>(std::size(k_cuts_px));
 
-// The gaps of every view at every cut, in that order; false when this path is not drawn here.
-bool count_gaps(const gfx::Device& device, const Path& path, const SceneDesc& desc,
-                const std::vector<Camera>& cameras, std::vector<u32>& gaps, std::string& why) {
-  gaps.clear();
+// The counts of every view at every cut, in that order; false when this device has not got the
+// path.
+bool count_views(const gfx::Device& device, const Path& path, const SceneDesc& desc,
+                 const std::vector<Camera>& cameras, std::vector<Counts>& counts,
+                 std::string& why) {
+  counts.clear();
   RenderSettings settings;
   settings.raster = path.raster;
   settings.shadows = ShadowMode::Off;
@@ -157,23 +195,30 @@ bool count_gaps(const gfx::Device& device, const Path& path, const SceneDesc& de
       CapturedFrame shot;
       REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &why), why);
       REQUIRE(shot.ids.size() == shot.width * shot.height * k_id_words);
-      gaps.push_back(gap_pixels(shot, strips));
+      counts.push_back(count_pixels(shot, rig.data, strips));
     }
   }
   return true;
 }
 
-std::string listed(const std::vector<u32>& gaps) {
+std::string listed(const std::vector<Counts>& counts, u32 Counts::* what) {
   std::string text;
-  for (const u32 count : gaps)
-    text += (text.empty() ? "" : ", ") + std::to_string(count);
+  for (const Counts& one : counts)
+    text += (text.empty() ? "" : ", ") + std::to_string(one.*what);
   return text;
 }
 
-u32 total(const std::vector<u32>& gaps) {
+// Over every view, or over the cuts of one.
+u32 total(const std::vector<Counts>& counts, u32 Counts::* what) {
   u32 sum = 0;
-  for (const u32 count : gaps)
-    sum += count;
+  for (const Counts& one : counts)
+    sum += one.*what;
+  return sum;
+}
+u32 of_view(const std::vector<Counts>& counts, u32 Counts::* what, u32 view) {
+  u32 sum = 0;
+  for (u32 cut = 0; cut < k_cut_count; ++cut)
+    sum += counts[view * k_cut_count + cut].*what;
   return sum;
 }
 
@@ -216,34 +261,54 @@ TEST_CASE("open borders drawn: strips laid edge to edge show no floor through a 
   const std::vector<Camera> across{
       looking(WorldPos{48.0, 14.0, -46.0}, WorldPos{48.0, 0.0, -60.0}, 0.7f)};
 
+  u32 paths_drawn = 0;
   for (const Path& path : k_paths) {
     CAPTURE(std::string(path.name));
-    std::vector<u32> held;
-    std::vector<u32> loose;
+    std::vector<Counts> held;
+    std::vector<Counts> loose;
     const Vec3 end_to_end{length, 0.0f, 0.0f};
-    if (!count_gaps(device, path, strips_over_floor(asks, floor, ddc, 3, end_to_end), along, held,
-                    why)) {
+    if (!count_views(device, path, strips_over_floor(asks, floor, ddc, 3, end_to_end), along, held,
+                     why)) {
       MESSAGE(std::string(path.name) << ": not drawn here: " << why);
       continue;
     }
-    REQUIRE_MESSAGE(count_gaps(device, path, strips_over_floor(plain, floor, ddc, 3, end_to_end),
-                               along, loose, why),
+    ++paths_drawn;
+    REQUIRE_MESSAGE(count_views(device, path, strips_over_floor(plain, floor, ddc, 3, end_to_end),
+                                along, loose, why),
                     why);
-    MESSAGE(std::string(path.name) << ", end to end: gap pixels by view and cut, held "
-                                   << listed(held) << "; not asked " << listed(loose));
-    CHECK(total(held) == 0);
-    CHECK(total(loose) > 0);
+    MESSAGE(std::string(path.name)
+            << ", end to end: gap pixels by view and cut, held " << listed(held, &Counts::gaps)
+            << "; not asked " << listed(loose, &Counts::gaps));
+    MESSAGE(std::string(path.name)
+            << ", end to end: joint pixels between two levels, held "
+            << listed(held, &Counts::uneven) << "; not asked " << listed(loose, &Counts::uneven));
+    REQUIRE(total(held, &Counts::strips) > 0);
+    REQUIRE(total(loose, &Counts::strips) > 0);
+    for (u32 view = 0; view < along.size(); ++view) {
+      CAPTURE(view);
+      // Each view shows the held joint between two different cuts, or no gap there says nothing,
+      // and the joint nobody held open, or the view could not have shown one.
+      CHECK(of_view(held, &Counts::uneven, view) > 0);
+      CHECK(of_view(held, &Counts::gaps, view) == 0);
+      CHECK(of_view(loose, &Counts::gaps, view) > 0);
+    }
 
     const Vec3 side_by_side{0.0f, 0.0f, -width};
-    REQUIRE_MESSAGE(count_gaps(device, path, strips_over_floor(asks, floor, ddc, 2, side_by_side),
-                               across, held, why),
+    REQUIRE_MESSAGE(count_views(device, path, strips_over_floor(asks, floor, ddc, 2, side_by_side),
+                                across, held, why),
                     why);
-    REQUIRE_MESSAGE(count_gaps(device, path, strips_over_floor(plain, floor, ddc, 2, side_by_side),
-                               across, loose, why),
+    REQUIRE_MESSAGE(count_views(device, path, strips_over_floor(plain, floor, ddc, 2, side_by_side),
+                                across, loose, why),
                     why);
-    MESSAGE(std::string(path.name) << ", side by side: gap pixels by cut, held " << listed(held)
-                                   << "; not asked " << listed(loose));
-    CHECK(total(held) < total(loose));
+    MESSAGE(std::string(path.name)
+            << ", side by side: gap pixels by cut, held " << listed(held, &Counts::gaps)
+            << "; not asked " << listed(loose, &Counts::gaps));
+    REQUIRE(total(held, &Counts::strips) > 0);
+    CHECK(total(loose, &Counts::gaps) > 0);
+    CHECK(total(held, &Counts::gaps) < total(loose, &Counts::gaps));
   }
+  // A device that made it this far draws the vertex path at least, so a run that drew nothing is
+  // no answer.
+  REQUIRE(paths_drawn > 0);
   device.destroy();
 }
