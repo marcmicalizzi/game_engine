@@ -628,8 +628,10 @@ struct ClosedParts {
 };
 
 // The edges are sorted into buckets by their smaller position, a counting sort, and each bucket on
-// its own, so the pass is linear in the triangles but for a vertex's own valence, and nothing in
-// it depends on a hash. `remap` is by position, the smallest vertex index at it.
+// its own, so the pass is linear in the triangles and in the vertices of the arrays it is handed,
+// which for an import are the whole file's and not the primitive's, but for a vertex's own
+// valence; and nothing in it depends on a hash. `remap` is by position, the smallest vertex index
+// at it.
 ClosedParts find_closed_parts(const unsigned int* indices, size_t index_count,
                               const std::vector<unsigned int>& remap) {
   struct Edge {
@@ -727,7 +729,9 @@ void mark_closed(const ClosedParts& parts, const VertexPool& pool,
 
 // A free island's share of the group's covered area that a regular result may lose before the
 // group is coarsened by islands instead: collapsing a connected surface keeps its area to a few
-// per cent, and halving a card's triangles halves the card.
+// per cent, and halving a card's triangles halves the card. It decides a second thing: the share of
+// its pair's area under which a closed island squeezed into its group's box is not grown
+// (`coarsen_by_islands`).
 constexpr f64 k_island_area_kept = 0.75;
 // The largest an island may be, against its group's radius, to count as a part of an aggregate
 // whose lost area is given back to it (`restore_island_area`).
@@ -1114,8 +1118,11 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
       worst_cover = std::max(worst_cover, moved);
     }
   }
+  // Counted here and not with the rest: a group that leaves every pair returns below.
+  stats.closed_left += left_count;
   // Too little removed to count as a level (a few large islands beside many triangles that are
-  // not free): nothing is changed, and the caller goes on as upstream does.
+  // not free, or pairs left for want of room): nothing is changed, and the caller goes on as
+  // upstream does.
   size_t kept_triangles = 0;
   for (size_t t = 0; t < set.of_triangle.size(); ++t)
     kept_triangles += action[set.of_triangle[t]] != removed ? 1u : 0u;
@@ -1135,7 +1142,6 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
   stats.islands_removed += removed_count;
   stats.islands_grown += grown_count;
   stats.closed_grown += closed_count;
-  stats.closed_left += left_count;
   stats.vertices_added += grow_islands(mesh, pool, result, island_of, growth, locks, remap);
   // 0 unless a closed island grew. A corner's sum is written into the error of the level that made
   // the move, and a level's error is never under the ones below it, so at every level the error is

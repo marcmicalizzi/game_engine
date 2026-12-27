@@ -220,7 +220,9 @@ struct AggregateStats {
   u32 closed_parts = 0;
   u32 open_parts = 0;
   u32 closed_grown = 0;  // of `islands_grown`: held to its group's box, its moves added up
-  u32 closed_left = 0;   // pairs left as they were, the closed survivor having no room to grow
+  // Pairs left as they were, the closed survivor having no room to grow, in every group the island
+  // rule was tried on, one that then left all its pairs among them.
+  u32 closed_left = 0;
   // Groups whose error is under the sum of the moves of an **open** island's corner: the error a
   // cut goes by says less than that corner has moved. Counted, and nothing done about it.
   u32 open_short = 0;

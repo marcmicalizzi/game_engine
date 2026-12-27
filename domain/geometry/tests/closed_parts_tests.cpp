@@ -165,6 +165,48 @@ void report(const char* name, const LooseParts& parts, const ClusterLodMesh& lod
   }
 }
 
+// The area drawn at the threshold where the least of it is, over the source's: what the squeeze
+// and the simplifier have lost between them at the worst cut there is.
+f64 least_area_kept(const ClusterLodMesh& lod) {
+  Vector<f64> area;
+  f64 source = 0.0;
+  for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+    const ClusterDesc& desc = lod.mesh.clusters[c];
+    f64 sum = 0.0;
+    for (u32 t = desc.triangle_offset; t < desc.triangle_offset + desc.triangle_count; ++t) {
+      f64 p[3][3];
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 corner = ClusterMesh::unpack(lod.mesh.triangles[t], k);
+        const Vec3 v = lod.mesh.vertices[desc.vertex_offset + corner];
+        p[k][0] = static_cast<f64>(v.x);
+        p[k][1] = static_cast<f64>(v.y);
+        p[k][2] = static_cast<f64>(v.z);
+      }
+      f64 e[3], f[3];
+      for (u32 axis = 0; axis < 3; ++axis) {
+        e[axis] = p[1][axis] - p[0][axis];
+        f[axis] = p[2][axis] - p[0][axis];
+      }
+      const f64 x = e[1] * f[2] - e[2] * f[1], y = e[2] * f[0] - e[0] * f[2],
+                z = e[0] * f[1] - e[1] * f[0];
+      sum += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    area.push_back(sum);
+    if (lod.lod[c].level == 0) source += sum;
+  }
+  f64 least = source;
+  for (u32 at = 0; at < lod.lod.size(); ++at) {
+    const f32 threshold = lod.lod[at].own_error;
+    f64 drawn = 0.0;
+    for (u32 c = 0; c < lod.lod.size(); ++c) {
+      if (lod.lod[c].own_error <= threshold && threshold < lod.lod[c].parent_error)
+        drawn += area[c];
+    }
+    least = std::min(least, drawn);
+  }
+  return source > 0.0 ? least / source : 0.0;
+}
+
 void report(const char* name, const Reach& reach) {
   char line[256];
   std::snprintf(line, sizeof line,
@@ -234,6 +276,10 @@ void check_closed_mesh(const char* name, const LooseParts& parts, f64 least_move
   report(name, reach);
   REQUIRE(reach.moved > 0);
   REQUIRE(reach.farthest > least_move);
+  char line[160];
+  std::snprintf(line, sizeof line, "%s: the cut that draws least keeps %.3f of the source's area",
+                name, least_area_kept(lod));
+  MESSAGE(line);
 
   // No vertex of any level is outside the box of the source, exactly: the box's sides are floats
   // and a grown corner is held to them.
@@ -313,12 +359,57 @@ TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves"
   // distance from the centre (0.516 m), and the largest board removed on the way covered 0.538 m
   // times sqrt(2)^(k - 1), so the sum passes the step from the fourth doubling on, by 2 per cent
   // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. More
-  // than a metre of travel is the premise that the wall gets to the fourth.
+  // than two metres of travel is the premise that the wall gets to the fifth (9.4 on MSVC).
   LooseParts wall;
   make_clad_wall(wall);
   REQUIRE(wall.closed_count == 1536);
   ClusterLodMesh lod;
-  check_closed_mesh("clad wall", wall, 1.0, lod);
+  check_closed_mesh("clad wall", wall, 2.0, lod);
+}
+
+TEST_CASE("closed parts: a pair whose survivor would keep under three quarters is left alone") {
+  // Sixty-four equal slabs 10 m square and a 64th of a metre thick, stacked, every other one moved
+  // over by `shift` along both sides, so a group's box is `side + shift` square. A survivor that
+  // takes its pair's area outgrows that box and is squeezed onto it, so what it keeps of the
+  // pair's area is a matter of the shift alone.
+  constexpr i32 side = 640;
+  const auto stack = [](i32 shift) {
+    LooseParts slabs;
+    for (i32 i = 0; i < 64; ++i) {
+      const i32 at = (i % 2) * shift;
+      slabs.box(at, at, i * 3, at + side, at + side, i * 3 + 1);
+    }
+    return slabs;
+  };
+  // That share: of two slabs, by the squeezed one with its edges as the growth leaves them, and of
+  // two sheets, which is what a level makes of a slab before it is out of edges to collapse.
+  const auto kept_of = [](i32 shift, f64 thick) {
+    const f64 a = side, b = side + shift;
+    const f64 pair = 2.0 * (2.0 * a * a + 4.0 * a * thick);
+    return (2.0 * b * b + 4.0 * b * std::sqrt(2.0) * thick) / pair;
+  };
+  for (const i32 shift : {143, 144}) {
+    CAPTURE(shift);
+    const bool room = shift == 144;
+    for (const f64 thick : {0.0, 1.0}) {
+      const f64 kept = kept_of(shift, thick);
+      REQUIRE((kept > 0.75) == room);
+      REQUIRE(std::abs(kept - 0.75) < 0.002);
+    }
+    const LooseParts slabs = stack(shift);
+    ClusterLodMesh lod;
+    REQUIRE(build_loose(slabs, lod));
+    std::string error;
+    CHECK_MESSAGE(validate_cluster_lod(lod, slabs.indices, &error), error);
+    report(room ? "slabs with just the room" : "slabs just short of it", slabs, lod);
+    REQUIRE(lod.aggregate.closed_parts == 64);
+    // Short of it every pair of every group is left, so no level is made by islands; and they are
+    // counted all the same.
+    CHECK((lod.aggregate.closed_grown > 0) == room);
+    CHECK((lod.aggregate.by_islands > 0) == room);
+    CHECK(lod.aggregate.closed_left > 0);
+    CHECK(reach_of(slabs, lod, true).outside == 0.0);
+  }
 }
 
 TEST_CASE("closed parts: a closed and an open part of one group each keep their own rule") {

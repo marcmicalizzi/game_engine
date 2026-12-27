@@ -515,8 +515,8 @@ tree; `open_short` in the build's summary counts the groups it would touch. With
 cost in triangles of a real building and a pile, and pictures of both.
 
 The build's summary (`loose_islands`) counts `closed_parts` and `open_parts` of the source,
-`closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in the levels the
-rule made, and `open_short`.
+`closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in every group the
+rule was tried on, and `open_short`.
 
 ### Coverage errors for an imported alpha-tested part
 
@@ -567,20 +567,21 @@ alone the one number the importer measured from the part's mask: no generator, a
 in any decision about a triangle. A group that is one connected surface has at most one island
 and is built exactly as before, error included. A heightfield (`up`) is never read for islands.
 An opaque pile gets what a crown gets, inside its groups' boxes: the test's 1,200 separate octahedra
-lose no stone whose covered size is over the cut's error and keep at least 85 % of their silhouette
-at every cut (99 % when last measured, before the boxes).
+lose no stone whose covered size is over the cut's error and keep all of their area and 96 % of their
+silhouette at every cut (99 % before the boxes; the test asks for 85).
 
 **What moved.** Every imported mesh's cache key, and no version: `cluster_cache_key` mixes the
 rule in when it is on, as it mixes a heightfield's `up`, so an entry an import made before the
 rule is never read again (one rebuild per imported mesh per machine) and a mesh built without the
 rule keeps the key and the bytes it had. The constant names the rule as it stands, so the second
 leg's errors moved it again (the first leg's entries were never on `main`), and so did G351's box:
-every imported mesh is rebuilt once for it, into the same bytes when it has no closed part. It and
-the borders' own word ([below](#part-borders-locked-where-two-parts-meet)) are one key, so a cache
-that has seen neither pays once for both. An imported mesh whose every group holds one connected
-surface builds the same sections under its new key: `determinism_tests.cpp`'s table did not move in
-either leg, and the test builds the shredded-atlas torus (288 UV islands, one surface by position)
-with the rule and without to the same bytes.
+every imported mesh is rebuilt once for it, into the same bytes when it has no closed part. The
+borders' own word ([below](#part-borders-locked-where-two-parts-meet)) is mixed in only for a build
+that asks for them, so it moves no key of its own accord. An imported mesh whose every group holds
+one connected surface builds the same sections under its new key: `determinism_tests.cpp`'s table did
+not move in either leg nor for the box, but for the row that holds the key, and the test builds the
+shredded-atlas torus (288 UV islands, one surface by position) with the rule and without to the same
+bytes.
 
 **Generators: what each would gain.** `build_cluster_lod` is one function for an import and for
 every generator that calls it, and the first build of this rule had it on for all of them. It is
@@ -670,8 +671,9 @@ image, and with a mask that keeps nothing. `closed_parts_tests.cpp`: which parts
 welded, split and one triangle short, a card with one face and with two, boxes that touch and that
 do not); a house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outside the
 source's box, exactly, and none farther from the corner it stands for than its level's error, the
-wall's boards having moved over a metre; and cards and tetrahedra in one group, whose first level
-keeps the closed parts in the box and lets the open ones past it.
+wall's boards having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of
+their area, every one left alone and counted, and a hair over, grown; and cards and tetrahedra in one
+group, whose first level keeps the closed parts in the box and lets the open ones past it.
 
 ## Part borders: locked where two parts meet
 
@@ -725,8 +727,8 @@ world's terrain tiles, the rim of a terrain hole, an import built with the rule 
 whose parts share a border, a mesh of a single part among them.
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
-every import and every generated mesh keeps its key and its bytes, no cached import is built again,
-and `k_cluster_cache_version` stays 16. An import built with it has a key of its own: one with a
+it moves no import's or generated mesh's key or bytes, no cached import is built again for it, and
+`k_cluster_cache_version` stays 16. An import built with it has a key of its own: one with a
 shared border has other coarse levels, and one with none is the container it was but for section 15,
 which records the key. Both builders, `engine-content build` and the renderer's glTF path, call
 `assets::part_border_locks` and `part_attribute_source` at the same point, because they share cache
