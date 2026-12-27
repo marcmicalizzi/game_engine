@@ -9,10 +9,10 @@
 // asks the same of a mesh a tile brought, evaluated or placed since, as of one of the load's; a
 // tile that comes and goes leaves the bound as it found it; an arrival, asked about or not, only
 // asks the reader, and allocates nothing on the frame's thread; the room's records are counted with
-// the bound on as under a ceiling; and a tile's mesh built with the bound on carries its images'
-// densities and the sphere round it, and built with it off carries neither. The pictures are
-// mesh_texture_tests.cpp's. Beside them, the frame that waits for its reads (T475), which is the
-// same state's.
+// the bound on as under a ceiling; a projected material's texture is whole on either kind of mesh
+// (W446); and a tile's mesh built with the bound on carries its images' densities and the sphere
+// round it, and built with it off carries neither. The pictures are mesh_texture_tests.cpp's.
+// Beside them, the frame that waits for its reads (T475), which is the same state's.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
@@ -375,6 +375,66 @@ TEST_CASE("texture arrivals: the bound counts the room's records whether or not 
       CHECK(s.arrivals == 0);
     }
   }
+}
+
+// **What a mesh's materials say of an image's density** (W446; texture.md, "Stage 1: the bound,
+// built", item 1): one rule for a mesh of the load and for a tile's. A projected material does not
+// sample by the UVs the density was measured on, so its textures are whole wherever they are seen.
+// What this does not see: the load's plan returns at its first line with no device, so that it
+// asks this function of the load's meshes is held by reading, not by this case.
+TEST_CASE("texture arrivals: a projected material's texture is whole on a load mesh as a tile's") {
+  constexpr u32 k_projected = geometry::k_material_sampling_projected;
+  SourceMesh mesh;
+  mesh.data.images.resize(2);
+  mesh.data.materials.resize(1);
+  mesh.data.materials[0].base_color_image = 0;
+  mesh.material_sampling_flags.push_back(k_projected);
+  mesh.texture_least_density.push_back(0.25);
+  mesh.texture_least_density.push_back(0.5);
+  mesh.texture_sphere = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+  CHECK(texture_source_density(mesh, 0) == -k_texture_never);
+  CHECK(texture_source_density(mesh, 1) == -1.0);  // an image the material does not name
+  mesh.material_sampling_flags[0] = 0;             // its twin, the flag alone cleared
+  CHECK(texture_source_density(mesh, 0) == -2.0);
+  mesh.material_sampling_flags[0] = geometry::k_material_sampling_stochastic;  // still its UVs
+  CHECK(texture_source_density(mesh, 0) == -2.0);
+  mesh.material_sampling_flags.clear();  // no flags: every material plain
+  CHECK(texture_source_density(mesh, 0) == -2.0);
+
+  // Every slot counts.
+  mesh.material_sampling_flags.push_back(k_projected);
+  i32 assets::Material::* const slots[geometry::k_material_slots] = {
+      &assets::Material::base_color_image, &assets::Material::metallic_roughness_image,
+      &assets::Material::normal_image, &assets::Material::occlusion_image,
+      &assets::Material::emissive_image};
+  for (u32 slot = 0; slot < geometry::k_material_slots; ++slot) {
+    CAPTURE(slot);
+    mesh.data.materials[0] = assets::Material{};
+    mesh.data.materials[0].*slots[slot] = 0;
+    mesh.material_sampling_flags[0] = k_projected;
+    CHECK(texture_source_density(mesh, 0) == -k_texture_never);
+    mesh.material_sampling_flags[0] = 0;
+    CHECK(texture_source_density(mesh, 0) == -2.0);
+  }
+
+  // Two materials share the image and one of them is projected: whole for both.
+  mesh.data.materials.resize(2);
+  mesh.data.materials[1].normal_image = 0;
+  mesh.material_sampling_flags.push_back(k_projected);
+  CHECK(texture_source_density(mesh, 0) == -k_texture_never);
+  mesh.material_sampling_flags[1] = 0;
+  CHECK(texture_source_density(mesh, 0) == -2.0);
+
+  // The rule's other two: an alpha-tested material's base colour, and that slot alone; and a mesh
+  // that came unmeasured, or an image past the measured ones.
+  mesh.data.materials[1].alpha_mode = assets::k_alpha_mask;
+  CHECK(texture_source_density(mesh, 0) == -2.0);  // its normal map
+  mesh.data.materials[1].base_color_image = 0;
+  CHECK(texture_source_density(mesh, 0) == -k_texture_never);
+  mesh.data.materials[1] = assets::Material{};
+  CHECK(texture_source_density(mesh, 2) == -k_texture_never);
+  mesh.texture_least_density.clear();
+  CHECK(texture_source_density(mesh, 0) == -k_texture_never);
 }
 
 // `renderer.textures.read_wait` (roadmap T475; texture.md, "Stage 3", item 9), driven as the reader

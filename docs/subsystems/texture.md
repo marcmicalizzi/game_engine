@@ -917,11 +917,12 @@ ceiling and decides nothing ADR-0063 leaves open.
    holds a key by level only if **every** use of it can be: not an alpha-tested material's base
    colour (the rays' mask tests and the micromap bake read level 0 at any distance), not a mesh an
    instance deforms (the density is the rest pose's), not the terrain's (its layers sample by their
-   own rule) nor a water body's. Such a texture is uploaded **from its floor** — its levels of 128
-   texels a side and smaller, 1/64 of a 1K chain's blocks — into a pair of a reserved run of
-   bindless slots (one pair a texture and 64 spare, never more than a quarter of the set's free
-   slots: past that, keys are uploaded whole). A tile's mesh that names such a key shares the pair
-   (item 5).
+   own rule) nor a water body's. A projected material's textures are held and wanted whole at any
+   distance (W446): they are not sampled by the UVs the density was measured on. A key it holds is
+   uploaded **from its floor** — its levels of 128 texels a side and smaller, 1/64 of a 1K
+   chain's blocks — into a pair of a reserved run of bindless slots (one pair a texture and 64
+   spare, never more than a quarter of the set's free slots: past that, keys are uploaded whole).
+   A tile's mesh that names such a key shares the pair (item 5).
 2. **Each recorded frame** (`GpuScene::texture_bound_frame`, called by `record_frame` before
    `terrain_prepare`): when the eye has moved half the last lead, the view changed, or 60 frames
    passed, the bound is worked out — per mesh the least `log2(r cos^2 phi_max / (f s))` over its
@@ -968,7 +969,8 @@ ceiling and decides nothing ADR-0063 leaves open.
      textures a material record, so a slot's have the place its records have in the arena), and
      `retire_mesh` forgets them. **A texture nothing bounds is wanted whole** at any distance: a
      mesh that came unmeasured, an alpha-tested material's base colour, a projected material's
-     textures (not sampled by the UVs the density was measured on), an instance that deforms.
+     textures (item 1; one function answers for both, `texture_source_density`), an instance that
+     deforms.
    - **Its instances are evaluated with the rest** (item 2 walks the whole table, the tail
      included), so what a tile needs follows the observer as anything else does.
    - **An instance that arrives between two evaluations** is measured against the last one, eye and

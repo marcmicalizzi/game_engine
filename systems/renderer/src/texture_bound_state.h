@@ -34,6 +34,15 @@ bool texture_bound_enabled();
 // its textures for (W170). A ceiling alone reads no density. From any thread.
 bool texture_bound_evaluated();
 
+struct SourceMesh;
+
+// Log2 of the least UV units a metre at which `source` samples its image `image`, or
+// `-k_texture_never`, whole wherever it is seen: a mesh that came unmeasured, an alpha-tested
+// material's base colour, and any slot of a projected material, which is not sampled by the UVs
+// the density was measured on. One rule for a mesh of the load (`texture_bound_plan`, W446) and
+// for a tile's (`texture_bound_learn`), with no device in it.
+f64 texture_source_density(const SourceMesh& source, u32 image) noexcept;
+
 struct TextureBoundState {
   struct Texture {
     u64 key = 0;

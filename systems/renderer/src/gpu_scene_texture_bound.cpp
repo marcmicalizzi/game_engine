@@ -477,6 +477,26 @@ bool TextureBoundState::ask_promotions(u64 scene_texture_bytes) {
   return asked;
 }
 
+f64 texture_source_density(const SourceMesh& source, u32 image) noexcept {
+  const bool measured = source.texture_least_density.size() == source.data.images.size() &&
+                        source.texture_sphere.w > 0.0f;
+  bool whole = !measured || image >= source.texture_least_density.size();
+  for (u32 m = 0; m < source.data.materials.size(); ++m) {
+    const assets::Material& material = source.data.materials[m];
+    const i32 named = static_cast<i32>(image);
+    const bool sampled = material.base_color_image == named ||
+                         material.metallic_roughness_image == named ||
+                         material.normal_image == named || material.occlusion_image == named ||
+                         material.emissive_image == named;
+    const u32 sampling =
+        m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
+    whole = whole || (sampled && (sampling & geometry::k_material_sampling_projected) != 0) ||
+            (material.base_color_image == named && material.alpha_mode == assets::k_alpha_mask);
+  }
+  const f64 sigma = whole ? 0.0 : source.texture_least_density[image];
+  return sigma > 0.0 ? std::log2(sigma) : -k_texture_never;
+}
+
 void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
                                    const PlacementMeshData& data) noexcept {
   if (texture_bound_ == nullptr || !texture_bound_->bound) return;
@@ -484,29 +504,10 @@ void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
   const SourceMesh& source = data.source;
   s.tile_meshes.begin(mesh, first_material - mesh_material_base_arena_,
                       source.data.materials.size() + 1, source.texture_sphere);
-  const bool measured = source.texture_least_density.size() == source.data.images.size() &&
-                        source.texture_sphere.w > 0.0f;
   for (const PlacementTexture& texture : data.textures) {
     const u32* at = find_held(s, texture.key);
     if (at == nullptr || !s.textures[*at].placed) continue;
-    // Whole wherever it is seen: a mesh that came unmeasured, an alpha-tested material's base
-    // colour (the plan's own rule, `texture_bound_plan`), and a projected material's textures,
-    // which are not sampled by the UVs the density was measured on.
-    bool whole = !measured || texture.image >= source.texture_least_density.size();
-    for (u32 m = 0; m < source.data.materials.size(); ++m) {
-      const assets::Material& material = source.data.materials[m];
-      const i32 image = static_cast<i32>(texture.image);
-      const bool sampled = material.base_color_image == image ||
-                           material.metallic_roughness_image == image ||
-                           material.normal_image == image || material.occlusion_image == image ||
-                           material.emissive_image == image;
-      const u32 sampling =
-          m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
-      whole = whole || (sampled && (sampling & geometry::k_material_sampling_projected) != 0) ||
-              (material.base_color_image == image && material.alpha_mode == assets::k_alpha_mask);
-    }
-    const f64 sigma = whole ? 0.0 : source.texture_least_density[texture.image];
-    s.tile_meshes.add(mesh, *at, sigma > 0.0 ? std::log2(sigma) : -k_never);
+    s.tile_meshes.add(mesh, *at, texture_source_density(source, texture.image));
   }
   if (s.tile_meshes.holds(mesh)) ++s.use.arrivals;
 }
@@ -619,8 +620,7 @@ bool GpuScene::texture_bound_plan(std::string* error) {
         texture.path = texture::texture_cache_path(mesh.texture_ddc, key);
         s->textures.push_back(std::move(texture));
       }
-      const f64 sigma = mesh.texture_least_density[i];
-      const f64 log2_sigma = sigma > 0.0 ? std::log2(sigma) : -k_never;
+      const f64 log2_sigma = texture_source_density(mesh, i);  // W446: a tile's mesh's own rule
       bool merged = false;
       for (TextureBoundState::User& user : s->mesh_users[m]) {
         if (user.texture != t) continue;
