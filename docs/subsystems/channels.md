@@ -1635,7 +1635,8 @@ link, whose cut is laid all the same. **Not counted**: an author's line, which h
 is no link; two entries' links against each other; and a course inside a larger link's channel where
 that link has no flood bed. A larger stream is a link from junction to junction with no bed near
 either, so a course that runs on past a junction comes out as two, each held against its own link's
-bed.
+bed. A course can be in the second count and the third at once: one that crosses at a slant, or one
+that runs down one bed and across another, whose rows say which bed is which.
 
 **What it costs** follows the lines' length, never every point against every bed: each cell's length
 of a line with a bed marks the cells its box touches, the marks are sorted, and each kept point is
