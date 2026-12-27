@@ -23,7 +23,8 @@
 // marks what stands behind it. And what the capacity dropped cannot be hit, which raises what "no
 // ray hit": read the count of a frame whose `Stats` shows nothing dropped.
 //
-// Its buffers are made once and grow only with the scene's cluster array.
+// The marks and their read-back are as long as the scene's cluster array and are made again
+// whenever its count changes, for a smaller one too; the other buffers are made once.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
