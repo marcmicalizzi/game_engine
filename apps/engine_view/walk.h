@@ -72,11 +72,12 @@ namespace engine::view {
 // the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
 // **6** (2026-12-25, W286): a triangle of a mesh cut to its tiles is one tile's
 // (`scene_collision::Config::own_reach_m`). A version 4 walk over such a mesh met a triangle at a
-// tile's edge in up to four bodies and meets it in one under this rule, so the solver would put its
-// feet up to a millimetre elsewhere and its hash would be another; so version 4 is refused, and 5,
-// its held twin (below), which is why 5 is no walk version of its own. The cut itself (W272,
-// 2026-12-04) had moved the same walks' bits under version 3 without moving the number, as it
-// should have; version 4 refuses what was recorded before it.
+// tile's edge in up to four bodies and meets one no larger than the reach (8 m) in one under this
+// rule (a larger one stays in every tile it reaches), so the solver would put its feet up to a
+// millimetre elsewhere and its hash would be another; so version 4 is refused, and 5, its held
+// twin (below), which is why 5 is no walk version of its own. The cut itself (W272, 2026-12-04)
+// had moved the same walks' bits under version 3 without moving the number, as it should have;
+// version 4 refuses what was recorded before it.
 inline constexpr u32 k_walk_version = 6;
 // **A walk that may hold is another version** (W200; scene_collision.md, "The walker held, not the
 // frame"): a reader that does not know `hold_s` and `holds` passes over both, steps on the ticks
