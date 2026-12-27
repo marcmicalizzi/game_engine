@@ -254,8 +254,11 @@ struct WriteBackSource {
 // document and of the owner's own state. A refused record is skipped as `SwitchedOff`, and one the
 // driver holds when a pass meets it is let go.
 //
-// It is asked of a record a pass looks at and of nothing else, so an owner whose answer changes
-// says which records it changed for (`Materializer::regate`). It must not call the driver.
+// It is asked of every record a pass looks at, and of every record let go that the document still
+// has, whoever lets it go — a pass, or a caller's tile, ids or everything — since a refused one
+// goes as `LeaveReason::Removed`. So `context` has to be alive at any let-go, not at a pass alone,
+// until the gate is taken off. Nothing else asks it: an owner whose answer changes says which
+// records it changed for (`Materializer::regate`). It must not call the driver.
 struct MaterializeGate {
   void* context = nullptr;
   const char* name = nullptr;  // what a skip's detail says
@@ -488,8 +491,8 @@ class Materializer {
   static void writeback_tick(SystemContext& context, Batch batch);
 
   MappingState& mapping_state(const schema::MaterializeInfo& info);
-  // True when a record of the mapping needs no more looking at: the world can hold it and no gate is
-  // set. False otherwise, `state.usable` telling the two apart.
+  // True when a record of the mapping needs no more looking at: the world can hold it and no gate
+  // is set. False otherwise, `state.usable` telling the two apart.
   bool check_mapping(MappingState& state, SkipReason& reason);
   // Whether the gate refuses the record now. The one place the gate is asked.
   bool switched_off(const doc::Document& document, const Id128& id) const {
