@@ -249,11 +249,14 @@ function ConvertFrom-SmiNumber([string]$text) {
 <#
   The sampler's lines as samples: UnixMs (nvidia-smi's local-time stamp on the wall clock), and
   watts, util_pct, memory_mib, sm_clock_mhz, memory_clock_mhz ($null where the field read `[N/A]`: a
-  column with no number keeps its place, so the others are read as they stand). A line has six
-  columns, or four in a file kept from before the clocks were sampled (`clock_columns` false, both
-  clocks $null). A file's first sample says which, and a line of another width is no sample: one cut
-  short does not say which column it lost. Lines that are not samples ("No devices were found", an
-  error) are returned as `Said`, the first of them, for the reason.
+  column with no number keeps its place, so the others are read as they stand; what a clock's column
+  said is kept as sm_clock_text and memory_clock_text, for the reason). A line has six columns, or
+  four in a file kept from before the clocks were sampled (`clock_columns` false, both clocks $null);
+  a file's first sample says which. In a file of six a line of four or five is one cut short by the
+  sampler's stop: what it lost is its end, so its watts, share and memory are read as ever and both
+  its clocks are $null, since the last figure of a cut line may be a part of one. A line of any other
+  width is no sample. Lines that are not samples ("No devices were found", an error) are returned as
+  `Said`, the first of them, for the reason.
 #>
 function Read-BoardPowerSamples {
   [CmdletBinding()]
@@ -269,10 +272,13 @@ function Read-BoardPowerSamples {
     if (-not $line -or -not $line.Trim()) { continue }
     $parts = @($line -split ',')
     $at = [datetime]::MinValue
-    if (($parts.Count -eq 4 -or $parts.Count -eq 6) -and ($width -eq 0 -or $parts.Count -eq $width) -and
-        [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
+    $fits = if ($width -eq 6) { $parts.Count -ge 4 -and $parts.Count -le 6 }
+            elseif ($width -eq 4) { $parts.Count -eq 4 }
+            else { $parts.Count -eq 4 -or $parts.Count -eq 6 }
+    if ($fits -and [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
           [Globalization.CultureInfo]::InvariantCulture, $style, [ref]$at)) {
-      $width = $parts.Count
+      if ($width -eq 0) { $width = $parts.Count }
+      $clocks = $parts.Count -eq 6
       $stamp = if ($null -ne $OffsetMinutes) {
         [DateTimeOffset]::new([datetime]::SpecifyKind($at, [DateTimeKind]::Unspecified), [TimeSpan]::FromMinutes([int]$OffsetMinutes))
       } else { [DateTimeOffset]$at }
@@ -281,8 +287,10 @@ function Read-BoardPowerSamples {
         watts = ConvertFrom-SmiNumber $parts[1]
         util_pct = ConvertFrom-SmiNumber $parts[2]
         memory_mib = ConvertFrom-SmiNumber $parts[3]
-        sm_clock_mhz = if ($width -eq 6) { ConvertFrom-SmiNumber $parts[4] } else { $null }
-        memory_clock_mhz = if ($width -eq 6) { ConvertFrom-SmiNumber $parts[5] } else { $null }
+        sm_clock_mhz = if ($clocks) { ConvertFrom-SmiNumber $parts[4] } else { $null }
+        memory_clock_mhz = if ($clocks) { ConvertFrom-SmiNumber $parts[5] } else { $null }
+        sm_clock_text = if ($clocks) { $parts[4].Trim() } else { $null }
+        memory_clock_text = if ($clocks) { $parts[5].Trim() } else { $null }
         clock_columns = $width -eq 6
       })
     } elseif (-not $said) { $said = $line.Trim() }
@@ -305,7 +313,8 @@ function Get-BoardPercentile([double[]]$sorted, [double]$k) {
   { count, watts, util_pct, memory_mib, absent, instrument, sm_clock_mhz, memory_clock_mhz,
   clocks_absent }; `absent` is '' when the watts were read and a reason when they were not (the other
   fields may still be there), and `clocks_absent` is the same for the two clocks: '' when both were
-  read, else which was not and why.
+  read, else which was not and the text its column held. A field is reduced over the samples that
+  have it, and its own `count` says how many: fewer than the block's where some lines had none.
 #>
 function Get-BoardPowerWindow {
   [CmdletBinding()]
@@ -345,11 +354,17 @@ function Get-BoardPowerWindow {
     }
   }
   if ($null -eq $block.watts) { $block.absent = 'power.draw reads [N/A] on this card' }
-  $silent = @(if ($null -eq $block.sm_clock_mhz) { 'clocks.sm' }; if ($null -eq $block.memory_clock_mhz) { 'clocks.mem' })
+  $whole = @($inside | Where-Object { $null -ne $_.sm_clock_text })  # the lines not cut short of their clocks
   if (@($inside | Where-Object { $_.clock_columns }).Count -eq 0) {
     $block.clocks_absent = 'the samples hold no clock columns (a file kept from before the clocks were sampled)'
-  } elseif ($silent.Count -gt 0) {
-    $block.clocks_absent = "$($silent -join ' and ') $(if ($silent.Count -eq 1) { 'reads' } else { 'read' }) [N/A] on this card"
+  } elseif ($whole.Count -eq 0) {
+    $block.clocks_absent = 'every line inside the measured frames is cut short of its clock columns'
+  } else {
+    # A clock no line gave a number for: the first line's own text, `[N/A]` or whatever it was.
+    $silent = @()
+    if ($null -eq $block.sm_clock_mhz) { $silent += "clocks.sm reads $(if ($whole[0].sm_clock_text) { $whole[0].sm_clock_text } else { 'nothing' })" }
+    if ($null -eq $block.memory_clock_mhz) { $silent += "clocks.mem reads $(if ($whole[0].memory_clock_text) { $whole[0].memory_clock_text } else { 'nothing' })" }
+    if ($silent.Count -gt 0) { $block.clocks_absent = "$($silent -join ' and ') on this card" }
   }
   return [pscustomobject]$block
 }

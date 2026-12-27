@@ -126,7 +126,12 @@ $cn = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '[N/A]' '[Not Suppor
 $cnb = Get-BoardPowerWindow -Samples $cn.Samples -Windows @((Window 1000 3000))
 Test-That 'a card that answers no clock: the clocks absent with the reason, the watts and the rest standing' {
   $cnb.absent -eq '' -and $cnb.watts.median -eq 405 -and $cnb.util_pct.median -eq 97 -and $cnb.memory_mib.median -eq 12000 -and
-  $null -eq $cnb.sm_clock_mhz -and $null -eq $cnb.memory_clock_mhz -and $cnb.clocks_absent -eq 'clocks.sm and clocks.mem read [N/A] on this card'
+  $null -eq $cnb.sm_clock_mhz -and $null -eq $cnb.memory_clock_mhz -and $cnb.clocks_absent -eq 'clocks.sm reads [N/A] and clocks.mem reads [Not Supported] on this card'
+}
+$odd = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2730 MHz' ''))).Samples -Windows @((Window 1000 3000))
+Test-That 'a clock''s column that is no number is reported by its own text, an empty one as nothing' {
+  $odd.watts.median -eq 400 -and $null -eq $odd.sm_clock_mhz -and $null -eq $odd.memory_clock_mhz -and
+  $odd.clocks_absent -eq 'clocks.sm reads 2730 MHz and clocks.mem reads nothing on this card'
 }
 $c1b = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '[N/A]'), (ClockLine 2250 '400' '[N/A]' '[N/A]'))).Samples -Windows @((Window 1000 3000))
 Test-That 'one clock answered and one not: the answered one stands with its own count, the other named' {
@@ -137,9 +142,29 @@ $cpb = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine
 Test-That 'a board that reads [N/A] for power keeps its clocks' {
   $cpb.absent -match 'power\.draw reads \[N/A\]' -and $null -eq $cpb.watts -and $cpb.sm_clock_mhz.median -eq 2600 -and $cpb.clocks_absent -eq ''
 }
-$cut = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), "$(Line 2250 '999'), 26", (Line 2500 '999'))
-Test-That 'a line with a missing column is no sample, whichever it lost, and is kept for the reason' {
-  $cut.Samples.Count -eq 1 -and $cut.Samples[0].watts -eq 400 -and $cut.Said -match '999, 97, 12000, 26$'
+# The stop can cut a file's last line short. It loses its end, so its watts are whole; the last figure
+# may be a part of one (26 of 2600), so neither clock is read from it.
+$cut = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), "$(Line 2250 '410'), 26", (Line 2500 '420'))
+Test-That 'a line cut short in the clock columns keeps its watts, and its clocks are absent' {
+  $cut.Samples.Count -eq 3 -and -not $cut.Said -and $cut.Samples[1].watts -eq 410 -and $cut.Samples[1].util_pct -eq 97 -and $cut.Samples[1].memory_mib -eq 12000 -and
+  $null -eq $cut.Samples[1].sm_clock_mhz -and $null -eq $cut.Samples[1].memory_clock_mhz -and
+  $cut.Samples[2].watts -eq 420 -and $null -eq $cut.Samples[2].sm_clock_mhz -and $null -eq $cut.Samples[2].memory_clock_mhz
+}
+$cutb = Get-BoardPowerWindow -Samples $cut.Samples -Windows @((Window 1000 3000))
+Test-That 'the clocks are reduced over the lines that have them, their count saying how many' {
+  $cutb.count -eq 3 -and $cutb.watts.median -eq 410 -and $cutb.watts.count -eq 3 -and $cutb.sm_clock_mhz.median -eq 2600 -and $cutb.sm_clock_mhz.p10 -eq 2600 -and
+  $cutb.sm_clock_mhz.count -eq 1 -and $cutb.memory_clock_mhz.median -eq 14001 -and $cutb.memory_clock_mhz.count -eq 1 -and $cutb.clocks_absent -eq ''
+}
+$allCut = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 1000 '300' '2600' '14001'), "$(Line 2000 '400'), 26")).Samples -Windows @((Window 1000 3000))
+Test-That 'a window whose every line is cut short: the watts, and the clocks absent saying so' {
+  $allCut.count -eq 1 -and $allCut.watts.median -eq 400 -and $allCut.absent -eq '' -and $null -eq $allCut.sm_clock_mhz -and $null -eq $allCut.memory_clock_mhz -and
+  $allCut.clocks_absent -eq 'every line inside the measured frames is cut short of its clock columns'
+}
+$short = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), ((Line 2250 '999') -replace ', 12000$', ''))
+Test-That 'a line of three columns is no sample, as before the clocks, and is kept for the reason' { $short.Samples.Count -eq 1 -and $short.Said -match '999, 97$' }
+$strict = Read-BoardPowerSamples -Lines @((Line 2000 '400'), "$(Line 2250 '999'), 26", (ClockLine 2500 '999' '2600' '14001'))
+Test-That 'a file of four columns stays as strict as it was: a line of five or six is no sample' {
+  $strict.Samples.Count -eq 1 -and $strict.Samples[0].watts -eq 400 -and $strict.Said -match '999, 97, 12000, 26$'
 }
 Test-That 'nothing read at all: the clocks carry the block''s own reason, never a zero' {
   $none = @((Get-BoardPowerWindow -Samples $clocked.Samples -Windows @((Window 1000 1500))), (Get-BoardPowerWindow -Samples $clocked.Samples -Windows @()),
