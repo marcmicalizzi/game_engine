@@ -10,6 +10,7 @@
 
 #include <core/math/math.h>
 #include <foundation/net/socket.h>
+#include <foundation/tunables/override_flag.h>
 #include <systems/renderer/clocks.h>
 #include <systems/renderer/terrain_tiles.h>
 
@@ -729,12 +730,10 @@ FlagResult land_on_end(Options& o, const FlagArgs& in) {  // brief P44: the run'
   return FlagResult::run;
 }
 
-// Repeated flags accumulate, in order, into one comma list, so a later value for the same name wins
-// exactly as it does within one list; replacing the list dropped every earlier flag's settings
-// without a word.
+// Repeated flags accumulate (override_flag.h); replacing the list dropped every earlier flag's
+// settings without a word.
 FlagResult land_tunable(Options& o, const FlagArgs& in) {
-  if (!o.tunable_overrides.empty()) o.tunable_overrides.push_back(',');
-  o.tunable_overrides += in.values[0];
+  tunables::add_override_flag(o.tunable_overrides, in.values[0]);
   return FlagResult::run;
 }
 
