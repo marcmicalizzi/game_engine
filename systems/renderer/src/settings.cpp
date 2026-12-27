@@ -678,7 +678,7 @@ tunables::Int gi_rays_per_frame{
     "keeps and the rest for young cells (renderer.md, Indirect light: the world-space cache; read "
     "at load)"};
 // A cell about ten pixels wide at 3840x2160 and 90 degrees (a pixel is 4.1e-4 radians), rounded up
-// to the level: 25 mm to 6 m from the eye, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 1.6 km.
+// to the level: 25 mm to 6 m from the eye, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 800 m.
 tunables::Float gi_cell_scale{
     "renderer.gi.cell_scale", 0.004, 0.0001, 1.0,
     "The cache's cell size per metre of distance from the eye, rounded up to a level of 25 mm "
