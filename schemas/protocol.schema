@@ -1258,7 +1258,7 @@ struct RenderCapturePart @version(1) {
   clusters: u32[]
 }
 
-struct RenderCaptureResult @version(4) {  // T242_CAPTURE_RESULT_VERSION_OWED: @additive
+struct RenderCaptureResult @version(5) @additive(5) {
   width: u32 = 0
   height: u32 = 0
   /// Pixels the scene covered. Zero for a reference capture, which has no visibility buffer to
@@ -1295,7 +1295,7 @@ struct RenderCaptureResult @version(4) {  // T242_CAPTURE_RESULT_VERSION_OWED: @
   /// The world position the frame was drawn from, in f64 (roadmap T242): `camera.position`, said
   /// again as what a `position_from_eye` is added to. The point under a pixel is `eye` plus its
   /// three floats, added in f64.
-  eye: worldpos @since(4) @unit(m)  // T242_CAPTURE_RESULT_VERSION_OWED: @since that step
+  eye: worldpos @since(5) @unit(m)
 }
 
 /// Parameters of `render.benchmark`. Without `camera_path` the camera is held still for every
