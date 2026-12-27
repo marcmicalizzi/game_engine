@@ -80,7 +80,7 @@ engine-cli --doc ./world session.run_headless '{"seconds":60,"until":{"object":"
 engine-cli --doc ./world session.run_headless '{"seconds":10,"write_back_every":1,"until":{"object":"<cart>","component":"engine.world.Transform","field":"position[0]","at_least":5}}'
 engine-cli --doc ./world session.materialize '{}'                            # what mapped, what was skipped and why
 engine-cli --doc ./world engine.run_tests '{"containers":["prop.clusters"]}'
-engine-cli engine.run_tests '{"tissue":"torso.tissue"}'
+engine-cli engine.run_tests '{"tissue":"torso.tissue"}'                      # exits 0 once answered: read "ok" and "outcome" (pass, fail, not_checked)
 
 # save and load (protocol.md, "session.save_game, session.load_game, session.state_hash")
 engine-cli --doc ./world session.state_hash                                  # 16 hex digits and the parts
@@ -1977,7 +1977,7 @@ engine-mcp --help | --version
 | `profile_start`, `profile_report`, `profile_stop` | `profile.start`, `profile.report`, `profile.stop` | the capture's capacity; then the frames and window, the frame's median and p99, the events dropped, and each list's first eight series as `name median/p99 ms`, with the trace's path when `out_dir` was given ([protocol](protocol.md#profile-the-frame-capture-over-the-protocol)). |
 | `run_headless` | `session.run_headless` | `session` required; the ticks, the time, why it stopped, how many entities are materialized from the document, and the write-back commits and fields ([protocol](protocol.md#sessionrun_headless-the-materialized-world)). |
 | `materialize` | `session.materialize` | `session` required; the counts and one line per record type met: materialized of records, and why any were skipped ([protocol](protocol.md#sessionmaterialize)). |
-| `run_tests` | `engine.run_tests` | the counts, and one line per failed check. |
+| `run_tests` | `engine.run_tests` | `OK`, `FAILED` or `NOT CHECKED` and the counts, one line per failed check, and one naming each tissue region not checked and why ([protocol](protocol.md#enginerun_tests)). |
 | `state_hash` | `session.state_hash` | `session` required; the hash and each part with its count, and what two runs agreeing on it means ([world](world.md#the-persistent-state-hash)). |
 | `save_game` | `session.save_game` | `session` and `path` required; the tick, the files and bytes, the hash, what of a streamed world it kept, and a link to its `save.json`, the file the host's portable answer names through the roots the bridge started it with (none when attached, and none when the answer names a root the bridge's copy does not hold: a `--mount`, a root or a `--doc` given through `--host-arg`, the document's and output roots) ([protocol](protocol.md#sessionsave_game-sessionload_game-sessionstate_hash)). |
 | `load_game` | `session.load_game` | `path` and `dir` required; the new session, the tick, the hash as saved and as loaded with every migration step, and what the next `run_headless` has to hand over to continue the run. |

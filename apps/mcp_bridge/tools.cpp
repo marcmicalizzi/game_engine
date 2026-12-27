@@ -2155,8 +2155,9 @@ bool schema_run_tests(Bridge& b, JsonValue& s, std::string& e) {
 void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   JsonValue r;
   if (!b.call("engine.run_tests", args, r, out)) return;
-  out.summary = std::string(bool_of(r, "ok") ? "OK" : "FAILED") + ": " +
-                std::to_string(uint_of(r, "passed")) + " passed, " +
+  const bool unchecked = text_of(r, "outcome") == "not_checked";
+  out.summary = std::string(bool_of(r, "ok") ? "OK" : (unchecked ? "NOT CHECKED" : "FAILED")) +
+                ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
                 std::to_string(uint_of(r, "failed")) + " failed (" +
                 std::to_string(uint_of(r, "errors")) + " errors, " +
                 std::to_string(uint_of(r, "warnings")) + " warnings), " +
@@ -2167,6 +2168,22 @@ void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
       if (text_of(c, "verdict") != "fail") continue;
       out.summary += "\n  " + text_of(c, "id") + " (" + text_of(c, "severity") + ") " +
                      text_of(c, "subject") + ": " + text_of(c, "message");
+    }
+  }
+  // Said beside a failure too: a body that failed one check may also not be checked whole.
+  const JsonValue* part = r.find("not_checked");
+  if (part != nullptr && uint_of(*part, "regions") > 0) {
+    out.summary += "\n  not checked, so neither passed nor failed: the thickness of " +
+                   std::to_string(uint_of(*part, "regions")) + " of " +
+                   std::to_string(uint_of(*part, "regions_total")) + " regions, " +
+                   std::to_string(uint_of(*part, "nodes")) + " of " +
+                   std::to_string(uint_of(*part, "nodes_total")) + " nodes:";
+    const JsonValue* names = part->find("names");
+    const JsonValue* reasons = part->find("reasons");
+    for (usize i = 0; names != nullptr && reasons != nullptr && i < names->size(); ++i) {
+      if (i >= reasons->size()) break;
+      out.summary += (i == 0 ? " " : ", ") + std::string((*names)[i].as_string()) + " (" +
+                     std::string((*reasons)[i].as_string()) + ")";
     }
   }
   out.data = r;
@@ -3159,7 +3176,9 @@ constexpr ToolDef k_tools[] = {
      "session.load_game", false, false, false, &schema_load_game, &run_load_game},
     {"run_tests", "Run the engine's checks",
      "Run the document, tissue and content validators that are safe inside the host and get one "
-     "structured report.",
+     "structured report. It is OK, FAILED or NOT CHECKED: the last means no error check failed but "
+     "a part of the tissue could not be checked, which is not a pass; not_checked names each "
+     "region and why.",
      "engine.run_tests", true, false, true, &schema_run_tests, &run_run_tests},
     {"acquire_lease", "Acquire a lease",
      "Claim tiles (or object types) of a layer for a time before editing them. Refused at once, "

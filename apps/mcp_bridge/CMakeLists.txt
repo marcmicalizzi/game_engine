@@ -20,6 +20,12 @@ add_dependencies(engine_mcp_bridge engine_engine_host)
 if(TARGET engine_mcp_bridge_tests)
   target_compile_definitions(engine_mcp_bridge_tests PRIVATE ENGINE_HOST_PATH="$<TARGET_FILE:engine_engine_host>")
   add_dependencies(engine_mcp_bridge_tests engine_engine_host)
+  # The run_tests case writes a tissue body part of which cannot be checked with the module itself,
+  # when the host has the validators. The bridge links none of it.
+  if(TARGET engine::tissue)
+    target_link_libraries(engine_mcp_bridge_tests PRIVATE engine::tissue)
+    target_compile_definitions(engine_mcp_bridge_tests PRIVATE ENGINE_MCP_TESTS_TISSUE=1)
+  endif()
   # The engine-host behind the bridge opens a GPU device for the render tools, and so can wait
   # for the machine-wide GPU lock (ADR-0049).
   engine_test_waits_for_gpu(mcp_bridge)

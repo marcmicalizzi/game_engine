@@ -95,8 +95,10 @@ if(TARGET engine_engine_cli_tests)
   endif()
   # engine.run_tests runs the tissue validators when the host has the tissue capability; the case
   # makes its fixture with `engine-content tissue example`, which is built in the same
-  # configurations.
+  # configurations. The case of a body not checked whole moves the layered fixture with the module
+  # itself, so it links it exactly when the host has it.
   if(TARGET engine::tissue)
+    target_link_libraries(engine_engine_cli_tests PRIVATE engine::tissue)
     target_compile_definitions(engine_engine_cli_tests PRIVATE ENGINE_CLI_TESTS_TISSUE=1)
   endif()
 endif()

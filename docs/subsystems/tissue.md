@@ -869,7 +869,9 @@ and in its `value` `not_checked` (the reason) and `nodes_not_checked` of `nodes`
 `nodes_past_the_distance`, how many are too far, under the first reason. A script reads the exit code
 for whether, and the line for what. **No option accepts it**: there is no flag for it, and
 `--expect` exits 4 too when the outcome is the declared one and a region was not checked. `report`
-judges nothing and exits 0, with the same `not_checked` in its line. A file whose
+judges nothing and exits 0, with the same `not_checked` in its line. A host's `engine.run_tests`
+gives the same object, and is not `ok` where `validate` exits 4: its `outcome` is `not_checked`
+([protocol](protocol.md#enginerun_tests), roadmap C85). A file whose
 `requirements.rows` names the row **fails `definition.requirements`** there, whose `unmet` says the
 row was skipped, so that is exit 1; so is an unknown law in a file that requires
 `fat.thickness_positive`, which skips with it. A region past 0.5 m that no thickness field names

@@ -10,6 +10,10 @@
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <foundation/net/server.h>
+#if defined(ENGINE_MCP_TESTS_TISSUE)
+#include <domain/tissue/synthetic.h>
+#include <domain/tissue/tissue_file.h>
+#endif
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -1236,6 +1240,52 @@ TEST_CASE("mcp: query pages through a filter and says where to go on") {
   CHECK(at(rest, "complete") == JsonValue(true));
   CHECK(is_error(mcp.tool("query", "{" + s + ",\"filter\":{\"colour\":1}}")));
 }
+
+#if defined(ENGINE_MCP_TESTS_TISSUE)
+TEST_CASE("mcp: run_tests says NOT CHECKED for a tissue body it did not check whole") {
+  const test::TempDir tmp("mcp_bridge_run_tests");
+  tissue::TissueFile slab = tissue::make_layered_slab();
+  std::string error;
+  const std::string whole = tmp.file("whole.tissue");
+  REQUIRE_MESSAGE(tissue::write_tissue_file(whole, slab, &error), error);
+  // The same body under a law no build evaluates. The fixture requires a row that skips with it,
+  // which would be a failed requirement, so this body does not ask for that row.
+  REQUIRE(slab.definition.thickness_fields.size() == 1);
+  slab.definition.thickness_fields[0].law = "sampled-v1";
+  auto& rows = slab.definition.requirements.rows;
+  const auto kept = std::remove(rows.begin(), rows.end(), std::string("fat.thickness_positive"));
+  REQUIRE(kept != rows.end());
+  rows.erase(kept, rows.end());
+  const std::string unknown = tmp.file("unknown-law.tissue");
+  REQUIRE_MESSAGE(tissue::write_tissue_file(unknown, slab, &error), error);
+
+  Mcp mcp(tmp.file("ws"));
+  REQUIRE(mcp.ok);
+  mcp.initialize();
+  const auto run = [&](const std::string& file) {
+    return mcp.tool("run_tests", "{\"tissue\":\"" + file + "\",\"tissue_modes\":false}");
+  };
+  const JsonValue passed = run(whole);
+  const std::string passed_text = text_of(passed);
+  INFO(passed_text);
+  CHECK(at(ok(passed), "ok") == JsonValue(true));
+  CHECK(passed_text.starts_with("OK: "));
+  CHECK(passed_text.find("not checked, so neither") == std::string::npos);
+
+  // An answer and not a tool error: the call did what it was asked, and says what it could not.
+  const JsonValue partial = run(unknown);
+  const std::string partial_text = text_of(partial);
+  INFO(partial_text);
+  const JsonValue data = ok(partial);
+  REQUIRE(num(data, "errors") == 0);
+  CHECK(at(data, "ok") == JsonValue(false));
+  CHECK(str(data, "outcome") == "not_checked");
+  CHECK(partial_text.starts_with("NOT CHECKED: "));
+  CHECK(partial_text.find("not checked, so neither passed nor failed: the thickness of 1 of 1 "
+                          "regions") != std::string::npos);
+  CHECK(partial_text.find("fat (law not evaluated)") != std::string::npos);
+}
+#endif
 
 TEST_CASE("mcp: a mutation with no rationale is refused, with what to add") {
   const test::TempDir tmp("mcp_bridge_rationale");
