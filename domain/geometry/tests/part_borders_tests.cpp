@@ -68,7 +68,8 @@ bool at(Vec3 p, f32 x, f32 y) { return p.x == x && p.y == y; }
 
 // ---- the wall, built as an import is -----------------------------------------------------------
 
-enum class Locks { none, shared, last_copy };
+// `not_an_import`: the shared borders locked, and not said to be an import's, as a generator's are.
+enum class Locks { none, shared, not_an_import, last_copy };
 
 struct Built {
   ClusterLodMesh mesh;
@@ -97,7 +98,7 @@ Built build_wall(const test::PartBorderWall& wall, Locks locks) {
   AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(wall.uvs.data(), wall.uvs.size());
   attributes.locked = std::span<const u8>(locked.data(), locked.size());
-  attributes.locked_by_import = !locked.empty();
+  attributes.locked_by_import = !locked.empty() && locks != Locks::not_an_import;
   const ClusterLodOptions options = imported_lod_options(ClusterLodOptions{});
   std::string error;
   for (const PartBorderRange& range : ranges) {
@@ -261,7 +262,7 @@ TEST_CASE("part borders: any level of one part meets any level of the next") {
 // a position to the rest (clusterlod's `lockBoundary` reads it back as the position's), so locking
 // the first copy alone holds both parts here, and a rule that leant on that would hold a border or
 // not by the order the exporter wrote its vertices in.
-TEST_CASE("part borders: a lock on one copy of a vertex does not hold the other part's") {
+TEST_CASE("part borders: a lock on a later copy of a vertex alone does not hold the first") {
   test::PartBorderWallOptions options;
   options.stepped = true;
   options.split = true;
@@ -283,10 +284,12 @@ TEST_CASE("part borders: a closed solid in three materials is closed at every cu
     const Built built = build_wall(slab, locks);
     const test::ClosedReport report =
         test::check_closed(built.mesh, built.part_of_cluster, slab.parts.size());
-    MESSAGE("strips of " << strip << (locks == Locks::none ? ", not held: " : ", held: ")
-                         << report.cuts_open << " of " << report.cuts << " cuts open ("
-                         << report.edges_open << " edges), " << report.terminal_below
-                         << " clusters terminal below the top");
+    const char* how = locks == Locks::none            ? ", not held: "
+                      : locks == Locks::not_an_import ? ", held but for finished groups: "
+                                                      : ", held: ";
+    MESSAGE("strips of " << strip << how << report.cuts_open << " of " << report.cuts
+                         << " cuts open (" << report.edges_open << " edges), "
+                         << report.terminal_below << " clusters terminal below the top");
     return report;
   };
   for (const u32 strip : {1u, 2u}) {
@@ -295,6 +298,9 @@ TEST_CASE("part borders: a closed solid in three materials is closed at every cu
     REQUIRE(held.fewest_leaves > 16);
     REQUIRE(held.terminal_below > 0);
     CHECK(held.cuts_open == 0);
+    // The borders held and the finished groups not: this slab has the fault the word mends. The
+    // count of terminal clusters does not say so, being the same either way.
+    CHECK(slab_at(strip, Locks::not_an_import).cuts_open > 0);
   }
   // The same slab with nothing held, which the check has to refuse.
   CHECK(slab_at(1, Locks::none).cuts_open > 0);
