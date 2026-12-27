@@ -1591,6 +1591,9 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // set for an import's part that takes locks, where a group that is mostly held border is terminal
 // often; every other mesh builds upstream's bytes.
 //
+// So is the refusal of an empty result (G353; geometry.md, "A group simplified to nothing"):
+// upstream takes it, and past the group's error draws nothing where the group was.
+//
 // The source is meshoptimizer v1.2's demo/clusterlod.h: MIT License, Copyright (c) 2016-2026 Arseny
 // Kapoulkine; the licence was read at raw.githubusercontent.com on 2026-12-24. Its notice is kept
 // in third_party/LICENSES.md, "Routines that follow a source".
@@ -1674,7 +1677,9 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
                            : simplify_loose(config, mesh, merged, locks, remap, target_size, &error,
                                             &cover, loose);
       if (simplified.empty()) ++loose.stats.emptied;
-      if (simplified.size() > merged.size() * config.simplify_threshold) {
+      // An empty result is refused as one that is too large is (G353), which upstream does not do:
+      // there is no coarser version of the group to stop its clusters for.
+      if (simplified.empty() || simplified.size() > merged.size() * config.simplify_threshold) {
         bounds.error = FLT_MAX;
         *group_cover = k_lod_terminal_error;
         if (hold_terminal) {

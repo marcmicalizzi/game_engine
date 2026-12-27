@@ -646,8 +646,8 @@ TEST_CASE("closed parts: one a level has opened is not grown back by a regular o
   // the sheet, and must leave it trimmed.
   //
   // The plates stand 2.5 m apart. At 0.375 m the sloppy simplifier gives the last group back
-  // empty, so the coarsest cut draws nothing and the mesh does not validate; it does the same to
-  // these plates in a build with no island rule at all, so that is not what this case is about.
+  // empty, and does the same to these plates in a build with no island rule at all, so that is not
+  // what this case is about (`emptied_groups_tests.cpp` is).
   LooseParts plates;
   for (i32 i = 0; i < 32; ++i)
     plates.plate(i * 160);

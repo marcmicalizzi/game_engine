@@ -591,8 +591,21 @@ A build that was not asked adds up no moves. `emptied` is there whatever was ask
 A simplification can come back with no triangle at all (G353). The sloppy simplifier does it to equal
 parts already at their fewest triangles: it merges what shares a cell of a grid, every part survives
 a given grid or none does, and where each grid that keeps them keeps more than the target it returns
-nothing. An empty result is well under the size a group is refused for (0.85 of what went in), so it
-is accepted: the group's clusters take a parent error, and nothing stands above them.
+nothing.
+
+**The group is kept, terminal, as one whose simplification is refused for being too large is**: its
+clusters take the parent error `k_lod_terminal_error` and are drawn at every cut, its coverage error
+is terminal, no level is made from it, and in an import's part that holds its borders its vertices
+are locked for the levels its neighbours go on to. An empty result is under any size limit, so until
+2026-12-27 it was accepted: the group's clusters took a finite parent error and nothing stood above
+them. The group was drawn up to that error and by nothing past it, and in a mesh streamed by pages,
+alone on its page, not at any distance: a page is held where a group on it is terminal and asked for
+by a group's coarser version, and such a group was neither ("Pages and streaming"). Keeping it costs
+its own triangles at every distance, as it does for any group that cannot be simplified. The other
+ending weighed, a stand-in of stated error, would make a shape nothing has asked for. A mesh in which
+no group comes back empty takes the path it took and builds the bytes it built.
+`emptied_groups_tests.cpp` holds it with no device, on a row of studs the sloppy simplifier can only
+empty: the cuts of a ladder of thresholds, and the page of a streamed mesh.
 
 **The count.** `AggregateStats::emptied` is the groups that came back empty, whichever simplifier ran,
 in every build: with the loose-island rule or without it, and of a heightfield too, whose other
@@ -1243,7 +1256,7 @@ Both are deterministic functions of their options — no hashing order, no threa
 
 **The layout rule.** `build_cluster_pages(mesh, options, out, error, source_of_cluster)` **renumbers** the mesh so that a page is a contiguous range of clusters, and it orders the pages so that a viewer holding the first *n* has a complete, if coarse, picture of the whole mesh rather than a detailed picture of a sixth of it. The order is:
 
-1. every group with **no coarser version** — the root, and every group the simplifier got stuck on (`parent_error == k_lod_terminal_error`) — coarsest level first;
+1. every group with **no coarser version** — the root, and every group the simplifier got stuck on or simplified to nothing (`parent_error == k_lod_terminal_error`) — coarsest level first;
 2. everything else, coarsest level first;
 3. by group index within a level, which is there only to make the result a function of the input.
 
