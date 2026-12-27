@@ -339,13 +339,25 @@ function Assert-InOutput([string]$target, [string]$named) {
     Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported"
   }
 }
+# Linux's limits on one file name and on a whole path, in bytes, which a name in UTF-8 is counted by.
+$MaxNameBytes = 255
+$MaxPathBytes = 4095
+function Test-PastLinuxLimits([string]$full) {
+  $utf8 = [System.Text.Encoding]::UTF8
+  return $utf8.GetByteCount($full) -gt $MaxPathBytes -or @($full.Split('/') | Where-Object { $utf8.GetByteCount($_) -gt $MaxNameBytes }).Count -gt 0
+}
 function Get-KitTarget([string]$scene, [string]$copied, [string]$kit) {
   $named = "the scene $scene names the kit $kit"
   $path = $kit.Replace('\', '/')
   # No path from the scene's folder: one from a root, or of a drive, a provider or a stream, by its colon.
   if ($path.StartsWith('/') -or $path.Contains(':')) { Refuse "$named, which is no path from the scene's folder; nothing was exported" }
   if (@(Get-OddNames $path).Count -gt 0) { Refuse "$named, a path with a name Windows does not take as it is written; nothing was exported" }
-  try { $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path)) }
+  try {
+    $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path))
+    # Windows' GetFullPath throws this itself; elsewhere it takes any length, and the kit's folder failed
+    # to be made once the old export was gone.
+    if (-not $IsWindows -and (Test-PastLinuxLimits $target)) { throw [System.IO.PathTooLongException]::new() }
+  }
   catch { Refuse "$named, which is no path: $($_.Exception.Message); nothing was exported" }
   Assert-InOutput $target $named
   return $target
