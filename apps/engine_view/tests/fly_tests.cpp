@@ -628,7 +628,9 @@ TEST_CASE("fly camera: a session whose game ends its run is as long live as repl
     const input::ActionMap map = view::default_fly_map();
     const input::InputState probe(map);
     REQUIRE_MESSAGE(loaded.check_map(probe, &error), error);
-    const Flown replay = fly_replay(over, loaded);
+    // By a game that is not over, so the recording's count alone is what stops it: the program's
+    // loop too asks whether the game is over only after a frame.
+    const Flown replay = fly_replay(EndsRun{}, loaded);
     CHECK(replay.ticks == 0);
     CHECK(replay.hash == live.hash);
   }
