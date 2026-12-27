@@ -546,6 +546,8 @@ TEST_CASE("renderer: a byte-identical glTF in a second folder reads its own fold
     SceneDesc desc;
     for (const std::string& mesh : meshes)
       desc.meshes.push_back(mesh);
+    // The first alone is placed: what is read is each mesh's source, and nothing is drawn.
+    desc.instances.push_back(SceneInstance{0, Transform3::identity()});
     desc.cache = true;
     desc.ddc = ddc;
     SceneData data;

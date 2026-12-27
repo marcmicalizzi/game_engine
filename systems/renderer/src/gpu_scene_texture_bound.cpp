@@ -28,6 +28,12 @@
 // reads is at least floor(log2(that) - margin), the margin
 // `renderer.textures.bound_margin`, 1.53125 levels by default (1.5 for the two implementation
 // freedoms, 1/32 for the grid and the LOD's fixed point).
+//
+// **With `renderer.textures.hit_floor`** (W445, off) `sigma` is no less than D / 16, D the root
+// mean square of the triangle's two singular values: rho_max >= n D r cos^2 phi / (f s) for any
+// pose, and N is at most the sampler's 16. Where that decides, only the first freedom is left (half
+// a level). What a ray meets is sampled by the geometric mean of the two, which can be under
+// D / 16, so the same switch floors a hit's width there (hit_shade.slang, `hit_density_floor`).
 
 #include "texture_bound_state.h"
 
@@ -477,6 +483,26 @@ bool TextureBoundState::ask_promotions(u64 scene_texture_bytes) {
   return asked;
 }
 
+f64 texture_source_density(const SourceMesh& source, u32 image) noexcept {
+  const bool measured = source.texture_least_density.size() == source.data.images.size() &&
+                        source.texture_sphere.w > 0.0f;
+  bool whole = !measured || image >= source.texture_least_density.size();
+  for (u32 m = 0; m < source.data.materials.size(); ++m) {
+    const assets::Material& material = source.data.materials[m];
+    const i32 named = static_cast<i32>(image);
+    const bool sampled = material.base_color_image == named ||
+                         material.metallic_roughness_image == named ||
+                         material.normal_image == named || material.occlusion_image == named ||
+                         material.emissive_image == named;
+    const u32 sampling =
+        m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
+    whole = whole || (sampled && (sampling & geometry::k_material_sampling_projected) != 0) ||
+            (material.base_color_image == named && material.alpha_mode == assets::k_alpha_mask);
+  }
+  const f64 sigma = whole ? 0.0 : source.texture_least_density[image];
+  return sigma > 0.0 ? std::log2(sigma) : -k_texture_never;
+}
+
 void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
                                    const PlacementMeshData& data) noexcept {
   if (texture_bound_ == nullptr || !texture_bound_->bound) return;
@@ -484,29 +510,10 @@ void GpuScene::texture_bound_learn(u32 mesh, u32 first_material,
   const SourceMesh& source = data.source;
   s.tile_meshes.begin(mesh, first_material - mesh_material_base_arena_,
                       source.data.materials.size() + 1, source.texture_sphere);
-  const bool measured = source.texture_least_density.size() == source.data.images.size() &&
-                        source.texture_sphere.w > 0.0f;
   for (const PlacementTexture& texture : data.textures) {
     const u32* at = find_held(s, texture.key);
     if (at == nullptr || !s.textures[*at].placed) continue;
-    // Whole wherever it is seen: a mesh that came unmeasured, an alpha-tested material's base
-    // colour (the plan's own rule, `texture_bound_plan`), and a projected material's textures,
-    // which are not sampled by the UVs the density was measured on.
-    bool whole = !measured || texture.image >= source.texture_least_density.size();
-    for (u32 m = 0; m < source.data.materials.size(); ++m) {
-      const assets::Material& material = source.data.materials[m];
-      const i32 image = static_cast<i32>(texture.image);
-      const bool sampled = material.base_color_image == image ||
-                           material.metallic_roughness_image == image ||
-                           material.normal_image == image || material.occlusion_image == image ||
-                           material.emissive_image == image;
-      const u32 sampling =
-          m < source.material_sampling_flags.size() ? source.material_sampling_flags[m] : 0u;
-      whole = whole || (sampled && (sampling & geometry::k_material_sampling_projected) != 0) ||
-              (material.base_color_image == image && material.alpha_mode == assets::k_alpha_mask);
-    }
-    const f64 sigma = whole ? 0.0 : source.texture_least_density[texture.image];
-    s.tile_meshes.add(mesh, *at, sigma > 0.0 ? std::log2(sigma) : -k_never);
+    s.tile_meshes.add(mesh, *at, texture_source_density(source, texture.image));
   }
   if (s.tile_meshes.holds(mesh)) ++s.use.arrivals;
 }
@@ -550,16 +557,13 @@ void GpuScene::texture_bound_placed() noexcept {
 
 // ---- the load's half ------------------------------------------------------------------------
 
-bool GpuScene::texture_bound_plan(std::string* error) {
-  destroy_texture_bound();
-  if (!texture_bound_enabled() || device_ == nullptr || !device_->features().texture_compression_bc)
-    return true;
-  const SceneData& d = *data_;
+void texture_plan_meshes(const SceneData& d, std::span<const gfx::InstanceDesc> instances,
+                         TextureBoundState& s) {
   const u32 mesh_count = d.sources.size();
   // A mesh none of whose textures the bound holds: one an instance deforms (the density is the rest
   // pose's), the terrain (its layers are sampled by their own rule) and a water body (its own).
   Vector<u8> excluded(mesh_count, u8{0});
-  for (const gfx::InstanceDesc& instance : instance_table_)
+  for (const gfx::InstanceDesc& instance : instances)
     if (instance.mesh < mesh_count && instance.deform != gfx::k_invalid_deform)
       excluded[instance.mesh] = 1;
   if (d.terrain_mesh < mesh_count) excluded[d.terrain_mesh] = 1;
@@ -589,13 +593,12 @@ bool GpuScene::texture_bound_plan(std::string* error) {
       }
     }
   }
-  auto s = std::make_unique<TextureBoundState>();
-  s->mesh_users.resize(mesh_count);
-  s->mesh_sphere.assign(mesh_count, Vec4{});
+  s.mesh_users.resize(mesh_count);
+  s.mesh_sphere.assign(mesh_count, Vec4{});
   for (u32 m = 0; m < mesh_count; ++m) {
     const SourceMesh& mesh = d.sources[m];
     if (mesh.texture_least_density.size() != mesh.textures.size() || excluded[m] != 0) continue;
-    s->mesh_sphere[m] = mesh.texture_sphere;
+    s.mesh_sphere[m] = mesh.texture_sphere;
     for (u32 i = 0; i < mesh.textures.size(); ++i) {
       const u64 key = mesh.textures[i].key;
       if (key == 0 || refused.find_value(key) != nullptr) continue;
@@ -609,27 +612,35 @@ bool GpuScene::texture_bound_plan(std::string* error) {
       }
       if (!sampled) continue;
       u32 t = 0;
-      if (const u32* at = s->by_key.find_value(key)) {
+      if (const u32* at = s.by_key.find_value(key)) {
         t = *at;
       } else {
-        t = s->textures.size();
-        s->by_key.insert(key, t);
+        t = s.textures.size();
+        s.by_key.insert(key, t);
         TextureBoundState::Texture texture;
         texture.key = key;
         texture.path = texture::texture_cache_path(mesh.texture_ddc, key);
-        s->textures.push_back(std::move(texture));
+        s.textures.push_back(std::move(texture));
       }
-      const f64 sigma = mesh.texture_least_density[i];
-      const f64 log2_sigma = sigma > 0.0 ? std::log2(sigma) : -k_never;
+      const f64 log2_sigma = texture_source_density(mesh, i);  // W446: a tile's mesh's own rule
       bool merged = false;
-      for (TextureBoundState::User& user : s->mesh_users[m]) {
+      for (TextureBoundState::User& user : s.mesh_users[m]) {
         if (user.texture != t) continue;
         user.log2_texels_per_m = std::min(user.log2_texels_per_m, log2_sigma);
         merged = true;
       }
-      if (!merged) s->mesh_users[m].push_back(TextureBoundState::User{t, log2_sigma});
+      if (!merged) s.mesh_users[m].push_back(TextureBoundState::User{t, log2_sigma});
     }
   }
+}
+
+bool GpuScene::texture_bound_plan(std::string* error) {
+  destroy_texture_bound();
+  if (!texture_bound_enabled() || device_ == nullptr || !device_->features().texture_compression_bc)
+    return true;
+  const u32 mesh_count = data_->sources.size();
+  auto s = std::make_unique<TextureBoundState>();
+  texture_plan_meshes(*data_, {instance_table_.data(), instance_table_.size()}, *s);
   if (s->textures.empty()) return true;
   // The run: a pair a texture and a few spare, while the set has freed nothing and its next slots
   // are consecutive. Never more than half of what is left, so the textures the bound does not

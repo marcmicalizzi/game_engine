@@ -150,6 +150,8 @@ const char* k_usage =
     "  soil-cook <recipe.soil.json> <heightfield.json> <new-out-dir> <x> <y> <z>\n"
     "                                          cook a static soil feature and its terrain\n"
     "  info <file.clusters|file.tex|file.clip>  print the header, sections, and counts\n"
+    "      --no-image-files      open no image file a container names: its size, built bytes and\n"
+    "                            texels a metre are left out, the densities are not\n"
     "  stats <file.clusters>                   print the content-build metrics of a container\n"
     "  folds <file.clusters>                   a heightfield container's fold census per LOD\n"
     "                                          level: triangles facing down (-y) and triangles\n"
@@ -1301,8 +1303,13 @@ JsonValue texture_records_json(const geometry::ClusterFileData& data) {
 // in the format its slots ask for (what a load uploads; a normal map's variance chain not
 // counted), and the density its level 0 puts on the mesh: `texels_per_m` along the least stretched
 // direction with all but 1% of the surface at least that dense (`texture::ImageDensity`), times
-// the image's shorter side, at scale 1. An image whose file cannot be read reports no size.
-JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes) {
+// the image's shorter side, at scale 1. An image whose file cannot be read reports no size, nor
+// does any but a carried one with `image_files` false, which opens none. Beside them the least
+// density over every triangle of every level (`texture::least_cluster_density`, what the texture
+// bound holds a texture by; W445), and how many images it is 0 for: whole at every distance under
+// that bound.
+JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes,
+                    bool image_files) {
   JsonValue cost = JsonValue::object();
   cost.set("geometry_bytes", JsonValue(total_bytes - std::min(total_bytes, image_bytes)));
   Vector<texture::ImageDensity> density;
@@ -1311,10 +1318,17 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
                                    {data.materials.data(), data.materials.size()},
                                    {data.material_sampling.data(), data.material_sampling.size()},
                                    static_cast<u32>(data.image_paths.size()), density);
+  Vector<f64> least;
+  texture::least_cluster_density(data.mesh,
+                                 {data.cluster_material.data(), data.cluster_material.size()},
+                                 {data.materials.data(), data.materials.size()},
+                                 {data.material_sampling.data(), data.material_sampling.size()},
+                                 static_cast<u32>(data.image_paths.size()), least);
   const std::string_view dir = io::parent_path(data.source_path);
   JsonValue rows = JsonValue::array();
   u64 texture_bytes = 0;
-  for (u32 i = 0; i < data.textures.size() && i < density.size(); ++i) {
+  u32 at_zero = 0;
+  for (u32 i = 0; i < data.textures.size() && i < density.size() && i < least.size(); ++i) {
     const geometry::ClusterFileTexture& record = data.textures[i];
     texture::TextureBuildOptions options;
     if (record.options == 0 || !texture::unpack_texture_options(record.options, options)) continue;
@@ -1325,12 +1339,14 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
     row.set("uv_area", JsonValue(density[i].uv_area));
     row.set("uv_per_m", JsonValue(density[i].uv_per_m));
     row.set("uv_per_m_mean", JsonValue(density[i].uv_per_m_mean));
+    row.set("uv_per_m_least", JsonValue(least[i]));
+    at_zero += least[i] > 0.0 ? 0u : 1u;
     // The bytes: carried in the container, or the file beside the source.
     std::string file;
     std::span<const u8> bytes;
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       bytes = {data.images[i].bytes.data(), data.images[i].bytes.size()};
-    } else if (i < data.image_paths.size() && !data.image_paths[i].empty()) {
+    } else if (image_files && i < data.image_paths.size() && !data.image_paths[i].empty()) {
       const std::string path = io::is_absolute_path(data.image_paths[i]) || dir.empty()
                                    ? data.image_paths[i]
                                    : io::join_path(dir, data.image_paths[i]);
@@ -1360,6 +1376,7 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
   }
   cost.set("texture_bytes", JsonValue(texture_bytes));
   cost.set("images", std::move(rows));
+  cost.set("images_at_zero_density", JsonValue(at_zero));
   return cost;
 }
 
@@ -1382,7 +1399,7 @@ void put_classes(JsonValue& summary, const Vector<u8>& record) {
   summary.set("content_classes", std::move(unreadable));
 }
 
-int info(const std::string& path) {
+int describe(const std::string& path, bool image_files) {
   // A clip, a texture or a container, told apart by the magic rather than by the file's name.
   int clip_code = k_exit_ok;
   if (content::clip_info(path, clip_code)) return clip_code;
@@ -1442,7 +1459,7 @@ int info(const std::string& path) {
   summary.set("deduplicated_images", JsonValue(images.deduplicated));
   summary.set("image_bytes", JsonValue(images.bytes));
   summary.set("textures", texture_records_json(data));
-  summary.set("cost", cost_json(data, header.total_bytes, images.bytes));
+  summary.set("cost", cost_json(data, header.total_bytes, images.bytes, image_files));
   summary.set("morph_channels", JsonValue(lod.mesh.morph_channels.size()));
   summary.set("morph_deltas", JsonValue(lod.mesh.morph_delta_count));
   // The named parts (sections 56 to 58, G225): how many nodes of the source a pick can name, and
@@ -1532,6 +1549,9 @@ int info(const std::string& path) {
   print_json(summary);
   return k_exit_ok;
 }
+
+int info(const std::string& path) { return describe(path, true); }
+int info_no_image_files(const std::string& path) { return describe(path, false); }
 
 // ---- stats ------------------------------------------------------------------------------------
 
@@ -1734,13 +1754,17 @@ int cuts(const std::string& path) {
   return k_exit_ok;
 }
 
-int read_command(int argc, char** argv, const char* name, int (*run)(const std::string&)) {
+// `no_image_files`: what `--no-image-files` runs in place of `run`, for a command that takes it.
+int read_command(int argc, char** argv, const char* name, int (*run)(const std::string&),
+                 int (*no_image_files)(const std::string&) = nullptr) {
   std::string log_spec;
   Vector<std::string> positional;
   for (int i = 2; i < argc; ++i) {
     const std::string_view a = argv[i];
     if (a == "--log") {
       if (!next_value(argc, argv, i, log_spec)) return k_exit_usage;
+    } else if (a == "--no-image-files" && no_image_files != nullptr) {
+      run = no_image_files;
     } else if (!a.empty() && a[0] == '-') {
       return usage("unknown option");
     } else {
@@ -1801,7 +1825,7 @@ int main(int argc, char** argv) {
   if (command == "build") return build_command(argc, argv);
   if (command == "build-all") return build_all_command(argc, argv);
   if (command == "texture") return texture_command(argc, argv);
-  if (command == "info") return read_command(argc, argv, "info", info);
+  if (command == "info") return read_command(argc, argv, "info", info, info_no_image_files);
   if (command == "stats") return read_command(argc, argv, "stats", stats);
   if (command == "folds") return read_command(argc, argv, "folds", folds);
   if (command == "cuts") return read_command(argc, argv, "cuts", cuts);

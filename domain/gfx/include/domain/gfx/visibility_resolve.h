@@ -140,6 +140,12 @@ inline constexpr u32 k_spec_water_refract_objects = 369u;
 // The refraction ray's shortest path with the switch on, metres: a centimetre of water over the
 // ground hides nothing, a few centimetres can hide a stone's or a post's foot.
 inline constexpr f32 k_water_refract_objects_min_m = 0.01f;
+// **The least width a ray's hit samples its textures at** (roadmap W445; texture.md, "Stage 1: the
+// bound, built", item 6; `renderer.textures.hit_floor`, off). The specialization constant
+// hit_shade.slang's `k_hit_density_floor` is, read by every module that shades a hit (`shade_hit`,
+// and the refraction's own): true makes a hit's width in UV no less than a sixteenth of its
+// triangle's mean stretch. Unset, it is false and the test is dropped at the driver's compile.
+inline constexpr u32 k_spec_hit_density_floor = 445u;
 // **Which still water fades its top in from the waterline** (roadmap W373; water.md, "The shore";
 // `renderer.water.shore_fade`, `baked`). The specialization constant water.slang's
 // `k_water_shore_fade` is, declared by every water module of the resolve: `baked` (0, its default)

@@ -14,6 +14,8 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <domain/texture/texture_build.h>
+#include <domain/texture/texture_file.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -191,6 +193,11 @@ struct Shot {
   u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
   u32 live = 0;    // and its live grids
   u32 ground = 0;  // and the block's ground word (`GpuScene::water_ground_mesh`)
+  // W445: how many textures the bound holds by level and its late count, 0 with the bound off, and
+  // the level the `log` mesh's own texture is resident from (`log_texture_top`).
+  u32 texture_managed = 0;
+  u64 texture_late = 0;
+  u32 log_texture_top = ~0u;
 };
 
 struct Restore {
@@ -212,7 +219,8 @@ struct ShotDesc {
   bool volume = true;
   bool objects = false;  // W369: `renderer.water.refract_objects`
   bool light_volumes = true;
-  bool linear = false;  // capture the linear radiance (`DisplayEncoding::Linear`)
+  bool linear = false;                    // capture the linear radiance (`DisplayEncoding::Linear`)
+  const std::string* log_gltf = nullptr;  // W445: the `log` mesh's whole file, null for the box
   const char* log_color = "0.85, 0.8, 0.2";
   // The `log` mesh's half width, height and half depth (W369's stone, post and plank use the slot).
   f32 log_hx = 0.6f;
@@ -240,7 +248,9 @@ inline void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& da
                                                    : "renderer.material.vertex_color=false"));
   {
     std::ofstream file(tmp.file("log.gltf"), std::ios::binary);
-    file << box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color, d.log_vertex_color);
+    file << (d.log_gltf != nullptr
+                 ? *d.log_gltf
+                 : box_gltf(d.log_hx, d.log_h, d.log_hz, d.log_color, d.log_vertex_color));
   }
   {
     std::ofstream file(tmp.file("plate.gltf"), std::ios::binary);
@@ -256,6 +266,35 @@ inline void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& da
   REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
   desc.ddc = tmp.file("ddc");
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+}
+
+// W445: the file a mesh's texture was built into, found by its key.
+inline bool read_built_texture(const SourceMesh& mesh, u32 image, texture::TextureData& out) {
+  return texture::read_texture_file(
+      texture::texture_cache_path(mesh.texture_ddc, mesh.textures[image].key), out);
+}
+
+// W445: the level the one texture of the `log` mesh (mesh 0) is resident from; ~0u where that mesh
+// has none or several, or where its record cannot be told. The scene's records hold **every**
+// texture, the ground's two beside the mesh's and held by level or not, and name neither a mesh nor
+// a key: so the record is the one of the extent and the levels the file of the mesh's key has, and
+// it has to be the only one.
+inline u32 log_texture_top(const GpuScene& scene, const SceneData& data) {
+  if (data.sources.empty() || data.sources[0].textures.size() != 1) return ~0u;
+  texture::TextureData built;
+  if (!read_built_texture(data.sources[0], 0, built)) return ~0u;
+  Vector<GpuScene::TextureRecord> records;
+  scene.texture_records(records);
+  u32 found = 0;
+  u32 top = ~0u;
+  for (const GpuScene::TextureRecord& record : records) {
+    if (record.width != built.width || record.height != built.height ||
+        record.levels != built.levels.size())
+      continue;
+    ++found;
+    top = record.top;
+  }
+  return found == 1 ? top : ~0u;
 }
 
 // The renderer's half of `shoot`, in a scope of its own so the scene and the renderer are gone
@@ -309,6 +348,9 @@ inline void shoot_scene(const gfx::Device& device, const ShotDesc& d, const Scen
     out[s].shores = scene.water_shore_count();
     out[s].live = scene.water_live_count();
     out[s].ground = scene.water_ground_mesh();
+    out[s].texture_managed = scene.texture_bound_use().managed;
+    out[s].texture_late = scene.texture_bound_use().late;
+    out[s].log_texture_top = log_texture_top(scene, data);
   }
 }
 

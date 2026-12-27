@@ -12,6 +12,7 @@
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_channel_flume.h>
@@ -78,11 +79,15 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_shore_fade_specialize(out.specialization, facts.water);
   // R462 (`renderer.water.march_steps`, 0): the untraced water modules' `_march` twin with the
   // walk's constant; off, the module and the word are the ones above.
-  if (const char* march =
-          water_march_module(facts.water, shadows, facts.terrain, facts.stochastic)) {
+  const char* const march =
+      water_march_module(facts.water, shadows, facts.terrain, facts.stochastic);
+  if (march != nullptr) {
     out.module = march;
     water_march_specialize(out.specialization, facts.water, shadows);
   }
+  // W445 (`renderer.textures.hit_floor`, off): the modules that shade what a ray met, traced or
+  // walked; off, nothing is set.
+  texture_hit_floor_specialize(out.specialization, shadows || march != nullptr);
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);

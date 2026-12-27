@@ -1110,10 +1110,16 @@ MicromapShot shoot_micromaps(const std::string& mesh, RenderSettings settings, S
   SceneDesc desc;
   desc.meshes.push_back(mesh);
   if (!second.empty()) desc.meshes.push_back(second);  // R208: a part another load also holds
+  for (u32 m = 0; m < desc.meshes.size(); ++m)
+    desc.instances.push_back(SceneInstance{m, Transform3::identity()});
   desc.cache = !ddc.empty();  // R207: a root of the test's own, where the bake is stored
   desc.ddc = ddc;
   settings.view_mode = view.mode;
   REQUIRE_MESSAGE(load_scene(desc, data, error), "scene: " << error);
+  // W444: every mesh is in the picture, or a comparison of two pictures says nothing of the second.
+  REQUIRE_MESSAGE(data.instances.size() == desc.meshes.size(),
+                  "a mesh was not placed: " << desc.meshes.size() << " meshes and "
+                                            << data.instances.size() << " instances");
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
