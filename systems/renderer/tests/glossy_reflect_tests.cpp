@@ -1,6 +1,7 @@
 // Glossy reflections between a mirror and a matte (roadmap R456; docs/subsystems/renderer.md, the
 // section of that name; glossy_reflect.slang): the switch, and on a card the band over the
-// glass street's honed panel and a row of spheres by roughness against the reference path tracer.
+// glass street's honed panel, a row of spheres by roughness against the reference path tracer, and
+// the band beside a lamp's picture (R459), whose records stand before its blocks in one buffer.
 // The lobe's own arithmetic has its cases with no device in domain/gfx/tests/glossy_tests.cpp.
 #include "test_device.h"
 
@@ -250,6 +251,23 @@ bool write_shape(const std::string& dir, const std::string& name, const Shape& s
          io::write_file(dir + "/" + name + ".gltf", json) == io::Status::Ok;
 }
 
+// The glass street's own meshes `parts` names, beside a scene that a case writes.
+template <size_t N>
+bool copy_street_parts(const std::string& dir, const char* const (&parts)[N], std::string& error) {
+  for (const char* part : parts) {
+    std::string bytes;
+    const std::string from = test::data_path(
+        std::string(ENGINE_SOURCE_DIR "/content/test-scenes/glass-street/") + part,
+        std::string("content/test-scenes/glass-street/") + part);
+    if (io::read_file(from, bytes) != io::Status::Ok ||
+        io::write_file(dir + "/" + part, bytes) != io::Status::Ok) {
+      error = std::string(part) + " could not be copied into " + dir;
+      return false;
+    }
+  }
+  return true;
+}
+
 // Ten metal spheres of a radius of 0.55 m in a row, 1.25 m apart, on the glass street's pavement
 // under its sky, with its red box and its rough stone behind the eye for them to reflect. Returns
 // the scene file, or "" with `error` set. Mesh k is sphere k.
@@ -273,17 +291,7 @@ std::string write_row(const std::string& dir, std::string& error) {
                  "\", \"translation\": [" + number(x) +
                  ", 0.55, 0], \"scale\": [0.55, 0.55, 0.55]}, ";
   }
-  for (const char* part : {"red.gltf", "rough.gltf", "pavement.gltf"}) {
-    std::string bytes;
-    const std::string from = test::data_path(
-        std::string(ENGINE_SOURCE_DIR "/content/test-scenes/glass-street/") + part,
-        std::string("content/test-scenes/glass-street/") + part);
-    if (io::read_file(from, bytes) != io::Status::Ok ||
-        io::write_file(dir + "/" + part, bytes) != io::Status::Ok) {
-      error = std::string(part) + " could not be copied into " + dir;
-      return {};
-    }
-  }
+  if (!copy_street_parts(dir, {"red.gltf", "rough.gltf", "pavement.gltf"}, error)) return {};
   const std::string scene =
       "{\"format\": \"engine.scene.v1\", \"name\": \"spheres-by-roughness\", "
       "\"camera_path\": \"camera-path.json\", "
@@ -307,6 +315,53 @@ std::string write_row(const std::string& dir, std::string& error) {
       "\"interpolation\": \"Smooth\", \"keys\": ["
       "{\"time\": 0, \"fov_deg\": 45, \"position\": [0, 1.5, 11], \"target\": [0, 0.55, 0]}, "
       "{\"time\": 1, \"fov_deg\": 45, \"position\": [0, 1.5, 11], \"target\": [0, 0.55, 0]}]}";
+  if (io::write_file(dir + "/scene.json", scene) != io::Status::Ok ||
+      io::write_file(dir + "/camera-path.json", path) != io::Status::Ok) {
+    error = "the scene could not be written";
+    return {};
+  }
+  return dir + "/scene.json";
+}
+
+// One metal ball of roughness 0.15 on the street's pavement beside a lamp that points straight
+// down, with no sky: the lamp's cone is a disc 2.5 m in radius on the ground, clear of the ball,
+// and a red box stands outside the view for the ball to reflect. `pictured`: the lamp throws bars.
+// Returns the scene file, or "" with `error` set.
+constexpr i32 k_ball = 0;
+constexpr i32 k_ground = 2;
+std::string write_lamp_and_ball(const std::string& dir, bool pictured, std::string& error) {
+  if (io::make_directories(dir) != io::Status::Ok) {
+    error = "no directory " + dir;
+    return {};
+  }
+  if (!write_shape(dir, "ball", sphere_shape(), 0.15f)) {
+    error = "the ball was not written";
+    return {};
+  }
+  if (!copy_street_parts(dir, {"red.gltf", "pavement.gltf"}, error)) return {};
+  const std::string picture =
+      pictured ? ", \"picture\": {\"pattern\": \"Bars\", \"period\": 0.25, \"open\": 0.5}" : "";
+  const std::string scene =
+      "{\"format\": \"engine.scene.v1\", \"name\": \"lamp-and-ball\", "
+      "\"camera_path\": \"camera-path.json\", "
+      "\"meshes\": [{\"name\": \"ball\", \"path\": \"ball.gltf\"}, "
+      "{\"name\": \"red\", \"path\": \"red.gltf\"}, "
+      "{\"name\": \"pavement\", \"path\": \"pavement.gltf\"}], "
+      "\"instances\": ["
+      "{\"mesh\": 0, \"name\": \"ball\", \"translation\": [3.5, 1.2, -1], "
+      "\"scale\": [1.2, 1.2, 1.2]}, "
+      "{\"mesh\": 1, \"name\": \"red box beside the view\", \"translation\": [6.5, 1.5, 4], "
+      "\"scale\": [3, 3, 0.5]}, "
+      "{\"mesh\": 2, \"name\": \"ground\", \"translation\": [0, -0.1, 0], "
+      "\"scale\": [60, 0.2, 60]}], "
+      "\"lamps\": [{\"name\": \"lamp\", \"position\": [-2.5, 3, 0], \"direction\": [0, -1, 0], "
+      "\"intensity\": 5, \"reach_m\": 12, \"inner_cone_deg\": 38, \"outer_cone_deg\": 40" +
+      picture + "}]}";
+  const std::string path =
+      "{\"format\": \"engine.camera-path.v1\", \"name\": \"held\", \"fps\": 60, "
+      "\"interpolation\": \"Smooth\", \"keys\": ["
+      "{\"time\": 0, \"fov_deg\": 45, \"position\": [0, 3, 9], \"target\": [0, 0.8, 0]}, "
+      "{\"time\": 1, \"fov_deg\": 45, \"position\": [0, 3, 9], \"target\": [0, 0.8, 0]}]}";
   if (io::write_file(dir + "/scene.json", scene) != io::Status::Ok ||
       io::write_file(dir + "/camera-path.json", path) != io::Status::Ok) {
     error = "the scene could not be written";
@@ -587,5 +642,100 @@ TEST_CASE("glossy reflect: a frame with no history draws the middle and a held v
     CHECK(first[0].color == first[1].color);
     CHECK_FALSE(held[0].color == held[1].color);
     CHECK(after[0].color == after[1].color);
+  }
+}
+
+// A slot's resolve buffer holds the records of the lamps' pictures (R459) and, behind them, the
+// band's block a view (`resolve_slot_bytes`, scene_renderer.cpp). With both in one frame the bars
+// lie where the picture alone puts them and the ball shows what the band alone puts on it: a block
+// written over a record would lose the bars, and one that found no room, or was read from another
+// place, would leave the ball its mirror's faded ray.
+TEST_CASE("glossy reflect: beside a lamp's picture the band and the bars are as each is alone") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_glossy_lamp_picture");
+  REQUIRE(tmp.ok());
+  std::string error;
+  const std::string pictured = write_lamp_and_ball(tmp.file("bars"), true, error);
+  REQUIRE_MESSAGE(!pictured.empty(), error);
+  const std::string plain = write_lamp_and_ball(tmp.file("plain"), false, error);
+  REQUIRE_MESSAGE(!plain.empty(), error);
+  // A traced hit is lit without the lamps and with no cache, so the bars are on the ground alone
+  // and never in the ball: what the ball shows is the band's.
+  const ScopedTunable hits("renderer.lights.hits", "off");
+  const ScopedTunable gi("renderer.gi.mode", "off");
+  struct Side {
+    bool bars;
+    const char* glossy;
+  };
+  constexpr Side k_sides[3] = {{true, "0"}, {false, "1"}, {true, "1"}};
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    CapturedFrame shots[3];  // the picture alone, the band alone, both
+    Vector<i32> meshes;      // the mesh each pixel shows, the same in all three
+    bool here = true;
+    for (u32 at = 0; at < 3 && here; ++at) {
+      CAPTURE(at);
+      const ScopedTunable glossy("renderer.reflect.glossy", k_sides[at].glossy);
+      Drawn view;
+      if (!view.build(gpu.device, tmp.file("ddc"), tier.settings,
+                      k_sides[at].bars ? pictured : plain)) {
+        REQUIRE_MESSAGE(view.error == "unavailable", view.error);
+        here = false;
+        break;
+      }
+      if (!view.resolved.shadows) {
+        here = false;
+        break;
+      }
+      REQUIRE_MESSAGE(view.shoot(shots[at]), view.error);
+      // The premises of the load: the slot has the records' room or not, the ball is one that may
+      // reflect on either side of the switch, and the lamp is lit.
+      REQUIRE(view.renderer.lamp_pictures() == k_sides[at].bars);
+      REQUIRE(view.scene.has_reflective_materials());
+      REQUIRE(view.renderer.stats().lamp_lights == 1u);
+      REQUIRE(shots[at].ids == shots[0].ids);
+      if (at == 0) {
+        for (u32 p = 0; p < shots[0].width * shots[0].height; ++p)
+          meshes.push_back(view.mesh_at(shots[0], p));
+      }
+    }
+    if (!here) {
+      MESSAGE(tier.name << ": no traced reflection on this device");
+      continue;
+    }
+    u32 bars_there = 0;  // ground the picture alone and the band alone show apart: the bars
+    u32 band_there = 0;  // the ball's pixels they show apart: the band
+    u32 bars_moved = 0;  // ground pixels of both together that are not the picture's alone
+    u32 band_moved = 0;  // the ball's that are not the band's alone
+    u32 elsewhere = 0;   // any other pixel that is not the same in all three
+    for (u32 p = 0; p < static_cast<u32>(meshes.size()); ++p) {
+      const u8* bars = &shots[0].color[u64{p} * 4];
+      const u8* band = &shots[1].color[u64{p} * 4];
+      const u8* both = &shots[2].color[u64{p} * 4];
+      if (meshes[p] == k_ground) {
+        if (!same_colour(bars, band)) ++bars_there;
+        if (!same_colour(both, bars)) ++bars_moved;
+      } else if (meshes[p] == k_ball) {
+        if (!same_colour(bars, band)) ++band_there;
+        if (!same_colour(both, band)) ++band_moved;
+      } else if (!same_colour(both, bars) || !same_colour(both, band)) {
+        ++elsewhere;
+      }
+    }
+    MESSAGE(tier.name << ": the bars on " << bars_there << " ground pixels, the band on "
+                      << band_there << " of the ball's; together, " << bars_moved
+                      << " ground pixels, " << band_moved << " of the ball's and " << elsewhere
+                      << " others are not as they are alone");
+    // The disc under the lamp is some 7,000 pixels, half of it behind the bars, and the ball some
+    // 5,000.
+    REQUIRE_MESSAGE(bars_there > 500u, "premise: the picture's bars are on the ground");
+    REQUIRE_MESSAGE(band_there > 500u, "premise: the band is on the ball");
+    CHECK(bars_moved == 0u);
+    CHECK(band_moved == 0u);
+    CHECK(elsewhere == 0u);
   }
 }

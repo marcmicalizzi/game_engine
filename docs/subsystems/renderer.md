@@ -2916,8 +2916,9 @@ shows it matte. Without ray queries nothing changes.
 sample's worth and moments against the lobe, its mean against the BSDF's integral, the sequence, the
 form's rule) and the first two cases of `systems/renderer/tests/glossy_reflect_tests.cpp` (off marks
 and compiles nothing). On a card, the rest of that file: the glass street's honed panel, a row of
-spheres by roughness against the reference path tracer, and the first frame and the one after a debug
-view against a held view; and in `surface_reflect_tests.cpp` the panel past R253's cut, which traces
+spheres by roughness against the reference path tracer, the first frame and the one after a debug
+view against a held view, and the band beside a lamp's picture, whose records stand before its blocks
+in the slot's buffer, each as it is alone; and in `surface_reflect_tests.cpp` the panel past R253's cut, which traces
 nothing.
 
 ## Glass seen through
