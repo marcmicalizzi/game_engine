@@ -4196,7 +4196,10 @@ struct FlythroughTimer @version(1) {
 ///
 /// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
 /// (`FlythroughTimer`).
-struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
+///
+/// Version 30 (W430): `reach`, the clusters the census's frames drew, kept only as casters and hit
+/// with a ray, by mesh and by page.
+struct FlythroughSummary @version(30) @additive(24, 25, 26, 27, 28, 29, 30) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4362,4 +4365,9 @@ struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
   /// Version 29 (T448): the GPU timer's room and the most a frame opened and lost (see
   /// `FlythroughTimer`). Null in a run that ended with no renderer.
   timer: FlythroughTimer? = null @since(29)
+  /// Version 30 (W430): with `renderer.rt.census_reach` and `--census`, what the census's frames
+  /// reached: the clusters, pages and meshes drawn, kept only as casters and hit with a ray, with
+  /// their bytes, over the walk, at the most in a frame, by mesh and by frame
+  /// (`renderer::reach_summary`). Null with the tunable off.
+  reach: json @since(30)
 }

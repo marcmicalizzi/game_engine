@@ -26,6 +26,8 @@
 #include <systems/renderer/coverage_census.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
+#include <systems/renderer/reach_census.h>
+#include <systems/renderer/reach_rays.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -364,6 +366,15 @@ class VisibleCensus {
     return coverage_counter_.instance_seen(instance);
   }
 
+  // **What the frame reached** (W430; reach_census.h): `frame`, the one `count` has just counted,
+  // its drawn runs, its casters' and its cascades', and the clusters its structures give the
+  // census's own rays (reach_rays.h) where it built any, into `reach()` and a log line a frame.
+  // Called only with `census_reach_tunable()`, whose first call makes the scene's tables, the
+  // rays' pipeline and every buffer; no later frame allocates. Blocking.
+  bool count_reach(GpuScene& scene, SceneRenderer& renderer, const FrameDesc& frame,
+                   std::string* error = nullptr);
+  const ReachCounter& reach() const noexcept { return reach_; }
+
   // **What the frames built and posed, by mover and ring** (R413; motion_census.h), with
   // `renderer.flora.ring_census`: the drawn runs' entries and the casters', each by its instance's
   // mover and rank, with what the chain made of it and whether it has a pool block, over the
@@ -378,6 +389,7 @@ class VisibleCensus {
                    const u32* entries, const u32* slots, u64 count, u32 caster);
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
+  bool copy_cascades(const GpuScene& scene, const Stats& stats, u64& entries, std::string* error);
   bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
                     const u32* entries, u64 count, u32 caster, std::string* error);
   void count_motion(const GpuScene& scene, const u32* entries, u64 count, u32 caster);
@@ -403,6 +415,8 @@ class VisibleCensus {
   Vector<u8> coverage_kind_;
   Vector<u8> coverage_rank_;
   Vector<u32> coverage_triangles_;
+  ReachCounter reach_;   // the reach census's (W430), empty until `count_reach`
+  ReachRays reach_rays_;
 };
 
 }  // namespace engine::renderer
