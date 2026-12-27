@@ -25,7 +25,8 @@ target_include_directories(engine_nav SYSTEM PRIVATE
 
 engine_module_tests(NAME nav
   SOURCES tests/tile_tests.cpp tests/path_tests.cpp tests/region_tests.cpp
-          tests/queue_tests.cpp tests/crowd_tests.cpp tests/size_table.cpp
+          tests/queue_tests.cpp tests/queue_stress_tests.cpp tests/crowd_tests.cpp
+          tests/size_table.cpp
   DEPS jobs)
 
 # E11's first data point: rebuild latency for one tile at three tile sizes, and the rate the

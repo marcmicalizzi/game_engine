@@ -47,4 +47,17 @@ FetchContent_MakeAvailable(flecs)
 option(ENGINE_WITH_ECS_EXPLORER "Compile flecs' REST/HTTP addons in, for the flecs explorer" OFF)
 if(NOT ENGINE_WITH_ECS_EXPLORER)
   target_compile_definitions(flecs_static PUBLIC FLECS_NO_HTTP FLECS_NO_REST)
+
+  # flecs' statistics counters are off (roadmap T435). It counts every allocation in plain
+  # process-wide integers (src/os_api.c, `ecs_os_api_malloc_count` and its kin), so two worlds
+  # allocating on two threads race on them, and so do one world's workers on its counts of
+  # systems and queries run. Nothing in the engine reads any of them; the explorer's statistics
+  # pages do, so an explorer build keeps them, and the race with them.
+  #
+  # Not `FLECS_ACCURATE_COUNTERS`, which makes them atomic: a locked instruction an allocation for
+  # numbers nobody reads, and in v4.1.6 it hands 32-bit counters to a 64-bit increment (map.c,
+  # eval_iter.c). PUBLIC as above; the define changes four macros of `flecs/os_api.h` and no
+  # struct or inline function. What a debug build loses by it is in docs/subsystems/ecs.md,
+  # "flecs' counters are off".
+  target_compile_definitions(flecs_static PUBLIC FLECS_DISABLE_COUNTERS)
 endif()

@@ -17,15 +17,15 @@
 // between them, which is exactly the shape `read_ranges_async` puts on the Efficiency pool.
 //
 // `read_queued` is the deep queue (roadmap W54): a group of ranged reads issued from the calling
-// thread with up to `depth` in flight at once — overlapped reads on Windows — instead of one read a
-// job, so a caller with four hundred small ranges keeps the device's queue full without a pool of
-// threads to block in each read. A handle opened `ReadMode::unbuffered` bypasses the OS's cache.
+// thread with up to `depth` in flight at once — overlapped reads on Windows, the kernel's ring
+// (io_uring) on Linux behind the tunable `io.queued_reads`, off — instead of one read a job, so a
+// caller with four hundred small ranges keeps the device's queue full without a pool of threads to
+// block in each read. A handle opened `ReadMode::unbuffered` bypasses the OS's cache.
 //
 // A file mapped read-only is `mapped_file.h`'s (T182).
 //
-// Not here (yet): file watching, the content-addressed blob store (domain/ddc),
-// io_uring (POSIX `read_queued` reads in order, one at a time), and DirectStorage-style GPU
-// decompression behind the same request shape.
+// Not here (yet): file watching, the content-addressed blob store (domain/ddc), and
+// DirectStorage-style GPU decompression behind the same request shape.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -268,6 +268,8 @@ class FileHandle {
   void* native() const noexcept { return handle_; }
 #else
   bool valid() const noexcept { return handle_ >= 0; }
+  // The file descriptor, for `read_queued`'s reads through the kernel's ring; -1 when closed.
+  int native() const noexcept { return handle_; }
 #endif
   // The size the file had when it was opened, which is what `read_at` clamps against.
   u64 size() const noexcept { return size_; }
@@ -337,15 +339,23 @@ struct QueuedReadStats {
 // rest are still read.
 //
 // On Windows each read is an overlapped `ReadFile` with an event of its own (a pool kept per
-// thread), so `depth` reads are queued at the device together and no thread blocks in one; on
-// POSIX the reads are `pread` in order, one at a time (io_uring is the next step, W54). Requests
-// **complete in order**: `on_completed(context, i)` runs after request i has landed and before
-// request `i + depth` is issued, so a caller may reuse the destination of request i for request
-// i + depth — a ring of `depth` buffers serves any number of requests. `depth` is clamped to 1 ..
-// `k_max_queue_depth`. Allocates nothing once the thread's event pool is as deep as asked.
+// thread), so `depth` reads are queued at the device together and no thread blocks in one. On
+// POSIX the reads are `pread` in order, one at a time; on Linux, with the tunable `io.queued_reads`
+// on (it is off) and a kernel that gives the process a ring (`queued_reads_ring_usable`), they go
+// through io_uring instead, `depth` in flight on a ring kept per thread, every status and count
+// what `pread` gives the same file and range. Requests **complete in order** on every path:
+// `on_completed(context, i)` runs after request i has landed and before request `i + depth` is
+// issued, so a caller may reuse the destination of request i for request i + depth — a ring of
+// `depth` buffers serves any number of requests. `depth` is clamped to 1 .. `k_max_queue_depth`.
+// Allocates nothing once the thread's event pool, or its ring, is as deep as asked.
 bool read_queued(std::span<AsyncRangeRead> requests, u32 depth,
                  ReadCompleted on_completed = nullptr, void* context = nullptr,
                  QueuedReadStats* stats = nullptr) noexcept;
+// Whether this process can make the ring `io.queued_reads` reads through: Linux, a kernel with
+// io_uring's plain read (5.6), and nothing refusing the setup call (a container's seccomp profile,
+// `kernel.io_uring_disabled`). Probed once a process; false on every other platform. It says
+// nothing of the switch.
+bool queued_reads_ring_usable() noexcept;
 
 // The synchronous form, for a caller with one range and no job system: opens, reads, closes.
 // A caller with more than one range of the same file opens a `FileHandle` instead.
