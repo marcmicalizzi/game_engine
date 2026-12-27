@@ -548,6 +548,11 @@ int build(const BuildCommandOptions& options_in) {
     // container.
     loose.set("outside", JsonValue(a.vertices_outside));
     loose.set("outside_farthest_m", JsonValue(a.farthest_outside));
+    // And what that box left no room for, which only the build knows: the pairs it did not make,
+    // the parts given less than their area, and the area those are short of.
+    loose.set("pairs_left", JsonValue(a.pairs_left));
+    loose.set("cut_short", JsonValue(a.cut_short));
+    loose.set("area_lost_m2", JsonValue(a.area_lost));
     // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
     // or the other, and a build that was not asked has not looked, nor added up any moves.
     if (a.closed_parts + a.open_parts != 0) {

@@ -671,7 +671,8 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
 
   // The coarser levels' vertices outside the finest level's box, which stretch that grid (G355;
   // geometry.md, "A grown island stays inside its source"). `build` prints the same two keys, each
-  // primitive against its own box; here the box is the whole mesh's.
+  // primitive against its own box; here the box is the whole mesh's. What `build` says beside them,
+  // the area that box cost, no container records.
   const geometry::LodReach reach = geometry::measure_lod_reach(data.mesh);
   JsonValue loose_islands = JsonValue::object();
   loose_islands.set("outside", JsonValue(reach.vertices));

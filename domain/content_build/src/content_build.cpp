@@ -1330,6 +1330,9 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     out.loose_islands.closed_grown += a.closed_grown;
     out.loose_islands.closed_left += a.closed_left;
     out.loose_islands.open_short += a.open_short;
+    out.loose_islands.pairs_left += a.pairs_left;
+    out.loose_islands.cut_short += a.cut_short;
+    out.loose_islands.area_lost += a.area_lost;
     // Each primitive against its own box, which the merged mesh's holds.
     out.loose_islands.vertices_outside += a.vertices_outside;
     out.loose_islands.farthest_outside =

@@ -288,6 +288,18 @@ void check_bound_counts(const Output& built, bool asked) {
   REQUIRE(loose->find("outside_farthest_m") != nullptr);
   REQUIRE(loose->find("outside_farthest_m")->get_f64(farthest));
   CHECK(farthest == 0.0);
+  // What that box left no room for (G355): nothing either.
+  for (const char* key : {"pairs_left", "cut_short"}) {
+    CAPTURE(std::string(key));
+    u64 count = 1;
+    REQUIRE(loose->find(key) != nullptr);
+    REQUIRE(loose->find(key)->get_u64(count));
+    CHECK(count == 0);
+  }
+  f64 area_lost = 1.0;
+  REQUIRE(loose->find("area_lost_m2") != nullptr);
+  REQUIRE(loose->find("area_lost_m2")->get_f64(area_lost));
+  CHECK(area_lost == 0.0);
   // And how tightly the clusters hold their triangles (R546), over the finest level and over every
   // level, whose clusters are the summary's own two counts; each set of figures in its order.
   const JsonValue* shape = line.find("cluster_shape");

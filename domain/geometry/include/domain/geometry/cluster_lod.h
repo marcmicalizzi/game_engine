@@ -136,12 +136,12 @@ struct ClusterLodOptions {
   // along its open border, for half the card's width of error) and a bought tree stands bare
   // (roadmap T147). With this set, a group whose free islands the
   // regular simplifier cannot halve, or halves by halving each card, is coarsened **by islands**:
-  // one of each neighbouring pair removed whole, the other grown until it covers the area of both
-  // (new vertices, each standing for the corner it was copied from, none of them outside the
-  // source's box: geometry.md, "A grown island stays inside its source"), and the level's error the
-  // **covered size** of what it removed: the side of the square whose area is the most the island
-  // can cover on a screen (geometry.md, "What the eye loses when an island goes"), which for a
-  // compact island is near its width and for a twig or a needle far under its length; and any
+  // one of each neighbouring pair removed whole, the other grown until it covers the area of both,
+  // or as much of it as the source's box has room for (new vertices, each standing for the corner
+  // it was copied from: geometry.md, "A grown island stays inside its source"), and the level's
+  // error the **covered size** of what it removed: the side of the square whose area is the most
+  // the island can cover on a screen (geometry.md, "What the eye loses when an island goes"), which
+  // for a compact island is near its width and for a twig or a needle far under its length; and any
   // simplifier's result admits to at least the covered size of every island it removed whole. It
   // reads nothing but the triangles: no material, no generator. A group that is one connected
   // surface is built exactly as before, and so is every heightfield (`up`). False is the build
@@ -243,6 +243,15 @@ struct AggregateStats {
   // adds up: the error a cut goes by says less than that corner has moved. Counted, and nothing
   // done about it; a build that was not asked keeps no sums to count it by.
   u32 open_short = 0;
+  // What the source's box left no room for (geometry.md, "A grown island stays inside its source"),
+  // on every build with the rule on. Pairs left as they were because the survivor, one no group's
+  // box holds, could have had under three quarters of the area of both, counted as `closed_left`
+  // is; islands given less than the area they were to have, by a pairing or by a regular level's
+  // giving back; and the area those are short of, in square metres of the mesh. The last two are
+  // summed over every group of every level, so a loss a level hands to the next is not the mesh's.
+  u32 pairs_left = 0;
+  u32 cut_short = 0;
+  f64 area_lost = 0.0;
   // Where the levels above the finest stand against it (`measure_lod_reach`): the vertices outside
   // the source's box, and how far out the farthest is, in the mesh's own metres. Measured on every
   // build with the rule on, of the levels it made and not of a caller's authored ones.

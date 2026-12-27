@@ -371,9 +371,12 @@ position with it and no caller pinned it. For every group that is not a heightfi
    card), the group is **coarsened by islands** instead. The free islands are ordered along a
    Morton curve of their centres and paired; of each pair the smaller in area is **removed whole**
    and the other **grown** until it has the area of both ("A long island is thickened", below,
-   has how), so the pair's covered area is exactly what it was and the group's triangles halve.
-   The level's error is the **covered size of the largest island removed** ("What the eye loses
-   when an island goes", below; until the second leg it was the island's extent) or, if larger,
+   has how), so the group's triangles halve and the pair's covered area is what it was, where the
+   survivor has the room: one that would leave the source's box is moved, or grown along the axes
+   that are free, and where that is not enough it is cut short and counted, or the pair is left
+   ("A grown island stays inside its source", below). The level's error is the **covered size of the
+   largest island removed** ("What the eye loses when an island goes", below; until the second leg
+   it was the island's extent) or, if larger,
    the farthest a grown corner moved; islands that are not free pass through untouched. A survivor
    that is a closed part can be held to a box ("A closed part stays inside its group's box",
    below). If that removes too little to count as a level (upstream's stuck threshold, 0.85)
@@ -381,10 +384,11 @@ position with it and no caller pinned it. For every group that is not a heightfi
 3. Otherwise the regular result stands, or the sloppy one where upstream takes it, and **its
    error is raised to the covered size of every island it removed whole**, free or not.
 4. **A regular result gives every shrunk leaf its area back** (`restore_island_area`; Nanite's
-   Preserve Area, above). Collapsing an island with an open border can only cut its outline's
-   corners, so each level leaves a leaf a little smaller, and over a DAG's levels a crown thins by
-   a third without any one level losing a quarter: the first build of this rule, without this
-   step, kept the island tree 88 % of its area at 10 m and 74 % at 100 m. So every free island
+   Preserve Area, above), as far as the source's box has room for it (below, again). Collapsing an
+   island with an open border can only cut its outline's corners, so each level leaves a leaf a
+   little smaller, and over a DAG's levels a crown thins by a third without any one level losing a
+   quarter: the first build of this rule, without this step, kept the island tree 88 % of its area
+   at 10 m and 74 % at 100 m. So every free island
    with an open border (an edge of one triangle) that is small against its group (a quarter of
    the group's radius at most, `k_island_part_of_group`: a ground plane or a banner is an open
    island too, and scaling one about its centre would move everything on it) is grown about its
@@ -506,10 +510,10 @@ and by a fifth at the sixth).
 library, `SceneDesc::lod` for the renderer's own import, and one constant for all three,
 `k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
 would build every import again to do it; it comes on by default only on the owner's word, after
-pictures. Not asked for, a build is the one before the rule: the same bytes under the same key, the
-source never asked which of its parts are closed. Beyond a branch it pays one thing, by reading: the
-record of how an island grows (`Growth`), one an island of a group while the group is coarsened or
-given its area back, was 192 bytes with the box in it where it had been 64, and is 232 with what
+pictures. Not asked for, this rule changes no byte of a build, and the source is never asked which
+of its parts are closed. Beyond a branch it pays one thing, by reading: the record of how an island
+grows (`Growth`), one an island of a group while the group is coarsened or
+given its area back, was 192 bytes with the box in it where it had been 64, and is 256 with what
 the next section adds (G355). It bounds the loose-island rule and does nothing without it. The part
 borders (below) are asked for apart from it, and the two may be asked for together.
 
@@ -578,17 +582,17 @@ which may span the gap between two. A closed part beside grown open ones is held
 widened. A removed part is still scored by what it covered and not by how far away the rest is. A
 far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the
 row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside
-its house and not inside its own side of it, and the sum for open islands, whose errors have the same fault and would move every bought tree;
-`open_short`, below, counts the groups it would touch. With it go the measured cost in triangles of a
-real building and a pile, and pictures of both.
+its house and not inside its own side of it, and the sum for open islands, whose errors have the
+same fault and would move every bought tree; `open_short`, below, counts the groups it would touch.
+With it go the measured cost in triangles of a real building and a pile, and pictures of both.
 
 A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
 `coarsest_triangles`, whatever was asked. Five counts inside `loose_islands` come only with
 `--bound-closed-parts`: `closed_parts` and `open_parts` of the source, `closed_grown` of
 `islands_grown`, `closed_left`, the pairs left for want of room in every group the rule was tried
 on, and `open_short`, the groups whose error is under the sum of the moves of an open part's corner.
-A build that was not asked adds up no moves. `emptied`, `outside` and `outside_farthest_m` are there
-whatever was asked: the next two sections.
+A build that was not asked adds up no moves. `emptied`, `outside`, `outside_farthest_m`,
+`pairs_left`, `cut_short` and `area_lost_m2` are there whatever was asked: the next two sections.
 
 ### A grown island stays inside its source
 
@@ -607,24 +611,39 @@ before the first level; a primitive of an import is a source of its own. `grow_l
 island grows, as before, and where every corner lands inside the box nothing more is done.
 Otherwise:
 
-1. **Where it would be longer than the box along an axis it is grown less**, by the share of its
-   growth that fits, on every axis alike. For growth in every direction that is the largest scale
-   that fits; for growth across its own length it can be a little under. Never under no growth: a
-   part as long as the box already keeps its own vertices, and no part is shrunk.
-2. **It is moved back inside**, whole, by the least that will do on each axis. One scale and one move
-   for all its corners, so it keeps its shape; the last rounding alone is held to the box's sides.
+1. **Where it would be longer than the box along an axis it is stretched instead**, about the same
+   centre, by a scale of its own on each axis of the mesh. No axis takes more than fits it, 1 where
+   the part spans the box already, and all take one common factor up to that: the one at which the
+   part's triangles, measured, have the area it was to have. The area rises with the factor, so it
+   is found by halving the range from 1 to the widest stretch an axis has room for, 40 times
+   whatever the part (`k_stretch_steps`), to a 2^40th of that range. An axis the part is thinner on
+   than one step of the 16-bit grid is left alone (`k_stretch_flat`). No part is shrunk.
+2. **It is moved back inside**, whole, by the least that will do on each axis; the last rounding
+   alone is held to the box's sides. A part that had the room keeps its shape.
 3. **The level's error takes the farthest that a corner of it moved**, measured, the move back
    included, where an island that fits counts for what `grow_least` says.
+4. **A pair whose survivor could have under three quarters of the area of both is not made**
+   (`k_island_area_kept`, the closed part's measure, above): both stay drawn, and the group goes on
+   as it does there. The growth is fitted before the other part is removed, so nothing is undone. A
+   regular level's giving back has no pair to leave: the area is gone, and the part takes what fits.
+
+**Why each axis for itself.** The axis with no room is most often the thin one: boards all as thick
+as their wall, pavers on a flat tile, pickets of one height. With one scale for the whole part, as
+this was first written, none of those could grow at all, and a level of them drew half the area. A
+board now grows along its wall and a picket along its fence.
 
 So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
-source alone would have. **The price is area**: an island grown less covers less than its pair did,
-the difference is lost at that level, and no error or count says so (`islands_grown` counts it like
-any other). A part as long as the source on one axis cannot grow at all, even across its length, and
-its neighbour's area is lost whole. A closed part held to its group's box (above) is
-inside this one already, and is never fitted. For a part that is open, or closed in a build that did
-not ask for that rule, this is the one bound there is: a house's walls still grow past each other,
-and no longer past the house. The figures the section above gives for builds that did not ask are
-from before this rule.
+source alone would have. **The price is area, and it is counted**: a part given at least three
+quarters and less than the whole is one of `cut_short`, and what it is short of goes to
+`area_lost_m2`. A part that spans the box on every axis keeps its own vertices, and what it was to
+have is all short. No error says any of it. And **shape**: a stretched part is not the part scaled,
+and where one axis alone is free it takes the whole of the growth. A sheet that spans the box along
+two axes and is uneven along the third has its unevenness raised, up to the box's own height, for
+the little area that gains; nothing bounds that but the box, the three quarters and the error, which
+admits to the move. A closed part held to its group's box (above) is inside this one already, and is
+never fitted. For a part that is open, or closed in a build that did not ask for that rule, this is
+the one bound there is: a house's walls still grow past each other, and no longer past the house.
+The figures the section above gives for builds that did not ask are from before this rule.
 
 **What moves.** An island that fits takes the same operations in the same order, so a mesh with no
 corner outside has the bytes it had. Which meshes those are is known only by building them, so the
@@ -645,12 +664,21 @@ generator building its own levels; in `stats` it reads what its authored levels 
 among them, which no island rule made. An import built with the rule reads 0 in `build`; one built
 before it reads in `stats` how far it had gone.
 
+Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
+every group the rule was tried on; `cut_short`, the parts given less than their area; and
+`area_lost_m2`, what those are short of. They are summed over the groups of every level and the
+primitives in their order, so they say how often and how much and are not the area a cut lacks.
+`stats` does not print them: a container keeps its levels and not what they were to have been.
+
 **What is not established** (2026-12-27): it is written, and not built or run. The figures of the
 tests are by hand: the edge slab of a 1,024 m tile of 60 m slabs would stand 12.4 m outside after
-one pairing and 30 after two, and a sheet of 60 m in a box 70 by 80 grows to 70 of the 84.9 it asks
-for. Whether real imports hold such corners, and how far out, is not measured (`stats` says it of
-those already built); nor which of the tests' golden bytes move; nor what it does to the coarse
-levels of an imported tree, whose outermost leaves are the parts it moves in; nor the build time.
+one pairing and 30 after two; a sheet of 60 m square in a box 70 by 80 becomes the box, 5,600 m² of
+its pair's 7,200; a board leaning through its wall's thickness grows by 1.495 along the wall's two
+other axes and keeps the pair's area. Whether real imports hold such corners, and how far out, is
+not measured (`stats` says it of those already built); nor the area their coarse cuts draw before
+and after, and how much of it is cut short; nor which of the tests' golden bytes move; nor what it
+does to the coarse levels of an imported tree, whose outermost leaves are the parts it moves in; nor
+the build time.
 
 ### A group simplified to nothing
 
