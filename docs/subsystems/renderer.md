@@ -2688,7 +2688,9 @@ and metal alike:
 - **A puddle's film, though it lies on the ground's layers** (W409, not yet built;
   [standing water](terrain.md#standing-water)): at most one ray a pixel whose film is past about four
   fifths, counted with the rest. A scene that states standing water is a reflecting scene whatever
-  its materials say, so it carries the eye's shell below.
+  its materials say, so it carries the eye's shell below. The ray is the mirror's with
+  [the glossy band](#glossy-reflections-between-a-mirror-and-a-matte) on too: what the band leaves
+  goes to the ambient, and a puddle's to the sky along its mirrored view.
 
 **The ray and its hit.** From the reconstructed point lifted along the geometric normal by
 `ray_offset` (the receiver's own grid, as a shadow ray leaves), along the view reflected off the
