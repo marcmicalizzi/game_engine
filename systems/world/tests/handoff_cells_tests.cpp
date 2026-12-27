@@ -500,8 +500,8 @@ struct ThreeRocks {
 // of mapped memory. Every step of a walk holds `tile_own` to its contract, and the stats and the
 // tail to the runs. **Since W449 a yielded tile keeps what the load's meshes draw**, here its
 // patches, near and far, and gives up its rocks alone: so its cells are those of the patches, and
-// the same contract holds with them there. (A tile with nothing left lists nothing and holds no
-// cell, as before: `refused_tiles_tests.cpp` has one, and the next case a fresh block by hand.)
+// the same contract holds with them there. (A tile with nothing left is fresh and holds no cell, as
+// before: no tile here is one, and the next case asks `own_run` of a fresh tile by hand.)
 TEST_CASE("handoff cells: a tile the mesh room yields keeps its patches and their cells") {
   const test::TempDir tmp("world_handoff_yield");
   REQUIRE(tmp.ok());
