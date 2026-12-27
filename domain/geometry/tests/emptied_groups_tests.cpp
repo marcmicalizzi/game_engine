@@ -4,8 +4,8 @@
 //
 // The arm: with `simplified.empty() ||` taken out of `build_lod_groups` (cluster_lod.cpp) the group
 // is given a parent error with nothing above it, and both cases below fail, the first at "every
-// cluster of the studs is in the cut" and the second at "the studs' page is a root". The counts they
-// require first do not depend on it.
+// cluster of the studs is in the cut" and the second at "the studs' page is a root". The counts
+// they require first do not depend on it.
 //
 // **Why the studs simplify to nothing**, from the simplifier's code (meshoptimizer v1.2) and not
 // from a run. A stud is every other face of an octahedron: six corners, four triangles, each two of
@@ -235,11 +235,11 @@ TEST_CASE("emptied groups: a group simplified to nothing is drawn at every cut")
   check_every_cut(true);
 }
 
-// A mesh streamed by pages. A page is held from the start where a group on it has no coarser version
-// (`k_page_root`); a missing page of any other group is asked for by the clusters above the group. A
-// group with a parent error and nothing above it has neither, so with a page to itself it is never
-// asked for. `PageResidencyManager` and `select_lod_streaming` are the rule the GPU's cull pass and
-// the renderer's streamer follow, and answer it with no device.
+// A mesh streamed by pages. A page is held from the start where a group on it has no coarser
+// version (`k_page_root`); a missing page of any other group is asked for by the clusters above the
+// group. A group with a parent error and nothing above it has neither, so with a page to itself it
+// is never asked for. `PageResidencyManager` and `select_lod_streaming` are the rule the GPU's cull
+// pass and the renderer's streamer follow, and answer it with no device.
 TEST_CASE("emptied groups: a streamed mesh holds the page of a group simplified to nothing") {
   Joined joined;
   build_joined(false, joined);

@@ -70,6 +70,7 @@ TEST_CASE("content_build: an import's parts meet at every pair of levels, on any
     Import other;
     import_wall(path, tmp.file("many.clusters"), true, workers, other);
     CHECK(other.result.hash == held.result.hash);
+    CHECK(other.result.loose_islands.emptied == held.result.loose_islands.emptied);
   }
 
   // One material a part, so the container's own map says which part a cluster is.
@@ -108,7 +109,9 @@ TEST_CASE("content_build: a closed solid of three materials is imported closed a
   held.data.build_key = 0;
   const u64 hash = geometry::cluster_file_hash(held.data);
   const u32 clusters = held.data.mesh.mesh.clusters.size();
-  MESSAGE("the imported slab: " << clusters << " clusters, hash " << hash);
+  MESSAGE("the imported slab: " << clusters << " clusters, "
+                                << held.result.loose_islands.emptied
+                                << " groups simplified to nothing, hash " << hash);
   CHECK(clusters == 469);
   CHECK(hash == 12945556119604217550ull);  // taken on MSVC, 2026-12-27
 }
