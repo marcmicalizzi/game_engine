@@ -263,6 +263,11 @@ TEST_CASE("static town: the load reads what build-all built, and says what the s
     blocks = blocks || ((*owners)[i].find("name")->as_string() == "device-local blocks" &&
                         (*owners)[i].find("committed_mib") != nullptr);
   CHECK(blocks);
+  // The script brackets a load by the end of the run before it and the start of its own flight.
+  const JsonValue* machine = summary.find("machine_state");
+  REQUIRE(machine != nullptr);
+  CHECK(machine->find("start") != nullptr);
+  CHECK(machine->find("end") != nullptr);
   f64 main_ms = -1.0;
   f64 loaded_ms = -1.0;
   f64 scene_ms = -1.0;

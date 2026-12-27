@@ -159,6 +159,7 @@ exit 0
 param([Parameter(Position = 0)][string]$Action, [string]$Purpose, [string]$Exec)
 Add-Content -LiteralPath $env:STATIC_TOWN_TEST_CALLS -Value 'lock'
 if (@(Get-Content -LiteralPath $env:STATIC_TOWN_TEST_CALLS | Where-Object { $_ -eq 'lock' }).Count -gt 2) { exit 9 }
+# test-child: direct, since this is the stand-in lock tool's own text.
 & pwsh -NoProfile -Command $Exec
 exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath (Join-Path $tree 'gpu-lock.ps1') -Encoding utf8

@@ -121,6 +121,17 @@ constexpr Setting k_settings[] = {
     {"town", k_town_classes, 3, 30, 13, 150, true},
 };
 
+// `first` is where a class starts and `share` how far it goes, so a table says one spread twice.
+constexpr bool shares_add_up(const Setting& setting) {
+  u32 at = 0;
+  for (u32 c = 0; c < setting.class_count; ++c) {
+    if (setting.classes[c].first != at) return false;
+    at += setting.classes[c].share;
+  }
+  return at == setting.group;
+}
+static_assert(shares_add_up(k_settings[0]) && shares_add_up(k_settings[1]));
+
 // Mesh i's place in its group, whatever the seed.
 u32 place_of(const Setting& setting, u32 index) {
   return (index % setting.group) * setting.stride % setting.group;
