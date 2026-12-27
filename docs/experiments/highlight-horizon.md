@@ -161,9 +161,9 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 ## The table
 
-What the case printed on 2026-12-27 (msvc-debug; the case takes about 2 s): each form less the sum, over
-2,944 points, for a metal of F0 1 but in the last two columns. A place is roughness, n·v, tilt and
-azimuth in degrees. The mean is of the error's size.
+What the case printed on 2026-12-27 (about 2 s in msvc-debug; Clang and GCC print the same digits): each
+form less the sum, over 2,944 points, for a metal of F0 1 but in the last two columns. A place is
+roughness, n·v, tilt and azimuth in degrees. The mean is of the error's size.
 
 | Form | Largest | Where | Mean | Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n·v | Largest, F0 0.04 | Mean, F0 0.04 |
 |---|---|---|---|---|---|---|---|---|---|---|
