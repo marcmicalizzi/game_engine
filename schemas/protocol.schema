@@ -2219,8 +2219,9 @@ struct TestCheck @version(1) {
 
 /// How much of a tissue body its validators did not check, and why: the regions a thickness field
 /// names whose thickness could not be measured. The same object as `not_checked` in the line
-/// `engine-content tissue validate` prints. All zero and empty when every such region was checked,
-/// and when the call named no tissue or one that could not be read.
+/// `engine-content tissue validate` prints. `regions` and `nodes` are zero and the lists empty when
+/// every such region was checked; the totals count checked regions too, and are zero only when the
+/// call named no tissue, one that could not be read, or one with no such region.
 struct TissueNotChecked @version(1) {
   /// Regions not checked, of those whose thickness was to be measured.
   regions: u32 = 0
@@ -2238,8 +2239,8 @@ struct TissueNotChecked @version(1) {
 // that number is the @since of `outcome` and `not_checked`. Not @additive: `ok` says more than it
 // did, and an older `ok` must not be read as this one.
 struct RunTestsResult @version(1) @C85_RUN_TESTS_RESULT_VERSION_OWED(version) {
-  /// No error-severity check failed, and nothing in `not_checked`: a check that did not check is
-  /// not a pass. `outcome` says which of the two it was when false.
+  /// No error-severity check failed, and `not_checked` names no region: a check that did not check
+  /// is not a pass. `outcome` says which of the two it was when false.
   ok: bool = false
   /// "pass" (`ok`), "fail" (an error-severity check failed, whatever else was not checked) or
   /// "not_checked" (none failed, and a part of the tissue was not checked, so it is neither).
