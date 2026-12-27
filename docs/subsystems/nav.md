@@ -390,14 +390,14 @@ and the same tiles and links give the same answers in any order; whatever order 
 land in, its estimate is the same to the bit where two ways into a region are equal, where two
 regions tie in the queue, by tile and by component and after a rebuild in place, where two doorways
 or a doorway and a link join the same two regions, and over seeded worlds handed over in shuffles,
-and the shorter of two unequal ways is given; its search takes the reference search's route, region for region, over 3,200 seeded graphs built to tie and
-over rows where nearly every region ties at once; the queue coalesces a doubly-requested tile into
-one build with the second input, runs builds off the calling thread and applies on it, works with no
-job system at all, applies nine tiles in tile order, serves the nearest observer first, evicts at
-the pending cap, drains under the starvation guard, removes a tile whose floor was destroyed, and
-refuses a bad request before copying anything; and crowd agents walk to a target, walk around a
-wall, respect their cap, fail every call on a stale handle, refuse a target with no mesh near it,
-and refuse to start without one.
+and the shorter of two unequal ways is given; its search takes the reference search's route, region
+for region, over 3,200 seeded graphs built to tie and over rows where nearly every region ties at
+once; the queue coalesces a doubly-requested tile into one build with the second input, runs builds
+off the calling thread and applies on it, works with no job system at all, applies nine
+tiles in tile order, serves the nearest observer first, evicts at the pending cap, drains under the
+starvation guard, removes a tile whose floor was destroyed, and refuses a bad request before copying
+anything; and crowd agents walk to a target, walk around a wall, respect their cap, fail every call
+on a stale handle, refuse a target with no mesh near it, and refuse to start without one.
 
 The size table pins `TileCoord` and the two handles at 8 bytes, `PathFilter` at 28, `NavPoint` at
 24, `PathResult` at 12, `RaycastHit` at 32, `TileRegionInfo` at 44 and `TilePortal` at 24 (the
