@@ -213,7 +213,7 @@ own work), and what it left, two choices for the owner among them, is carried by
 The opposite case, every pass of a frame up by a like amount, is what the frame budgets record of a
 flight as its common rise ([bench](../subsystems/bench.md#frame-budgets), "A common rise, read from
 the flight's own records"; it decides nothing, and this step does not read it): by that rule the
-state above is one pass alone up, and is not counted.
+state above is no common rise.
 
 **The second red, and the first read with its pair** (gate b92, 2026-12-12; roadmap R395). `gi sample`
 read 0.567 ms over its 0.484 on the gate's first flight, which its summary called quiet (33 GB free,
