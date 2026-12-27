@@ -58,3 +58,5 @@ terrain_footprint_reads 689 10.5  # b80-F31, the shader cache's stored measureme
 terrain_full_reads 689 10.8  # b80-F31, the shader cache's stored measurement
 path_trace_terrain 644 4.0  # b80-F31, the shader cache's stored measurement
 path_trace_reach 593 9.1  # W430 (2026-12-27), msvc-debug, other builds beside it
+path_trace_water 901 12.7  # T500 (2026-12-27), the shader cache's stored measurement
+path_trace 483 5.4  # T500 (2026-12-27), the shader cache's stored measurement
