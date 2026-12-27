@@ -193,9 +193,9 @@ constexpr u32 k_source_path_kind = 14;
 // section 39 appears. The empty sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 //
 // G346 (2026-12-26): the fixture's two primitives share column 64, whose 129 points are now held
-// at every level, so every section the coarse levels are in moved, and row 15 with the build key:
-// rows 1 to 8, 12, 13, 15 to 17 and 30, taken on MSVC. 729 clusters, from 723. The rest are the
-// hashes they were.
+// at every level, so the coarse levels' sections moved, and row 15 with the build key: rows 1 to 8,
+// 12, 13, 15, 16 and 30, taken on MSVC. 729 clusters, from 723. The rest are the hashes they were,
+// row 17 (`page_children`) among them, which was taken again and is the same.
 constexpr SectionHash k_golden[] = {
     {1, 0xb09f4a8e83eaf363ull},   // clusters
     {2, 0x3a69e5629a2102c1ull},   // lod
