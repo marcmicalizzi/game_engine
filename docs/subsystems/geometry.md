@@ -510,7 +510,8 @@ asked for together.
   the distance of each such vertex from the corner it stands for. A regular level never gives a
   closed part its area back (step 4 above), though a level may have opened it: the sloppy simplifier
   keeps one of two triangles that name the same three corners the same way round, so a flat part
-  whose two faces are wound alike comes out a sheet with one.
+  whose two faces are wound alike comes out a sheet with one. A part wound one way all over keeps
+  two triangles on every edge, so this is for parts whose pieces are wound differently.
 - **An open island is as it was**: the same growth and the same error, no box and no sum, and a mesh
   with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
   holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
