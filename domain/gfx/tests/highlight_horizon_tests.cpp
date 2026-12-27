@@ -306,8 +306,9 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
         REQUIRE(sums.above.back().at(f0) / whole == 0.0);
       }
 
-      // The Fresnel's two parts, as the lobe returns them and as the resolve's fit has them. Where
-      // the fit's bias is over zero the two are its reflectance, the number the resolve weighs its
+      // The Fresnel's two parts, as the lobe returns them and as the resolve's fit has them. The
+      // fit's bias is the resolve's reflectance at F0 0, which it holds at zero as well; where that
+      // is over zero the two parts are its reflectance at every F0, the number it weighs its
       // ambient highlight by.
       const horizon::Weights summed{sums.whole.scale(), sums.whole.bias()};
       const horizon::Weights fitted = horizon::fitted_weights(roughness, n_dot_v);
@@ -315,7 +316,9 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
       REQUIRE(summed.bias > 0.0);
       REQUIRE(fitted.scale > 0.0);
       REQUIRE(fitted.bias >= 0.0);
-      if (fitted.bias > 0.0) {
+      const double at_zero = ref::env_specular(ref::splat(0.0), roughness, n_dot_v).x;
+      worst_weights = std::max(worst_weights, std::fabs(fitted.bias - at_zero));
+      if (at_zero > 0.0) {
         for (const double f0 : k_f0s)
           worst_weights = std::max(
               worst_weights, std::fabs(f0 * fitted.scale + fitted.bias -
