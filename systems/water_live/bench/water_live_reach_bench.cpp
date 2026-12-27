@@ -7,7 +7,8 @@
 // - water_live.reach.whole_* and .wet_* are the card's step, every cell or the wet workgroups alone
 //   (StepOptions::wet_groups), over the one rectangle a live area is today. The card has no tiles
 //   that wake and retire until W253's next form, so a tile's milliseconds and bytes here are the
-//   rectangle's over the tiles it covers. They need a card.
+//   rectangle's over the tiles it covers. They need a card, and a bench does not take the machine's
+//   GPU lock by itself: pass --gpu-lock to this executable, or -GpuLock to tools/dev.ps1 bench.
 // - water_live.reach.tiles_* is the reference's TiledArea in double on one CPU thread, every tile
 //   awake (each holds some of the water at every share). It needs none.
 //

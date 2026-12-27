@@ -55,11 +55,11 @@ Of each gather step, the step's length pass (one workgroup reducing a record per
 **Not measured (2026-12-25)**: the bench is written, and this section has no figure until it has run on a card. The grids above are squares of one state each; `water_live.reach.*` steps a generated winding channel and the tributary that joins it (`systems/water_live/tests/winding_reach.h`), two rows of tiles of 64 cells a side at 0.25 m, 8, 16, 32 and 64 tiles, with a tenth, a quarter, a half and all of the cells wet.
 
 - **What it reports.** Milliseconds a sub-step (median and p95) and that over the tiles; the bytes a tile, the allocator's count around `DeviceStep::create` on the device's side and the host's; and, with `StepOptions::wet_groups`, how many workgroups ran. `whole_*` is the switch off and `wet_*` on.
-- **A tile's figure is the rectangle's share.** The card has no tiles that wake and retire until W253's next form, so what is stepped is the one rectangle a live area is today, divided by the tiles it covers. `tiles_*` stands beside it: the reference's `TiledArea` in double on one CPU thread with every tile awake, which needs no card and says nothing about the card's time.
+- **A tile's figure is the rectangle's share.** The card has no tiles that wake and retire until W253's next form, so what is stepped is the one rectangle a live area is today, divided by the tiles it covers. `tiles_*` stands beside it: the reference's `TiledArea` in double on one CPU thread with every tile awake, at a tenth and at all of the cells wet only, which needs no card and says nothing about the card's time.
 - **The share stays the one named.** The wet cells are counted out, nearest the two centrelines first; the dry ones are banks a metre over the water; and the state is put back every 256 steps, about 5 s at the 0.018 s step its deepest water allows at the start (*derived* from the step rule), in which it moves some 4 m of the shortest reach's 64. The least share seen is printed beside the share asked for.
 - **What it leaves out.** Its ends are open edges, which take no pass of their own; a river fed by a discharge runs the edges' pass too.
 
-`engine_water_live_bench.exe --filter=water_live.reach.* --gpu-lock --wait-quiet=<s>`.
+`engine_water_live_bench.exe --filter=water_live.reach.* --gpu-lock --wait-quiet=<s>`. The lock is the flag's: a bench, unlike a test, opens its device without taking the machine's GPU lock, so a run on a card passes `--gpu-lock` here or `-GpuLock` to `tools/dev.ps1 bench`.
 
 ## Holding the card to the reference
 
