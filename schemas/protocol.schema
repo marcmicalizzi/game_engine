@@ -2239,7 +2239,8 @@ struct TissueNotChecked @version(1) {
 // Version 2 (C85) adds `outcome` and `not_checked`, and `ok` is no longer true over a body part of
 // which was not checked. A version-1 answer reads with `outcome` empty and `not_checked` all zero,
 // and its `ok` says only that no error check failed: an empty `outcome` is an outcome nobody
-// reported, which a reader says, and never a pass.
+// reported, which a reader says, and never a pass. A version-1 reader sees `ok` false whenever
+// anything was unchecked, so each direction fails safe and the step is additive.
 struct RunTestsResult @version(2) @additive(2) {
   /// No error-severity check failed, and `not_checked` names no region: a check that did not check
   /// is not a pass. `outcome` says which of the two it was when false.
