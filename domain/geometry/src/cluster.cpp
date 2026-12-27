@@ -482,6 +482,33 @@ Vec3 dequantize_position(const ClusterMesh& mesh, u32 vertex) noexcept {
               mesh.quant_origin.z + static_cast<f32>(mesh.quantized[i + 2]) * mesh.quant_scale};
 }
 
+namespace {
+
+// **How far a coordinate that did not move can come back from the grid** (G354; geometry.md, "What
+// the grid check allows"): half a step, and what the floats round away on the way there and back.
+// With `u` = 2^-24, the most one 32-bit operation is off as a share of its result, `o` the grid's
+// origin, `s` its step, `d` = p - o exactly and `q` the integer:
+//
+//   there   a = p - o, i = 1 / s, g = a * i    three roundings, each a share of its own result, so
+//                                              g is d / s to within 3u / (1 - 3u) of it
+//           q = round(g)                       exact, and no farther than half from g; it is never
+//                                              past 65535, so the clamp moves nothing
+//   back    w = q * s                          one more: u of q * s, or less
+//           r = o + w                          and one: u of |r|, or less
+//
+// so |r - p| <= s / 2 + d * 3u / (1 - 3u) + u * q * s + u * |r|. Nothing in it is chosen. It is
+// taken for each coordinate from that coordinate's own numbers, in double, where a difference of
+// two floats and `q * s` lose nothing that shows beside `u`.
+f64 grid_error_bound(f32 position, f32 origin, f32 step, u16 grid, f32 back) noexcept {
+  constexpr f64 u = 1.0 / 16777216.0;
+  const f64 s = static_cast<f64>(step);
+  const f64 d = std::fabs(static_cast<f64>(position) - static_cast<f64>(origin));
+  return 0.5 * s + d * (3.0 * u / (1.0 - 3.0 * u)) + u * (static_cast<f64>(grid) * s) +
+         u * std::fabs(static_cast<f64>(back));
+}
+
+}  // namespace
+
 bool validate_clusters(const ClusterMesh& mesh, std::span<const u32> source_indices,
                        const ClusterBuildOptions& options, std::string* error) {
   auto fail = [&](const char* what) {
@@ -492,19 +519,24 @@ bool validate_clusters(const ClusterMesh& mesh, std::span<const u32> source_indi
   if (mesh.vertices.size() != mesh.vertex_source.size())
     return fail("vertex_source does not match vertices");
 
-  // The 16-bit grid reproduces every float position within half a step.
+  // The 16-bit grid reproduces every float position within half a step and the floats' rounding.
   if (u64{mesh.quantized.size()} < u64{mesh.vertices.size()} * 3)
     return fail("quantized positions are missing or short");
   if ((mesh.quantized.size() & 1u) != 0)
     return fail("quantized positions are not padded to an even count");
   if (!(mesh.quant_scale > 0.0f)) return fail("quantization scale is not positive");
-  const f32 quant_tolerance = mesh.quant_scale * 0.5f + 1e-6f;
+  const f32 origin[3] = {mesh.quant_origin.x, mesh.quant_origin.y, mesh.quant_origin.z};
   for (u32 v = 0; v < mesh.vertices.size(); ++v) {
-    const Vec3 p = mesh.vertices[v];
-    const Vec3 q = dequantize_position(mesh, v);
-    if (std::fabs(q.x - p.x) > quant_tolerance || std::fabs(q.y - p.y) > quant_tolerance ||
-        std::fabs(q.z - p.z) > quant_tolerance)
-      return fail("a dequantized position is more than half a grid step from the original");
+    const Vec3 position = mesh.vertices[v];
+    const Vec3 decoded = dequantize_position(mesh, v);
+    const f32 p[3] = {position.x, position.y, position.z};
+    const f32 r[3] = {decoded.x, decoded.y, decoded.z};
+    for (u32 k = 0; k < 3; ++k) {
+      const f64 distance = std::fabs(static_cast<f64>(r[k]) - static_cast<f64>(p[k]));
+      if (distance >
+          grid_error_bound(p[k], origin[k], mesh.quant_scale, mesh.quantized[v * 3 + k], r[k]))
+        return fail("a dequantized position is more than half a grid step from the original");
+    }
   }
 
   // The skin binding stream: present or absent as a whole, weights that sum to exactly 255, and

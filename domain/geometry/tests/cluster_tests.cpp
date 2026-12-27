@@ -584,6 +584,110 @@ TEST_CASE("quantized positions: one grid per mesh, half a step of error, six byt
   CHECK(dequantize_position(mesh, 10000).x == 2.0f);  // out of range reads as the origin
 }
 
+namespace {
+
+constexpr const char* k_off_the_grid =
+    "a dequantized position is more than half a grid step from the original";
+
+// A strip one unit wide of `count` quads, its corners at whole multiples of `pitch` along x from
+// `start`.
+void make_strip(u32 count, f32 pitch, f32 start, Vector<Vec3>& positions, Vector<u32>& indices) {
+  positions.clear();
+  indices.clear();
+  for (u32 i = 0; i <= count; ++i)
+    for (u32 side = 0; side < 2; ++side)
+      positions.push_back(Vec3{start + static_cast<f32>(i) * pitch, static_cast<f32>(side), 0.0f});
+  for (u32 i = 0; i < count; ++i)
+    for (const u32 corner : {0u, 2u, 1u, 1u, 2u, 3u})
+      indices.push_back(i * 2 + corner);
+}
+
+}  // namespace
+
+// G354 (geometry.md, "What the grid check allows"): the check's slack is the rounding of the floats
+// between a position and its grid point and back, which grows with the mesh; it was 1e-6 m whatever
+// the mesh's size, and called a large mesh wrong whose positions had not moved.
+TEST_CASE("quantized positions: a large mesh whose positions did not move is not refused") {
+  struct Case {
+    u32 quads;
+    u32 past_the_old_slack;  // distinct coordinates along x
+  };
+  for (const Case& c : {Case{4960, 4}, Case{2560, 2}}) {
+    CAPTURE(c.quads);
+    Vector<Vec3> positions;
+    Vector<u32> indices;
+    make_strip(c.quads, 1.0f / 64.0f, 0.0f, positions, indices);  // 77.5 and 40 units
+    ClusterMesh mesh;
+    std::string error;
+    REQUIRE_MESSAGE(build_clusters(positions, indices, ClusterBuildOptions{}, mesh, &error), error);
+    // The premise: what the check allowed before refuses exactly these.
+    const f32 old_tolerance = mesh.quant_scale * 0.5f + 1e-6f;
+    Vector<f32> refused;
+    for (u32 v = 0; v < mesh.vertices.size(); ++v) {
+      const f32 x = mesh.vertices[v].x;
+      if (std::fabs(dequantize_position(mesh, v).x - x) > old_tolerance) refused.push_back(x);
+    }
+    std::sort(refused.begin(), refused.end());
+    refused.resize(static_cast<u32>(std::unique(refused.begin(), refused.end()) - refused.begin()));
+    REQUIRE(refused.size() == c.past_the_old_slack);
+    CHECK_MESSAGE(validate_clusters(mesh, indices, ClusterBuildOptions{}, &error), error);
+  }
+}
+
+TEST_CASE("quantized positions: a vertex moved past half a step and the rounding is refused") {
+  struct Case {
+    u32 quads;
+    f32 pitch;
+    f32 start;
+    f64 refused_from;  // from its grid point, at the far end: half a step and the slack, by hand
+    f64 slack;         // of that
+  };
+  // From 0 the slack at the far end is five roundings of the extent, 5 * 2^-24 of it: 2.98e-7 at 1,
+  // under the 1e-6 it was, 2.31e-5 at 77.5 and 2.98e-4 at 1,000. The last mesh is one unit long a
+  // thousand from the origin: its positions are floats 6.1e-5 apart, so the one rounding of the sum
+  // is worth 5.97e-5 there and no smaller slack would be true.
+  const Case cases[] = {{64, 1.0f / 64.0f, 0.0f, 7.9275e-6, 2.980e-7},
+                        {4960, 1.0f / 64.0f, 0.0f, 6.1438e-4, 2.310e-5},
+                        {4000, 0.25f, 0.0f, 7.9275e-3, 2.980e-4},
+                        {64, 1.0f / 64.0f, 999.0f, 6.7473e-5, 5.984e-5}};
+  for (const Case& c : cases) {
+    CAPTURE(c.quads);
+    CAPTURE(c.start);
+    Vector<Vec3> positions;
+    Vector<u32> indices;
+    make_strip(c.quads, c.pitch, c.start, positions, indices);
+    ClusterMesh built;
+    std::string error;
+    REQUIRE_MESSAGE(build_clusters(positions, indices, ClusterBuildOptions{}, built, &error),
+                    error);
+    CHECK_MESSAGE(validate_clusters(built, indices, ClusterBuildOptions{}, &error), error);
+    CHECK(static_cast<f64>(built.quant_scale) * 0.5 + c.slack ==
+          doctest::Approx(c.refused_from).epsilon(1e-3));
+    u32 last = 0;
+    for (u32 v = 1; v < built.vertices.size(); ++v)
+      if (built.vertices[v].x > built.vertices[last].x) last = v;
+    const f64 grid_point = static_cast<f64>(dequantize_position(built, last).x);
+    // The nearest floats that far from the grid point on either side of the bound. Where floats are
+    // as coarse as the bound itself the step is one of theirs.
+    const f64 spacing = static_cast<f64>(std::nextafter(built.vertices[last].x, 1e9f)) -
+                        static_cast<f64>(built.vertices[last].x);
+    const f64 margin = std::max(0.02 * c.refused_from, spacing);
+    for (const f64 side : {-1.0, 1.0}) {
+      CAPTURE(side);
+      ClusterMesh moved = built;
+      moved.vertices[last].x = static_cast<f32>(grid_point + side * (c.refused_from + margin));
+      error.clear();
+      CHECK_FALSE(validate_clusters(moved, indices, ClusterBuildOptions{}, &error));
+      CHECK(error == k_off_the_grid);
+      // And one inside it is not this check's to refuse, whatever a later one says of the mesh.
+      moved.vertices[last].x = static_cast<f32>(grid_point + side * (c.refused_from - margin));
+      error.clear();
+      validate_clusters(moved, indices, ClusterBuildOptions{}, &error);
+      CHECK(error != k_off_the_grid);
+    }
+  }
+}
+
 TEST_CASE("skin bindings: weights sum to 255, travel through the builder, and split a weld") {
   // Quantization: four influences normalize to exactly 255, and the rounding error lands on the
   // biggest one rather than on whichever happens to come last.
