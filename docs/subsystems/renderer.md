@@ -3065,10 +3065,10 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   tracer before, so the path tracer returns more by the film's share times that highlight times the
   coat's own albedo, of the ambient: 0.0016 facing the eye and 0.30 at n·v 0.1, on smooth ground
   under a whole film and a whole coat of roughness 0.2 (arithmetic from the two formulas, not a
-  measurement). Neither takes the film's mirror from the light the coat already returned. It can be
-  reached only with the switch on, by a coated material on an unlayered terrain, a world tile or
-  under ground detail, beside water. A film lies over a coat, and ordering the two layers in both
-  readers is the row's next stage. With `renderer.ambient.highlight` not off, the resolve too takes only
+  measurement). Neither takes the film's mirror from the light the coat already returned. It takes
+  the switch on and a coated material on unlayered terrain, a world tile or under ground detail,
+  beside water, which no scene file gives yet. A film lies over a coat, and ordering the two layers
+  in both readers is R541's. With `renderer.ambient.highlight` not off, the resolve too takes only
   what the coat left of the highlight out (R540, [below](#the-indirect-highlights-own-occlusion)).
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
@@ -3517,8 +3517,8 @@ mend). The film's mirror stands in place of its share of the ground's highlight
 this switch had put the light along the lobe in: under a sky brighter than the ground, wet ground lost
 more than it held and came out too dark. It takes out what the pixel holds now, whatever light that is:
 the highlight along the lobe with its share of the opening, or the traced one, under the coat's share.
-Off, the line is the expression it was. That one takes the whole of `ambient`'s highlight, though an
-occlusion map or a coat left less of it and a ray may have brought another: that fault is R541's.
+Off, the line is as it was: it takes the whole of `ambient`'s highlight, though a map, a coat or a
+ray may have left another. That fault is R541's, and no scene file's ground can reach it yet.
 `wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
 to move, on a card, and first with no device that what it would move could be seen.
 
