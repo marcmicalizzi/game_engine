@@ -510,13 +510,14 @@ Vec3 dequantize_position(const ClusterMesh& mesh, u32 vertex) noexcept;
 // step of every float position but for the floats' own rounding on the way to the grid and back
 // (geometry.md, "What the grid check allows"), — when the mesh is skinned — a binding stream
 // parallel to the vertices whose weights sum to 255 and whose joints are inside
-// `skin_joint_count`, and — when the mesh has morph channels — a per-cluster directory that covers every cluster exactly
-// once in ascending order, slices naming channels that exist in ascending order with no repeats,
-// delta runs that are contiguous and in slice order, local vertex indices inside their cluster,
-// and channel scales that are finite and not negative (a delta is an i16 and cannot itself be
-// infinite, so the scale is where a non-finite displacement would have to come from), and — when
-// the mesh carries ids — an id stream parallel to the vertices, a source that says where it came
-// from, and **one id per source vertex**: every copy of a `vertex_source` entry carries the same.
+// `skin_joint_count`, and — when the mesh has morph channels — a per-cluster directory that
+// covers every cluster exactly once in ascending order, slices naming channels that exist in
+// ascending order with no repeats, delta runs that are contiguous and in slice order, local vertex
+// indices inside their cluster, and channel scales that are finite and not negative (a delta is an
+// i16 and cannot itself be infinite, so the scale is where a non-finite displacement would have to
+// come from), and — when the mesh carries ids — an id stream parallel to the vertices, a source
+// that says where it came from, and **one id per source vertex**: every copy of a `vertex_source`
+// entry carries the same.
 bool validate_clusters(const ClusterMesh& mesh, std::span<const u32> source_indices,
                        const ClusterBuildOptions& options, std::string* error = nullptr);
 
