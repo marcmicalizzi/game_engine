@@ -1887,6 +1887,10 @@ u64 cluster_cache_key(u64 source_hash, const ClusterLodOptions& options, bool we
   // errors for an alpha-tested part); `mask_cover` is not mixed in, because the importer measures
   // it per part from the source this key already names.
   if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653032ull);
+  // The borders an import's parts share, held (G346; geometry.md, "Part borders: locked where two
+  // parts meet"): mixed in only when it is on, for the same reason. The key is taken before the
+  // source is read, so a mesh of one part, whose levels the rule does not change, moves too.
+  if (options.part_borders) key = hash_combine(key, 0x70617274626f7264ull);
   // One level (W226; geometry.md, "A mesh built at one level") is another mesh from the same
   // source. Mixed in only when it is set, so every mesh built with its levels keeps its key.
   if (options.finest_only) key = hash_combine(key, 0x66696e657374ull);

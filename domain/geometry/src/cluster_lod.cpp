@@ -2034,8 +2034,9 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
     mesh.vertex_lock = vertex_lock.data();
   }
 
-  // Vertices the caller locks (a part's border, when parts are built apart and merged): clusterlod
-  // spreads a lock to every vertex at the same position, so one wedge is enough.
+  // Vertices the caller locks (a part's border, when parts are built apart and merged). Each is
+  // locked on its own: clusterlod's `lockBoundary` takes the bits per index and the simplifier
+  // reads them per index, so the caller marks every vertex at a position it means to hold.
   if (attributes.locked.size() == positions.size()) {
     vertex_lock.resize(vertex_count, 0u);
     for (u32 v = 0; v < vertex_count; ++v) {

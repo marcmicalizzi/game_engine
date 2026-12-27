@@ -47,6 +47,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/material_sampling.h>
+#include <domain/geometry/part_borders.h>
 #include <domain/geometry/uv_repair.h>
 #include <domain/geometry/zero_area_repair.h>
 
@@ -460,6 +461,21 @@ bool repair_uv_degenerate_triangles(MeshData& mesh, geometry::UvRepairReport& re
 // same way one release earlier. A stream `MeshData` gains is added here, once, and both builders
 // have it.
 u32 weld_vertices(MeshData& mesh);
+
+// **The borders the primitives of an import share** (G346; docs/subsystems/geometry.md, "Part
+// borders: locked where two parts meet"): `geometry::lock_part_borders` over the whole mesh, one
+// part a primitive, with the alpha-tested ones left out. Both builders call it after the weld and
+// before the first primitive is built, when `ClusterLodOptions::part_borders` is set, and build
+// each primitive with `part_attribute_source`, because they share cache entries and have to
+// produce the same bytes. `locked` is empty when no two primitives share a border.
+void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats);
+
+// `source` (the mesh's `attribute_source`) as one primitive is built with it: with the locks, or
+// without them for an alpha-tested primitive, whose cards are coarsened as loose islands and would
+// stay whole at every level if they were held.
+geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Primitive& primitive,
+                                                const geometry::AttributeSource& source,
+                                                const Vector<u8>& locked) noexcept;
 
 // **One material record, and the import's other container sections, written one way** (G2): both
 // builders of a cluster container — `engine-content build` and the renderer's glTF path — call

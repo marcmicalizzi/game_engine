@@ -1250,6 +1250,16 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   // errors for an imported alpha-tested part").
   Vector<f32> mask_covers;
   content_build::measure_mask_covers(out.data, out.image_dir, mask_covers);
+  // The borders two primitives share, held at every level: the same two calls `engine-content
+  // build` makes, for the same reason (geometry.md, "Part borders: locked where two parts meet").
+  Vector<u8> locked;
+  geometry::PartBorderStats part_borders;
+  if (import_options.part_borders) assets::part_border_locks(out.data, locked, part_borders);
+  if (part_borders.positions != 0) {
+    ENGINE_LOG_INFO(log_renderer, "part borders locked", log::field("path", path),
+                    log::field("positions", part_borders.positions),
+                    log::field("vertices", part_borders.vertices));
+  }
   Vector<geometry::ClusterLodMesh> parts;
   Vector<u32> part_primitive;  // the primitive each built part is, for the named parts (G225)
   for (const assets::Primitive& primitive : out.data.primitives) {
@@ -1261,8 +1271,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     part_options.mask_cover =
         mask_covers[static_cast<u32>(&primitive - out.data.primitives.data())];
     geometry::ClusterLodMesh part;
-    if (!geometry::build_cluster_lod(out.data.positions, range, part_options, part, &error,
-                                     attribute_source)) {
+    if (!geometry::build_cluster_lod(
+            out.data.positions, range, part_options, part, &error,
+            assets::part_attribute_source(out.data, primitive, attribute_source, locked))) {
       return false;
     }
     parts.push_back(std::move(part));

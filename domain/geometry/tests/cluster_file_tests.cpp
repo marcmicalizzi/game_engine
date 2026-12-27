@@ -1681,6 +1681,16 @@ TEST_CASE("cluster file: the cache key answers to everything that went into the 
   imported_finest.finest_only = true;
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, imported_finest, true, k_page_bytes) !=
         cluster_cache_key(0x1234'5678'9abc'def0ull, imported, true, k_page_bytes));
+  // Holding the borders an import's parts share (G346) is another mesh, and every import asks for
+  // it; unset, as every generator leaves it, the key is the one it was.
+  other = options;
+  other.part_borders = true;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) != key);
+  CHECK(imported.part_borders);
+  ClusterLodOptions imported_before = imported;
+  imported_before.part_borders = false;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, imported_before, true, k_page_bytes) !=
+        cluster_cache_key(0x1234'5678'9abc'def0ull, imported, true, k_page_bytes));
   // And the page target, because paging renumbers the clusters: two page sizes are two
   // containers, and "no pages" is a third.
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, options, true, k_page_bytes / 2) != key);

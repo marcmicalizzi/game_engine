@@ -33,6 +33,7 @@
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/cluster_pages.h>
+#include <domain/geometry/part_borders.h>
 #include <domain/geometry/uv_repair.h>
 #include <domain/geometry/zero_area_repair.h>
 #include <domain/texture/texture_build.h>
@@ -75,6 +76,12 @@ struct MeshOptions {
   // builds. On by default, as every import is (`geometry::imported_lod_options`), and in the key
   // (`geometry::cluster_cache_key`); a manifest never sets it off.
   bool loose_islands = true;
+  // `build --no-part-borders`: the import before the borders its parts share were held (G346;
+  // geometry.md, "Part borders: locked where two parts meet"), so what the rule costs an asset is a
+  // pair of builds. On by default, as every import is, and in the key; with `--no-loose-islands`
+  // beside it the build is the one before both rules. A generated mesh does not read it: a
+  // generator hands its own locks over.
+  bool part_borders = true;
   // `build --generator-loose-islands`: **a measurement, and nothing that ships sets it.** A
   // generated mesh's decimated levels are built without the rule (geometry.md, "Generators: what
   // each would gain"); this builds them with it, under another key, so what the rule would do to
@@ -124,7 +131,8 @@ void attach_repository_pack(std::string_view source, std::string_view executable
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept;
 geometry::ClusterLodOptions lod_options_of(const MeshOptions& options);
 // The same for an **imported** mesh: with the loose-island rule as `options.loose_islands` has it
-// (on unless `--no-loose-islands`). `lod_options_of` leaves the rule off, which is what a
+// (on unless `--no-loose-islands`) and the borders its parts share held as `options.part_borders`
+// has it (on unless `--no-part-borders`). `lod_options_of` leaves both off, which is what a
 // generated mesh is built and keyed with on every route (geometry.md, "Generators: what each
 // would gain"); `build_key_of` and the import's build use this one.
 geometry::ClusterLodOptions import_lod_options_of(const MeshOptions& options);
@@ -242,6 +250,11 @@ struct BuildResult {
   // What the loose-island rule did, summed over the primitives; zero for a generated mesh, whose
   // generator builds its own levels.
   geometry::AggregateStats loose_islands;
+  // The borders the import's parts share (G346), zero when none do and for a generated mesh; and
+  // the triangles no cut goes under (every cluster with no coarser version), which is what holding
+  // borders can raise, for an import of any kind.
+  geometry::PartBorderStats part_borders;
+  u32 coarsest_triangles = 0;
   bool repacked = false;  // `--atlas repack` ran (whether or not it changed anything)
   atlas::RepackReport atlas;
   // The images the texture step builds for this mesh, from the records the container carries.

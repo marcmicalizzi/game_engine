@@ -160,6 +160,13 @@ TEST_CASE("content_build: the build key moves with --no-morph and --atlas repack
                                            plain.weld, plain.page_bytes));
   CHECK(content_build::import_lod_options_of(plain).loose_islands);
   CHECK(!content_build::lod_options_of(plain).loose_islands);
+  // And the borders its parts share, held (G346), which `--no-part-borders` turns off.
+  CHECK(content_build::import_lod_options_of(plain).part_borders);
+  CHECK(!content_build::lod_options_of(plain).part_borders);
+  content_build::MeshOptions no_borders = plain;
+  no_borders.part_borders = false;
+  CHECK(!content_build::import_lod_options_of(no_borders).part_borders);
+  CHECK(content_build::build_key_of(source, no_borders) != key);
   content_build::MeshOptions no_morph = plain;
   no_morph.morph = false;
   content_build::MeshOptions repack = plain;
