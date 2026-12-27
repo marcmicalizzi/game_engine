@@ -586,7 +586,7 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
     REQUIRE(rig.resolved.look == look);
     REQUIRE(rig.resolved.edge_filter == edges);
     REQUIRE_MESSAGE(shoot(rig, true, out), rig.error);
-    CHECK(out.edge_filter == edges);
+    REQUIRE(out.edge_filter == edges);
     REQUIRE(out.light.size() == usize{k_width} * k_height * 3);
   };
   CapturedFrame radiance;  // neither, and no display's curve
@@ -597,9 +597,9 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
   draw(true, false, false, look_alone);
   draw(false, true, false, filter_alone);
   draw(true, true, false, both);
-  CHECK(both.ids == look_alone.ids);
-  CHECK(both.depth == look_alone.depth);
-  CHECK(radiance.ids == look_alone.ids);
+  REQUIRE(both.ids == look_alone.ids);
+  REQUIRE(both.depth == look_alone.depth);
+  REQUIRE(radiance.ids == look_alone.ids);
 
   const gfx::LookTerms terms = gfx::look_terms(gfx::LookNumbers{});
   const f32 ceiling = gfx::k_default_peak_nits / gfx::k_default_paper_white_nits;
