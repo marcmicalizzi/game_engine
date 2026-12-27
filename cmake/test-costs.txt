@@ -175,6 +175,7 @@ flora understory_tests.cpp 1  # b108-msvc-debug
 gfx ground_detail_tests.cpp 60  # b108-msvc-debug
 gfx sky_balance_tests.cpp 49  # b108-msvc-debug
 gfx sky_tests.cpp 42  # b108-msvc-debug
+gfx sky_zenith_tests.cpp 28  # R530 (2026-12-26), msvc-debug, no driver
 gfx sky_glow_tests.cpp 23  # b108-msvc-debug
 gfx terrain_material_tests.cpp 23  # b108-msvc-debug
 gfx pipeline_cache_tests.cpp 13  # b108-msvc-debug
