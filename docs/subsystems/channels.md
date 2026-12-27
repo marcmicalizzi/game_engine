@@ -1651,11 +1651,14 @@ larger line within the bed's width and two cells: some fifty at 18 m and 1,100 a
 solve takes 0.13 to 0.16 s a kilometre ([the cook](#the-cook)). It is always counted, on one thread,
 and `in_beds.seconds` says what it took. `engine-content channels` had no discharge and now asks
 `network_flow` for it: one pass over the lines' points and one more a point source, with no ground
-read. On the ridged ground
-[above](#one-plan), 63.6 km of line and some 127,000 points, that is about a millisecond with no
-source; and were every metre of it in a bed 18 m wide, the count would sort 570,000 marks and make
-6.6 million short tests, about a tenth of a second: together under 3 % of the 4.7 s the command
-takes there with its plan read. That is arithmetic and not a measurement (2026-12-27).
+read. On the ridged ground [above](#one-plan), 63.6 km of line and some 127,000 points, that is
+about a millisecond with no source; and were every metre of it in a bed 18 m wide, the count would
+sort 570,000 marks and make 6.6 million short tests, about a tenth of a second: together under 3 %
+of the 4.7 s the command takes there with its plan read. That is arithmetic. **Measured once**
+(2026-12-27), and an upper bound, being a debug build on a machine whose processor was 82 to 100 %
+busy: on a synthetic 4 km mountain, 10.4 km of line with 10.2 km of bed about 12 m wide, 0.112 s of
+the 11.3 s `channels` took and 0.095 s of the 48.2 s `flow solve` took. No course lay in a bed
+there, so the tests of one that does are not in it.
 
 **Why it is only counted.** To carry such a course to the larger stream's channel where it enters
 the bed moves lines, cuts and water, and is a new version of the plan. It is owed two things first:
