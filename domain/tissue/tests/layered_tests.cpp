@@ -607,7 +607,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(number_of(*row_of(modulated), "declared_max_mm") == doctest::Approx(15.15));
   }
 
-  SUBCASE("the same node lowered: below the law, named the same way") {
+  SUBCASE("the same node lowered: below the law and named the same way") {
     TissueFile slab = make_layered_slab();
     const Vector<Vec3> nodes = fixture::read<Vec3>(slab, "fat.nodes");
     const u32 below = node_at(nodes, 0.0f, 0.0f, 0.0f);
@@ -670,7 +670,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     }
   }
 
-  SUBCASE("a lower surface that is not flat is skipped, never passed") {
+  SUBCASE("a lower surface that is not flat is skipped and never passed") {
     // An edge node inside the lower surface pushed 0.02 mm out of its plane: the faces that share
     // it curve, the chords' normals at their nodes turn, and the row says it did not measure.
     TissueFile slab = make_layered_slab();
@@ -684,7 +684,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     not_checked_for(report, "curved reference surface", nodes.size());
   }
 
-  SUBCASE("a reference surface that is all rim is skipped, and the note blames no curvature") {
+  SUBCASE("a reference surface that is all rim is skipped and the note blames no curvature") {
     // One face: its six nodes are all on its edges, so there is no node to measure from.
     TissueFile slab = make_layered_slab();
     const Vector<u32> lower = fixture::read<u32>(slab, "surface.lower");
