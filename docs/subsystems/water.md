@@ -644,7 +644,7 @@ What it weighs: the search is every end against every other channel's line, reje
 
 **What a first load waits for.** The resolve's water modules are the largest pipelines the engine compiles, and on a root whose pipeline cache does not hold them a load waits for one of them alone: on the forest S106 measured 304 s of a 581 s first load in `visibility_resolve_rt_water_terrain_stochastic` (5.6 MB of SPIR-V), and on this row's judging scene — a kilometre of stream on a tile source's ground, 129 meshes — **`visibility_resolve_rt_water_terrain` (4,658,892 bytes of SPIR-V) took 497 s of a 536 s load** at the base (2026-11-14 21:20, `msvc-release`, RTX 5090, beside other agents' loads: free commit fell to 3.2 GB while it compiled, so an upper bound). The whole of the rest — 39 other pipelines — is under half a second. What makes it so large is the volume tier written out once for every call: the ground's layered material under the water (`sample_terrain_material`), two shadow queries, the reflection's trace and the shading of what it meets, the refraction's — and until S108 it was called from three places, a body's pixel, a channel's and the open sea's plane. S108 takes the channel's away ("One call shades every water", below). **After it** (the same scene and settings, 22:03 the same night, the machine busier still: free commit fell to 1.5 GB): **3,936,804 bytes and 434 s of a 467 s load** — 15 % less SPIR-V and 13 % less time, so one copy of the tier is about a seventh of the module and the wait is still seven minutes. A second load of the same root, its pipeline cache warm, is 28 s. What would cut it by the half it needs is not another call folded in but the tier compiled once: the open sea's plane is the next call of the same kind (not folded: it is entered from another place of the resolve's main), and past that the ground's layered material, which the tier holds whole beside the main path's copy. *Not measured*: the stochastic variant the forest draws through, and the forest's first load.
 
-**The early compile starts the water module the load draws** (R396, 2026-12-16; [renderer](renderer.md), "The resolve compiles from the scene file"). Since a module is minutes cold, a wrong guess is minutes for nothing: on wind-street the early compile read the oaks as reaching the pack's stochastic rock and plaster roles and started `visibility_resolve_rt_water_stochastic`, about 106 s, while the load drew `visibility_resolve_rt_water`. A flora file now reaches only its own roles. `early_variant_tests.cpp` holds it (built where the flora capability is): off a device, wind-street's prediction beside a stochastic rock pack is the plain module, and the stochastic one when the scene's `Mesh.sampling` asks; on a device, a pool, a palm and a textured plane load with the early water module taken, no mismatch and one compile of it, plain and then stochastic.
+**The early compile starts the water module the load draws** (R396, 2026-12-16; [renderer](renderer.md), "The resolve compiles from the scene file"). Since a module is minutes cold, a wrong guess is minutes for nothing: on wind-street the early compile read the oaks as reaching the pack's stochastic rock and plaster roles and started `visibility_resolve_rt_water_stochastic`, about 106 s, while the load drew `visibility_resolve_rt_water`. A flora file now reaches only its own roles. `early_variant_tests.cpp` holds it (built where the flora capability is, its wind-street half where the dunes, the sky and the wind field are too): off a device, wind-street's prediction beside a stochastic rock pack is the plain module, and the stochastic one when the scene's `Mesh.sampling` asks; on a device, a pool, a palm and a textured plane load with the early water module taken, no mismatch and one compile of it, plain and then stochastic.
 
 ### Shading
 
@@ -805,6 +805,17 @@ checks an authored bowl through the stock `TerrainSampler`: native streamed latt
 the ground view used for wading, mesh vertex depths and quantized depth-map samples agree.
 Terrain streaming does not introduce a second bottom for water.
 
+The wind street's cases (`tests/wind_street_tests.cpp`, and the wind-street case of
+`tests/early_variant_tests.cpp`, a file that needs the flora capability too) read
+`content/test-scenes/wind-street`, which names the dunes, the earth's sky and a wind field: the
+scene reader refuses it where any one of `terrain`, `sky` and `wind_field` is off. The water
+requires none of the three, so `systems/water/CMakeLists.txt` lists the first file, and defines
+`ENGINE_WATER_TESTS_WIND_STREET` for the second's case, only where all three are built (T508,
+2026-12-27; not yet built with one of them off). Every preset that builds the water builds all
+three, the `*-no-ecs` ones included, and has the cases; `msvc-minimal` and `linux-clang-minimal`
+build no water. No preset has the water on and one of the three off, so that build is configured
+by hand, with `-DENGINE_WITH_TERRAIN=OFF` for one.
+
 R151's GPU case (`tests/resolve_class_water_tests.cpp`) draws the shore test's basin with the
 resolve split by pixel class ([renderer](renderer.md#the-resolve-by-pixel-class)): under `modules`
 the ground that no shore record can wet is drawn by the resolve module without water and is the
@@ -823,7 +834,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 
 | Registration point | This capability | Status |
 |---|---|---|
-| Capabilities it requires | none | stands alone; tests link terrain, sky and scatter for the oasis scene, and tileset for an authored bowl |
+| Capabilities it requires | none | stands alone; tests link terrain, sky and scatter for the oasis scene, terrain, sky and the wind field for the wind street, flora for the scenes with a tree, and tileset for an authored bowl |
 | Component and event types | none | a body is scene data (`engine.scene.WaterBody`, the scene format's), not entity state |
 | Tick scheduler entry | none | nothing ticks: the waves are a function of the frame's clock, drawn by the resolve |
 | Render-graph passes | none | the surface is an instance; its shading is a material class of the resolve |

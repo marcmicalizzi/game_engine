@@ -64,8 +64,6 @@ engine_module_tests(NAME water PARTS 6
           tests/live_body_scene_tests.cpp
           # W233: a live body's drawn waterline on a shallow bank lies on its depth's zero.
           tests/live_body_shore_tests.cpp
-          # W215: the wind street's trees and pools read the wind at their places; no device.
-          tests/wind_street_tests.cpp
           # W338: ripples under a light wind, the onset and the capillary-gravity bands; no device.
           tests/ripple_tests.cpp
           # W338 stage 2: cat's paws, the gust field and its word; and on a GPU the resolve's
@@ -121,8 +119,18 @@ engine_shaders(NAME water_tests SOURCES tests/shaders/clast_probe.slang
 if(TARGET engine_water_tests AND TARGET engine_shaders_water_tests)
   target_link_libraries(engine_water_tests PRIVATE engine_shaders_water_tests)
 endif()
-# W215: the wind street's field is built through the wind field capability's builder.
-engine_test_generators(engine_water_tests wind_field)
+# W215: the wind street's trees and pools read the wind at their places; no device. Its scene
+# (content/test-scenes/wind-street) stands on the dunes under the earth's sky and asks for a wind
+# field, which are three capabilities', none of them one the water requires (T508): each is linked
+# where it is built, as a host links it, and the cases that read the scene are compiled only where
+# all three are, because the read is refused without any one of them. The definition is for the one
+# such case of early_variant_tests.cpp, whose other case needs none of the three.
+engine_test_generators(engine_water_tests terrain sky wind_field)
+if(TARGET engine_water_tests AND TARGET engine::terrain AND TARGET engine::sky
+   AND TARGET engine::wind_field)
+  target_sources(engine_water_tests PRIVATE tests/wind_street_tests.cpp)
+  target_compile_definitions(engine_water_tests PRIVATE ENGINE_WATER_TESTS_WIND_STREET=1)
+endif()
 # W67: the native authored source and water's ground view must describe the same bottom.
 if(TARGET engine_water_tests AND TARGET engine::tileset)
   target_sources(engine_water_tests PRIVATE tests/tileset_ground_tests.cpp)
@@ -137,10 +145,11 @@ if(TARGET engine_water_tests AND TARGET engine::flora)
   target_link_libraries(engine_water_tests PRIVATE engine::flora)
 endif()
 # The oasis pool stands in the dunes under the earth's sky with scattered rocks at its shore, which
-# are three capabilities': linked as a host links them (their registrars name the generators), and
-# the cases over that scene compiled only where all three are.
+# are three capabilities': linked as a host links them (their registrars name the generators; the
+# dunes and the sky are linked above, for the wind street too), and the cases over that scene
+# compiled only where all three are.
 if(TARGET engine_water_tests AND TARGET engine::terrain AND TARGET engine::sky
    AND TARGET engine::scatter)
-  target_link_libraries(engine_water_tests PRIVATE engine::terrain engine::sky engine::scatter)
+  target_link_libraries(engine_water_tests PRIVATE engine::scatter)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_WATER_TESTS_DUNES=1)
 endif()

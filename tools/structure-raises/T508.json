@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T508",
+  "reason": "The water page says which capabilities the wind-street cases need, what the new definition is and which presets have the cases",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 1047
+  }
+}
