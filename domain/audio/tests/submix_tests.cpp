@@ -853,7 +853,7 @@ TEST_CASE("a bus whose channel mapping is no mapping is refused by name") {
 // below zero, and a master that names a parent. A parent no bus has is that fault; one that is a
 // bus always closes a circle, since every other bus has a parent too. Red when the count is let
 // past 255, when a gain is asked only to be finite, or when a parent is not asked to exist.
-TEST_CASE("a bus tree is refused past 255 buses and for a negative gain or a master with a parent") {
+TEST_CASE("a bus tree is refused past 255 buses or for a negative gain or a parented master") {
   Vector<BusDesc> many;
   for (u32 b = 0; b < 255; ++b)
     many.push_back(BusDesc{"m", b == 0 ? k_no_parent : k_bus_master, 1.0f, false, k_front, false,
