@@ -1,0 +1,21 @@
+// perception's event type (ADR-0007, ADR-0027). The capability's own types live with the
+// capability, so adding them touches no shared file, and ENGINE_WITH_PERCEPTION=OFF takes them out
+// of the build with everything else it owns. This stage has no component types: listeners are
+// handed to `perception::Hearing` as spans (docs/subsystems/perception.md).
+namespace engine.perception
+
+/// Something made a noise a creature or a guard could hear: a footstep, a shot, a door. Raised on
+/// the world event bus and resolved by `perception::Hearing` over the navigation region graph.
+/// This is gameplay hearing, not the audible mix: no audio module reads it.
+struct Sound @version(1) @kind(event) {
+  /// Where the noise was made.
+  at: worldpos @unit(m)
+  /// Who made it; null when nobody is named.
+  source: id128
+  /// The level one metre from the source, in hundredths of a decibel (6000 is 60 dB).
+  loudness_cdb: i32 = 0
+  /// The propagation budget: the longest path, in centimetres, the noise is followed along.
+  budget_cm: i32 = 0
+  /// The game's own tag for what kind of noise it was; the engine does not read it.
+  kind: u32 = 0
+}
