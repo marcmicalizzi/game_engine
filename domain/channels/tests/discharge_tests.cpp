@@ -695,7 +695,18 @@ TEST_CASE("discharge: a course inside two larger beds at once is counted once") 
         "region link 1 runs 148.0 m inside the flood beds of 2 larger links, from (30.0, 30.0) to "
         "(130.0, 30.0): region link 0, 100.0 m along it where the bed is 17.0 m wide; region link "
         "2, 100.0 m along it where the bed is 30.0 m wide");
+}
 
+TEST_CASE("discharge: a course down one larger bed and across another names both") {
+  ChannelLayer layer;
+  layer.name = "region";
+  NetworkFlow flow;
+  // The river and the second stream of the case above.
+  ChannelNetwork n;
+  n.links.push_back(river());
+  n.links.push_back(brook(6, 30));
+  n.links.push_back(walked({WorldPos{0, 0, 20}, WorldPos{200, 0, 20}}, 5e7f, 300));
+  give_bed(n.links[2], 15.0f, 15.0f);
   // Down the second stream's bed and then straight across the river's: 14 m to z = 16, a hundred
   // along the second bed, 30 m wide, and 20 more to z = -4, the river's last metre inside. It only
   // crosses the river's bed, and the second bed, in which it begins, is why it goes farther along
