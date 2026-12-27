@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R546",
+  "reason": "The page on clusters says what the two new figures of a built mesh mean, and the apps page describes the building of small pieces and its five scenes.",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 2221,
+    "page:docs/subsystems/geometry.md": 3039
+  }
+}
