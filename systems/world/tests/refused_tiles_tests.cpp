@@ -1,0 +1,700 @@
+// What a tile draws while the mesh room refuses its meshes (W449; docs/subsystems/world.md, "A tile
+// the room refuses draws what it can"), over a placement generator of the test's own: a tile that
+// puts posts of a mesh the load made beside a rock only it names (the rock and its build are
+// tests/support/tile_mesh_fixture.h's), and a sink that is the renderer's half — a room that holds
+// a number of meshes, whatever their clusters, and the blocks of the last hand-over.
+//
+// What the cases hold: a refused tile draws its posts, in the build's order, and not its rock, and
+// so does a tile that gives its rock up to a nearer one, in the commit that takes it; neither hands
+// a new version while nothing changes; a ring change meanwhile draws the new ring's forms, built
+// again or rewritten in place; when the room grows the tail is the one a room never full holds, and
+// no tile goes dark on the way; a room never full hands what it handed; the figures and the warning
+// say where the refused tiles are; and the far forest's hand-off parks their far tiles.
+#include <core/json/json.h>
+#include <core/log/log.h>
+#include <systems/renderer/far_forest.h>
+#include <systems/renderer/far_forest_handoff.h>
+#include <systems/renderer/scene.h>
+#include <systems/world/placement_tiles.h>
+#include <systems/world/scene_consumers.h>
+#include <systems/world/world.h>
+
+#include <doctest/doctest.h>
+#include <test_temp_dir.h>
+
+#include <initializer_list>
+#include <string>
+#include <tile_mesh_fixture.h>
+
+using namespace engine;
+using namespace engine::world;
+
+namespace {
+
+constexpr u32 k_post = 0;           // the load's mesh the posts name
+constexpr u32 k_post_outer = 1;     // the form the load made of it for the second ring
+constexpr u32 k_post_clusters = 3;  // and what each costs in pairs
+constexpr u32 k_post_outer_clusters = 1;
+constexpr u32 k_rock_slot = 7;  // where the room's mesh slots start, past the load's
+
+// ---- the tiles: `posts` placements of the load's mesh, the tile's own rock (two placements of it)
+// after the first of them when `rock`, and one representation for every ring unless `by_ring`.
+struct PostTiles {
+  test::TileRocks rocks;
+  u32 posts = 2;
+  bool rock = true;
+  bool by_ring = false;
+};
+
+bool posts_open(const JsonValue& params, const scene_gen::Context&, void** state, std::string*) {
+  auto* p = new PostTiles;
+  p->rocks.reach = 8;
+  p->rocks.n = 10;
+  i64 n = 0;
+  if (const JsonValue* v = params.find("posts"); v != nullptr && v->get_i64(n))
+    p->posts = static_cast<u32>(n);
+  if (const JsonValue* v = params.find("rock"); v != nullptr) (void)v->get_bool(p->rock);
+  if (const JsonValue* v = params.find("by_ring"); v != nullptr) (void)v->get_bool(p->by_ring);
+  *state = p;
+  return true;
+}
+void posts_close(void* state) noexcept { delete static_cast<PostTiles*>(state); }
+bool posts_occupies(const void* state, scene_gen::TileCoord t) noexcept {
+  return static_cast<const PostTiles*>(state)->rocks.holds(t);
+}
+u8 posts_representation(const void* state, const scene_gen::Context& context) noexcept {
+  const bool by_ring = static_cast<const PostTiles*>(state)->by_ring;
+  return by_ring && context.ring != scene_gen::k_no_ring ? context.ring : u8{0};
+}
+bool posts_tile(void* state, scene_gen::TileCoord t, const scene_gen::Context& context,
+                scene_gen::Placements& out, std::string*) {
+  const PostTiles& p = *static_cast<const PostTiles*>(state);
+  if (!p.rocks.holds(t)) return true;
+  const f64 size = static_cast<f64>(context.tile_size);
+  const auto stand_rock = [&] {
+    out.meshes.push_back(p.rocks.mesh(t));
+    p.rocks.place(t, 1, context, out);  // the one resident mesh, then the tile's own; one thing
+  };
+  for (u32 k = 0; k < p.posts; ++k) {
+    scene_gen::Placement post;
+    post.mesh = k_post;
+    // Where the rock's entry stands its posts, and a metre and a half along where the other's does.
+    const f64 along = 0.125 + 0.25 * static_cast<f64>(k) + (p.rock ? 0.0 : 0.046875);
+    post.position = WorldPos{(static_cast<f64>(t.x) + along) * size, 0.0,
+                             (static_cast<f64>(t.z) + 0.125) * size};
+    post.scale = Vec3{1.0f, 1.0f + 0.25f * static_cast<f32>(k), 1.0f};
+    post.id = k + 1;
+    out.instances.push_back(post);
+    if (k == 0 && p.rock) stand_rock();
+  }
+  if (p.posts == 0 && p.rock) stand_rock();
+  if (!p.rock) out.things += 1;
+  return true;
+}
+// A whole read is not what these cases ask; the registry wants one.
+bool posts_expand(void*, const scene_gen::Context&, scene_gen::Placements&, std::string*) {
+  return true;
+}
+
+constexpr scene_gen::PlacementGeneratorDesc k_post_tiles{.name = "test-post-tiles",
+                                                         .open = &posts_open,
+                                                         .close = &posts_close,
+                                                         .expand = &posts_expand,
+                                                         .tile = &posts_tile,
+                                                         .occupies = &posts_occupies,
+                                                         .representation = &posts_representation,
+                                                         .tile_meshes = true};
+
+// The scene a reader would leave for the ring: the post and its outer ring's form resident, the
+// table that says so, and an entry for each of `params`.
+renderer::SceneData scene_of(const test::TempDir& tmp, std::initializer_list<const char*> params) {
+  test::register_tile_rocks();
+  (void)scene_gen::GeneratorRegistry::global().add(k_post_tiles);
+  renderer::SceneData scene;
+  scene.parts.resize(2);
+  scene.parts[k_post].cluster_count = k_post_clusters;
+  scene.parts[k_post_outer].cluster_count = k_post_outer_clusters;
+  scene.ring_forms.rings = 2;
+  scene.ring_forms.meshes.resize(2);
+  renderer::MeshRingForms& forms = scene.ring_forms.meshes[k_post];
+  forms.active = true;
+  forms.ring[0].mesh = k_post;
+  forms.ring[1].mesh = k_post_outer;
+  forms.ring[1].max_scale = 1000.0f;
+  forms.ring[1].kind = renderer::RingFormKind::cut;
+  for (const char* text : params) {
+    renderer::StreamedPlacements entry;
+    entry.generator = "test-post-tiles";
+    REQUIRE(parse_json(text, entry.params).ok);
+    entry.where = "placements " + std::to_string(scene.streamed.size());
+    entry.meshes.push_back(k_post);
+    entry.tile_meshes = true;
+    scene.streamed.push_back(std::move(entry));
+  }
+  scene.tile_meshes = true;
+  scene.world.tile_size = 32.0f;
+  scene.dynamic = true;
+  scene.pair_count = 0;
+  scene.mesh_options.ddc = tmp.file("ddc");
+  scene.mesh_options.cache = true;
+  return scene;
+}
+
+// Two posts with the rock between them, and a third post of an entry that hands no mesh: five
+// placements a tile, three of them the load's.
+constexpr const char* k_with_rock = R"({"posts":2,"rock":true})";
+constexpr const char* k_posts_alone = R"({"posts":1,"rock":false})";
+constexpr u32 k_whole_tile = 5;
+constexpr u32 k_posts_a_tile = 3;
+constexpr u32 k_rocks_a_tile = 2;
+
+// ---- the renderer's half ------------------------------------------------------------------------
+struct Host {
+  struct Held {
+    u32 mesh = 0;
+    std::string path;
+    u32 clusters = 0;
+  };
+  struct Block {
+    u64 key = 0;
+    u64 version = 0;
+    u8 ring = 0;
+    Vector<renderer::SceneInstance> instances;
+  };
+  u32 most = ~0u;  // the rocks the room holds
+  Vector<Held> held;
+  Vector<Block> blocks;  // the last hand-over's
+  u32 violations = 0;    // an instance of a mesh neither the load's nor admitted
+
+  const Held* find(u32 mesh) const {
+    for (const Held& h : held)
+      if (h.mesh == mesh) return &h;
+    return nullptr;
+  }
+  const Block* block(TileCoord tile) const {
+    for (const Block& b : blocks)
+      if (b.key == tile_key(tile)) return &b;
+    return nullptr;
+  }
+  u64 version(TileCoord tile) const {
+    const Block* b = block(tile);
+    return b != nullptr ? b->version : 0u;
+  }
+  static bool fits(void* context, u32, u32, u64, u64) {
+    const auto* self = static_cast<const Host*>(context);
+    return self->held.size() < self->most;
+  }
+  static bool admit(void* context, u32 mesh, const renderer::PlacementMeshData& data,
+                    std::string*) {
+    Held h;
+    h.mesh = mesh;
+    h.path = data.source.path;
+    h.clusters = static_cast<u32>(data.lod.mesh.clusters.size());
+    static_cast<Host*>(context)->held.push_back(h);
+    return true;
+  }
+  static void retire(void* context, u32 mesh) {
+    auto* self = static_cast<Host*>(context);
+    for (u32 k = 0; k < self->held.size(); ++k) {
+      if (self->held[k].mesh != mesh) continue;
+      self->held.erase(self->held.begin() + k);
+      return;
+    }
+    ++self->violations;
+  }
+  static bool runs(void* context, std::span<const PlacementTiles::TileRange> ranges, std::string*) {
+    auto* self = static_cast<Host*>(context);
+    self->blocks.clear();
+    for (const PlacementTiles::TileRange& range : ranges) {
+      Block b;
+      b.key = range.key;
+      b.version = range.version;
+      b.ring = range.ring;
+      for (u32 k = 0; k < range.count; ++k) {
+        const renderer::SceneInstance& instance = range.instances[k];
+        if (instance.mesh > k_post_outer && self->find(instance.mesh) == nullptr)
+          ++self->violations;
+        b.instances.push_back(instance);
+      }
+      self->blocks.push_back(std::move(b));
+    }
+    return true;
+  }
+  TileMeshSink sink() {
+    return TileMeshSink{this,    &Host::fits, &Host::admit, &Host::retire,
+                        nullptr, nullptr,     nullptr,      nullptr};
+  }
+  // An instance as what it is: which rock a slot holds depends on the order the tiles came in.
+  std::string said(const renderer::SceneInstance& instance) const {
+    std::string name = "load " + std::to_string(instance.mesh);
+    if (instance.mesh > k_post_outer) {
+      const Held* rock = find(instance.mesh);
+      name = rock != nullptr ? rock->path : std::string("not admitted");
+    }
+    return name + " " + std::to_string(instance.origin.x) + " " +
+           std::to_string(instance.origin.z) + " " + std::to_string(instance.transform.scale.y);
+  }
+  Vector<std::string> said(const Block& block) const {
+    Vector<std::string> out;
+    for (const renderer::SceneInstance& instance : block.instances)
+      out.push_back(said(instance));
+    return out;
+  }
+};
+
+u32 rocks_in(const Host::Block& block) {
+  u32 n = 0;
+  for (const renderer::SceneInstance& instance : block.instances)
+    n += instance.mesh > k_post_outer ? 1u : 0u;
+  return n;
+}
+
+RingParams one_ring() {
+  RingParams p;
+  p.ring_count = 1;
+  p.radius[0] = 1.5f;  // the nine tiles round the observer's
+  p.max_activations = 0;
+  p.max_deactivations = 0;
+  return p;
+}
+RingParams two_rings() {
+  RingParams p = one_ring();
+  p.ring_count = 2;
+  p.radius[0] = 0.6f;  // the observer's tile alone
+  p.radius[1] = 2.2f;
+  return p;
+}
+
+sim::ObserverSet at(f64 tile_x, f64 tile_z) {
+  sim::ObserverSet set;
+  set.add(WorldPos{(tile_x + 0.5) * 32.0, 0.0, (tile_z + 0.5) * 32.0}, 1.0f);
+  return set;
+}
+
+// A world over the scene with a room of `most` rocks and no linger, one update at a time.
+struct Stage {
+  Host host;
+  PlacementTiles placements;
+  World world;
+  u64 tick = 0;
+
+  Stage(const renderer::SceneData& scene, const RingParams& rings, u32 most, u32 admissions = 2)
+      : world(rings) {
+    host.most = most;
+    PlacementTilesConfig config;
+    config.ring_count = rings.ring_count;
+    std::string error;
+    REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+    TileMeshConfig room;
+    room.first_mesh = k_rock_slot;
+    room.slots = 64;
+    room.clusters = 1u << 20;
+    room.max_clusters = 4096;
+    room.cluster_bytes = 3000;
+    room.linger = 0;
+    room.admissions = admissions;
+    placements.set_meshes(room, host.sink());
+    placements.set_run_sink(&Host::runs, &host);
+    add_scene_consumers(world, nullptr, &placements);
+  }
+  void step(const sim::ObserverSet& observers, u32 budget = 0) {
+    placements.begin_update(budget);
+    world.update(observers, tick++);
+    (void)placements.end_update();
+  }
+  const PlacementTilesStats& stats() const { return placements.stats(); }
+};
+
+// The nine tiles round (x, 0).
+template <class F>
+void each_of_nine(i32 x, F&& f) {
+  for (i32 dz = -1; dz <= 1; ++dz)
+    for (i32 dx = -1; dx <= 1; ++dx)
+      f(TileCoord{x + dx, dz});
+}
+
+void same_text(const Vector<std::string>& a, const Vector<std::string>& b) {
+  REQUIRE(a.size() == b.size());
+  for (u32 k = 0; k < a.size(); ++k)
+    CHECK(a[k] == b[k]);
+}
+
+}  // namespace
+
+TEST_CASE("refused tiles: a tile the room refuses draws the load's placements and no other") {
+  const test::TempDir tmp{"engine_world_refused_tiles"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  Stage all(scene, one_ring(), 64);  // a room that takes every rock: what each tile is, whole
+  all.step(at(0, 0));
+  REQUIRE(all.host.held.size() == 9u);
+  REQUIRE(all.stats().mesh_waiting == 0u);
+
+  Stage s(scene, one_ring(), 3);
+  s.step(at(0, 0));
+  // The premise: the room is full of the nearest tiles' rocks, and it was asked for more.
+  REQUIRE(s.host.held.size() == 3u);
+  REQUIRE(s.placements.meshes().stats().refused != 0u);
+  REQUIRE(s.stats().mesh_starved == 6u);
+
+  u32 whole = 0;
+  u32 parts = 0;
+  each_of_nine(0, [&](TileCoord t) {
+    INFO("tile " << t.x << " " << t.z);
+    const Host::Block* reference = all.host.block(t);
+    const Host::Block* drawn = s.host.block(t);
+    REQUIRE(reference != nullptr);
+    REQUIRE(reference->instances.size() == k_whole_tile);
+    REQUIRE(rocks_in(*reference) == k_rocks_a_tile);  // the rock's placements stand among the posts
+    REQUIRE(reference->instances[1].mesh > k_post_outer);
+    REQUIRE(drawn != nullptr);
+    if (rocks_in(*drawn) != 0u) {
+      ++whole;
+      same_text(s.host.said(*drawn), all.host.said(*reference));
+      return;
+    }
+    ++parts;
+    Vector<std::string> posts;
+    for (const renderer::SceneInstance& instance : reference->instances)
+      if (instance.mesh <= k_post_outer) posts.push_back(all.host.said(instance));
+    REQUIRE(posts.size() == k_posts_a_tile);
+    same_text(s.host.said(*drawn), posts);
+  });
+  CHECK(whole == 3u);
+  CHECK(parts == 6u);
+
+  // The figures: every tile draws, six are refused, and what they leave out is their rocks'
+  // placements. The nearest is one of the four beside the observer's, two of which got in.
+  const PlacementTilesStats& stats = s.stats();
+  CHECK(stats.ring_tiles[0] == 9u);
+  CHECK(stats.ring_instances[0] == 3u * k_whole_tile + 6u * k_posts_a_tile);
+  CHECK(stats.ring_mesh_starved[0] == 6u);
+  CHECK(stats.ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
+  CHECK(stats.mesh_starved_ring == 0u);
+  CHECK(static_cast<f64>(stats.mesh_starved_m) == doctest::Approx(32.0));
+  // Their pairs are what they draw, and so are their things: the entry that hands no mesh has one.
+  u32 rock_pairs = 0;
+  for (const Host::Held& h : s.host.held)
+    rock_pairs += k_rocks_a_tile * h.clusters;
+  CHECK(stats.ring_pairs[0] == 9u * k_posts_a_tile * k_post_clusters + rock_pairs);
+  CHECK(stats.buildings == 3u * 2u + 6u * 1u);
+  CHECK(s.host.violations == 0u);
+
+  // And standing there, whole updates or budgeted ones, nothing is handed anew.
+  Vector<u64> versions;
+  each_of_nine(0, [&](TileCoord t) { versions.push_back(s.host.version(t)); });
+  for (u32 k = 0; k < 8; ++k)
+    s.step(at(0, 0), k < 4 ? 0u : 4u);
+  REQUIRE(s.stats().mesh_starved == 6u);  // still refused
+  u32 n = 0;
+  each_of_nine(0, [&](TileCoord t) {
+    INFO("tile " << t.x << " " << t.z);
+    CHECK(s.host.version(t) == versions[n++]);
+  });
+  CHECK(s.host.violations == 0u);
+}
+
+TEST_CASE("refused tiles: a tile that gives its meshes up keeps the load's placements") {
+  const test::TempDir tmp{"engine_world_refused_yield"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  Stage s(scene, one_ring(), 3);
+  s.step(at(0, 0));
+  s.step(at(0, 0));
+  REQUIRE(s.host.held.size() == 3u);
+  Vector<u64> had_rocks;
+  for (const Host::Block& b : s.host.blocks)
+    if (rocks_in(b) != 0u) had_rocks.push_back(b.key);
+  REQUIRE(had_rocks.size() == 3u);
+  const u64 yielded = s.stats().mesh_yielded;
+
+  // A tile east: the tiles nearer now take the room from the farthest that has it. In that very
+  // commit the tile that gave its rock up draws its posts, where it drew nothing until it was built
+  // again and let in.
+  s.step(at(1, 0));
+  REQUIRE(s.stats().mesh_yielded > yielded);
+  struct Gave {
+    TileCoord tile;
+    u64 version = 0;
+  };
+  Vector<Gave> gave;
+  for (const u64 key : had_rocks) {
+    const TileCoord t = tile_of_key(key);
+    if (t.x < 0) continue;  // the ring let it go
+    const Host::Block* b = s.host.block(t);
+    REQUIRE(b != nullptr);
+    if (rocks_in(*b) != 0u) continue;
+    CHECK(b->instances.size() == k_posts_a_tile);
+    gave.push_back(Gave{t, b->version});
+  }
+  REQUIRE(gave.size() != 0u);  // the premise: some tile still held is one the yield took
+  CHECK(s.stats().ring_tiles[0] == 9u);
+  CHECK(s.host.violations == 0u);
+
+  // Built again and refused in its turn, it draws the same posts: nothing new is handed.
+  const u64 built = s.stats().tiles_built;
+  for (u32 k = 0; k < 4; ++k)
+    s.step(at(1, 0));
+  REQUIRE(s.stats().tiles_built > built);
+  REQUIRE(s.stats().mesh_starved == 6u);
+  for (const Gave& g : gave) {
+    INFO("tile " << g.tile.x << " " << g.tile.z);
+    const Host::Block* b = s.host.block(g.tile);
+    REQUIRE(b != nullptr);
+    REQUIRE(rocks_in(*b) == 0u);
+    CHECK(b->instances.size() == k_posts_a_tile);
+    CHECK(b->version == g.version);
+  }
+  CHECK(s.host.violations == 0u);
+}
+
+TEST_CASE("refused tiles: a ring change while the room refuses a tile draws the new ring's forms") {
+  for (const bool by_ring : {false, true}) {
+    CAPTURE(by_ring);
+    const test::TempDir tmp{"engine_world_refused_rings"};
+    const renderer::SceneData scene =
+        by_ring ? scene_of(tmp, {R"({"posts":2,"rock":true,"by_ring":true})"})
+                : scene_of(tmp, {k_with_rock});
+    Stage s(scene, two_rings(), 0);  // a room with no place for any rock
+    s.step(at(0, 0));
+    s.step(at(0, 0));
+    REQUIRE(s.host.held.empty());
+    REQUIRE(s.stats().mesh_starved > 1u);
+    REQUIRE(s.stats().mesh_starved == s.stats().mesh_waiting);
+    const TileCoord left{0, 0};
+    const TileCoord reached{1, 0};
+    const auto draws = [&](TileCoord t, u32 mesh) {
+      const Host::Block* b = s.host.block(t);
+      REQUIRE(b != nullptr);
+      REQUIRE(b->instances.size() == 2u);
+      CHECK(b->instances[0].mesh == mesh);
+      CHECK(b->instances[1].mesh == mesh);
+    };
+    draws(left, k_post);
+    draws(reached, k_post_outer);
+    const u64 left_version = s.host.version(left);
+    const u64 reached_version = s.host.version(reached);
+    const u64 built = s.stats().tiles_built;
+    const u64 reformed = s.stats().reformed;
+    const u32 refused_before = s.stats().mesh_starved;
+
+    s.step(at(1, 0));
+    // The premise: the two tiles changed ring by the path this pass is for, and are refused still.
+    REQUIRE(s.stats().mesh_starved >= refused_before);
+    REQUIRE(s.stats().mesh_starved == s.stats().mesh_waiting);
+    REQUIRE(s.host.held.empty());
+    if (by_ring) {
+      REQUIRE(s.stats().reformed == reformed);
+      REQUIRE(s.stats().tiles_built > built + 1u);
+    } else {
+      REQUIRE(s.stats().reformed >= reformed + 2u);
+    }
+    draws(left, k_post_outer);
+    draws(reached, k_post);
+    CHECK(s.host.version(left) != left_version);
+    CHECK(s.host.version(reached) != reached_version);
+    // Then it stands: the forms are the ring's, and nothing is handed again.
+    const u64 left_now = s.host.version(left);
+    const u64 reached_now = s.host.version(reached);
+    for (u32 k = 0; k < 4; ++k)
+      s.step(at(1, 0));
+    CHECK(s.host.version(left) == left_now);
+    CHECK(s.host.version(reached) == reached_now);
+    CHECK(s.host.violations == 0u);
+  }
+}
+
+TEST_CASE("refused tiles: when the room grows the tail is the one a room never full holds") {
+  const test::TempDir tmp{"engine_world_refused_grows"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  Stage all(scene, one_ring(), 64);
+  all.step(at(0, 0));
+  REQUIRE(all.host.held.size() == 9u);
+
+  for (const u32 budget : {0u, 4u}) {
+    CAPTURE(budget);
+    Stage s(scene, one_ring(), 3, 1);  // one rock a budgeted commit
+    s.step(at(0, 0));
+    s.step(at(0, 0));
+    REQUIRE(s.host.held.size() == 3u);
+    REQUIRE(s.stats().mesh_starved == 6u);
+    s.host.most = 64;
+    u32 only_waiting = 0;  // commits with a tile that waits and none the room refuses
+    for (u32 k = 0; k < 64 && s.host.held.size() < 9u; ++k) {
+      s.step(at(0, 0), budget);
+      only_waiting += s.stats().mesh_waiting != 0u && s.stats().mesh_starved == 0u ? 1u : 0u;
+      // On the way every tile draws its posts, or all of it: none goes dark while its rock comes.
+      each_of_nine(0, [&](TileCoord t) {
+        INFO("tile " << t.x << " " << t.z << " after " << k);
+        const Host::Block* b = s.host.block(t);
+        REQUIRE(b != nullptr);
+        CHECK(b->instances.size() == (rocks_in(*b) != 0u ? k_whole_tile : k_posts_a_tile));
+      });
+    }
+    REQUIRE(s.host.held.size() == 9u);
+    // The premise of the budgeted pass: the room had stopped refusing tiles that were not yet in.
+    if (budget != 0u) REQUIRE(only_waiting != 0u);
+    s.step(at(0, 0));
+    REQUIRE(s.stats().mesh_waiting == 0u);
+    REQUIRE(s.host.blocks.size() == all.host.blocks.size());
+    for (u32 k = 0; k < s.host.blocks.size(); ++k) {
+      CHECK(s.host.blocks[k].key == all.host.blocks[k].key);
+      CHECK(s.host.blocks[k].ring == all.host.blocks[k].ring);
+      same_text(s.host.said(s.host.blocks[k]), all.host.said(all.host.blocks[k]));
+    }
+    CHECK(s.stats().pairs == all.stats().pairs);
+    CHECK(s.stats().buildings == all.stats().buildings);
+    CHECK(s.stats().ring_mesh_starved[0] == 0u);
+    CHECK(s.stats().ring_mesh_left_out[0] == 0u);
+    CHECK(s.stats().mesh_starved_ring == k_inactive);
+    CHECK(s.stats().mesh_starved_m < 0.0f);
+    CHECK(s.host.violations == 0u);
+  }
+}
+
+// The rule is the refused tile's alone. A tile whose rock is only on its way draws nothing until it
+// is in, as it always has, and is then handed once: a version a build, which is what the consumer
+// gave before a refused tile drew anything.
+TEST_CASE("refused tiles: a room that is never full hands each tile once, whole") {
+  const test::TempDir tmp{"engine_world_refused_never"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  Stage s(scene, one_ring(), 64, 1);  // one rock a budgeted commit: the others wait, unrefused
+  u32 waited = 0;
+  const auto handed_whole = [&] {
+    for (const Host::Block& b : s.host.blocks) {
+      CHECK(b.instances.size() == k_whole_tile);
+      CHECK(rocks_in(b) == k_rocks_a_tile);
+    }
+    // A tile that waits with nothing to draw is no drawn tile of no instances.
+    CHECK(s.stats().ring_tiles[0] == s.host.blocks.size());
+    CHECK(s.stats().ring_mesh_starved[0] == 0u);
+    CHECK(s.stats().ring_mesh_left_out[0] == 0u);
+    waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
+  };
+  for (u32 k = 0; k < 32 && s.host.blocks.size() < 9u; ++k) {
+    s.step(at(0, 0), 16);
+    handed_whole();
+  }
+  REQUIRE(waited != 0u);
+  REQUIRE(s.host.blocks.size() == 9u);
+  for (const f64 x : {0.0, 1.0, 1.0, 2.0, 2.0}) {
+    s.step(at(x, 0));
+    handed_whole();
+  }
+  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  REQUIRE(s.stats().reformed == 0u);
+  u64 newest = 0;
+  for (const Host::Block& b : s.host.blocks)
+    newest = b.version > newest ? b.version : newest;
+  REQUIRE(s.stats().tiles_built == 9u + 3u + 3u);  // the fill, and three tiles a step east
+  CHECK(newest == s.stats().tiles_built);
+  CHECK(s.host.violations == 0u);
+}
+
+TEST_CASE("refused tiles: one with nothing of the load's draws nothing and is no drawn tile") {
+  const test::TempDir tmp{"engine_world_refused_bare"};
+  const renderer::SceneData scene = scene_of(tmp, {R"({"posts":0,"rock":true})"});
+  Stage s(scene, one_ring(), 3);
+  s.step(at(0, 0));
+  REQUIRE(s.host.held.size() == 3u);
+  REQUIRE(s.stats().mesh_starved == 6u);
+  CHECK(s.host.blocks.size() == 3u);
+  CHECK(s.stats().ring_tiles[0] == 3u);
+  CHECK(s.stats().ring_withheld[0] == 0u);  // the pair budget's, which refused none
+  CHECK(s.stats().ring_mesh_starved[0] == 6u);
+  CHECK(s.stats().ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
+  CHECK(s.host.violations == 0u);
+}
+
+TEST_CASE("refused tiles: the room's warning says where they are and what is left out") {
+  const test::TempDir tmp{"engine_world_refused_said"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  struct CaptureLog {
+    log::RingSink sink{512};
+    CaptureLog() { log::add_sink(&sink); }
+    ~CaptureLog() { log::remove_sink(&sink); }
+  } capture;
+  Stage s(scene, one_ring(), 3);
+  s.step(at(0, 0));
+  s.step(at(0, 0));
+  REQUIRE(s.stats().mesh_starved == 6u);
+  u32 lines = 0;
+  u64 withheld = 0;
+  u64 ring = 99;
+  u64 left_out = 0;
+  f64 metres = -1.0;
+  capture.sink.for_each(0, [&](const log::RingSink::Entry& entry) {
+    if (entry.message != "the mesh room withholds tiles' meshes") return;
+    ++lines;
+    for (const log::Field& field : entry.fields) {
+      if (field.key == "withheld") withheld = field.value.u;
+      if (field.key == "nearest_ring") ring = field.value.u;
+      if (field.key == "left_out") left_out = field.value.u;
+      if (field.key == "nearest_m") metres = field.value.f;
+    }
+  });
+  REQUIRE(lines == 1u);  // said when a tile is newly refused, not at every commit
+  CHECK(withheld == 6u);
+  CHECK(ring == 0u);
+  CHECK(left_out == 6u * k_rocks_a_tile);
+  CHECK(metres == doctest::Approx(32.0));
+}
+
+// What the change is for: a far tile stands wherever no block of its key holds an instance, at any
+// distance, so a refused tile beside the observer was drawn by the far forest.
+TEST_CASE("refused tiles: the far forest's hand-off parks a refused tile's far tile") {
+  const test::TempDir tmp{"engine_world_refused_far"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  Stage s(scene, one_ring(), 3);
+
+  renderer::FarForestData forest;
+  forest.tile_size = 32.0f;
+  const auto stand = [&](TileCoord t) {
+    renderer::FarForestTile tile;
+    tile.x = t.x;
+    tile.z = t.z;
+    tile.key = renderer::far_tile_key(t.x, t.z);
+    tile.mesh = 100u + static_cast<u32>(forest.tiles.size());
+    tile.instance = static_cast<u32>(forest.tiles.size());
+    tile.corner = WorldPos{32.0 * t.x, 0.0, 32.0 * t.z};
+    forest.tiles.push_back(tile);
+  };
+  for (i32 x = -1; x <= 1; ++x)  // sorted by key, as the load leaves them
+    for (i32 z = -1; z <= 1; ++z)
+      stand(TileCoord{x, z});
+  stand(TileCoord{5, 0});  // past the ring: the far forest's
+  renderer::FarForestHandOff handoff;
+  handoff.reset(&forest);
+  REQUIRE(handoff.active());
+  REQUIRE(handoff.drawn_count() == 10u);
+
+  const auto hand = [&] {
+    Vector<renderer::DynamicBlock> blocks;
+    for (const PlacementTiles::TileRange& run : s.placements.runs()) {
+      renderer::DynamicBlock block;
+      block.key = run.key;
+      block.first = run.first;
+      block.count = run.count;
+      block.ring = run.ring;
+      blocks.push_back(block);
+    }
+    (void)handoff.hand_over(
+        std::span<const renderer::DynamicBlock>(blocks.data(), blocks.size()));
+    handoff.commit();
+  };
+  s.step(at(0, 0));
+  REQUIRE(s.stats().mesh_starved == 6u);
+  hand();
+  CHECK(handoff.drawn_count() == 1u);
+  CHECK(handoff.drawn(9));  // the one past the ring
+  // And through a step east, a tile that gives its rock up included: the far forest has back the
+  // three tiles the ring let go, and none of the nine it holds.
+  const u64 yielded = s.stats().mesh_yielded;
+  s.step(at(1, 0));
+  REQUIRE(s.stats().mesh_yielded > yielded);
+  hand();
+  CHECK(handoff.drawn_count() == 4u);
+  for (u32 k = 0; k < forest.tiles.size(); ++k) {
+    INFO("tile " << forest.tiles[k].x << " " << forest.tiles[k].z);
+    CHECK(handoff.drawn(k) == (forest.tiles[k].x < 0 || forest.tiles[k].x > 2));
+  }
+}
