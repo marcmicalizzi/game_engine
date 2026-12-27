@@ -230,6 +230,7 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = surround ? k_width * 3 : k_width;
     rd.height = k_height;
+    rd.accumulation_budget = renderer_test::unstated_budget();
     rd.views.layout = resolved.settings.views;
     rd.views.surround.side_yaw = resolved.settings.side_yaw;
     rd.color_format = gfx::Format::R16G16B16A16Sfloat;
