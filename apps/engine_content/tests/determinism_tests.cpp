@@ -265,13 +265,19 @@ u64 positions_held(const Output& built) {
 }
 
 // Whether a build's summary counts what bounding closed parts did (G351): all five counts, which
-// only a build that was asked has, or none, which is the summary from before the rule.
+// only a build that was asked has, or none, which is the summary from before the rule. The groups
+// simplified to nothing (G353) are counted in every import's, and said here, because a fixture with
+// none keeps its sections to the bit through a change of what such a group becomes.
 void check_bound_counts(const Output& built, bool asked) {
   JsonValue line;
   REQUIRE(parse_json(built.text, line).ok);
   const JsonValue* loose = line.find("loose_islands");
   REQUIRE(loose != nullptr);
   REQUIRE(loose->find("groups") != nullptr);
+  u64 emptied = 0;
+  REQUIRE(loose->find("emptied") != nullptr);
+  REQUIRE(loose->find("emptied")->get_u64(emptied));
+  MESSAGE("groups simplified to nothing: " << emptied);
   for (const char* key :
        {"closed_parts", "open_parts", "closed_grown", "closed_left", "open_short"}) {
     CAPTURE(std::string(key));
@@ -359,6 +365,7 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   const Output held = run({"build", mesh, held_out, "--part-borders", "--jobs", "2"});
   REQUIRE_MESSAGE(held.exit_code == 0, held.text);
   CHECK(positions_held(held) == 129);  // the column the two primitives share, end to end
+  check_bound_counts(held, false);
   check_sections(held_out, golden);
 }
 

@@ -213,7 +213,7 @@ inline ClusterLodOptions imported_lod_options(ClusterLodOptions options) noexcep
 
 // What the loose-island rule did during one build, counted by the builder and **not stored in a
 // container**: a mesh read from a file reports zeros, and so does a heightfield (`up`), whose
-// groups are never read for islands.
+// groups are never read for islands, in everything but `emptied`, which every build counts.
 struct AggregateStats {
   u32 groups = 0;           // groups simplified
   u32 regular = 0;          // kept the regular simplifier's result
@@ -225,6 +225,9 @@ struct AggregateStats {
   u32 vertices_added = 0;    // the grown islands' corners: positions no source vertex has
   u32 errors_raised =
       0;  // regular or sloppy results raised to the extent of an island they removed
+  // Groups whose simplification came back with no triangle at all, whichever simplifier made it
+  // (geometry.md, "A group simplified to nothing").
+  u32 emptied = 0;
   // The source's own parts, counted once a build and not a level: closed when every edge joins at
   // least two triangles whose third corners are not all one point, open for one edge that does not.
   // These two and the next three are 0 unless the build was asked to bound its closed parts

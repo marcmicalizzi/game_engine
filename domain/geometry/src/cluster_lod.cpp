@@ -1673,6 +1673,7 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
                                                   *guard, stats)
                            : simplify_loose(config, mesh, merged, locks, remap, target_size, &error,
                                             &cover, loose);
+      if (simplified.empty()) ++loose.stats.emptied;
       if (simplified.size() > merged.size() * config.simplify_threshold) {
         bounds.error = FLT_MAX;
         *group_cover = k_lod_terminal_error;

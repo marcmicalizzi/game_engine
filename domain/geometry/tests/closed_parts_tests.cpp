@@ -226,11 +226,11 @@ void report(const char* name, const LooseParts& parts, const ClusterLodMesh& lod
   const AggregateStats& a = lod.aggregate;
   std::snprintf(line, sizeof line,
                 "%s: %u closed and %u open parts, %u triangles; %u groups, %u by islands, %u "
-                "regular, %u sloppy; %u grown, of them %u closed, %u pairs left; %u groups whose "
-                "open parts' sum is over the error",
+                "regular, %u sloppy, %u to nothing; %u grown, of them %u closed, %u pairs left; %u "
+                "groups whose open parts' sum is over the error",
                 name, a.closed_parts, a.open_parts, parts.indices.size() / 3, a.groups,
-                a.by_islands, a.regular, a.sloppy, a.islands_grown, a.closed_grown, a.closed_left,
-                a.open_short);
+                a.by_islands, a.regular, a.sloppy, a.emptied, a.islands_grown, a.closed_grown,
+                a.closed_left, a.open_short);
   MESSAGE(line);
   for (u32 level = 0; level < lod.level_cluster_counts.size(); ++level) {
     u32 clusters = 0, triangles = 0;

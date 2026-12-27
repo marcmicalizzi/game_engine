@@ -539,6 +539,8 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
+    // Counted in every import, the rule on or off (geometry.md, "A group simplified to nothing").
+    loose.set("emptied", JsonValue(a.emptied));
     // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
     // or the other, and a build that was not asked has not looked, nor added up any moves.
     if (a.closed_parts + a.open_parts != 0) {

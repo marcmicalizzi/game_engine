@@ -258,8 +258,9 @@ struct BuildResult {
   // What the two repairs did, in the order they run; all zero when they had nothing to do.
   geometry::ZeroAreaRepairReport zero_area_repair;
   geometry::UvRepairReport uv_repair;
-  // What the loose-island rule did, summed over the primitives; zero for a generated mesh, whose
-  // generator builds its own levels.
+  // What the loose-island rule did, and the groups simplified to nothing with the rule or without
+  // it (`emptied`), summed over the primitives; zero for a generated mesh, whose generator builds
+  // its own levels.
   geometry::AggregateStats loose_islands;
   // The borders the import's parts share, held (G346): zero when it was not asked for, when none do
   // and for a generated mesh; and

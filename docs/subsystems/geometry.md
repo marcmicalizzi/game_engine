@@ -584,7 +584,21 @@ A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
 `--bound-closed-parts`: `closed_parts` and `open_parts` of the source, `closed_grown` of
 `islands_grown`, `closed_left`, the pairs left for want of room in every group the rule was tried
 on, and `open_short`, the groups whose error is under the sum of the moves of an open part's corner.
-A build that was not asked adds up no moves.
+A build that was not asked adds up no moves. `emptied` is there whatever was asked: the next section.
+
+### A group simplified to nothing
+
+A simplification can come back with no triangle at all (G353). The sloppy simplifier does it to equal
+parts already at their fewest triangles: it merges what shares a cell of a grid, every part survives
+a given grid or none does, and where each grid that keeps them keeps more than the target it returns
+nothing. An empty result is well under the size a group is refused for (0.85 of what went in), so it
+is accepted: the group's clusters take a parent error, and nothing stands above them.
+
+**The count.** `AggregateStats::emptied` is the groups that came back empty, whichever simplifier ran,
+in every build: with the loose-island rule or without it, and of a heightfield too, whose other
+counts there are zero. `engine-content build` prints it as `loose_islands.emptied`, summed over the
+primitives in their order and 0 for a generated mesh, whose generator builds its own levels. A
+container does not hold it, so `info` and `stats`, which read one, cannot say it.
 
 ### Coverage errors for an imported alpha-tested part
 
