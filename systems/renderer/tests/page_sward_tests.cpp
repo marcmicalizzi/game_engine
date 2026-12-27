@@ -116,6 +116,8 @@ struct Grids {
     SceneDesc desc;
     for (const char* name : {"before.clusters", "sward.clusters", "after.clusters"})
       desc.meshes.push_back(tmp.file(name));
+    // The first alone is placed: the cases read the meshes' records and draw nothing.
+    desc.instances.push_back(SceneInstance{0, Transform3::identity()});
     desc.cache = false;
     desc.stream = stream;
     std::string error;

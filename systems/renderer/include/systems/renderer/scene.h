@@ -773,7 +773,10 @@ struct SceneDesc {
   // The recipes of the meshes above that were handed and not written (`MeshRecipe`), by path. A
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
-  Vector<SceneInstance> instances;  // empty: one identity instance of every mesh
+  // Empty: one identity instance of mesh 0. With more than one mesh the load refuses an empty list
+  // (W444), unless `grid_instances` is over 1 or `streamed` holds entries, whose tiles place the
+  // meshes. A scene file's reader names one a mesh itself (`read_scene_file`).
+  Vector<SceneInstance> instances;
   // **The sward's paint blocks** (G308 stage 2; docs/experiments/sward-brush-paint.md): a placement
   // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
   // in that order. The load renames them by the loaded place (`SceneData::paint_blocks`).

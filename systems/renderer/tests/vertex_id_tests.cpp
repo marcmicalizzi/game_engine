@@ -164,6 +164,7 @@ TEST_CASE("renderer: a loaded mesh exposes its canonical vertex ids, from the gl
   SceneDesc pair;
   pair.meshes.push_back(named);
   pair.meshes.push_back(unnamed);
+  pair.instances.push_back(SceneInstance{0, Transform3::identity()});  // the ids are the meshes'
   pair.cache = false;
   SceneData data;
   REQUIRE_MESSAGE(load_scene(pair, data, error), error);
