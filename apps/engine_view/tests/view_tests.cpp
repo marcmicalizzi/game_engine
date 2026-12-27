@@ -446,7 +446,8 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
 // flight with `--census` twice, the tunable off and on. Off, the summary carries no `coverage`
 // block (absent or null); on, the block counts every census frame, and the timed pass's visible
 // pairs are the same in both, since the census reads after the timed pass and never inside it.
-// The `reach` block (W430; renderer/reach_census.h) under its own tunable is held to the same.
+// The `reach` block (W430; renderer/reach_census.h) under its own tunable is held to the same, and
+// a third flight with that tunable alone shows that neither block comes with the other's.
 TEST_CASE("engine-view: the census's coverage and reach blocks are there with their tunables") {
   const test::TempDir tmp("engine_view_coverage");
   const std::string scene = tmp.file("scene.json");
@@ -474,18 +475,37 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
     const JsonValue* value = object.find(key);
     return value != nullptr && value->get_u64(v) ? v : ~u64{0};
   };
-  JsonValue summaries[2];
-  for (u32 on = 0; on < 2; ++on) {
+  JsonValue summaries[3];  // both off, both on, the reach census alone
+  for (u32 on = 0; on < 3; ++on) {
     CAPTURE(on);
-    const std::string jsonl = tmp.file(on != 0 ? "on.jsonl" : "off.jsonl");
+    const std::string jsonl = tmp.file("run" + std::to_string(on) + ".jsonl");
     const std::string tunable =
-        on != 0 ? "renderer.rt.census_coverage=true" : "renderer.rt.census_coverage=false";
+        on == 1 ? "renderer.rt.census_coverage=true" : "renderer.rt.census_coverage=false";
     const std::string reach =
         on != 0 ? "renderer.rt.census_reach=true" : "renderer.rt.census_reach=false";
-    const Run run = view({"--scene", scene, "--camera-path", path, "--benchmark", jsonl,
-                          "--warmup", "2", "--warmup-seconds", "0", "--census", "--tunable",
-                          tunable, "--tunable", reach, "--width", "160", "--height", "90",
-                          "--shadows", "off", "--ddc", tmp.file("ddc")});
+    const Run run = view({"--scene",
+                          scene,
+                          "--camera-path",
+                          path,
+                          "--benchmark",
+                          jsonl,
+                          "--warmup",
+                          "2",
+                          "--warmup-seconds",
+                          "0",
+                          "--census",
+                          "--tunable",
+                          tunable,
+                          "--tunable",
+                          reach,
+                          "--width",
+                          "160",
+                          "--height",
+                          "90",
+                          "--shadows",
+                          "off",
+                          "--ddc",
+                          tmp.file("ddc")});
     if (run.exit_code == 3) {
       MESSAGE("engine-view unavailable here: " << run.output);
       return;
@@ -511,6 +531,14 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   REQUIRE_FALSE(reach_on->is_null());
   CHECK(number_of(*reach_on, "frames") == 6);
   CHECK(number_of(*reach_on, "frames_with_rays") == 0);  // no shadows, so no structures to trace
+  // Each block answers to its own tunable: with the reach census alone there is no `coverage`.
+  const JsonValue* coverage_alone = summaries[2].find("coverage");
+  const bool coverage_absent = coverage_alone == nullptr || coverage_alone->is_null();
+  CHECK(coverage_absent);
+  const JsonValue* reach_alone = summaries[2].find("reach");
+  REQUIRE(reach_alone != nullptr);
+  REQUIRE_FALSE(reach_alone->is_null());
+  CHECK(number_of(*reach_alone, "frames") == 6);
   // The timed pass is the same flight either way.
   const JsonValue* pairs_off = summaries[0].find("visible_pairs");
   const JsonValue* pairs_on = summaries[1].find("visible_pairs");
