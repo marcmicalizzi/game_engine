@@ -183,7 +183,8 @@ TEST_CASE("engine-content: --tunable is refused by name on any command") {
   CHECK(missing.exit_code == 2);
   CHECK_MESSAGE(missing.text.find("engine-content: --tunable needs a value") != std::string::npos,
                 missing.text);
-  // The questions that start no command answer first, as engine-view's do.
+  // `--version` starts no command and answers before a list is applied, so a bad name in one is
+  // not refused; a flag with no value is, since the line is read whole first.
   CHECK(run({"--version", "--tunable", "renderer.load.nothing=1"}).exit_code == 0);
 }
 
