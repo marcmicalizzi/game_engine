@@ -386,11 +386,11 @@ the detailed mesh lacks, an off-mesh link joins two regions in it too, rebuildin
 in step and removing one leaves nothing dangling, and it can be fed from the bytes the mesh
 already holds; closing one of two doors leaves the other open and the estimate goes through it,
 removing a link leaves a shared border joined, a border met in two stretches keeps its crossing,
-and the same tiles and links give the same answers in any order; whatever order the
-tiles land in, its estimate is the same to the bit where two ways into a region are equal, where two
-regions tie in the queue, by tile and by component and after a rebuild in place, where two doorways or a doorway and a link join the same two regions, and over
-seeded worlds handed over in shuffles, and the shorter of two unequal ways is given; its search
-takes the reference search's route, region for region, over 3,200 seeded graphs built to tie and
+and the same tiles and links give the same answers in any order; whatever order the tiles
+land in, its estimate is the same to the bit where two ways into a region are equal, where two
+regions tie in the queue, by tile and by component and after a rebuild in place, where two doorways
+or a doorway and a link join the same two regions, and over seeded worlds handed over in shuffles,
+and the shorter of two unequal ways is given; its search takes the reference search's route, region for region, over 3,200 seeded graphs built to tie and
 over rows where nearly every region ties at once; the queue coalesces a doubly-requested tile into
 one build with the second input, runs builds off the calling thread and applies on it, works with no
 job system at all, applies nine tiles in tile order, serves the nearest observer first, evicts at
