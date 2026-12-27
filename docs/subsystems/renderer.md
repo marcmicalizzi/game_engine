@@ -2896,7 +2896,8 @@ brought up to graze it, as the mirror's is; one under the shading surface with t
 nothing and sends no ray.
 
 **What a frame carries.** One `gfx::GlossyFrame` (32 bytes) a view, behind the slot's other blocks in
-its resolve buffer (`resolve_block_bytes`; the lamps' maps are among them where a frame has any): the
+its resolve buffer (`resolve_slot_bytes`, `scene_renderer.cpp`: the views' blocks, the lamps' maps where
+a renderer draws any, and the records of the lamps' pictures where the scene throws any): the
 motion buffer's and last frame's visibility's addresses, the phase, the form, the pair count.
 `ResolveParams::glossy_frame` is its place in bytes from the lights, 0 for none.
 The resolve pass reads the two buffers only on a frame that asks them. **It is then the first of the
