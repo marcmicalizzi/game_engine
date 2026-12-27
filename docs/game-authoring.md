@@ -127,9 +127,10 @@ in which a third-party component's licence text cannot be found
 ([package notices](ci/package-notices.md#the-sdk)). A scene names the ruins kit that is generated
 beside it, so by its `kit` alone it says where the exporter writes: one that climbs out of the output
 (into it again by a link too), is a whole path, names a drive or a stream, has a name Windows does not
-take as it is written (a dot or a space at its end, `aux`, a `?`, more than 255 characters), or is not in
-the tree and is called other than `kit.json`, the one name a kit is generated under, is refused with the
-scene's name and its own before anything is written, and never moved to a place inside (T484).
+take as it is written (a dot or a space at its end, `aux`, a `?`, more than 255 characters), is
+longer than the system takes a path (asked on every system, on Linux in bytes), or is not in the tree
+and is called other than `kit.json`, the one name a kit is generated under, is refused with the scene's
+name and its own before anything is written, and never moved to a place inside (T484).
 
 **An old export goes only once whatever can be told without starting a program has been told**: the
 refusals above, a scene, a folder of headers or a file of the tree that is not there, and an `-Out` that
