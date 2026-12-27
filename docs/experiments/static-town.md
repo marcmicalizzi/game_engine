@@ -21,6 +21,11 @@ its counts from use 16. The meshes are the same at any side, so the counts hold;
 write, build and load at full size is not known. By arithmetic, 83 of them are at most 1.3 GiB of raw
 texels.
 
+**The viewer has loaded the ceiling only** (2026-12-27). The one `engine_view` case that loads a kit on
+a card takes five meshes of the ceiling's setting and their ground, and it has not been seen red. The
+town has been written and built by the content build's tests, never loaded: its normal and surface
+pictures and its copies have not been through a load.
+
 A mesh, its parts and its materials depend on the setting, the seed and the mesh's index alone, so in
 either a small kit is the start of a larger one.
 
@@ -123,8 +128,11 @@ street's furniture; landmarks of up to 50,000 to 150,000 triangles; 1 to 2 milli
 and about 15 million placed, 1,500 houses of 10,000; 15 to 25 families and 60 to 100 pictures.
 
 The spread below follows those figures where there is one. **Chosen, with no source behind them**: every
-size in metres, the small pieces' upper bound of 600 triangles and their 117 copies each, and the
-shares of houses with 14, 13, 12, 11 and 10 parts, but for 13 being the commonest.
+size in metres, the small pieces' upper bound of 600 triangles and their 117 copies each, the
+landmarks' lower bound of 18,750 triangles, the draw of a triangle count, which takes each octave of a
+class's range as often as the next and then a place in it (two octaves for a house or a small piece,
+three for a landmark), and the shares of houses with 14, 13, 12, 11 and 10 parts, but for 13 being the
+commonest.
 
 | Class | Of 150 | Placed, each | Placed | Triangles aimed at | Size | Parts |
 |---|---:|---:|---:|---:|---|---|
@@ -146,7 +154,7 @@ counted on a corner that has none.
 
 **The town's pictures** are 18 families in 47 colours: a picture a colour, and a normal and a surface
 picture (occlusion and roughness) a family, 83 in all, each drawn in code. **83 are written and the
-scene loads 80**, in 17 families: the three of `paving` are named by no material, since no part takes
+scene names 80**, in 17 families: the three of `paving` are named by no material, since no part takes
 that family and the ground is of `cobble`. A material has no factor of its own, so two houses that
 draw one colour of one family name the same material and the same three files. A house's parts take a
 material each, no two the same.
