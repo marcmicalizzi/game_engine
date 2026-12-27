@@ -652,10 +652,10 @@ TEST_CASE("decals: the eye and a pane see the material the blend would be, in th
                       << " codes, worst " << one.worst << "; two " << two.sum << ", worst "
                       << two.worst << "; the decal moved the floor " << moved.sum
                       << " and the pane, by what it reflects, " << pane.sum);
+    REQUIRE_MESSAGE(moved.sum > 0u, "the decal paints the floor the eye sees");
     // One code of room: the material's product went through its file's text and the container.
     CHECK(one.worst <= 1u);
     CHECK(two.worst <= 1u);
-    CHECK(moved.sum > 0u);
     // The later lies over the earlier: the other order is another picture.
     CHECK(between(5, 3, k_floor).worst > 1u);
     // The pane and the wall stand across the boxes: none of either is painted. The wall reflects
@@ -753,7 +753,7 @@ TEST_CASE("decals: the bounce carries the colour the material would") {
                                               << control.sum << ", decal against bare "
                                               << moved.sum);
   REQUIRE(control.sum > 6 * noise.sum);  // or the paint is not told from the noise
-  CHECK(moved.sum > 0u);
+  REQUIRE_MESSAGE(moved.sum > 0u, "the decal's bounce moves the wall");
   // Three spreads, and a twentieth of the paint for the last bits of the two albedos.
   CHECK(same.sum <= 3 * noise.sum + control.sum / 20);
 }
@@ -812,7 +812,7 @@ TEST_CASE("decals: the reference path tracer lays the decals the frame does") {
                                                     << ", " << past << " of " << ids.covered
                                                     << " pixels past one; decals against bare "
                                                     << moved.sum);
-  CHECK(moved.sum > 0u);
+  REQUIRE_MESSAGE(moved.sum > 0u, "the decals paint the floor in the traced picture");
   CHECK(same.sum * 50 < moved.sum);
   CHECK(past * 100u < ids.covered);  // under one covered pixel in a hundred: a judgement
 }
@@ -853,7 +853,7 @@ TEST_CASE("decals: a scene drawn twice or moved by whole cells is the same bytes
       return;
     }
     REQUIRE_MESSAGE(rig.shoot(2, camera, shot[s]), rig.error);
-    CHECK(shot[s].covered > 1000u);
+    REQUIRE_MESSAGE(shot[s].covered > 1000u, "the scene stands in the picture");
     CHECK(shot[s].color == shot[0].color);
   }
 }
