@@ -235,6 +235,11 @@ struct PlacementTilesStats {
   u32 ring_mesh_early[k_max_rings] = {};
   u8 mesh_starved_ring = k_inactive;
   f32 mesh_starved_m = -1.0f;
+  // And over every ring, for a frame's record (`FrameWorld.refused_drawn`, `.refused_left_out`):
+  // the placements the refused tiles draw all the same — a part of their build, or what they drew
+  // before it; none for a tile the pair budget withholds as well — and the ones they leave out.
+  u32 mesh_starved_drawn = 0;
+  u32 mesh_starved_left_out = 0;
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld
   // there — what a streamed world's accounting reports (renderer.md, "The pair accounting"). A tile
   // that waits for its meshes and draws nothing meanwhile is in none of them (W449).

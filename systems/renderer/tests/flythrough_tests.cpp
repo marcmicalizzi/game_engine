@@ -2503,6 +2503,71 @@ TEST_CASE("flythrough: the frames that waited for the ground are counted and sum
   CHECK_FALSE(summary.ground_waits.has_value());
 }
 
+// W449: the tiles the mesh room refused, summed up from the records' `world`: a walk's shape, whose
+// refusals come, worsen, and end before the path does. Every count has its own worst frame here, so
+// a swapped pair of lines in `summarize_refused` reads another frame's number. Fails without the
+// call in `summarize_frames` (the last block), and with the first-frame rule turned round (frame 3
+// ties frame 2's tiles).
+TEST_CASE("flythrough: the tiles the mesh room refused are counted with their worst frames") {
+  const auto record = [](u32 frame, u32 tiles, u32 drawn, u32 left_out) {
+    scene::FrameRecord r;
+    r.frame = frame;
+    scene::FrameWorld w;
+    w.refused_tiles = tiles;
+    w.refused_drawn = drawn;
+    w.refused_left_out = left_out;
+    r.world = w;
+    return r;
+  };
+  Vector<scene::FrameRecord> records;
+  records.push_back(record(0, 0, 0, 0));
+  records.push_back(record(1, 2, 90, 0));  // refused, and what they drew before is whole
+  records.push_back(record(2, 6, 18, 12));
+  records.push_back(record(3, 6, 10, 20));
+  records.push_back(record(4, 1, 3, 2));
+  records.push_back(record(5, 0, 0, 0));
+  const auto view = [&records] {
+    return std::span<const scene::FrameRecord>(records.data(), records.size());
+  };
+  scene::FlythroughSummary summary;
+  summarize_refused(view(), summary);
+  REQUIRE(summary.refused.has_value());
+  const scene::FlythroughRefused& r = *summary.refused;
+  CHECK(r.records == 6);
+  CHECK(r.tile_frames == 4);
+  CHECK(r.left_out_frames == 3);
+  CHECK(r.worst_tiles == 6);
+  CHECK(r.worst_tiles_frame == 2);
+  CHECK(r.worst_drawn == 90);
+  CHECK(r.worst_drawn_frame == 1);
+  CHECK(r.worst_left_out == 20);
+  CHECK(r.worst_left_out_frame == 3);
+  CHECK(r.last_left_out_frame == 4);
+  // A run that refused nothing has the block, at zero and with no last frame.
+  for (scene::FrameRecord& each : records)
+    each.world = scene::FrameWorld{};
+  summarize_refused(view(), summary);
+  REQUIRE(summary.refused.has_value());
+  CHECK(summary.refused->records == 6);
+  CHECK(summary.refused->tile_frames == 0);
+  CHECK(summary.refused->worst_left_out == 0);
+  CHECK(summary.refused->last_left_out_frame == -1);
+  // A run whose records carry no `world` has none.
+  for (scene::FrameRecord& each : records)
+    each.world.reset();
+  summarize_refused(view(), summary);
+  CHECK_FALSE(summary.refused.has_value());
+  // And the whole summary makes it.
+  records[2].world = scene::FrameWorld{};
+  records[2].world->refused_tiles = 5;
+  scene::FlythroughSummary whole;
+  summarize_frames(view(), 6, 1, CameraPath{}, whole);
+  REQUIRE(whole.refused.has_value());
+  CHECK(whole.refused->records == 1);
+  CHECK(whole.refused->worst_tiles == 5);
+  CHECK(whole.refused->worst_tiles_frame == 2);
+}
+
 // **What the cluster cache could not hold rides the record** (R444, record version 33;
 // renderer.md, "An overflow is built in the frame's own set"): a frame's overflow and its unbuilt
 // misses reach its record and the record's JSON, each under its own name, and a record written

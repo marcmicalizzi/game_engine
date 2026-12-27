@@ -1569,6 +1569,7 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
 void PlacementTiles::admit_meshes() {
   stats_.mesh_waiting = 0;
   stats_.mesh_starved = 0;
+  stats_.mesh_starved_left_out = 0;
   for (u32 r = 0; r < k_max_rings; ++r)
     stats_.ring_mesh_starved[r] = stats_.ring_mesh_left_out[r] = stats_.ring_mesh_early[r] = 0;
   stats_.mesh_starved_ring = k_inactive;
@@ -1720,6 +1721,7 @@ void PlacementTiles::admit_meshes() {
     tiles_.erase(key);
   }
   stats_.mesh_starved = starved;
+  stats_.mesh_starved_left_out = left_out;
   stats_.mesh_starved_peak = std::max(stats_.mesh_starved_peak, starved);
   if (newly != 0) {
     // Which bound bound: the room's clusters (the budget), said with what it holds; and where it is
@@ -1930,6 +1932,7 @@ void PlacementTiles::commit_tail() {
     stats.ring_tiles[r] = stats.ring_instances[r] = stats.ring_pairs[r] = 0;
     stats.ring_withheld[r] = 0;
   }
+  stats.mesh_starved_drawn = 0;
   u32 pending = 0;
   for (u32 i = 0; i < self->tiles_.size(); ++i) {
     const TileBlock& block = self->tiles_.value_at(i);
@@ -1948,6 +1951,7 @@ void PlacementTiles::commit_tail() {
     const Handoff& set = block.cells();
     const u32 drawn = static_cast<u32>(block.own().size()) + set.in_instances;
     ++stats.ring_tiles[ring];
+    if (block.waiting && block.starved) stats.mesh_starved_drawn += drawn;  // refused, and drawn
     stats.ring_instances[ring] += drawn;
     stats.ring_pairs[ring] += block.pairs + set.in_pairs;
     buildings += block.drawn_buildings();

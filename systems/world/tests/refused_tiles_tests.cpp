@@ -374,6 +374,11 @@ TEST_CASE("refused tiles: a tile the room refuses draws the load's placements an
   CHECK(stats.ring_instances[0] == 3u * k_whole_tile + 6u * k_posts_a_tile);
   CHECK(stats.ring_mesh_starved[0] == 6u);
   CHECK(stats.ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
+  // The two a frame's record carries: what the six draw all the same, and what they leave out.
+  CHECK(stats.mesh_starved_drawn == 6u * k_posts_a_tile);
+  CHECK(stats.mesh_starved_left_out == 6u * k_rocks_a_tile);
+  CHECK(all.stats().mesh_starved_drawn == 0u);  // a room that refuses none
+  CHECK(all.stats().mesh_starved_left_out == 0u);
   CHECK(stats.ring_mesh_early[0] == 0u);  // refused, not only waiting
   CHECK(stats.mesh_starved_ring == 0u);
   CHECK(static_cast<f64>(stats.mesh_starved_m) == doctest::Approx(32.0));

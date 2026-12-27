@@ -314,6 +314,9 @@ void ViewWorld::add_parts(const Counters& then, scene::FrameWorld& out) const no
   out.tiles_ms += ms(static_cast<f64>(p.tiles_ns - p0.tiles_ns));
   out.admit_ms += ms(static_cast<f64>(p.admit_ns - p0.admit_ns));
   out.withheld = p.withheld;
+  out.refused_tiles = p.mesh_starved;  // version 4 (W449): what the mesh room refused
+  out.refused_drawn = p.mesh_starved_drawn;
+  out.refused_left_out = p.mesh_starved_left_out;
   out.pending = p.pending;
   out.commit_ms += ms(static_cast<f64>(p.tail_ns - p0.tail_ns));
   out.handover_ms += ms(t.change_ns - t0.change_ns);

@@ -3064,7 +3064,11 @@ struct FrameWalk @version(4) @additive(4) {
 /// **Version 3 (S112): `sound_ms`**, the session's sound on the frame's thread — the world's
 /// voices described from the tick's wind, the canopy table's refresh, the stage's tick — inside
 /// `ticks_ms` beside `game_ms`, apart from it, and not added to the sum again.
-struct FrameWorld @version(3) {
+///
+/// **Version 4 (W449): the tiles the mesh room refused**, as the last commit left them
+/// (docs/subsystems/world.md, "A tile the room refuses draws what it can"): how many tiles, how
+/// many placements those tiles draw all the same, and how many of their placements nothing draws.
+struct FrameWorld @version(4) @additive(4) {
   total_ms: f64 = 0
   update_ms: f64 = 0
   ground_ms: f64 = 0
@@ -3101,6 +3105,9 @@ struct FrameWorld @version(3) {
   meshes_ms: f64 = 0 @since(2)
   cells_ms: f64 = 0 @since(2)
   sound_ms: f64 = 0 @since(3)
+  refused_tiles: u32 = 0 @since(4)
+  refused_drawn: u32 = 0 @since(4)
+  refused_left_out: u32 = 0 @since(4)
 }
 
 /// **A frame's zones, a name once a file and integer nanoseconds a zone** (R289;
@@ -4149,6 +4156,26 @@ struct FlythroughTimer @version(1) {
   most_lost: u32 = 0
 }
 
+/// **What the mesh room refused over a run** (W449; docs/subsystems/world.md, "A tile the room
+/// refuses draws what it can"), from every record's `world`: `records` carried one, `tile_frames`
+/// of them had a tile refused and `left_out_frames` a placement that nothing drew for it. The worst
+/// of each count is given with the first frame that had it (frame 0 where the worst is 0).
+/// `last_left_out_frame` is the frame of the last record with a placement left out, -1 for none: a
+/// held camera whose value is well before its last frame drew everything once the streaming
+/// settled. A record is a frame of a repeat, so a run of two repeats counts each frame twice.
+struct FlythroughRefused @version(1) {
+  records: u32 = 0
+  tile_frames: u32 = 0
+  left_out_frames: u32 = 0
+  worst_tiles: u32 = 0
+  worst_tiles_frame: u32 = 0
+  worst_drawn: u32 = 0
+  worst_drawn_frame: u32 = 0
+  worst_left_out: u32 = 0
+  worst_left_out_frame: u32 = 0
+  last_left_out_frame: i32 = -1
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -4196,7 +4223,10 @@ struct FlythroughTimer @version(1) {
 ///
 /// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
 /// (`FlythroughTimer`).
-struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
+///
+/// Version 30 (W449): `refused`, the tiles the mesh room refused and what was not drawn for it
+/// (`FlythroughRefused`).
+struct FlythroughSummary @version(30) @additive(24, 25, 26, 27, 28, 29, 30) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4362,4 +4392,7 @@ struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
   /// Version 29 (T448): the GPU timer's room and the most a frame opened and lost (see
   /// `FlythroughTimer`). Null in a run that ended with no renderer.
   timer: FlythroughTimer? = null @since(29)
+  /// Version 30 (W449): the tiles the mesh room refused over the run (see `FlythroughRefused`).
+  /// Null when no record carries a `world`.
+  refused: FlythroughRefused? = null @since(30)
 }
