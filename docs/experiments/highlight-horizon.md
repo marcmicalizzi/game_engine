@@ -477,7 +477,7 @@ a test that a squared sine is at or under 1e-14, **with the squared lengths of t
 other side**. The second needs both lengths. A lobe of alpha 4e-8 seen along the surface has a Q as short as
 its alpha, and with |Q|² left out planes a right angle apart pass for one and the answer is 1 for 0. Past the
 guards the answer is 1 or 0 by the side the axis is on: all sky with the two normals one way, none with them
-opposed. So a level floor is all sky and a level ceiling all ground, exactly.
+opposed. So a level floor's share is all sky and a level ceiling's all ground, exactly.
 
 **What holds it.** `highlight_horizon_twin_tests.cpp`, with no device, against the double: 28 points with
 their figures, the table's grid at six F0s with n·v 0.999 beside it, tilts to 0.003 degrees from level, up
@@ -493,6 +493,26 @@ it. A sky much brighter at one height than another inside a wide lobe is not res
 scaled by what the scene let through at the normal, and an occlusion map takes the share of the lobe that
 [R458's form](highlight-occlusion.md) says a crease hides. That share and the horizon's are multiplied, as
 if the crease hid sky and ground alike; a crease that hides only the ground is taken for one that hides both.
+
+**The step to the cosine mean.** The light is then taken by α from that mix to R458's own read, the
+harmonics along the same direction: lerp(lerp(ground, sky, share), R458's, α), before what the scene let
+through scales it. At roughness 1 the lobe has no direction and what is meant is the cosine mean
+about the normal, which is what R458's read is there. One read of the table along the normal is not: a
+level floor would take the zenith's light alone, a wall the horizon band's, and a surface turned to the sun
+its glow whole. Under a sky of one radiance the ramps have met that mean already, from F0 0.2 up.
+
+**So over two flat halves the step is a second softening**, and the tables above print the share without it
+(all of this is arithmetic):
+
+- a level floor's light is no longer all sky. The part of the ground in it is α(1 − d) / 2, d the height of
+  R458's direction: none at roughness 0 and 1, and at the most, by the table's last digit for a blend, 0.086
+  at roughness 0.6 and n·v 0.05; 0.040 there at n·v 0.5. In the card case's floor it is a code of 255 at
+  roughness 0.2, four at 0.4 and three at 0.8. **The row closes on a floor that shows no ground**, so either
+  that clause or the step is still to give way;
+- the horizon's edge comes nearer the sum: at the edge's table's view, F0 1, by +0.023, +0.040 and +0.056 at
+  roughness 0.3, 0.4 and 0.5 where the share alone is out by +0.028, +0.057 and +0.099, and at F0 0.2 by
+  +0.100 for +0.143 at roughness 0.5;
+- its means over the tables' points have not been summed.
 
 **What is owed**: the build on three compilers; the twin's case seen red with |Q|² out of its guard; the
 sizes of the resolve's modules before and after; the card case; the cost; and the pictures.

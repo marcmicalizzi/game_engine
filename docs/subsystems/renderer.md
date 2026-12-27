@@ -3529,7 +3529,9 @@ horizon far too soft. At `horizon`, constant 458 at 2, `highlight_horizon_ambien
 world's horizon, the overlap widened by two ramps, from what `highlight_horizon_tests.cpp` prints of each
 form against the lobe summed ([the form](../experiments/highlight-horizon.md#the-form-chosen),
 [as the shader has it](../experiments/highlight-horizon.md#the-form-in-single-precision)). The sky is one
-read of the frame's table along the lobe, at the horizon where the lobe looks down. The opening's share, the
+read of the frame's table along the lobe, at the horizon where the lobe looks down. By alpha that light
+gives way to `along_lobe`'s, so at roughness 1 it is the cosine mean about the normal and not one read of
+the sky along it; on a level floor that lets a little of the ground in. The opening's share, the
 exchange, the film's line and what is left alone are `along_lobe`'s, and so is the light a ray's fade ends
 in. A pixel pays one read of the ambient, one of the sky, three arc tangents and four roots; no texture, no
 pass and no parameter more.
