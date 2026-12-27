@@ -2917,9 +2917,9 @@ sample's worth and moments against the lobe, its mean against the BSDF's integra
 form's rule) and the first two cases of `systems/renderer/tests/glossy_reflect_tests.cpp` (off marks
 and compiles nothing). On a card, the rest of that file: the glass street's honed panel, a row of
 spheres by roughness against the reference path tracer, the first frame and the one after a debug
-view against a held view, and the band beside a lamp's picture, whose records stand before its blocks
-in the slot's buffer, each as it is alone; and in `surface_reflect_tests.cpp` the panel past R253's cut, which traces
-nothing.
+view against a held view, and the band beside a lamp's picture in three views, each as it is alone
+(no view's block lies on the picture's record; not what a block says); and in
+`surface_reflect_tests.cpp` the panel past R253's cut, which traces nothing.
 
 ## Glass seen through
 

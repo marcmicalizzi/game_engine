@@ -18,6 +18,7 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/view_set.h>
 
 #include "../src/resolve_classes.h"
 
@@ -115,8 +116,10 @@ struct Drawn {
     }
     if (!scene.create(device, data, resolved, &error)) return false;
     SceneRenderer::Desc rd;
-    rd.width = 480;
+    rd.width = 480 * view_count_of(resolved.settings.views);
     rd.height = 270;
+    rd.views.layout = resolved.settings.views;
+    rd.views.surround.side_yaw = resolved.settings.side_yaw;
     rd.accumulation_budget = renderer_test::unstated_budget();
     return renderer.create(device, scene, resolved, rd, &error);
   }
@@ -647,9 +650,20 @@ TEST_CASE("glossy reflect: a frame with no history draws the middle and a held v
 
 // A slot's resolve buffer holds the records of the lamps' pictures (R459) and, behind them, the
 // band's block a view (`resolve_slot_bytes`, scene_renderer.cpp). With both in one frame the bars
-// lie where the picture alone puts them and the ball shows what the band alone puts on it: a block
-// written over a record would lose the bars, and one that found no room, or was read from another
-// place, would leave the ball its mirror's faded ray.
+// lie where the picture alone puts them and the ball shows what the band alone puts on it.
+//
+// **Three views, because one would hide the fault.** In bytes from the buffer's head: the views'
+// blocks are 3 x 752 = 2,256, and everything else before the pictures 284,768, so the pictures'
+// room is asked for from 287,024. A record starts a whole number of 64-byte steps from the lights,
+// which are at 2,256: 4,450 steps on, so the lamp's record is [287,056, 287,120) and the blocks
+// belong behind 256 of them, at [303,440, 303,536). Blocks written at the end before the pictures
+// would be [287,024, 287,120): the second and the third cover the record whole, which then says a
+// lit share of 0, and the lit bars go. With one view the one block is [285,520, 285,552) and the
+// record starts at 285,552, so the same fault writes over nothing.
+//
+// So this holds that no block lies on the lamp's record, and that the blocks found their room: with
+// none, a frame says so with a zero and the ball keeps its mirror's faded ray. It does not hold
+// what a block says, since with nothing accumulating every word the band acts on is 0.
 TEST_CASE("glossy reflect: beside a lamp's picture the band and the bars are as each is alone") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -677,11 +691,14 @@ TEST_CASE("glossy reflect: beside a lamp's picture the band and the bars are as 
     CapturedFrame shots[3];  // the picture alone, the band alone, both
     Vector<i32> meshes;      // the mesh each pixel shows, the same in all three
     bool here = true;
+    RenderSettings settings = tier.settings;
+    settings.views = ViewLayout::Surround3;
+    settings.side_yaw = radians(30.0f);
     for (u32 at = 0; at < 3 && here; ++at) {
       CAPTURE(at);
       const ScopedTunable glossy("renderer.reflect.glossy", k_sides[at].glossy);
       Drawn view;
-      if (!view.build(gpu.device, tmp.file("ddc"), tier.settings,
+      if (!view.build(gpu.device, tmp.file("ddc"), settings,
                       k_sides[at].bars ? pictured : plain)) {
         REQUIRE_MESSAGE(view.error == "unavailable", view.error);
         here = false;
@@ -692,8 +709,10 @@ TEST_CASE("glossy reflect: beside a lamp's picture the band and the bars are as 
         break;
       }
       REQUIRE_MESSAGE(view.shoot(shots[at]), view.error);
-      // The premises of the load: the slot has the records' room or not, the ball is one that may
-      // reflect on either side of the switch, and the lamp is lit.
+      // The premises of the load: three views, the slot has the records' room or not, the ball is
+      // one that may reflect on either side of the switch, and the lamp is lit.
+      REQUIRE(view.renderer.stats().view_count == 3u);
+      REQUIRE(shots[at].width == 3u * 480u);
       REQUIRE(view.renderer.lamp_pictures() == k_sides[at].bars);
       REQUIRE(view.scene.has_reflective_materials());
       REQUIRE(view.renderer.stats().lamp_lights == 1u);
@@ -731,7 +750,8 @@ TEST_CASE("glossy reflect: beside a lamp's picture the band and the bars are as 
                       << " ground pixels, " << band_moved << " of the ball's and " << elsewhere
                       << " others are not as they are alone");
     // The disc under the lamp is some 7,000 pixels, half of it behind the bars, and the ball some
-    // 5,000.
+    // 5,000, both whole in the middle view: it is the picture one view draws, at the camera's own
+    // field of view, and reaches 36 degrees to a side where the disc ends at 31 and the ball at 26.
     REQUIRE_MESSAGE(bars_there > 500u, "premise: the picture's bars are on the ground");
     REQUIRE_MESSAGE(band_there > 500u, "premise: the band is on the ball");
     CHECK(bars_moved == 0u);
