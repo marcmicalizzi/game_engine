@@ -310,6 +310,7 @@ TEST_CASE("engine-view: --player walks and runs RiggedFigure on the procedural g
   CHECK(text(at(p, {"interactive", "player", "walk_clip"})) == "RiggedFigure/animation0");
   CHECK(at(p, {"interactive", "player", "gait"}) == nullptr);
   CHECK(at(p, {"interactive", "player", "run_clip"}) == nullptr);
+  REQUIRE_FALSE(text(at(p, {"animation", "hash"})).empty());
   CHECK(text(at(p, {"animation", "hash"})) == text(at(q, {"animation", "hash"})));
   CHECK(text(at(p, {"animation", "hash"})) != text(at(w, {"animation", "hash"})));
 }

@@ -942,6 +942,7 @@ TEST_CASE("engine-view: an offscreen time-lapse and sun's day carry both summary
   CHECK(number_of(sun, "time_s") == doctest::Approx(3'600.0 * 11.0 / 60.0));  // the last frame's
   CHECK(number_of(sun, "tilt_deg") == 40.0);
   CHECK(number_of(sun, "intensity") == 1.0);  // eleven game minutes into an April morning
+  REQUIRE(view_test::is_number(sun->find("start_elevation_deg")));
   CHECK(number_of(sun, "elevation_deg") > number_of(sun, "start_elevation_deg"));  // climbing
 
   // A still day is the sun it always was, and the tunable is the default rate.

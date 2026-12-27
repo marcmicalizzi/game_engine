@@ -503,7 +503,8 @@ TEST_CASE("engine-view: a sward casts into the nearest cascade at rest and is ne
     const f64 built_all = median_of("rt_all.png", "rt", "built");
     MESSAGE("the chain: " << built << " structures built a frame with the policy, " << built_all
                           << " without it");
-    if (built >= 0.0 && built_all >= 0.0) CHECK(built < built_all);
+    REQUIRE(built >= 0.0);  // -1: no such key
+    CHECK(built < built_all);
   } else {
     MESSAGE("no traced shadows on this device: " << rt.output.substr(0, 200));
   }

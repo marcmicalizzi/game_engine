@@ -313,10 +313,10 @@ TEST_CASE(
         write_json(*at(a, {"interactive", "player", "actor", "position"})));
   CHECK(write_json(*at(b, {"interactive", "player", "actor", "yaw"})) ==
         write_json(*at(a, {"interactive", "player", "actor", "yaw"})));
+  REQUIRE_FALSE(text(at(a, {"interactive", "trajectory", "hash"})).empty());
   CHECK(text(at(b, {"interactive", "trajectory", "hash"})) ==
         text(at(a, {"interactive", "trajectory", "hash"})));
   CHECK(text(at(b, {"interactive", "player", "actor", "clip"})).empty());
-  REQUIRE_FALSE(text(at(a, {"interactive", "trajectory", "hash"})).empty());
   REQUIRE_FALSE(text(at(c, {"animation", "hash"})).empty());
   // No clip advanced: the walking body's animation hash is a standing body's.
   CHECK(number(at(c, {"interactive", "player", "walking_ticks"})) == 0.0);

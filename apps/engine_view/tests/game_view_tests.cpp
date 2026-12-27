@@ -92,6 +92,7 @@ TEST_CASE("engine-view: --report holds the summary, the machine and the frames o
   CHECK(number_at(r, {"frames", "count"}) == 7.0);
   CHECK(number_at(r, {"frames", "median_ms"}) > 0.0);
   CHECK(number_at(r, {"frames", "p99_ms"}) >= number_at(r, {"frames", "median_ms"}));
+  REQUIRE(view_test::is_number(at(r, {"frames", "p95_ms"})));
   CHECK(number_at(r, {"frames", "worst_ms"}) >= number_at(r, {"frames", "p95_ms"}) - 0.1);
   // The summary is the line the run printed, parsed: the same frames.
   CHECK(number_at(r, {"summary", "frames"}) == 8.0);
