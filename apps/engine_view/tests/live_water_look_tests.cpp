@@ -214,6 +214,8 @@ TEST_CASE("engine-view: the look switch steps a mixed area's tiles and draws eac
     CHECK(number(*look, "tiles") == 2.0);
     CHECK(number(*look, "tiles_bodied") == 2.0);
     CHECK(number(*look, "tiles_awake") == 2.0);
+    // W405: how many of them the ground keeps at the fine cell, reported whatever the range is.
+    CHECK(number(*look, "tiles_ground_fine") >= 0.0);
     CHECK(number(*look, "bodies_drawn") == 2.0);
     CHECK(number(*look, "most_bodies_drawn") == 2.0);
     CHECK(number(*look, "bodies_appeared") == 2.0);

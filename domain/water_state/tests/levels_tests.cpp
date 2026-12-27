@@ -132,6 +132,134 @@ TEST_CASE("water_state: a lake at rest made coarse and fine again is the lake to
   CHECK(shores > 1000u);
 }
 
+TEST_CASE("water_state: a coarse cell's water stands over its fine cells' by its rise at most") {
+  // W405. A lake at level L over four beds, made one cell: the mean of max(bed, L) is the coarse
+  // level, over L by the mean of what the dry ones rise above it. That is largest as L comes down
+  // to the lowest bed, where it is the mean bed less the lowest, the rise. 4,000 fours over beds up
+  // to half a metre apart, at a level somewhere between their lowest and highest and at one a
+  // millionth of the way up, where all but a millionth of the spread is reached. Each figure is a
+  // few sums of numbers under 8, so 64 eps of 8 is room.
+  constexpr f64 k_room = 64.0 * 8.0 * k_eps;
+  f64 most_over = -1.0;
+  f64 least_short = 1.0;
+  for (u32 n = 0; n < 4000; ++n) {
+    FineCells lake;
+    f64 low = 8.0;
+    f64 high = 0.0;
+    for (u32 k = 0; k < 4; ++k) {
+      lake.bed[k] = 7.0 + 0.5 * part(n, 60 + k);
+      low = std::fmin(low, lake.bed[k]);
+      high = std::fmax(high, lake.bed[k]);
+    }
+    const f64 rise = water_state::coarse_rise(lake.bed);
+    REQUIRE(rise >= -k_room);
+    for (const f64 up : {1e-6, part(n, 70)}) {
+      const f64 level = low + up * (high - low);
+      for (u32 k = 0; k < 4; ++k)
+        lake.h[k] = std::fmax(0.0, level - lake.bed[k]);
+      const CoarseCell c = water_state::coarsen(lake, k_dry);
+      if (!(c.h > 0.0)) continue;
+      const f64 over = c.bed + c.h - level;
+      REQUIRE(over >= -k_room);
+      most_over = std::fmax(most_over, over - rise);
+      least_short = std::fmin(least_short, rise - over);
+    }
+  }
+  CHECK(most_over <= k_room);
+  CHECK(least_short <= 1e-6);  // the bound is reached, not only kept
+  CHECK(water_state::coarse_rise({3.1, 3.1, 3.1, 3.1}) == 0.0);
+  CHECK(water_state::coarse_rise({0.0, 2.0, 0.0, 2.0}) == 1.0);  // a bank 2 m high in half of it
+  CHECK(water_state::coarse_rise({1.0, 0.0, 0.0, 0.0}) == 0.25);
+}
+
+namespace {
+
+// The least level at which water passes from cell `from` to every cell of an n x n map, each cell
+// joined to the four beside it: over the best path, the highest bed on it, its ends included.
+std::vector<f64> passes_at(const std::vector<f64>& bed, u32 n, u32 from) {
+  std::vector<f64> level(bed.size(), std::numeric_limits<f64>::infinity());
+  level[from] = bed[from];
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (u32 y = 0; y < n; ++y) {
+      for (u32 x = 0; x < n; ++x) {
+        const u32 i = y * n + x;
+        f64 best = level[i];
+        if (x > 0) best = std::fmin(best, std::fmax(level[i - 1], bed[i]));
+        if (x + 1 < n) best = std::fmin(best, std::fmax(level[i + 1], bed[i]));
+        if (y > 0) best = std::fmin(best, std::fmax(level[i - n], bed[i]));
+        if (y + 1 < n) best = std::fmin(best, std::fmax(level[i + n], bed[i]));
+        if (best < level[i]) {
+          level[i] = best;
+          moved = true;
+        }
+      }
+    }
+  }
+  return level;
+}
+
+}  // namespace
+
+TEST_CASE("water_state: coarse cells pass water within three rises of where the fine ones do") {
+  // W405. No cell of a four stands over their mean by more than three rises (one high cell of four:
+  // the mean is a quarter of the way up, and three quarters are left), nor under it by more than
+  // one. So where coarse cells pass water at a level, every fine cell along the way is under that
+  // level and three rises; and where fine cells do, every coarse cell along their way is under that
+  // level and one. The steps of a path are the same on both grids: two fine cells side by side
+  // stand in one coarse cell or in two side by side. Sixty maps of 8 x 8 coarse cells, walls and
+  // gaps a few cells wide with lumps on them, from the first cell to the last.
+  constexpr u32 k_coarse = 8;
+  constexpr u32 k_fine = 2 * k_coarse;
+  constexpr f64 k_room = 64.0 * 8.0 * k_eps;
+  u32 lowered = 0;
+  u32 raised = 0;
+  for (u32 map = 0; map < 60; ++map) {
+    INFO("map " << map);
+    std::vector<f64> fine(usize{k_fine} * k_fine);
+    for (u32 y = 0; y < k_fine; ++y)
+      for (u32 x = 0; x < k_fine; ++x)
+        fine[y * k_fine + x] = 0.1 * part(y * k_fine + x, 100 + map) +
+                               (mix((x + map) / 3, y / 3 + 7 * map) % 3u == 0u ? 1.0 : 0.0);
+    std::vector<f64> coarse(usize{k_coarse} * k_coarse);
+    f64 rise = 0.0;
+    for (u32 y = 0; y < k_coarse; ++y) {
+      for (u32 x = 0; x < k_coarse; ++x) {
+        const u32 i = 2 * y * k_fine + 2 * x;
+        const std::array<f64, 4> four{fine[i], fine[i + 1], fine[i + k_fine], fine[i + k_fine + 1]};
+        coarse[y * k_coarse + x] = water_state::coarse_mean(four);
+        rise = std::fmax(rise, water_state::coarse_rise(four));
+      }
+    }
+    const f64 passes = passes_at(coarse, k_coarse, 0)[k_coarse * k_coarse - 1];
+    // The fine cells' own answer, between the ends' cells that meet at the least level and at the
+    // greatest.
+    f64 least = std::numeric_limits<f64>::infinity();
+    f64 greatest = 0.0;
+    const u32 last = (k_fine - 2) * k_fine + k_fine - 2;
+    for (const u32 from : {0u, 1u, k_fine, k_fine + 1}) {
+      const std::vector<f64> level = passes_at(fine, k_fine, from);
+      for (const u32 to : {last, last + 1, last + k_fine, last + k_fine + 1}) {
+        least = std::fmin(least, level[to]);
+        greatest = std::fmax(greatest, level[to]);
+      }
+    }
+    CHECK(greatest <= passes + 3.0 * rise + k_room);
+    CHECK(least >= passes - rise - k_room);
+    lowered += passes < least ? 1u : 0u;
+    raised += passes > greatest ? 1u : 0u;
+  }
+  MESSAGE("of 60 maps the coarse cells pass water sooner in " << lowered << " and later in "
+                                                              << raised);
+  // Three rises are reached: a wall that steps from one coarse cell to the next between two rows is
+  // one high cell of each four, and leaves a quarter of itself.
+  const std::array<f64, 4> west{0.0, 1.0, 0.0, 0.0};
+  const std::array<f64, 4> east{0.0, 0.0, 1.0, 0.0};
+  const f64 sill = std::fmax(water_state::coarse_mean(west), water_state::coarse_mean(east));
+  const f64 crest = std::fmin(std::fmax(west[1], east[0]), std::fmax(west[3], east[2]));
+  CHECK(crest - sill == 3.0 * water_state::coarse_rise(west));
+}
+
 TEST_CASE("water_state: a grid given the faces round it steps as the cells they were taken from") {
   // One grid of 20 x 12 cells over a lumpy bed with a dam, a ledge and friction, and a second
   // of its block of 8 x 6 cells from (5, 3), walls all round, given on all four sides the faces the

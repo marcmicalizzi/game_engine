@@ -205,7 +205,8 @@ energy E the discharge is the most that energy passes, at critical depth 2E/3 (C
 so a still pool spills over it as over a broad crest, and at a steady state the hydrostatic drawdown
 ends at critical depth there (the real brink's 0.715 d_c is non-hydrostatic and the picture's to
 draw, "Falls live in the mixed tier"). The ghosts' speeds join the step's limit, so the positivity
-argument above covers their faces; `stable_step()` reads the cells alone. Water that comes in carries
+argument above covers their faces; `stable_step()` reads the cells alone, and given a step's inputs
+the ghosts too (W436). Water that comes in carries
 the edge cell's concentration, as the open edge's copied ghost does. **The outflow-only edge mirrors
 an inward flow** where W229's row asked for the ghost's inward velocity clamped to zero, because
 the central-upwind flux passes part of a cell's own flow through a ghost at rest: with equal depths,
@@ -451,9 +452,9 @@ sum: `Solver::x_face` and `y_face` read a step's fluxes, `join_faces` (`levels.h
 one, and `Inputs::edge_faces` hands them, a run a side, to a side whose cells there are walls. They
 replace the wall's fluxes before the update and are counted in that edge's sum, so the ledger closes
 over them. Refused on cells that are no walls, past the side, not finite, or for a solver with
-carried quantities. A step given none runs two short loops over four empty lists and the arithmetic
-it ran. `coarsen` and `refine`, beside them, make four cells one and one four, keeping the water and
-the momentum. Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
+carried quantities. A step given none runs two empty loops more. `coarsen` and
+`refine` make four cells one and one four, keeping the water and the momentum; `coarse_rise` bounds
+what that moves (W405). Held by `tests/levels_tests.cpp`; the seam at work is water_live's.
 
 ## The cases
 
