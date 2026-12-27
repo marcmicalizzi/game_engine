@@ -97,7 +97,9 @@ Facts that decided it:
   at the distance the far tile begins, or that is over the limit, is not merged: each of its instances
   is one more of the prefix, of the form the outermost ring draws, parked and restored with its tile
   by decision 2's hand-off. A far tile then holds only what its roots stand for at that distance, and
-  the prefix one more instance and that form's pairs for each one left out. The setting is off by
+  the prefix one more instance and that form's pairs for each one left out. The exception is a mesh
+  whose ring form carries the motion contract, which the prefix would pose: it is merged, or dropped,
+  as decision 1 says, and counted. The setting is off by
   default, and with it off both decisions stand as written; the load counts what they get wrong either
   way ([renderer](../subsystems/renderer.md#the-far-forest)).
 
