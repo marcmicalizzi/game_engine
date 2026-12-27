@@ -236,6 +236,38 @@ TEST_CASE("a voice moved to another submix takes that submix's gain at once") {
   CHECK(not_equal_to(left(rig.render(480)), 0.25f) == 0u);
 }
 
+// The master's output is a signal like any other, so leaving a plain bus for a submix is the same
+// step: the plain bus's 0.5 is in the voice's own level, which ramps from there to 1, while the
+// submix's 0.5 is on its signal from the first frame. The level goes 0.5, a quarter, and back to
+// 0.5. Red when the submix's gain is ramped in for the voice or left out of its signal.
+TEST_CASE("a voice moved from a plain bus to a submix dips and comes back over its ramp") {
+  constexpr u8 k_bus_carried = 2;
+  constexpr BusDesc tree[] = {
+      {"master", k_no_parent, 1.0f, false, k_front, false, 0.0f},
+      {"plain", k_bus_master, 0.5f, false, k_front, false, 0.0f},
+      {"carried", k_bus_master, 0.5f, false, k_front, true, 0.0f},
+  };
+  constexpr u32 k_ramp = 480;
+  Rig rig(with_buses(tree, k_ramp));
+  const Vector<f32> ones = constant(4800, 1.0f);
+  const VoiceHandle voice = rig.mixer.play(direct(rig.add(ones), 1));
+  REQUIRE_FALSE(voice.is_null());
+  REQUIRE(not_equal_to(left(rig.render(480)), 0.5f) == 0u);
+  VoiceParams v;
+  v.bus = k_bus_carried;
+  v.loop = true;
+  REQUIRE(rig.mixer.set_params(voice, v));
+  const Vector<f32> after = left(rig.render(2u * k_ramp));
+  REQUIRE(after.size() == 2u * k_ramp);
+  CHECK(after[0] > 0.25f);
+  CHECK(after[0] < 0.251f);  // one frame of the ramp: 0.25 + 0.25 / 480
+  u32 falls = 0;
+  for (u32 k = 1; k < k_ramp; ++k)
+    falls += after[k] < after[k - 1] ? 1u : 0u;
+  CHECK(falls == 0u);
+  CHECK(not_equal_to(std::span<const f32>(after.data() + k_ramp, k_ramp), 0.5f) == 0u);
+}
+
 // ---- a submix's gain ----------------------------------------------------------------------------
 
 namespace {
