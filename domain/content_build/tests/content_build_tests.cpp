@@ -160,13 +160,17 @@ TEST_CASE("content_build: the build key moves with --no-morph and --atlas repack
                                            plain.weld, plain.page_bytes));
   CHECK(content_build::import_lod_options_of(plain).loose_islands);
   CHECK(!content_build::lod_options_of(plain).loose_islands);
-  // And the borders its parts share, held (G346), which `--no-part-borders` turns off.
-  CHECK(content_build::import_lod_options_of(plain).part_borders);
-  CHECK(!content_build::lod_options_of(plain).part_borders);
-  content_build::MeshOptions no_borders = plain;
-  no_borders.part_borders = false;
-  CHECK(!content_build::import_lod_options_of(no_borders).part_borders);
-  CHECK(content_build::build_key_of(source, no_borders) != key);
+  // The borders its parts share are not held (G346) unless `--part-borders` asks, and only then
+  // does the key take a word for it.
+  CHECK(!content_build::import_lod_options_of(plain).part_borders);
+  geometry::ClusterLodOptions loose_only = content_build::lod_options_of(plain);
+  CHECK(!loose_only.part_borders);
+  loose_only.loose_islands = true;
+  CHECK(key == geometry::cluster_cache_key(source, loose_only, plain.weld, plain.page_bytes));
+  content_build::MeshOptions borders = plain;
+  borders.part_borders = true;
+  CHECK(content_build::import_lod_options_of(borders).part_borders);
+  CHECK(content_build::build_key_of(source, borders) != key);
   content_build::MeshOptions no_morph = plain;
   no_morph.morph = false;
   content_build::MeshOptions repack = plain;

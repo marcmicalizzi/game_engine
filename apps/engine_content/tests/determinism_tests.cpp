@@ -190,30 +190,26 @@ constexpr u32 k_source_path_kind = 14;
 // rule changes none of its triangles), and the same day its second leg renamed the rule in the
 // key (a removed island's error is its covered size; coverage errors for a `MASK` part), which
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
-// section 39 appears. The empty sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
-//
-// G346 (2026-12-26): the fixture's two primitives share column 64, whose 129 points are now held
-// at every level, so the coarse levels' sections moved, and row 15 with the build key: rows 1 to 8,
-// 12, 13, 15, 16 and 30, taken on MSVC. 729 clusters, from 723. The rest are the hashes they were,
-// row 17 (`page_children`) among them, which was taken again and is the same.
+// section 39 appears. 723 clusters. The empty
+// sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 constexpr SectionHash k_golden[] = {
-    {1, 0xb09f4a8e83eaf363ull},   // clusters
-    {2, 0x3a69e5629a2102c1ull},   // lod
-    {3, 0x41117847ac21f967ull},   // vertices
-    {4, 0xad636632527f0fddull},   // attributes
-    {5, 0x42e1fdb35f86f919ull},   // triangles
-    {6, 0x0da110a36179a518ull},   // vertex_source
-    {7, 0x6d201fb6f5fc0938ull},   // level_cluster_counts
-    {8, 0xac91044106ad9272ull},   // cluster_material
+    {1, 0xcf16170acf2289bdull},   // clusters
+    {2, 0x490fb3784ad8b04eull},   // lod
+    {3, 0x4078de21a7ff1cf2ull},   // vertices
+    {4, 0xe91fb7caf7356d68ull},   // attributes
+    {5, 0x3c84dda60b4858b4ull},   // triangles
+    {6, 0x21aa9177d60a633bull},   // vertex_source
+    {7, 0x12e205dad2935a73ull},   // level_cluster_counts
+    {8, 0x919809e28cd5e273ull},   // cluster_material
     {9, 0xe1847fa60a0ef6c3ull},   // materials
     {10, 0x9ca066f1a4ab2eeaull},  // image_paths
     {11, 0x9ca066f1a4ab2eeaull},  // strings
-    {12, 0xe4ecd440ccb432a8ull},  // scalars
-    {13, 0xb1f6c1fd71befef8ull},  // quantized
-    {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
-    {16, 0xed02e5a0bcc3c24cull},  // pages
+    {12, 0xabbe4b9547eecfedull},  // scalars
+    {13, 0x8de2d34a8650a3bcull},  // quantized
+    {15, 0xd2c629572352cde7ull},  // source_hash: the source's hash and the build key
+    {16, 0x4e5e346448e74edeull},  // pages
     {17, 0xcac3ebbc6dcebd3aull},  // page_children
-    {18, 0x1d46f3ca5f069ef3ull},  // page_scalars: the page target alone, which no lock moves
+    {18, 0x1d46f3ca5f069ef3ull},  // page_scalars
     {19, 0x9ca066f1a4ab2eeaull},  // skin
     {20, 0x1e3a02855f6b4e6bull},  // skin_scalars
     {21, 0x9ca066f1a4ab2eeaull},  // images
@@ -225,32 +221,45 @@ constexpr SectionHash k_golden[] = {
     {27, 0x9ca066f1a4ab2eeaull},  // morph_indices
     {28, 0x9ca066f1a4ab2eeaull},  // morph_deltas
     {29, 0x0893bb8449506c8bull},  // morph_scalars
-    {30, 0x2fe55811e957e7c3ull},  // vertex_ids
+    {30, 0x73c95020f80e9f79ull},  // vertex_ids
     {31, 0x89af6b25f28e6045ull},  // vertex_id_scalars
     {32, 0x9ca066f1a4ab2eeaull},  // textures: none, since the fixture has no images
     {33, 0x58857a9ce8175a5eull},  // material_sampling: the fixture's materials, at the defaults
 };
 
-}  // namespace
+// The rows the same fixture has of its own when the borders its parts share are held
+// (`--part-borders`, G346, 2026-12-26, taken on MSVC): its two primitives share column 64, whose
+// 129 points then stand at every level, so the coarse levels' sections differ, and row 15 with the
+// build key. 729 clusters. Every other row is `k_golden`'s, `page_children` among them.
+constexpr SectionHash k_golden_held[] = {
+    {1, 0xb09f4a8e83eaf363ull},   // clusters
+    {2, 0x3a69e5629a2102c1ull},   // lod
+    {3, 0x41117847ac21f967ull},   // vertices
+    {4, 0xad636632527f0fddull},   // attributes
+    {5, 0x42e1fdb35f86f919ull},   // triangles
+    {6, 0x0da110a36179a518ull},   // vertex_source
+    {7, 0x6d201fb6f5fc0938ull},   // level_cluster_counts
+    {8, 0xac91044106ad9272ull},   // cluster_material
+    {12, 0xe4ecd440ccb432a8ull},  // scalars
+    {13, 0xb1f6c1fd71befef8ull},  // quantized
+    {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
+    {16, 0xed02e5a0bcc3c24cull},  // pages
+    {30, 0x2fe55811e957e7c3ull},  // vertex_ids
+};
 
-TEST_CASE("engine-content: a build writes the committed bytes on every toolchain") {
-  const test::TempDir tmp("engine_content_determinism");
-  const std::string mesh = tmp.file("fixture.glb");
-  const std::string out = tmp.file("fixture.clusters");
-  REQUIRE(write_fixture(mesh));
-  const Output built = run({"build", mesh, out, "--jobs", "2"});
-  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
-  {
-    // The column the two primitives share, end to end.
-    JsonValue line;
-    REQUIRE(parse_json(built.text, line).ok);
-    const JsonValue* borders = line.find("part_borders");
-    REQUIRE(borders != nullptr);
-    u64 positions = 0;
-    REQUIRE(borders->find("positions") != nullptr);
-    REQUIRE(borders->find("positions")->get_u64(positions));
-    CHECK(positions == 129);
-  }
+// The positions a build says it held.
+u64 positions_held(const Output& built) {
+  JsonValue line;
+  REQUIRE(parse_json(built.text, line).ok);
+  const JsonValue* borders = line.find("part_borders");
+  REQUIRE(borders != nullptr);
+  u64 positions = 0;
+  REQUIRE(borders->find("positions") != nullptr);
+  REQUIRE(borders->find("positions")->get_u64(positions));
+  return positions;
+}
+
+void check_sections(const std::string& out, const std::vector<SectionHash>& golden) {
   const Output info = run({"info", out});
   REQUIRE_MESSAGE(info.exit_code == 0, info.text);
   JsonValue summary;
@@ -278,14 +287,14 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   REQUIRE(summary.find("clusters")->get_u64(clusters));
   MESSAGE("fixture: " << clusters << " clusters");
 
-  bool same = got.size() == std::size(k_golden);
+  bool same = got.size() == golden.size();
   for (usize i = 0; same && i < got.size(); ++i)
-    same = got[i].kind == k_golden[i].kind && got[i].hash == k_golden[i].hash;
+    same = got[i].kind == golden[i].kind && got[i].hash == golden[i].hash;
   if (!same) {
     std::string table = "this build's table:\n";
     for (const SectionHash& s : got) {
       bool known = false;
-      for (const SectionHash& g : k_golden)
+      for (const SectionHash& g : golden)
         known = known || (g.kind == s.kind && g.hash == s.hash);
       char line[96];
       std::snprintf(line, sizeof(line), "    {%u, 0x%016llxull},%s\n", s.kind,
@@ -294,6 +303,32 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
     }
     FAIL_CHECK("the container does not match the committed hashes; " << table);
   }
+}
+
+}  // namespace
+
+TEST_CASE("engine-content: a build writes the committed bytes on every toolchain") {
+  const test::TempDir tmp("engine_content_determinism");
+  const std::string mesh = tmp.file("fixture.glb");
+  REQUIRE(write_fixture(mesh));
+  std::vector<SectionHash> golden(std::begin(k_golden), std::end(k_golden));
+
+  const std::string out = tmp.file("fixture.clusters");
+  const Output built = run({"build", mesh, out, "--jobs", "2"});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  CHECK(positions_held(built) == 0);  // nothing is held that was not asked for
+  check_sections(out, golden);
+
+  for (SectionHash& row : golden) {
+    for (const SectionHash& held : k_golden_held) {
+      if (held.kind == row.kind) row.hash = held.hash;
+    }
+  }
+  const std::string held_out = tmp.file("held.clusters");
+  const Output held = run({"build", mesh, held_out, "--part-borders", "--jobs", "2"});
+  REQUIRE_MESSAGE(held.exit_code == 0, held.text);
+  CHECK(positions_held(held) == 129);  // the column the two primitives share, end to end
+  check_sections(held_out, golden);
 }
 
 #if ENGINE_CONTENT_RUINS

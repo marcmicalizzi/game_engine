@@ -98,8 +98,18 @@ TEST_CASE("content_build: a closed solid of three materials is imported closed a
   import_wall(path, tmp.file("held.clusters"), true, 2, held);
   const test::ClosedReport report =
       test::check_closed(held.data.mesh, held.data.cluster_material, slab.parts.size());
+  REQUIRE(report.fewest_leaves > 16);
   REQUIRE(report.terminal_below > 0);
   CHECK(report.cuts_open == 0);
+  // The bytes, so that every toolchain is held to what the finished groups hold: the container
+  // without its source's path, which is this case's scratch, and without the build key.
+  held.data.source_path.clear();
+  held.data.build_key = 0;
+  const u64 hash = geometry::cluster_file_hash(held.data);
+  const u32 clusters = held.data.mesh.mesh.clusters.size();
+  MESSAGE("the imported slab: " << clusters << " clusters, hash " << hash);
+  CHECK(clusters == 469);
+  CHECK(hash == 12945556119604217550ull);  // taken on MSVC, 2026-12-27
 }
 
 TEST_CASE("content_build: a mesh of one part is the container it was but for its key") {

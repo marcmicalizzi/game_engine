@@ -366,12 +366,13 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
   return report;
 }
 
-// ---- a closed solid ------------------------------------------------------------------------------
+// ---- a closed solid ----------------------------------------------------------------------------
 
 // **The slab**: closed on every side, in three materials: the front, with narrow strips of the
 // third let into its right half so that tongues of the front stand between them; the back; and the
-// rim, one part with the strips. A group of a tongue or a strip is mostly border, so with the border
-// held it is the group the simplifier cannot thin, beside groups of the same part that it can.
+// rim, one part with the strips. A group of a tongue or a strip is mostly border, so with the
+// border held it is the group the simplifier cannot thin, beside groups of the same part that it
+// can.
 inline constexpr u32 k_slab_wide = 96;
 inline constexpr u32 k_slab_high = 48;
 inline constexpr u32 k_slab_deep = 4;
@@ -447,9 +448,9 @@ struct ClosedReport {
   u32 fewest_leaves = ~0u;  // clusters of the finest level, in the part with the fewest
 };
 
-// **Whether a closed solid is closed at every cut**: over the merged mesh, at every own error, every
-// directed edge drawn has its reverse. It finds a crack inside a part, which `check_part_borders`
-// cannot, since that compares the edges two parts share.
+// **Whether a closed solid is closed at every cut**: over the merged mesh, at every own error,
+// every directed edge drawn has its reverse. It finds a crack inside a part, which
+// `check_part_borders` cannot, since that compares the edges two parts share.
 inline ClosedReport check_closed(const geometry::ClusterLodMesh& lod,
                                  const Vector<u32>& part_of_cluster, u32 part_count) {
   ClosedReport out;

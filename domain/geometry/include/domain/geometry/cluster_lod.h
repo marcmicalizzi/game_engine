@@ -180,12 +180,19 @@ struct ClusterLodOptions {
   bool part_borders = false;
 };
 
+// **Whether an import holds the borders its parts share when nobody says** (G346). The one place:
+// the content build's options start from it and `imported_lod_options` takes it for every other
+// host. Off, because holding them can take a mesh's coarsest cut over the far forest's limit, where
+// it would no longer be drawn at all (geometry.md, "Part borders: locked where two parts meet").
+inline constexpr bool k_import_part_borders = false;
+
 // The options an imported mesh's levels are built with: the caller's, with the loose-island rule
-// on and the borders its parts share held. One function, so that every host that imports a mesh
-// builds the same container under the same cache key.
+// on, and the borders its parts share held where the caller asks or the default above does. One
+// function, so that every host that imports a mesh builds the same container under the same cache
+// key.
 inline ClusterLodOptions imported_lod_options(ClusterLodOptions options) noexcept {
   options.loose_islands = true;
-  options.part_borders = true;
+  options.part_borders = options.part_borders || k_import_part_borders;
   return options;
 }
 

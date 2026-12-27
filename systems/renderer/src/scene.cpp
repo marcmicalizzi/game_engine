@@ -1112,8 +1112,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   std::string cache_path;
   u64 source_hash = 0;  // what a cache entry written below records it was built from (T78)
   u64 cache_key = 0;
-  // An import's levels: the loose-island rule and the borders its parts share held (G346) always,
-  // one level where the placement asks (W226).
+  // An import's levels: the loose-island rule always, the borders its parts share held (G346) where
+  // `desc.lod` asks, one level where the placement asks (W226).
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
@@ -1138,8 +1138,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     if (desc.cache) {
       // The page target is part of the key, so this has to be the one the build below uses —
       // and the one engine-content uses by default, or the two apps would stop sharing entries.
-      // An import's levels are built with the loose-island rule and its parts' shared borders held,
-      // here and in engine-content alike (`geometry::imported_lod_options`), and the key says so.
+      // An import's levels are built with the same rules here and in engine-content
+      // (`geometry::imported_lod_options`), and the key says which.
       cache_key = geometry::cluster_cache_key(source_hash, import_options, true,
                                               geometry::ClusterPagesOptions{}.page_bytes);
       // A classified source's entry is its own (C62's rule, C64 at the load): the class by name,
@@ -1251,8 +1251,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   // errors for an imported alpha-tested part").
   Vector<f32> mask_covers;
   content_build::measure_mask_covers(out.data, out.image_dir, mask_covers);
-  // The borders two primitives share, held at every level: the same two calls `engine-content
-  // build` makes, for the same reason (geometry.md, "Part borders: locked where two parts meet").
+  // The borders two primitives share, held at every level where that is asked: the same two calls
+  // `engine-content build` makes, for the same reason (geometry.md, "Part borders: locked where two
+  // parts meet").
   Vector<u8> locked;
   geometry::PartBorderStats part_borders;
   if (import_options.part_borders) assets::part_border_locks(out.data, locked, part_borders);

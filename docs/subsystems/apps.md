@@ -234,7 +234,7 @@ Four things they say.
 
 **engine-content.**
 ```
-engine-content build <in.gltf|in.glb> <out.clusters> [--max-triangles <n>] [--max-vertices <n>] [--no-weld] [--no-morph] [--no-loose-islands] [--no-part-borders] [--generator-loose-islands] [--jobs <n>] [--strict] [--log <spec>]
+engine-content build <in.gltf|in.glb> <out.clusters> [--max-triangles <n>] [--max-vertices <n>] [--no-weld] [--no-morph] [--no-loose-islands] [--part-borders] [--generator-loose-islands] [--jobs <n>] [--strict] [--log <spec>]
                      [--uv-seams none|protect|lock] [--normal-seams none|protect|lock] [--uv-weight <n>] [--normal-weight <n>]
                      [--atlas keep|repack] [--atlas-normal-maps convert|resample] [--atlas-proxy <n>] [--atlas-chart-cost <n>]
 engine-content build <in.gltf|in.glb> --cache [--ddc <dir>] [--max-triangles <n>] [--max-vertices <n>] [--no-weld] [--atlas keep|repack] [--no-textures] [--jobs <n>] [--strict] [--log <spec>]

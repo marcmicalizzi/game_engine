@@ -284,9 +284,9 @@ TEST_CASE("part borders: a closed solid in three materials is closed at every cu
     const Built built = build_wall(slab, locks);
     const test::ClosedReport report =
         test::check_closed(built.mesh, built.part_of_cluster, slab.parts.size());
-    const char* how = locks == Locks::none            ? ", not held: "
-                      : locks == Locks::not_an_import ? ", held but for finished groups: "
-                                                      : ", held: ";
+    const std::string how = locks == Locks::none            ? ", not held: "
+                            : locks == Locks::not_an_import ? ", held but for finished groups: "
+                                                            : ", held: ";
     MESSAGE("strips of " << strip << how << report.cuts_open << " of " << report.cuts
                          << " cuts open (" << report.edges_open << " edges), "
                          << report.terminal_below << " clusters terminal below the top");

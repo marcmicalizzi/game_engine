@@ -474,8 +474,7 @@ TEST_CASE("engine-content: build writes a cluster file that reads back and valid
   u64 source_hash = 0;
   std::string error;
   REQUIRE_MESSAGE(assets::source_mesh_hash(mesh, source_hash, &error), error);
-  // An import's key: the defaults with the loose-island rule on (geometry.md, "Loose islands") and
-  // the borders its parts share held ("Part borders: locked where two parts meet").
+  // An import's key: the defaults with the loose-island rule on (geometry.md, "Loose islands").
   const u64 key = geometry::cluster_cache_key(
       source_hash, geometry::imported_lod_options(geometry::ClusterLodOptions{}), /*weld=*/true,
       geometry::ClusterPagesOptions{}.page_bytes);
@@ -1854,8 +1853,8 @@ test::PartBorderWall make_house() {
 
 }  // namespace
 
-// The figure geometry.md's "Part borders" gives for the coarsest form. No bound and no pin: it is
-// what one made-up house costs, printed so that the page can say it and a later run can compare.
+// The figures geometry.md's "Part borders" gives for the coarsest form, pinned: what one made-up
+// house costs is a fact about the builder, and a change that moves it moves the page too.
 TEST_CASE("engine-content: what holding its borders costs a house of thirteen materials") {
   const test::TempDir tmp("engine_content_house");
   REQUIRE(tmp.ok());
@@ -1865,14 +1864,19 @@ TEST_CASE("engine-content: what holding its borders costs a house of thirteen ma
     REQUIRE(part.index_count > 0);
   const std::string mesh = test::write_part_border_gltf(house, tmp.path(), "house");
   REQUIRE(!mesh.empty());
-  const Run held = content({"build", mesh, tmp.file("held.clusters")});
+  const Run held = content({"build", mesh, tmp.file("held.clusters"), "--part-borders"});
   REQUIRE_MESSAGE(held.exit_code == 0, held.output);
-  const Run loose = content({"build", mesh, tmp.file("loose.clusters"), "--no-part-borders"});
+  const Run loose = content({"build", mesh, tmp.file("loose.clusters")});
   REQUIRE_MESSAGE(loose.exit_code == 0, loose.output);
   REQUIRE(held.result.find("part_borders") != nullptr);
-  CHECK(number(*held.result.find("part_borders"), "positions") > 0);
+  REQUIRE(loose.result.find("part_borders") != nullptr);
+  // Taken on MSVC, 2026-12-27.
+  CHECK(number(*held.result.find("part_borders"), "positions") == 5416);
   CHECK(number(*loose.result.find("part_borders"), "positions") == 0);
-  CHECK(number(held.result, "triangles") == number(loose.result, "triangles"));
+  CHECK(number(held.result, "triangles") == 44128);
+  CHECK(number(loose.result, "triangles") == 44128);
+  CHECK(number(held.result, "coarsest_triangles") == 11250);
+  CHECK(number(loose.result, "coarsest_triangles") == 517);
   MESSAGE("a house of thirteen materials: "
           << number(held.result, "triangles") << " triangles, "
           << number(*held.result.find("part_borders"), "positions")

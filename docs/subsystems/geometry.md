@@ -568,8 +568,7 @@ to 1 km at 1080p and 2160p, with each row's triangles and area **by material**
 least of the views the finest level shows anything in), and per material and level the clusters,
 the triangles and the median and largest error their parents stand at (`levels_by_material`:
 where errors climb faster than triangles fall, which is how the twigs' growth was found).
-`engine-content build --no-loose-islands` is the builder before the rule (with
-`--no-part-borders` beside it for an import of several parts), so what the rule does
+`engine-content build --no-loose-islands` is the builder before the rule, so what the rule does
 to an asset is a pair of command lines. On the fixture, at 1080p (the builder before the rule,
 then with it; opaque, so by the geometric threshold):
 
@@ -616,12 +615,18 @@ material. Each side of a border between two materials was then simplified on its
 its own level, so a wall cut into several materials showed slots along the cuts from the distance at
 which its first level changed.
 
-**The rule** (`ClusterLodOptions::part_borders`, which `imported_lod_options` sets): before the first
-part is built, `lock_part_borders` reads the whole mesh and locks every position at which **two or
-more parts end an open edge**, an edge one triangle of its part uses. Every vertex at the position is
-marked, whichever part's. A locked vertex never collapses, so on a closed surface each part draws all
-of a shared border at every level, and any level of one part meets any level of the next (the limit
-below says where a piece can still go). What takes part:
+**The rule is off by default and asked for** (`ClusterLodOptions::part_borders`): `engine-content
+build --part-borders` sets it for a mesh, whose container a scene then names, and a host that loads a
+glTF itself sets it in `SceneDesc::lod`. Nothing sets it today, no manifest and no scene can say it,
+and its default is one constant, `k_import_part_borders`. It is off for what it does to the far
+forest (below), and is to come on by default with R537's later stage, which draws such a mesh past
+the last ring, on the owner's word.
+
+**What it does.** Before the first part is built, `lock_part_borders` reads the whole mesh and locks
+every position at which **two or more parts end an open edge**, an edge one triangle of its part uses.
+Every vertex at the position is marked, whichever part's. A locked vertex never collapses, so on a
+closed surface each part draws all of a shared border at every level, and any level of one part meets
+any level of the next (the limit below says where a piece can still go). What takes part:
 
 - A part is a primitive. Two primitives of one material that share a border are held as well.
 - An alpha-tested (`MASK`) primitive neither gives a border nor takes a lock: its cards are coarsened
@@ -650,17 +655,16 @@ and a closed slab in three materials was open at some of its cuts. So a part tha
 lock (`AttributeSource::locked_by_import`) and has a locked vertex keeps every point its terminal
 groups draw locked at every later depth. Everything else is built as upstream builds it and keeps the
 weakness and its bytes until it asks (G350): the generators that hand over locks of their own, the
-world's terrain tiles, the rim of a terrain hole, and an import no two of whose parts share a border,
-one of a single part among them.
+world's terrain tiles, the rim of a terrain hole, an import built with the rule off, and one no two of
+whose parts share a border, a mesh of a single part among them.
 
-**The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so a generated
-mesh keeps its key and `k_cluster_cache_version` stays 16. Every import's key moves once, a mesh of
-one part's included, so the first load of every cached import after the change is cold: it builds the
-mesh again, as a first load does. An import with no shared border is otherwise the container it was,
-section 15 (which records the key) apart; an import with one has new coarse levels. Both builders,
-`engine-content build` and the renderer's glTF path, call `assets::part_border_locks` and
-`part_attribute_source` at the same point, because they share cache entries. `--no-part-borders`
-turns the rule off for a comparison.
+**The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
+every import and every generated mesh keeps its key and its bytes, no cached import is built again,
+and `k_cluster_cache_version` stays 16. An import built with it has a key of its own: one with a
+shared border has other coarse levels, and one with none is the container it was but for section 15,
+which records the key. Both builders, `engine-content build` and the renderer's glTF path, call
+`assets::part_border_locks` and `part_attribute_source` at the same point, because they share cache
+entries.
 
 **The price** is that a coarsest cut keeps every shared border's finest edges, so an import with many
 materials, or with finely divided borders, stops thinning sooner. `build`'s summary gives the
@@ -668,25 +672,27 @@ positions held (`part_borders`) and the triangles no cut goes under (`coarsest_t
 is the row that would let a border thin. Measured on one made-up house (`content_tests.cpp`,
 2026-12-26): 44,128 triangles on an eighth-of-a-unit lattice in thirteen materials, plaster, corner
 stones, a course and three rings round every opening, 5,416 positions held. Its coarsest cut is
-11,250 triangles, where the same house with `--no-part-borders` goes down to 517; what is held for
+11,250 triangles, where the same house with its borders free goes down to 517; what is held for
 the finished groups (above) adds nothing to it. **So up to about two triangles stay for every held
 position, at every distance**, and the cost follows the count of positions the parts share: 1.98 a
 position on that house. A coarser lattice holds fewer positions and keeps a larger share of its mesh.
 
-**The far forest takes no mesh over its limit.** It draws a streamed instance past the last ring by
-its coarsest cut, and a mesh whose coarsest cut is over `renderer.far_forest.max_triangles` (512 by
-default) draws nothing there and is counted in `skipped_heavy`
-([renderer](renderer.md#the-far-forest)). At two triangles a position about 256 held positions
-reach that limit by themselves.
+**The far forest takes no mesh over its limit, and this is why the rule is off.** It draws a streamed
+instance past the last ring by its coarsest cut, and a mesh whose coarsest cut is over
+`renderer.far_forest.max_triangles` (512 by default) draws nothing there and is counted in
+`skipped_heavy` ([renderer](renderer.md#the-far-forest)). At two triangles a position about 256 held
+positions reach that limit by themselves.
 
 **Testing.** `part_borders_tests.cpp`, over `tests/support/part_border_wall.h`: a wall in two and
 three materials, its borders straight and stepped, its vertices shared and doubled. Every border edge
 of the finest level is in every cut of its part, and in both of any group and its coarser version, on
 the 16-bit grid; the same walls unlocked fail that, as does a lock on the last copy of each vertex. A
 closed slab in three materials with narrow strips has, at every own error of the merged mesh, the
-reverse of every edge it draws, which is what finds a crack inside a part. The content build's file
-of the same name has the thread counts, the one-part identity and the masked part, and the
-renderer's `part_borders_load_tests.cpp` that a load's container is the build's.
+reverse of every edge it draws, which is what finds a crack inside a part, and has not where the
+finished groups are not held. The content build's file of the same name has the thread counts, the
+one-part identity, the masked part and the slab's bytes; the renderer's `part_borders_load_tests.cpp`
+that a load's container is the build's, with the rule off and on; and `determinism_tests.cpp` both
+containers of one fixture, the one with the rule off being the bytes from before it.
 
 ## A mesh built at one level
 
@@ -843,9 +849,9 @@ no longer vertices** of the level; with the rule below, none.
 every vertex the build locked is still a vertex of the DAG's **roots**, the clusters with no coarser
 version (`parent_error` is `k_lod_terminal_error`). The container does not record the locks, but the
 roots do, so the bake locks every finest vertex at a point a root holds. It is measured from the mesh
-alone, as the rest of the far form is: an import's roots hold the borders its parts share
-([part borders](#part-borders-locked-where-two-parts-meet)), and where they share none its builder
-locked nothing and the roots are only its coarsest form. An import in many materials pays for it: no
+alone, as the rest of the far form is: an import built with `--part-borders` has roots that hold the
+borders its parts share ([part borders](#part-borders-locked-where-two-parts-meet)), and any other
+locked nothing and its roots are only its coarsest form. One in many materials pays for it: no
 far form of it draws less than its held borders ask, and the roots of a made-up house in thirteen
 materials are 11,250 of its 44,128 triangles where they were 517 with the borders free (2026-12-26;
 its cuts were measured, not its far form, and no real import was). It locks more than the builder
