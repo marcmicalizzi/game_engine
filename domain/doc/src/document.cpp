@@ -140,6 +140,28 @@ void Layer::set(ObjectRecord record) {
   records_.insert_or_assign(id, std::move(record));
 }
 
+void Layer::insert_sorted(Vector<ObjectRecord>&& records) {
+  if (records.empty()) return;
+  FlatMap<ObjectId, ObjectRecord> merged;
+  merged.reserve(records_.size() + records.size());
+  u32 i = 0, j = 0;
+  const u32 n = records_.size(), m = records.size();
+  while (i < n || j < m) {
+    if (j < m && (i >= n || !(records_.key_at(i) < records[j].id))) {
+      if (i < n && records_.key_at(i) == records[j].id) ++i;  // replaced
+      const ObjectId id = records[j].id;
+      merged.append_sorted(id, std::move(records[j]));
+      ++j;
+      continue;
+    }
+    const ObjectId id = records_.key_at(i);
+    merged.append_sorted(id, std::move(records_.value_at(i)));
+    ++i;
+  }
+  records_ = std::move(merged);
+  records.clear();
+}
+
 LayerFile Layer::to_file() const {
   LayerFile file;
   file.name = name_;
@@ -315,6 +337,24 @@ bool rename_defining_records(LayerFile& file, std::string& why) {
   return true;
 }
 
+bool Document::rename_override(u32 layer, ObjectRecord& record, std::string_view type, u32& renamed,
+                               Vector<KeptName>& kept, std::string& why) const {
+  const schema::Registry& registry = schema::Registry::global();
+  if (type.empty()) {
+    // No layer defines it, so nothing says which type's former names its properties are in:
+    // kept as written, and reported where a property bears a name some type used to have.
+    for (u32 p = 0; p < record.properties.size(); ++p) {
+      const std::string& name = record.properties.key_at(p);
+      if (registry.is_former_field_name(name))
+        kept.push_back({layers_[layer].name(), record.id, name});
+    }
+    return true;
+  }
+  const schema::TypeInfo* info = registry.find(type);
+  if (info == nullptr || info->kind != schema::Kind::Struct) return true;
+  return rename_record_properties(*info, layers_[layer].name(), record, renamed, why);
+}
+
 bool Document::rename_override_records(u32& renamed, Vector<KeptName>& kept, std::string& why) {
   const schema::Registry& registry = schema::Registry::global();
   if (!registry.has_field_aliases()) return true;
@@ -325,20 +365,8 @@ bool Document::rename_override_records(u32& renamed, Vector<KeptName>& kept, std
       if (!records.value_at(i).type.empty()) continue;  // renamed as its file was read
       ObjectRecord& record = *layer.find(records.key_at(i));
       // Its type is the composed one: the index's answer, never a search of the other layers.
-      const std::string_view type = type_of(record.id);
-      if (type.empty()) {
-        // No layer defines it, so nothing says which type's former names its properties are in:
-        // kept as written, and reported where a property bears a name some type used to have.
-        for (u32 p = 0; p < record.properties.size(); ++p) {
-          const std::string& name = record.properties.key_at(p);
-          if (registry.is_former_field_name(name)) kept.push_back({layer.name(), record.id, name});
-        }
-        continue;
-      }
-      const schema::TypeInfo* info = registry.find(type);
-      if (info == nullptr || info->kind != schema::Kind::Struct) continue;
       u32 n = 0;
-      if (!rename_record_properties(*info, layer.name(), record, n, why)) return false;
+      if (!rename_override(l, record, type_of(record.id), n, kept, why)) return false;
       if (n == 0) continue;
       renamed += n;
       changes_[l].ids.insert(record.id);  // a save looks at it, and writes the new name
@@ -407,6 +435,7 @@ u32 Document::add_layer(Layer&& layer) {
   LayerChanges arrived;
   arrived.whole = true;
   changes_.push_back(std::move(arrived));
+  unloaded_.push_back(UnloadedTiles{});
   const u32 index = layers_.size() - 1;
   // A layer arriving with records changes the composition of exactly those ids, and it arrives
   // strongest, so nothing below it moves.
@@ -420,10 +449,15 @@ u32 Document::add_layer(Layer&& layer) {
 
 bool Document::remove_layer(u32 index) {
   if (index >= layers_.size() || layers_.size() == 1) return false;
+  // A layer loaded in part is not this document's to remove: the tiles that were not opened are
+  // records nothing here holds, and the save that followed would have to delete files it never
+  // read.
+  if (unloaded_[index].any()) return false;
   // Its files are the store's to remove: it knows them from the last save, and the layer's name
   // is no longer in the stack.
   layers_.erase_at(index);
   changes_.erase_at(index);
+  unloaded_.erase_at(index);
   if (edit_layer_ >= layers_.size()) {
     edit_layer_ = layers_.size() - 1;
   } else if (edit_layer_ > index) {
@@ -788,6 +822,50 @@ bool Document::validate_index(Vector<Diagnostic>* out) const {
     ++mismatches;
     diag(out, "$index", "the untiled list disagrees with the layers");
   }
+  // A layer loaded in part: what is not loaded is not held, and nothing held stands in a tile
+  // that was not opened; the two views of the unopened tiles agree.
+  u32 partial = 0;
+  for (u32 l = 0; l < layers_.size(); ++l) {
+    const UnloadedTiles& u = unloaded_[l];
+    if (!u.any()) {
+      if (!u.ids.empty()) {
+        ++mismatches;
+        diag(out, "$index", "a layer with every tile open lists ids as not loaded");
+      }
+      continue;
+    }
+    ++partial;
+    u32 listed = 0;
+    for (auto [tile, tile_ids] : u.tiles) {
+      listed += tile_ids.size();
+      for (const ObjectId id : tile_ids) {
+        const TileCoord* where = u.ids.find_value(id);
+        if (where == nullptr || !(*where == tile)) {
+          ++mismatches;
+          report(id, "an unopened tile lists an id the not-loaded ids file elsewhere");
+        }
+        if (layers_[l].find(id) != nullptr) {
+          ++mismatches;
+          report(id, "the layer holds a record its index files in a tile that was not opened");
+        }
+      }
+    }
+    if (listed != u.ids.size()) {
+      ++mismatches;
+      diag(out, "$index", "the not-loaded ids disagree with the unopened tiles' lists");
+    }
+    for (auto [id, record] : layers_[l].records()) {
+      TileCoord tile;
+      if (doc::tile_of(record, layers_[l].partition(), tile) && u.tiles.contains(tile)) {
+        ++mismatches;
+        report(id, "a record the layer holds stands in a tile that was not opened");
+      }
+    }
+  }
+  if (partial != partial_layers_) {
+    ++mismatches;
+    diag(out, "$index", "the count of layers loaded in part disagrees with the layers");
+  }
   return mismatches == 0;
 }
 
@@ -892,6 +970,69 @@ ObjectId Document::parent_of(ObjectId id) const noexcept {
   ensure_index();
   const IndexEntry* entry = index_.find_value(id);
   return entry != nullptr ? entry->parent : ObjectId{};
+}
+
+// --- Document: a layer loaded in part -----------------------------------------------------------
+
+bool Document::not_loaded(ObjectId id, u32* layer, TileCoord* tile) const noexcept {
+  if (partial_layers_ == 0) return false;
+  for (u32 l = 0; l < unloaded_.size(); ++l) {
+    const TileCoord* where = unloaded_[l].ids.find_value(id);
+    if (where == nullptr) continue;
+    if (layer != nullptr) *layer = l;
+    if (tile != nullptr) *tile = *where;
+    return true;
+  }
+  return false;
+}
+
+Presence Document::presence(ObjectId id) const noexcept {
+  if (not_loaded(id)) return Presence::NotLoaded;
+  ensure_index();
+  return index_.contains(id) ? Presence::Held : Presence::Absent;
+}
+
+std::string Document::not_loaded_message(ObjectId id, std::string_view layer, TileCoord tile) {
+  char hex[Id128::k_hex_length + 1];
+  id.to_hex(hex);
+  std::string out = "record ";
+  out.append(hex, Id128::k_hex_length);
+  out.append(" is in tile ");
+  out.append(std::to_string(tile.x)).append("_").append(std::to_string(tile.y));
+  out.append(" of layer '").append(layer);
+  out.append("', which is not loaded: open the tile before anything names the record");
+  return out;
+}
+
+void Document::set_unloaded(u32 index, UnloadedTiles&& unloaded) {
+  if (unloaded_[index].any()) --partial_layers_;
+  unloaded_[index] = std::move(unloaded);
+  if (unloaded_[index].any()) ++partial_layers_;
+}
+
+void Document::adopt_tiles(u32 index, std::span<const TileCoord> tiles,
+                           Vector<ObjectRecord>&& records) {
+  UnloadedTiles& u = unloaded_[index];
+  const bool was_partial = u.any();
+  for (const TileCoord tile : tiles) {
+    const Vector<ObjectId>* ids = u.tiles.find_value(tile);
+    if (ids == nullptr) continue;
+    for (const ObjectId id : *ids)
+      u.ids.erase(id);
+    u.tiles.erase(tile);
+  }
+  if (was_partial && !u.any()) --partial_layers_;
+  Vector<ObjectId> arrived;
+  arrived.reserve(records.size());
+  for (const ObjectRecord& r : records)
+    arrived.push_back(r.id);
+  layers_[index].insert_sorted(std::move(records));
+  // Each id's composition changed — it is held now — so the index and the feed hear of it, as
+  // they do of a layer that arrives with records. Nothing is noted for the next save: the records
+  // are what the files hold.
+  ensure_index();
+  for (const ObjectId id : arrived)
+    touch(id);
 }
 
 // --- Document: the change feed
@@ -1047,6 +1188,11 @@ Document::CommandNames Document::rename_command(const Command& cmd, Command& out
 
 bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* diagnostics,
                      bool strict) {
+  return apply_command(cmd, inverse, diagnostics, strict, nullptr);
+}
+
+bool Document::apply_command(const Command& cmd, Command* inverse, Vector<Diagnostic>* diagnostics,
+                             bool strict, bool* refused) {
   ENGINE_VERIFY(edit_layer_ < layers_.size(), "Document::apply: no layers");
   Layer& layer = layers_[edit_layer_];
   const std::string& layer_name = layer.name();
@@ -1055,15 +1201,64 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
     diag(diagnostics, describe_path(layer_name, cmd.id, cmd.name), message);
     return false;
   };
+  // **A layer loaded in part** (doc.md, "A layer loaded in part"). `partial` is the edit layer's
+  // unopened tiles, null in a document loaded whole, which then pays the one comparison.
+  const UnloadedTiles* partial =
+      partial_layers_ != 0 && unloaded_[edit_layer_].any() ? &unloaded_[edit_layer_] : nullptr;
+  std::optional<ObjectRecord> before;  // the record as it was, when no inverse keeps it
   auto snapshot_inverse = [&]() {
-    if (inverse == nullptr) return;
+    if (inverse == nullptr) {
+      if (partial != nullptr) {
+        if (const ObjectRecord* r = layer.find(cmd.id)) before = *r;
+      }
+      return;
+    }
     *inverse = Command{};
     inverse->kind = CommandKind::RestoreRecord;
     inverse->id = cmd.id;
     if (const ObjectRecord* r = layer.find(cmd.id)) inverse->record = *r;
   };
+  auto refuse_not_loaded = [&](ObjectId id, const char* what) {
+    u32 where = 0;
+    TileCoord tile;
+    if (!not_loaded(id, &where, &tile)) return false;
+    diag(diagnostics, describe_path(layer_name, cmd.id, cmd.name),
+         std::string(what) + not_loaded_message(id, layers_[where].name(), tile));
+    if (refused != nullptr) *refused = true;
+    return true;
+  };
+  // What every case that changed the edit layer's record ends with: the record noted as edited —
+  // unless it now stands in a tile that was not opened, where the tile's file would have to be
+  // written without having been read. Then the record is put back as it was, before the index or
+  // the feed heard of the change, and the command is refused by name.
+  auto done = [&]() {
+    if (partial != nullptr) {
+      const ObjectRecord* r = layer.find(cmd.id);
+      TileCoord tile;
+      if (r != nullptr && doc::tile_of(*r, layer.partition(), tile) &&
+          partial->tiles.contains(tile)) {
+        const std::optional<ObjectRecord>& was = inverse != nullptr ? inverse->record : before;
+        if (was.has_value()) {
+          layer.set(ObjectRecord(*was));
+        } else {
+          layer.remove(cmd.id);
+        }
+        diag(diagnostics, describe_path(layer_name, cmd.id, cmd.name),
+             "the record would stand in tile " + std::to_string(tile.x) + "_" +
+                 std::to_string(tile.y) + " of layer '" + layer_name +
+                 "', which is not loaded: open the tile before a record moves into it");
+        if (refused != nullptr) *refused = true;
+        return false;
+      }
+    }
+    edited(cmd.id);
+    return true;
+  };
 
   if (cmd.id.is_null()) return fail("command needs an object id");
+  // Strict or not — a client's command, an undo, a redo, a merge's or a rollback's replayed diff —
+  // a command naming a record that is not loaded is refused, never applied as if it were missing.
+  if (partial_layers_ != 0 && refuse_not_loaded(cmd.id, "")) return false;
 
   // **Former names** (`@alias`; doc.md, "A command that names a former name"): a client's command
   // (strict) naming a type or a property by a name it had before a rename is refused, the message
@@ -1080,7 +1275,7 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
         diag(diagnostics, describe_path(layer_name, cmd.id, cmd.name), std::move(why));
         return false;
       }
-      return apply(renamed, inverse, diagnostics, strict);
+      return apply_command(renamed, inverse, diagnostics, strict, refused);
     }
   }
 
@@ -1092,7 +1287,10 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
       if (cmd.type.empty()) return fail("CreateObject requires a type");
       if (strict && is_defined(cmd.id)) return fail("object already exists");
       const ObjectId parent = cmd.parent.value_or(ObjectId{});
-      if (strict && !parent.is_null() && !exists(parent)) return fail("parent does not exist");
+      if (strict && !parent.is_null() && !exists(parent)) {
+        if (refuse_not_loaded(parent, "the parent: ")) return false;
+        return fail("parent does not exist");
+      }
       if (!cmd.value.is_null() && !cmd.value.is_object())
         return fail("initial properties must be an object");
       snapshot_inverse();
@@ -1104,8 +1302,7 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
         for (auto [name, value] : cmd.value.as_object())
           r.properties.insert_or_assign(name, value);
       }
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::DeleteObject: {
       if (strict && !exists(cmd.id)) return fail("object does not exist");
@@ -1116,16 +1313,14 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
       } else {
         layer.ensure(cmd.id).deleted = true;  // defined below: tombstone
       }
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::SetProperty: {
       if (cmd.name.empty()) return fail("SetProperty requires a property name");
       if (strict && !exists(cmd.id)) return fail("object does not exist");
       snapshot_inverse();
       layer.ensure(cmd.id).properties.insert_or_assign(cmd.name, cmd.value);
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::ClearProperty: {
       if (cmd.name.empty()) return fail("ClearProperty requires a property name");
@@ -1134,26 +1329,26 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
         r->properties.erase(cmd.name);
         prune(layer, cmd.id);
       }
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::SetParent: {
       const ObjectId parent = cmd.parent.value_or(ObjectId{});
       if (strict) {
         if (!exists(cmd.id)) return fail("object does not exist");
-        if (!parent.is_null() && !exists(parent)) return fail("parent does not exist");
+        if (!parent.is_null() && !exists(parent)) {
+          if (refuse_not_loaded(parent, "the parent: ")) return false;
+          return fail("parent does not exist");
+        }
         if (would_cycle(cmd.id, parent)) return fail("parent would create a cycle");
       }
       snapshot_inverse();
       layer.ensure(cmd.id).parent = parent;
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::RemoveRecord: {
       snapshot_inverse();
       layer.remove(cmd.id);
-      edited(cmd.id);
-      return true;
+      return done();
     }
     case CommandKind::RestoreRecord: {
       snapshot_inverse();
@@ -1164,8 +1359,7 @@ bool Document::apply(const Command& cmd, Command* inverse, Vector<Diagnostic>* d
       } else {
         layer.remove(cmd.id);
       }
-      edited(cmd.id);
-      return true;
+      return done();
     }
   }
   return fail("unknown command kind");
@@ -1175,28 +1369,52 @@ Transaction Document::begin(Attribution attribution) {
   return Transaction(*this, std::move(attribution));
 }
 
-bool Document::undo(const Patch& patch) {
-  const i32 idx = find_layer(patch.layer);
+bool Document::replay(std::string_view layer, std::span<const Command> commands, bool reversed,
+                      Vector<Diagnostic>* diagnostics) {
+  const i32 idx = find_layer(layer);
   if (idx < 0) return false;
+  // **All or nothing against what is not loaded.** A patch naming a record in a tile that was not
+  // opened is refused before any of it is applied; one that would move a record into such a tile is
+  // found as its command is applied, and what was applied before it is put back.
+  const bool partial = partial_layers_ != 0;
+  if (partial) {
+    for (const Command& c : commands) {
+      u32 where = 0;
+      TileCoord tile;
+      if (!not_loaded(c.id, &where, &tile)) continue;
+      diag(diagnostics, describe_path(layer, c.id, c.name),
+           not_loaded_message(c.id, layers_[where].name(), tile));
+      return false;
+    }
+  }
   const u32 previous = edit_layer_;
   edit_layer_ = static_cast<u32>(idx);
   bool ok = true;
-  for (u32 i = patch.inverse.size(); i > 0; --i)
-    ok = apply(patch.inverse[i - 1], nullptr, nullptr, false) && ok;
+  Vector<Command> applied;  // the inverses, kept only where a refusal can follow
+  for (u32 k = 0; k < commands.size(); ++k) {
+    const Command& c = commands[reversed ? commands.size() - 1 - k : k];
+    Command inverse;
+    bool refused = false;
+    if (apply_command(c, partial ? &inverse : nullptr, diagnostics, false, &refused)) {
+      if (partial) applied.push_back(std::move(inverse));
+      continue;
+    }
+    ok = false;
+    if (!refused) continue;
+    for (u32 i = applied.size(); i > 0; --i)
+      (void)apply_command(applied[i - 1], nullptr, nullptr, false, nullptr);
+    break;
+  }
   edit_layer_ = previous;
   return ok;
 }
 
-bool Document::redo(const Patch& patch) {
-  const i32 idx = find_layer(patch.layer);
-  if (idx < 0) return false;
-  const u32 previous = edit_layer_;
-  edit_layer_ = static_cast<u32>(idx);
-  bool ok = true;
-  for (const Command& c : patch.forward)
-    ok = apply(c, nullptr, nullptr, false) && ok;
-  edit_layer_ = previous;
-  return ok;
+bool Document::undo(const Patch& patch, Vector<Diagnostic>* diagnostics) {
+  return replay(patch.layer, patch.inverse, /*reversed=*/true, diagnostics);
+}
+
+bool Document::redo(const Patch& patch, Vector<Diagnostic>* diagnostics) {
+  return replay(patch.layer, patch.forward, /*reversed=*/false, diagnostics);
 }
 
 // --- Document: validation -----------------------------------------------------------------------
@@ -1226,7 +1444,8 @@ bool Document::validate(Vector<Diagnostic>& out) const {
   // Overrides for objects nobody defines.
   for (const Layer& layer : layers_) {
     for (auto [id, record] : layer.records()) {
-      if (record.type.empty() && !definitions.contains(id)) {
+      // An override of an object in a tile that was not opened is not one "no layer defines".
+      if (record.type.empty() && !definitions.contains(id) && !not_loaded(id)) {
         out.push_back(
             {describe_path(layer.name(), id), "override record for an object no layer defines"});
       }
@@ -1240,7 +1459,9 @@ bool Document::validate(Vector<Diagnostic>& out) const {
     const schema::TypeInfo* info = registry.find(r.type);
 
     if (!r.parent.is_null()) {
-      if (!exists(r.parent)) {
+      if (not_loaded(r.parent)) {
+        // In a tile that was not opened: neither missing nor checked for a cycle from here.
+      } else if (!exists(r.parent)) {
         out.push_back(
             {describe_path(layers_[r.defining_layer].name(), id), "parent does not exist"});
       } else if (would_cycle(id, r.parent)) {

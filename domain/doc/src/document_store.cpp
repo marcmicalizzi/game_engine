@@ -212,6 +212,39 @@ void recompute_bounds(LayerIndex& index) {
   }
 }
 
+// "<x>_<y>": a tile as a message names it.
+std::string tile_name(TileCoord tile) {
+  return std::to_string(tile.x) + "_" + std::to_string(tile.y);
+}
+
+// **A tile that was not opened keeps its entry** (doc.md, "A layer loaded in part"): `index` was
+// built from the records the layer holds, and each tile the load left on disk is put back exactly
+// as the index on disk lists it — its ids, in its place — with the bounds over all of them. A tile
+// `index` already has an entry for is left as built: a held record stands in a tile that was not
+// opened, which a save refuses before it gets here and checks again before it writes.
+void carry_unopened(LayerIndex& index, const UnloadedTiles& unloaded) {
+  if (!unloaded.any()) return;
+  for (auto [tile, ids] : unloaded.tiles) {
+    const u32 slot = tile_slot(index, tile);
+    if (slot < index.tiles.size() && coord_of(index.tiles[slot]) == tile) continue;
+    TileRef ref;
+    ref.x = tile.x;
+    ref.y = tile.y;
+    ref.file = tile_file_name(tile);
+    ref.objects = ids;
+    index.tiles.emplace(slot, std::move(ref));
+  }
+  recompute_bounds(index);
+}
+
+// The index a layer's files are to hold: `build_layer_index` of the records held, and the tiles
+// that were not opened.
+LayerIndex index_to_hold(const Layer& layer, const UnloadedTiles& unloaded) {
+  LayerIndex index = build_layer_index(layer);
+  carry_unopened(index, unloaded);
+  return index;
+}
+
 void fill_places(StoredLayer& layer) {
   layer.places.clear();
   u32 count = layer.index.untiled.size();
@@ -337,12 +370,17 @@ void plan_single(SavePlan& plan, const Layer& layer, const LayerFiles& lf, const
 // A partitioned layer looked at whole: every file it should have, each compared with what is there,
 // and every file it had that it should not.
 void plan_partitioned_whole(SavePlan& plan, const Layer& layer, const LayerFiles& lf,
-                            const StoredLayer* was, StoredLayer& next) {
+                            const StoredLayer* was, StoredLayer& next,
+                            const UnloadedTiles& unloaded) {
   LayerIndex index = build_layer_index(layer);
   plan.directory(lf.tiles);
   for (const TileRef& t : index.tiles)
     plan.consider(lf.tile(t.file), layer.to_json_text(t.objects), true);
   if (!index.untiled.empty()) plan.consider(lf.untiled, layer.to_json_text(index.untiled), false);
+  // The tiles that were not opened: no file of theirs is looked at, and the index names each as
+  // it did. From here on `index` holds them, so nothing below takes one for a tile the layer no
+  // longer has.
+  carry_unopened(index, unloaded);
   plan.consider(lf.index, index_text(index), false);
 
   if (was == nullptr) {
@@ -376,7 +414,8 @@ void plan_partitioned_whole(SavePlan& plan, const Layer& layer, const LayerFiles
 // A partitioned layer after commands: the records they named, the tiles each was filed in and
 // belongs in now, and the index only when a record changed tiles. `known` is updated in place.
 void plan_partitioned_changes(SavePlan& plan, const Layer& layer, const LayerFiles& lf,
-                              StoredLayer& known, const HashSet<ObjectId>& ids) {
+                              StoredLayer& known, const HashSet<ObjectId>& ids,
+                              const UnloadedTiles& unloaded) {
   const LayerPartition& partition = layer.partition();
   FlatSet<TileCoord> affected;
   bool untiled_affected = false;
@@ -409,8 +448,9 @@ void plan_partitioned_changes(SavePlan& plan, const Layer& layer, const LayerFil
     }
   }
   if (moved) recompute_bounds(known.index);
-  ENGINE_ASSERT(known.index == build_layer_index(layer),
+  ENGINE_ASSERT(known.index == index_to_hold(layer, unloaded),
                 "doc store: the kept index drifted from the layer's own");
+  (void)unloaded;  // read by the assert alone
 
   for (const TileCoord tile : affected) {
     const std::string path = lf.tile(tile_file_name(tile));
@@ -428,6 +468,92 @@ void plan_partitioned_changes(SavePlan& plan, const Layer& layer, const LayerFil
     }
   }
   if (moved) plan.consider(lf.index, index_text(known.index), false);
+}
+
+// --- a layer loaded in part -----------------------------------------------------------------
+//
+// **No save deletes, rewrites or drops from the index a tile that was not opened** (doc.md, "A
+// layer loaded in part"). Two checks hold it, on either side of the plan. `partial_save_refused`
+// runs before anything is planned or changed and refuses, by name, every save that could not keep
+// the promise. `unopened_at_risk` runs on the finished plan, before the log is written, and knows
+// nothing of how the plan was made: it reads what the plan would write and remove and the index the
+// store would hold afterwards, and fails the save if any unopened tile's file is among the first or
+// its entry is not, id for id, what the load read. The first is the rule; the second is why a
+// mistake in the planning above cannot cost a tile.
+
+// True, with the reason, when `doc` cannot be saved here without risk to a tile it did not open.
+// `known`: what the store knows of this directory, null when it knows nothing.
+bool partial_save_refused(const Document& doc, std::string_view dir, const StoredState* known,
+                          std::string* error) {
+  // A layer the document no longer has, some of whose tiles the store never read: its files are
+  // not this save's to remove. (`Document::remove_layer` refuses such a layer; a layer replaced
+  // under another name through the mutable accessor comes here.)
+  if (known != nullptr) {
+    for (u32 k = 0; k < known->layers.size(); ++k) {
+      const std::string& name = known->layers.key_at(k);
+      const StoredLayer& was = known->layers.value_at(k);
+      if (!was.partitioned || doc.find_layer(name) >= 0) continue;
+      const LayerFiles lf = files_of(name);
+      for (const TileRef& t : was.index.tiles) {
+        if (known->files.contains(lf.tile(t.file))) continue;
+        set_error(error, join(dir, lf.tile(t.file)),
+                  "layer '" + name + "' is gone from the document, and this tile of it was not " +
+                      "loaded: a layer is removed with every tile open");
+        return true;
+      }
+    }
+  }
+  if (!doc.partly_loaded()) return false;
+  for (u32 i = 0; i < doc.layer_count(); ++i) {
+    const UnloadedTiles& unloaded = doc.unloaded(i);
+    if (!unloaded.any()) continue;
+    const Layer& layer = doc.layer(i);
+    const std::string part = "layer '" + layer.name() + "' is loaded in part (" +
+                             std::to_string(unloaded.tiles.size()) + " of its tiles not loaded)";
+    const StoredLayer* was = known != nullptr ? known->layers.find_value(layer.name()) : nullptr;
+    if (was == nullptr) {
+      set_error(error, dir,
+                part + ", and the store does not know this directory as the one it was loaded " +
+                    "from (another directory, a save that failed, or mark_all_dirty): a " +
+                    "document loaded in part is saved only where it was loaded; load it again");
+      return true;
+    }
+    if (!was->partitioned || !layer.partitioned() || !(was->index.partition == layer.partition())) {
+      set_error(
+          error, dir,
+          part + ", and its partition changed: a layer is repartitioned with every tile " + "open");
+      return true;
+    }
+    const auto refused = [&](ObjectId id, const ObjectRecord* record) {
+      if (const TileCoord* tile = unloaded.ids.find_value(id)) {
+        set_error(error, dir,
+                  "the save names what is not loaded: " +
+                      Document::not_loaded_message(id, layer.name(), *tile));
+        return true;
+      }
+      TileCoord tile;
+      if (record != nullptr && tile_of(*record, layer.partition(), tile) &&
+          unloaded.tiles.contains(tile)) {
+        set_error(error, dir,
+                  "record " + hex_of(id) + " stands in tile " + tile_name(tile) + " of layer '" +
+                      layer.name() + "', which is not loaded: open the tile before a record " +
+                      "moves into it");
+        return true;
+      }
+      return false;
+    };
+    const LayerChanges& changes = doc.changes(i);
+    if (changes.whole) {
+      for (auto [id, record] : layer.records()) {
+        if (refused(id, &record)) return true;
+      }
+    } else {
+      for (const ObjectId id : changes.ids.keys()) {
+        if (refused(id, layer.find(id))) return true;
+      }
+    }
+  }
+  return false;
 }
 
 // --- where a file resolves ------------------------------------------------------------------
@@ -747,6 +873,45 @@ bool finish_pending(const std::string& root, std::string_view dir, std::string* 
   return true;
 }
 
+// The check on the finished plan (above, "a layer loaded in part"). True, naming the tile's file,
+// when carrying the plan out would write or remove the file of a tile that was not opened, or
+// leave the store's index without that tile's entry as the load read it.
+bool unopened_at_risk(const Document& doc, const SavePlan& plan, const StoredState& next,
+                      std::string_view dir, std::string* error) {
+  if (!doc.partly_loaded()) return false;
+  HashSet<std::string> touched;
+  for (const PlannedWrite& w : plan.writes())
+    touched.insert(w.path);
+  for (const PlannedRemoval& r : plan.removals())
+    touched.insert(r.path);
+  for (u32 i = 0; i < doc.layer_count(); ++i) {
+    const UnloadedTiles& unloaded = doc.unloaded(i);
+    if (!unloaded.any()) continue;
+    const std::string& name = doc.layer(i).name();
+    const LayerFiles lf = files_of(name);
+    const StoredLayer* stored = next.layers.find_value(name);
+    for (auto [tile, ids] : unloaded.tiles) {
+      const std::string file = tile_file_name(tile);
+      const std::string path = lf.tile(file);
+      const TileRef* ref =
+          stored != nullptr && stored->partitioned ? find_tile(stored->index, tile) : nullptr;
+      if (touched.contains(path)) {
+        set_error(error, join(dir, path),
+                  "the save would write or remove this tile of layer '" + name +
+                      "', which was not loaded; nothing was written");
+        return true;
+      }
+      if (ref == nullptr || ref->file != file || !(ref->objects == ids)) {
+        set_error(error, join(dir, path),
+                  "the save would drop or change the index's entry for this tile of layer '" +
+                      name + "', which was not loaded; nothing was written");
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // --- carrying a plan out --------------------------------------------------------------------
 
 bool carry_out(const SavePlan& plan, std::string_view dir, const SaveOptions& options,
@@ -940,12 +1105,13 @@ bool stays_under_document(std::string_view path) noexcept {
 // materializer's parents-first walk and flecs' `ChildOf` all assume a forest, and only
 // `Document::validate` (not run at load) said otherwise. Each live object is settled once, so a
 // chain of n objects costs O(n); true, with an object on the cycle in `at`, when there is one.
-bool find_parent_cycle(const Document& doc, ObjectId& at) {
+template <class Ids, class ParentOf>
+bool find_parent_cycle(const Ids& ids, ParentOf&& parent_of, ObjectId& at) {
   HashMap<ObjectId, u8> state;  // 1 on the walk being made, 2 settled
   Vector<ObjectId> walk;
-  for (const ObjectId id : doc.objects()) {
+  for (const ObjectId id : ids) {
     walk.clear();
-    for (ObjectId cursor = id; !cursor.is_null(); cursor = doc.parent_of(cursor)) {
+    for (ObjectId cursor = id; !cursor.is_null(); cursor = parent_of(cursor)) {
       const u8* seen = state.find_value(cursor);
       if (seen != nullptr) {
         if (*seen == 1) {
@@ -963,9 +1129,13 @@ bool find_parent_cycle(const Document& doc, ObjectId& at) {
   return false;
 }
 
+bool find_parent_cycle(const Document& doc, ObjectId& at) {
+  return find_parent_cycle(doc.objects(), [&](ObjectId id) { return doc.parent_of(id); }, at);
+}
+
 // Reads one file of the document and remembers what it held.
 bool read_file(const DiskView& disk, const std::string& path, std::string& out, StoredState& known,
-               std::string* error) {
+               LoadReport& report, std::string* error) {
   if (disk.leaves_by_link(path)) {
     set_error(error, disk.full(path), k_leaves_by_link);
     return false;
@@ -975,18 +1145,78 @@ bool read_file(const DiskView& disk, const std::string& path, std::string& out, 
     return false;
   }
   known.files.insert_or_assign(path, StoredFile::of(out));
+  ++report.files_read;
+  report.bytes_read += out.size();
+  return true;
+}
+
+// A record as a load gathers it, and the file it came from.
+struct Gathered {
+  ObjectRecord record;
+  u32 source = 0;  // the tile's place in the index; the tile count for untiled.json
+};
+
+// Reads the file of tile `t` of a layer's index and holds it to the index: its layer, its count,
+// each record the one the index lists there, in id order. The records go to `gathered` under
+// `source`; whether each stands in the tile is the caller's to check once every file is read (a
+// partition whose property was renamed follows the rename only if the layer's records do).
+// `canonical` is cleared when the file is not the bytes a save would write.
+bool read_tile(const DiskView& disk, const LayerFiles& lf, std::string_view layer_name,
+               LayerRole role, const std::string& index_path, const TileRef& t, u32 source,
+               StoredState& known, LoadReport& report, bool& canonical, Vector<Gathered>& gathered,
+               std::string& text, std::string* error) {
+  const std::string path = disk.full(lf.tile(t.file));
+  LayerFile file;
+  if (!read_file(disk, lf.tile(t.file), text, known, report, error) ||
+      !parse_schema_text(text, path, file, error))
+    return false;
+  // Renamed before its tile is checked: a record's tile is read from its type's position field.
+  if (std::string why; !check_record_types(file, why) || !rename_defining_records(file, why)) {
+    set_error(error, path, why);
+    return false;
+  }
+  if (file.name != layer_name) {
+    set_error(error, path,
+              "tile names layer '" + file.name + "', the manifest says '" +
+                  std::string(layer_name) + "'");
+    return false;
+  }
+  if (file.objects.size() != t.objects.size()) {
+    set_error(error, path,
+              "holds " + std::to_string(file.objects.size()) + " records, the index lists " +
+                  std::to_string(t.objects.size()));
+    return false;
+  }
+  canonical = canonical && canonical_file(file, role, text);
+  for (u32 k = 0; k < file.objects.size(); ++k) {
+    ObjectRecord& r = file.objects[k];
+    if (!(r.id == t.objects[k])) {
+      set_error(error, path, "record " + hex_of(r.id) + " is not the one the index lists there");
+      return false;
+    }
+    if (k > 0 && !(t.objects[k - 1] < r.id)) {
+      set_error(error, index_path, "records are not in id order at " + hex_of(r.id));
+      return false;
+    }
+    gathered.push_back(Gathered{std::move(r), source});
+  }
+  ++report.tiles_read;
+  report.records_read += t.objects.size();
   return true;
 }
 
 // `canonical`: whether every file of the layer is the bytes a save would write for it (D40).
+// `wanted`: the tiles to open, null for every tile. A tile of the index that is not wanted is left
+// on disk and listed in `unloaded` with its ids (doc.md, "A layer loaded in part").
 bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, StoredState& known,
-                      bool& canonical, std::string* error) {
+                      bool& canonical, const Vector<TileCoord>* wanted, UnloadedTiles& unloaded,
+                      LoadReport& report, std::string* error) {
   const LayerFiles lf = files_of(ref.name);
   const std::string index_path = disk.full(lf.index);
   const std::string untiled_path = disk.full(lf.untiled);
   std::string text;
   LayerIndex index;
-  if (!read_file(disk, lf.index, text, known, error) ||
+  if (!read_file(disk, lf.index, text, known, report, error) ||
       !parse_schema_text(text, index_path, index, error))
     return false;
   // And the index is the one this load rebuilds from the layer once its records are in, below.
@@ -1012,10 +1242,6 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
   // map and moved everything after it: quadratic, 45 s for the 130,500 records of the npc
   // capability's 10^5-resident world (docs/experiments/e38-scheduled-npcs.md). A record in two
   // files is found as two equal ids side by side once sorted, and reported at the later file.
-  struct Gathered {
-    ObjectRecord record;
-    u32 source = 0;  // the tile's index in the index; tile count for untiled.json
-  };
   Vector<Gathered> gathered;
   const auto commit = [&]() -> bool {
     Vector<u32> order;
@@ -1055,42 +1281,30 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
     }
     listed.insert(std::string_view(t.file));
 
-    const std::string path = disk.full(lf.tile(t.file));
-    LayerFile file;
-    if (!read_file(disk, lf.tile(t.file), text, known, error) ||
-        !parse_schema_text(text, path, file, error))
-      return false;
-    // Renamed before its tile is checked: a record's tile is read from its type's position field.
-    if (std::string why; !check_record_types(file, why) || !rename_defining_records(file, why)) {
-      set_error(error, path, why);
-      return false;
-    }
-    if (file.name != ref.name) {
-      set_error(error, path,
-                "tile names layer '" + file.name + "', the manifest says '" + ref.name + "'");
-      return false;
-    }
-    if (file.objects.size() != t.objects.size()) {
-      set_error(error, path,
-                "holds " + std::to_string(file.objects.size()) + " records, the index lists " +
-                    std::to_string(t.objects.size()));
-      return false;
-    }
-    canonical = canonical && canonical_file(file, ref.role, text);
-    for (u32 k = 0; k < file.objects.size(); ++k) {
-      ObjectRecord& r = file.objects[k];
-      if (!(r.id == t.objects[k])) {
-        set_error(error, path, "record " + hex_of(r.id) + " is not the one the index lists there");
-        return false;
+    if (wanted != nullptr && !std::binary_search(wanted->begin(), wanted->end(), tile)) {
+      // Left on disk. What the index alone says of it is checked now; what its file holds, when
+      // the tile is read (`DocumentStore::load_tiles`).
+      for (u32 k = 0; k < t.objects.size(); ++k) {
+        if (k > 0 && !(t.objects[k - 1] < t.objects[k])) {
+          set_error(error, index_path, "records are not in id order at " + hex_of(t.objects[k]));
+          return false;
+        }
+        if (const TileCoord* other = unloaded.ids.find_value(t.objects[k])) {
+          set_error(error, index_path,
+                    "record " + hex_of(t.objects[k]) + " is listed in two tiles, " +
+                        tile_name(*other) + " and " + tile_name(tile));
+          return false;
+        }
+        unloaded.ids.insert_or_assign(t.objects[k], tile);
       }
-      if (k > 0 && !(t.objects[k - 1] < r.id)) {
-        set_error(error, index_path, "records are not in id order at " + hex_of(r.id));
-        return false;
-      }
-      // Whether it falls in this tile is checked once every file is read (`file_where`, below):
-      // a partition whose property was renamed follows the rename only if the layer's records do.
-      gathered.push_back(Gathered{std::move(r), i});
+      unloaded.tiles.insert_or_assign(tile, t.objects);
+      ++report.tiles_not_loaded;
+      report.records_not_loaded += t.objects.size();
+      continue;
     }
+    if (!read_tile(disk, lf, ref.name, ref.role, index_path, t, i, known, report, canonical,
+                   gathered, text, error))
+      return false;
   }
 
   Vector<io::DirEntry> entries;
@@ -1098,6 +1312,22 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
     for (const io::DirEntry& e : entries) {
       if (e.is_directory || listed.contains(std::string_view(e.name))) continue;
       set_error(error, disk.full(lf.tile(e.name)), "a tile file the index does not list");
+      return false;
+    }
+  }
+  if (unloaded.any()) {
+    // A tile left on disk is not read, so a file the index lists and the directory lacks would be
+    // found only when the tile is opened: asked of the listing just made instead, at no file's
+    // cost, in the index's order whatever order the directory gave.
+    FlatSet<std::string_view> present;
+    for (const io::DirEntry& e : entries) {
+      if (!e.is_directory) present.insert(std::string_view(e.name));
+    }
+    for (const TileRef& t : index.tiles) {
+      if (!unloaded.tiles.contains(coord_of(t)) || present.contains(std::string_view(t.file)))
+        continue;
+      set_error(error, disk.full(lf.tile(t.file)),
+                "the index lists this tile and its file is not there");
       return false;
     }
   }
@@ -1111,7 +1341,7 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
     }
   } else {
     LayerFile untiled;
-    if (!read_file(disk, lf.untiled, text, known, error) ||
+    if (!read_file(disk, lf.untiled, text, known, report, error) ||
         !parse_schema_text(text, untiled_path, untiled, error))
       return false;
     if (std::string why;
@@ -1135,6 +1365,23 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
       }
       gathered.push_back(Gathered{std::move(r), index.tiles.size()});
     }
+    report.records_read += untiled.objects.size();
+  }
+  // An id the index files twice, once in a tile that was not opened: found here, from the index
+  // alone. (Twice among the files read is found below, as it always was.)
+  if (unloaded.any()) {
+    for (const Gathered& g : gathered) {
+      const TileCoord* other = unloaded.ids.find_value(g.record.id);
+      if (other == nullptr) continue;
+      const bool untiled = g.source >= index.tiles.size();
+      set_error(
+          error, index_path,
+          "record " + hex_of(g.record.id) +
+              (untiled ? " is listed as untiled and in tile " + tile_name(*other)
+                       : " is listed in two tiles, " + tile_name(coord_of(index.tiles[g.source])) +
+                             " and " + tile_name(*other)));
+      return false;
+    }
   }
 
   // **A partition whose property was renamed** (`@alias`; doc.md, "A renamed type or field"): the
@@ -1150,6 +1397,15 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
     std::string why;
     if (!follow_partition_rename(index.partition, records, former, why)) {
       set_error(error, index_path, why);
+      return false;
+    }
+    if (!former.empty() && unloaded.any()) {
+      // The index and every unopened tile's records still name the former field: following the
+      // rename here would write an index the tiles left on disk do not agree with.
+      set_error(error, index_path,
+                "the layer is tiled by '" + former +
+                    "', a field's former name: open the layer whole and save it, which writes " +
+                    "the current name, before opening it in part");
       return false;
     }
     if (!former.empty()) out.set_partition(index.partition);
@@ -1177,7 +1433,7 @@ bool load_partitioned(const DiskView& disk, const LayerRef& ref, Layer& out, Sto
     }
   }
   if (!commit()) return false;
-  canonical = canonical && build_layer_index(out) == index;
+  canonical = canonical && index_to_hold(out, unloaded) == index;
   stored.index = std::move(index);
   fill_places(stored);
   return true;
@@ -1250,6 +1506,9 @@ bool DocumentStore::save(const io::Vfs& vfs, std::string_view dir, Document& doc
   // saved to it last and nothing has said otherwise; nothing, and every file is written, when it
   // is new, was saved somewhere else, or was marked all dirty.
   const bool known = doc.stored_ != nullptr && doc.stored_->root == root;
+  // A layer loaded in part: every save that could cost a tile it did not open is refused here, by
+  // name, before a pending log is carried out, the manifest refreshed or anything planned.
+  if (partial_save_refused(doc, dir, known ? doc.stored_.get() : nullptr, error)) return false;
   // A save that did not finish is finished before this one starts: the one `load` read through,
   // or, when nothing is known, one that may be there.
   if (!known || doc.stored_->log_pending) {
@@ -1288,10 +1547,10 @@ bool DocumentStore::save(const io::Vfs& vfs, std::string_view dir, Document& doc
       ref.partition = layer.partition();
       if (!same_form || changes.whole) {
         StoredLayer rebuilt;
-        plan_partitioned_whole(plan, layer, lf, was, rebuilt);
+        plan_partitioned_whole(plan, layer, lf, was, rebuilt, document.unloaded(i));
         next.layers.insert_or_assign(layer.name(), std::move(rebuilt));
       } else if (!changes.ids.empty()) {
-        plan_partitioned_changes(plan, layer, lf, *was, changes.ids);
+        plan_partitioned_changes(plan, layer, lf, *was, changes.ids, document.unloaded(i));
       }
       stats.tiles_total += next.layers.find_value(layer.name())->index.tiles.size();
     } else {
@@ -1336,6 +1595,13 @@ bool DocumentStore::save(const io::Vfs& vfs, std::string_view dir, Document& doc
   stats.files_serialized = plan.serialized_files();
   stats.bytes_serialized = plan.serialized_bytes();
 
+  // The plan as made, read once more for the tiles that were not opened (above, "a layer loaded in
+  // part"). Planning changed what the store knows in place, so a plan refused here leaves it
+  // knowing nothing, as a save that failed does.
+  if (unopened_at_risk(document, plan, next, dir, error)) {
+    doc.stored_.reset();
+    return false;
+  }
   if (!carry_out(plan, dir, options, error, stats)) {
     // The disk holds the old state and perhaps a log of this one: the next save knows nothing,
     // finishes the log if it is whole, and looks at everything.
@@ -1356,6 +1622,15 @@ bool DocumentStore::repartition(const io::Vfs& vfs, std::string_view dir, Docume
     set_error(error, dir, "no layer " + std::to_string(layer_index));
     return false;
   }
+  if (const UnloadedTiles& unloaded = doc.unloaded(layer_index); unloaded.any()) {
+    // Every record is filed again under the new form, which the tiles left on disk cannot be
+    // without being read. Refused before the document is touched.
+    set_error(error, dir,
+              "layer '" + std::as_const(doc).layer(layer_index).name() + "' is loaded in part (" +
+                  std::to_string(unloaded.tiles.size()) +
+                  " of its tiles not loaded): a layer is repartitioned with every tile open");
+    return false;
+  }
   // Anything without a positive tile size is "one file", spelled one way.
   doc.set_layer_partition(layer_index, partition.tile_size > 0 ? partition : LayerPartition{});
   return save(vfs, dir, doc, manifest, error, report);
@@ -1363,7 +1638,16 @@ bool DocumentStore::repartition(const io::Vfs& vfs, std::string_view dir, Docume
 
 bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out,
                          DocumentManifest& manifest, std::string* error) {
+  return load(vfs, dir, out, manifest, LoadOptions{}, error, nullptr);
+}
+
+bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out,
+                         DocumentManifest& manifest, const LoadOptions& options, std::string* error,
+                         LoadReport* report) {
   ENGINE_PROFILE_ZONE_NAMED("doc.store.load");
+  LoadReport discarded;
+  LoadReport& stats = report != nullptr ? *report : discarded;
+  stats = LoadReport{};
   auto known = std::make_unique<StoredState>();
   (void)vfs.resolve(dir, known->root);
   DiskView disk(vfs, dir);
@@ -1379,18 +1663,57 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
   known->log_pending = disk.open_log();
   const std::string manifest_path = path_of(dir, k_manifest_file);
   std::string text;
-  if (!read_file(disk, std::string(k_manifest_file), text, *known, error) ||
+  if (!read_file(disk, std::string(k_manifest_file), text, *known, stats, error) ||
       !parse_schema_text(text, manifest_path, manifest, error))
     return false;
 
+  // The tiles asked for, per layer (`LoadOptions`): each list sorted, and each name held to the
+  // manifest, so a misspelt layer is a refusal and not a whole load of it.
+  Vector<Vector<TileCoord>> wanted;
+  wanted.resize(options.layers.size());
+  for (u32 k = 0; k < options.layers.size(); ++k) {
+    const LayerTiles& asked = options.layers[k];
+    for (u32 j = 0; j < k; ++j) {
+      if (options.layers[j].layer != asked.layer) continue;
+      set_error(error, dir, "the load's options name layer '" + asked.layer + "' twice");
+      return false;
+    }
+    const LayerRef* ref = nullptr;
+    for (const LayerRef& r : manifest.layers) {
+      if (r.name == asked.layer) ref = &r;
+    }
+    if (ref == nullptr) {
+      set_error(
+          error, manifest_path,
+          "the load's options name layer '" + asked.layer + "', which the document does not have");
+      return false;
+    }
+    if (!ref->partition.has_value() || !(ref->partition->tile_size > 0)) {
+      set_error(error, manifest_path,
+                "the load's options name tiles of layer '" + asked.layer +
+                    "', which has no partition: a single-file layer loads whole");
+      return false;
+    }
+    wanted[k] = asked.tiles;
+    std::sort(wanted[k].begin(), wanted[k].end());
+  }
+
   Document doc;
+  Vector<UnloadedTiles> unloaded;
   // Per layer, whether its files are the bytes a save would write for it, learnt as they are read.
   Vector<u8> canonical;
   for (const LayerRef& ref : manifest.layers) {
     Layer layer(ref.name, ref.role);
     bool layer_canonical = false;
+    UnloadedTiles layer_unloaded;
     if (ref.partition.has_value() && ref.partition->tile_size > 0) {
-      if (!load_partitioned(disk, ref, layer, *known, layer_canonical, error)) return false;
+      const Vector<TileCoord>* tiles = nullptr;
+      for (u32 k = 0; k < options.layers.size(); ++k) {
+        if (options.layers[k].layer == ref.name) tiles = &wanted[k];
+      }
+      if (!load_partitioned(disk, ref, layer, *known, layer_canonical, tiles, layer_unloaded, stats,
+                            error))
+        return false;
     } else {
       if (!stays_under_document(ref.file)) {
         set_error(error, manifest_path,
@@ -1404,7 +1727,7 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
         if (c == '\\') c = '/';
       const std::string rel = join(k_layers_dir, file);
       std::string layer_text;
-      if (!read_file(disk, rel, layer_text, *known, error)) return false;
+      if (!read_file(disk, rel, layer_text, *known, stats, error)) return false;
       schema::ReadContext layer_ctx;
       LayerFile read;
       if (!read_layer_text(layer_text, read, layer_ctx, layer_canonical)) {
@@ -1413,12 +1736,19 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
       }
       // A save writes the layer where its name puts it, which a manifest may not have named.
       layer_canonical = layer_canonical && rel == files_of(read.name).single;
+      stats.records_read += read.objects.size();
       layer = Layer::from_file(std::move(read));
       StoredLayer& stored = known->layers[ref.name];
       stored.partitioned = false;
     }
     doc.add_layer(std::move(layer));
     canonical.push_back(layer_canonical ? 1 : 0);
+    unloaded.push_back(std::move(layer_unloaded));
+  }
+  // What was left on disk, told to the document once its stack is whole: from here every query
+  // answers "not loaded" for those ids, and every write that names one is refused.
+  for (u32 i = 0; i < unloaded.size(); ++i) {
+    if (unloaded[i].any()) doc.set_unloaded(i, std::move(unloaded[i]));
   }
   if (doc.layer_count() == 0) {
     set_error(error, manifest_path, "document has no layers");
@@ -1466,6 +1796,10 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
     }
     if (!parse_journal(journal_text, journal_path, journal, &known->journal_ends, error))
       return false;
+    if (s == io::Status::Ok) {
+      ++stats.files_read;
+      stats.bytes_read += journal_text.size();
+    }
     known->journal_known = true;
     known->journal_size = journal_text.size();
   }
@@ -1485,6 +1819,260 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
   }
   doc.stored_ = std::move(known);
   out = std::move(doc);
+  return true;
+}
+
+bool DocumentStore::load_tiles(const io::Vfs& vfs, std::string_view dir, Document& doc,
+                               std::string_view layer_name, std::span<const TileCoord> tiles,
+                               std::string* error, LoadReport* report) {
+  ENGINE_PROFILE_ZONE_NAMED("doc.store.load_tiles");
+  LoadReport discarded;
+  LoadReport& stats = report != nullptr ? *report : discarded;
+  stats = LoadReport{};
+  const Document& read = doc;  // the const accessors: reading a layer is not an edit
+  const i32 found = read.find_layer(layer_name);
+  if (found < 0) {
+    set_error(error, dir, "the document has no layer '" + std::string(layer_name) + "'");
+    return false;
+  }
+  const u32 li = static_cast<u32>(found);
+  const Layer& layer = read.layer(li);
+  const auto count_left = [&]() {
+    for (auto [tile, ids] : read.unloaded(li).tiles) {
+      ++stats.tiles_not_loaded;
+      stats.records_not_loaded += ids.size();
+    }
+  };
+  // The tiles asked for that are still on disk, in (x, y) order, each once. One already open, or
+  // one the index does not list, is nothing to do.
+  Vector<TileCoord> open;
+  for (const TileCoord tile : tiles) {
+    if (read.unloaded(li).tiles.contains(tile)) open.push_back(tile);
+  }
+  std::sort(open.begin(), open.end());
+  open.erase(std::unique(open.begin(), open.end()), open.end());
+  if (open.empty()) {
+    count_left();
+    return true;
+  }
+
+  std::string root;
+  (void)vfs.resolve(dir, root);
+  StoredState* known =
+      doc.stored_ != nullptr && doc.stored_->root == root ? doc.stored_.get() : nullptr;
+  const StoredLayer* stored = known != nullptr ? known->layers.find_value(layer.name()) : nullptr;
+  if (stored == nullptr || !stored->partitioned ||
+      !(stored->index.partition == layer.partition())) {
+    set_error(error, dir,
+              "layer '" + layer.name() +
+                  "' is loaded in part, and the store does not know this directory as the one " +
+                  "it was loaded from, or the layer's partition changed: load the document again");
+    return false;
+  }
+
+  DiskView disk(vfs, dir);
+  // The save log the load read the document through, when there was one: the tiles are read
+  // through it too, or they would be another state's.
+  if (known->log_pending) {
+    if (disk.leaves_by_link(std::string(k_save_log))) {
+      set_error(error, path_of(dir, k_save_log), k_leaves_by_link);
+      return false;
+    }
+    (void)disk.open_log();
+  }
+  const LayerFiles lf = files_of(layer.name());
+  const std::string index_path = disk.full(lf.index);
+
+  // Every file read and checked before a record arrives: all or nothing.
+  StoredState scratch;  // the files read, kept by the store only once every check has passed
+  Vector<Gathered> gathered;
+  Vector<u8> tile_canonical;
+  std::string text;
+  for (u32 k = 0; k < open.size(); ++k) {
+    const TileRef* ref = find_tile(stored->index, open[k]);
+    const Vector<ObjectId>* listed = read.unloaded(li).tiles.find_value(open[k]);
+    if (ref == nullptr || !(ref->objects == *listed)) {
+      set_error(error, index_path,
+                "the store's index no longer lists tile " + tile_name(open[k]) +
+                    " as the load read it: load the document again");
+      return false;
+    }
+    bool canonical = true;
+    if (!read_tile(disk, lf, layer.name(), layer.role(), index_path, *ref, k, scratch, stats,
+                   canonical, gathered, text, error))
+      return false;
+    tile_canonical.push_back(canonical ? 1 : 0);
+  }
+  {
+    // The partition is the one the layer was opened under; records that would have it follow a
+    // renamed field say so here, where a whole load would have followed.
+    LayerPartition partition = layer.partition();
+    Vector<const ObjectRecord*> records;
+    records.reserve(gathered.size());
+    for (const Gathered& g : gathered)
+      records.push_back(&g.record);
+    std::string former;
+    std::string why;
+    if (!follow_partition_rename(partition, records, former, why)) {
+      set_error(error, index_path, why);
+      return false;
+    }
+    if (!former.empty()) {
+      set_error(error, index_path,
+                "the layer is tiled by '" + former +
+                    "', a field's former name: open the layer whole and save it, which writes " +
+                    "the current name, before opening it in part");
+      return false;
+    }
+  }
+  std::sort(gathered.begin(), gathered.end(),
+            [](const Gathered& a, const Gathered& b) { return a.record.id < b.record.id; });
+  for (u32 k = 0; k < gathered.size(); ++k) {
+    const Gathered& g = gathered[k];
+    const std::string path = disk.full(lf.tile(tile_file_name(open[g.source])));
+    TileCoord actual;
+    if (!tile_of(g.record, layer.partition(), actual) || !(actual == open[g.source])) {
+      set_error(error, path, "record " + hex_of(g.record.id) + " does not fall in this tile");
+      return false;
+    }
+    if (k > 0 && gathered[k - 1].record.id == g.record.id) {
+      set_error(error, path, "record " + hex_of(g.record.id) + " is already in another tile");
+      return false;
+    }
+    if (layer.find(g.record.id) != nullptr) {
+      set_error(
+          error, path,
+          "record " + hex_of(g.record.id) + " is already held by layer '" + layer.name() + "'");
+      return false;
+    }
+  }
+  Vector<ObjectRecord> records;
+  records.reserve(gathered.size());
+  Vector<u32> sources;
+  sources.reserve(gathered.size());
+  for (Gathered& g : gathered) {
+    sources.push_back(g.source);
+    records.push_back(std::move(g.record));
+  }
+  const auto arriving = [&](ObjectId id) -> ObjectRecord* {
+    const auto at =
+        std::lower_bound(records.begin(), records.end(), id,
+                         [](const ObjectRecord& r, const ObjectId& want) { return r.id < want; });
+    return at != records.end() && at->id == id ? &*at : nullptr;
+  };
+
+  // **A `$parent` cycle is refused here as a load refuses it**, before a record arrives: a cycle
+  // that closes now passes through a record that arrives now, so the walks start from those, each
+  // id's parent the one the stack composes once they are in. (Stricter than a whole load in one
+  // corner: that one walks from live objects, this one from every arriving record.)
+  {
+    Vector<ObjectId> starts;
+    starts.reserve(records.size());
+    for (const ObjectRecord& r : records)
+      starts.push_back(r.id);
+    const auto parent_after = [&](ObjectId id) -> ObjectId {
+      const ObjectRecord* fresh = arriving(id);
+      if (fresh == nullptr) return read.parent_of(id);
+      ObjectId parent;
+      for (u32 l = 0; l < read.layer_count(); ++l) {
+        const ObjectRecord* r = l == li ? fresh : read.layer(l).find(id);
+        if (r != nullptr && r->parent.has_value()) parent = *r->parent;
+      }
+      return parent;
+    };
+    if (ObjectId at; find_parent_cycle(starts, parent_after, at)) {
+      set_error(error, index_path,
+                "the layers' parents form a cycle through object " + hex_of(at) +
+                    "; a document's parents are a forest");
+      return false;
+    }
+  }
+
+  // **Former names** (doc.md, "A renamed type or field"): an override is renamed by its composed
+  // type, which for an object whose definition was in an unopened tile is only known now. Each
+  // such override — in this layer's arriving records and in the other layers' held ones — is
+  // renamed as a whole load would have renamed it, on a copy until every check has passed.
+  struct Renamed {
+    u32 layer = 0;
+    ObjectRecord record;
+  };
+  Vector<Renamed> renamed_held;
+  Vector<ObjectId> renamed_arriving;
+  Vector<ObjectId> defined_now;
+  Vector<Document::KeptName> kept_new;
+  if (schema::Registry::global().has_field_aliases()) {
+    for (ObjectRecord& fresh : records) {
+      std::string_view type;
+      for (u32 l = 0; l < read.layer_count(); ++l) {
+        const ObjectRecord* r = l == li ? &fresh : read.layer(l).find(fresh.id);
+        if (r != nullptr && !r->type.empty()) type = r->type;
+      }
+      if (!type.empty()) defined_now.push_back(fresh.id);
+      for (u32 l = 0; l < read.layer_count(); ++l) {
+        const ObjectRecord* r = l == li ? &fresh : read.layer(l).find(fresh.id);
+        if (r == nullptr || !r->type.empty()) continue;
+        std::string why;
+        u32 n = 0;
+        if (l == li) {
+          if (!read.rename_override(l, fresh, type, n, kept_new, why)) {
+            set_error(error, dir, why);
+            return false;
+          }
+          if (n != 0) renamed_arriving.push_back(fresh.id);
+          continue;
+        }
+        if (type.empty()) continue;  // still defined nowhere: reported at load, kept as it was
+        Renamed copy{l, *r};
+        Vector<Document::KeptName> none;
+        if (!read.rename_override(l, copy.record, type, n, none, why)) {
+          set_error(error, dir, why);
+          return false;
+        }
+        if (n != 0) renamed_held.push_back(std::move(copy));
+      }
+    }
+  }
+
+  // Everything checked: the records arrive.
+  Vector<ObjectId> not_canonical;
+  for (u32 k = 0; k < records.size(); ++k) {
+    if (tile_canonical[sources[k]] == 0) not_canonical.push_back(records[k].id);
+  }
+  for (u32 k = 0; k < scratch.files.size(); ++k)
+    known->files.insert_or_assign(scratch.files.key_at(k), scratch.files.value_at(k));
+  doc.adopt_tiles(li, open, std::move(records));
+  for (Renamed& r : renamed_held) {
+    const ObjectId id = r.record.id;
+    *doc.layers_[r.layer].find(id) = std::move(r.record);
+    doc.changes_[r.layer].ids.insert(id);  // a save looks at it, and writes the new name
+  }
+  for (const ObjectId id : renamed_arriving)
+    doc.changes_[li].ids.insert(id);
+  // A tile that is not the bytes a save would write is rewritten by the next one, as a whole load
+  // has the save after it rewrite such a layer: its records are noted, and only they.
+  for (const ObjectId id : not_canonical)
+    doc.changes_[li].ids.insert(id);
+  if (!defined_now.empty() || !kept_new.empty()) {
+    // What the load kept under former names because nothing defined the object: no longer so for
+    // an object defined now. In the order a whole load lists them: layer, record, property.
+    std::sort(defined_now.begin(), defined_now.end());
+    Vector<Document::KeptName> kept;
+    for (Document::KeptName& name : doc.kept_names_) {
+      if (!std::binary_search(defined_now.begin(), defined_now.end(), name.id))
+        kept.push_back(std::move(name));
+    }
+    for (Document::KeptName& name : kept_new)
+      kept.push_back(std::move(name));
+    std::stable_sort(kept.begin(), kept.end(),
+                     [&](const Document::KeptName& a, const Document::KeptName& b) {
+                       const i32 la = read.find_layer(a.layer), lb = read.find_layer(b.layer);
+                       if (la != lb) return la < lb;
+                       if (!(a.id == b.id)) return a.id < b.id;
+                       return a.property < b.property;
+                     });
+    doc.kept_names_ = std::move(kept);
+  }
+  count_left();
   return true;
 }
 

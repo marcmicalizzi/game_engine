@@ -991,14 +991,12 @@ std::string resident_layer_text(u32 records) { return resident_layer(records).to
 
 }  // namespace
 
-ENGINE_BENCH_ARGS(store_load_residents, "doc.store.load.residents", k_resident_records) {
-  const u32 records = resident_records(state.arg());
-  engine::test::TempDir tmp("engine_doc_load_bench");
-  const std::string kept = engine::test::detail::environment("ENGINE_BENCH_DOC");
-  const std::string root = !kept.empty() ? kept : tmp.path();
-  io::Vfs vfs;
-  (void)vfs.mount("docs", root, /*writable=*/true);
-  const std::string dir = "docs://residents";
+namespace {
+
+// The residents' document under `root`, made when it is not there (`ENGINE_BENCH_DOC` keeps one
+// between runs), and its size on disk.
+u64 residents_document(const io::Vfs& vfs, const std::string& root, const std::string& dir,
+                       u32 records) {
   std::string error;
   if (!DocumentStore::exists(vfs, dir)) {
     Document doc;
@@ -1018,6 +1016,21 @@ ENGINE_BENCH_ARGS(store_load_residents, "doc.store.load.residents", k_resident_r
   std::error_code ec;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(root + "/residents", ec))
     if (entry.is_regular_file(ec)) bytes += entry.file_size(ec);
+  return bytes;
+}
+
+}  // namespace
+
+ENGINE_BENCH_ARGS(store_load_residents, "doc.store.load.residents", k_resident_records) {
+  const u32 records = resident_records(state.arg());
+  engine::test::TempDir tmp("engine_doc_load_bench");
+  const std::string kept = engine::test::detail::environment("ENGINE_BENCH_DOC");
+  const std::string root = !kept.empty() ? kept : tmp.path();
+  io::Vfs vfs;
+  (void)vfs.mount("docs", root, /*writable=*/true);
+  const std::string dir = "docs://residents";
+  std::string error;
+  const u64 bytes = residents_document(vfs, root, dir, records);
   while (state.keep_running()) {
     Document doc;
     DocumentManifest manifest;
@@ -1028,6 +1041,80 @@ ENGINE_BENCH_ARGS(store_load_residents, "doc.store.load.residents", k_resident_r
   state.set_items(records);
   state.set_bytes(bytes);
   engine::test::report_peak("doc.store.load.residents", bytes);
+}
+
+// The same document opened with only the tiles a caller names (roadmap D9; doc.md, "A layer loaded
+// in part"): the argument is how many of its 64 tiles, a square about the origin — 1, 4 or 16 —
+// beside `doc.store.load.residents`, which reads all of them. Items are the records read and bytes
+// the bytes read (`LoadReport`), which say what the load did whatever else the machine was doing;
+// the index is read whole either way, and names every record of the layer. `tiles_more` is the
+// tiles brought into a document opened with none (`DocumentStore::load_tiles`), the open left out
+// of the timing.
+ENGINE_BENCH_ARGS(store_load_tiles, "doc.store.load.tiles", 1, 4, 16) {
+  const u32 records = resident_records(k_resident_records);
+  engine::test::TempDir tmp("engine_doc_load_tiles_bench");
+  const std::string kept = engine::test::detail::environment("ENGINE_BENCH_DOC");
+  const std::string root = !kept.empty() ? kept : tmp.path();
+  io::Vfs vfs;
+  (void)vfs.mount("docs", root, /*writable=*/true);
+  const std::string dir = "docs://residents";
+  std::string error;
+  (void)residents_document(vfs, root, dir, records);
+  LoadOptions options;
+  options.layers.push_back(LayerTiles{"residents", {}});
+  const i32 side = state.arg() >= 16 ? 4 : state.arg() >= 4 ? 2 : 1;
+  for (i32 x = -(side / 2); x < side - side / 2; ++x)
+    for (i32 y = -(side / 2); y < side - side / 2; ++y)
+      options.layers[0].tiles.push_back(TileCoord{x, y});
+  LoadReport report;
+  while (state.keep_running()) {
+    Document doc;
+    DocumentManifest manifest;
+    ENGINE_VERIFY(DocumentStore::load(vfs, dir, doc, manifest, options, &error, &report),
+                  "doc load bench: load in part failed");
+    bench::keep(doc.layer_count());
+  }
+  ENGINE_VERIFY(report.tiles_read == static_cast<u32>(side * side),
+                "doc load bench: the tiles asked for were not the tiles read");
+  state.set_items(report.records_read);
+  state.set_bytes(report.bytes_read);
+  engine::test::report_peak("doc.store.load.tiles", report.bytes_read);
+}
+
+ENGINE_BENCH_ARGS(store_load_more, "doc.store.load.tiles_more", 1, 4, 16) {
+  const u32 records = resident_records(k_resident_records);
+  engine::test::TempDir tmp("engine_doc_load_more_bench");
+  const std::string kept = engine::test::detail::environment("ENGINE_BENCH_DOC");
+  const std::string root = !kept.empty() ? kept : tmp.path();
+  io::Vfs vfs;
+  (void)vfs.mount("docs", root, /*writable=*/true);
+  const std::string dir = "docs://residents";
+  std::string error;
+  (void)residents_document(vfs, root, dir, records);
+  LoadOptions none;
+  none.layers.push_back(LayerTiles{"residents", {}});
+  Vector<TileCoord> tiles;
+  const i32 side = state.arg() >= 16 ? 4 : state.arg() >= 4 ? 2 : 1;
+  for (i32 x = -(side / 2); x < side - side / 2; ++x)
+    for (i32 y = -(side / 2); y < side - side / 2; ++y)
+      tiles.push_back(TileCoord{x, y});
+  LoadReport report;
+  while (state.keep_running()) {
+    state.pause_timing();
+    Document doc;
+    DocumentManifest manifest;
+    ENGINE_VERIFY(DocumentStore::load(vfs, dir, doc, manifest, none, &error),
+                  "doc load bench: load in part failed");
+    state.resume_timing();
+    ENGINE_VERIFY(DocumentStore::load_tiles(vfs, dir, doc, "residents", tiles, &error, &report),
+                  "doc load bench: load_tiles failed");
+    bench::keep(doc.layer_count());
+    state.pause_timing();
+    doc = Document{};  // the document's teardown is not the load's
+    state.resume_timing();
+  }
+  state.set_items(report.records_read);
+  state.set_bytes(report.bytes_read);
 }
 
 // The npc case's commit (roadmap D42): the same world saved whole, then one resident's `state`
