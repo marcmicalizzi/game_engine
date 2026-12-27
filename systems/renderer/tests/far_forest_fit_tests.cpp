@@ -430,6 +430,9 @@ TEST_CASE("far forest fit: a mesh over the triangle limit is counted, and drawn 
   CHECK(on.data.stand_ins[0].mesh == form);
   CHECK(on.data.stand_ins[1].mesh == form);
   CHECK(on.prefix.size() == 5u);
+  // What stands in is not left: a mesh drawn by its form and counted undrawn too would say both.
+  CHECK(on.data.stats.left_undrawn == 0u);
+  CHECK(on.data.stats.left_merged == 0u);
   FarForestHandOff handoff;
   handoff.reset(&on.data);
   REQUIRE(handoff.active());
