@@ -1801,13 +1801,13 @@ TEST_CASE("mcp: a host that stops answering is stopped at the deadline and repla
   const auto seconds_since = [](clock::time_point start) {
     return std::chrono::duration<f64>(clock::now() - start).count();
   };
-  // Only the hung methods are held to the deadlines under test; every other call waits for the event
-  // it needs, a host that answers (docs/ci/what-to-run.md, "Checks on events, not seconds"). The
-  // short deadline binds every quick call, a fresh debug host's first `engine.info` included, which
-  // at 100 % CPU took longer than 1 s: it replaced the host before the case began (roadmap T184),
-  // and failed the long class's block after its hung call (T506, 2026-12-27). So a quick call the
-  // deadline stopped is asked again, and each stop is counted: each is a replacement too, and the
-  // generations below add them in.
+  // Only the hung methods are held to the deadlines under test; every other call waits for the
+  // event it needs, a host that answers (docs/ci/what-to-run.md, "Checks on events, not seconds").
+  // The short deadline binds every quick call, a fresh debug host's first `engine.info` included,
+  // which at 100 % CPU took longer than 1 s: it replaced the host before the case began (roadmap
+  // T184), and failed the long class's block after its hung call (T506, 2026-12-27). So a quick
+  // call the deadline stopped is asked again, and each stop is counted: each is a replacement too,
+  // and the generations below add them in.
   const auto answered = [](Mcp& mcp, u64& stopped, std::string_view name,
                            std::string_view arguments) {
     for (int attempt = 0; attempt < 30; ++attempt) {
@@ -1872,8 +1872,8 @@ TEST_CASE("mcp: a host that stops answering is stopped at the deadline and repla
     CHECK(str(at(data_of(hung), "error"), "hint").find("--long-call-timeout") != std::string::npos);
     CHECK(waited >= 2.9);
     CHECK(waited < 60.0);
-    // The tool sends nothing before `content.build`, and its host has answered the bridge's start, so
-    // no stop comes before the hung call; the host that replaces it is asked under the short one.
+    // The tool sends nothing before `content.build`, and its host has answered the bridge's start,
+    // so no stop comes before the hung call; the host that replaces it is under the short deadline.
     u64 stopped = 0;
     const JsonValue after = answered(mcp, stopped, "host_info", "{}");
     CHECK(num(at(after, "bridge"), "host_generation") == 2 + stopped);
