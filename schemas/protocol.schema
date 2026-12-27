@@ -1932,7 +1932,8 @@ struct MaterializeTypeReport @version(1) {
   skipped: u32 = 0
   /// Why the first skipped record was skipped: "no mapping" (document-only by design), "unknown
   /// type" (not in this build's schema registry), "tier", "missing component" (with the
-  /// component in `detail`), "no entity store" (a build without the ECS), or "no hook".
+  /// component in `detail`), "no entity store" (a build without the ECS), "no hook", or "switched
+  /// off" (its layer is hidden for now).
   reason: string
   detail: string
 }

@@ -1,5 +1,5 @@
 // The driver's gate (domain/sim/materialize.h, `MaterializeGate` and `regate`; docs/subsystems/
-// sim.md, "A gate"; roadmap W412): with none, or with one that refuses nothing, the walk is the walk
+// sim.md, "A gate"; roadmap W412): with none, or with one that refuses nothing, the walk is the one
 // it was; a refused record is skipped with its reason and let go where it was held; and `regate`
 // asks again about the records it is given and no others. Over the driver's own test types
 // (sim_world.schema) and a fake world that notes what comes and what goes, in order.
@@ -126,7 +126,7 @@ doc::Document one_layer() {
   return d;
 }
 
-// A shelf at 50 with crate 10 on it and crate 5 on that; crate 20 alone. Ids are not in depth order.
+// A shelf at 50 with crate 10 on it and crate 5 on that; crate 20 alone. No id is in depth order.
 doc::Document yard() {
   doc::Document d = one_layer();
   create(d, 50, k_shelf, 1.0);
