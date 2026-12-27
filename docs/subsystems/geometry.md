@@ -729,8 +729,12 @@ nothing meets costs triangles for no picture. The engine keys nothing on what th
 **What the author owes.** Both ends hold the same points, vertex for vertex, and the copies stand
 apart by a length their floats carry exactly (whole metres, or 1/1024 m).
 
-**The limit: two different meshes meet to a step of their grids.** Copies of one mesh share its
-16-bit grid, so a held joint between them is the same points. Two different meshes keep the same
+**The limit: a joint is drawn to a step of the grid, but along one axis.** Copies of one mesh share
+its 16-bit grid, whose 65,535 steps span the mesh's largest extent. So copies laid end to end along
+**that** axis meet in the same points. Laid across a shorter one, the far border stands between two
+steps and is drawn up to half a step off the next copy's: 0.23 mm for a mesh 30 m long laid side by
+side. The rasterizers and the resolve draw the grid; the traced structures hold the floats and meet
+exactly. Two different meshes keep the same
 authored points and draw each to its own grid, whose step is the mesh's largest extent over 65,535:
 0.15 mm for 10 m, 0.46 mm for 30 m, 0.61 mm for 40 m. On each axis the two are apart by up to half a
 step of each, 0.53 mm between a 30 m module and a 40 m one. `open_borders_tests.cpp` pins a pair at
@@ -740,20 +744,25 @@ the profile's second point: 16/65,535 of a unit apart. A grid two meshes share i
 key and its bytes, and `k_cluster_cache_version` stays 16. A file that asks and has nothing open
 builds the bytes it built. `--no-hold-borders` builds as if no node asked, under a key of its own.
 
-**The price.** No cut goes under what the held outline needs: a connected piece with `n`
-vertices on its outline keeps at least `n - 2` triangles. The worst case is a file of many small open
-pieces, cards or shingles of one or two triangles, which then never thins at all; the word belongs on
-modules whose edges are met. `build`'s summary has `held_borders` (`parts` that asked, `edges`,
-`vertices`, and `ignored`, the nodes whose value was not one) beside `coarsest_triangles`. Not measured
-on a real module (2026-12-25). A [far form](#the-far-form) holds what the roots hold, so it keeps the
-outline too.
+**The price.** No cut goes under what the held outline needs: a piece whose triangles are joined edge
+to edge, with `n` vertices on its outline, keeps at least `n - 2` triangles. The edges are read after
+the [zero-area repair](#zero-area-triangles-the-repair), so an edge beside a sliver it took away can
+count as open: that is triangles held for nothing, never a gap. The worst case is a file of many
+small open pieces, cards or shingles of one or two triangles, which then never thins at all; the word
+belongs on modules whose edges are met. The test module, 9,216 triangles in two materials with 290
+vertices held, ends at 287 triangles where it ended at 141. `build`'s summary has `held_borders`
+(`parts` that asked, `edges`, `vertices`, and `ignored`, the nodes whose value was not one) beside
+`coarsest_triangles`. Not measured on a real module (2026-12-27). A [far form](#the-far-form) holds
+what the roots hold, so it keeps the outline too.
 
 **Testing.** `open_borders_tests.cpp`, over `tests/support/open_border_module.h`, a strip whose two
 ends are one profile: what is open, on hand-made sheets; the outline whole at every cut, in one
 material and two, and the same strip unasked failing that; two copies end to end under one view that
 draws them at different cuts; the closed strip's identical bytes; and the two grids. The same file name
 in the content build has the counts, the threads, the flag and a value of the wrong kind, `gltf G348`
-in assets the reading and the key, and `part_borders_load_tests.cpp` the renderer's load.
+in assets the reading and the key, and `part_borders_load_tests.cpp` the renderer's load. The joints
+themselves, end to end and side by side over a floor, are the renderer's `open_borders_gpu_tests.cpp`,
+which needs a card.
 
 ## A mesh built at one level
 

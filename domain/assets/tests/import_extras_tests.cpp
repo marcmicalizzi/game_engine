@@ -940,8 +940,9 @@ struct HoldLines final : log::Sink {
 }  // namespace
 
 // G348 (content_build.md, "Held borders"): a node's `extras.hold_borders` asks for the open borders
-// of the geometry it places, `true` alone; it is the node's own word, not its children's; and a value that
-// is neither true nor false is said, counted and ignored, with the file loaded.
+// of the geometry it places, by `true` or the integer 1; it is the node's own word, not its
+// children's and not the glTF mesh's; and a value that is neither that nor `false` or 0 is said,
+// counted and ignored, with the file loaded.
 TEST_CASE("gltf G348: a node's extras.hold_borders asks for its open borders") {
   MeshData mesh;
   std::string error;
@@ -964,6 +965,17 @@ TEST_CASE("gltf G348: a node's extras.hold_borders asks for its open borders") {
   REQUIRE(mesh.primitives.size() == 2);
   CHECK_FALSE(mesh.primitives[0].hold_borders);
 
+  // On the glTF mesh it is not read, and not said either: two nodes may place one mesh.
+  std::string on_the_mesh = quad_with_nodes("{\"mesh\":0}");
+  const std::string meshes = "\"meshes\":[{";
+  const usize mesh_at = on_the_mesh.find(meshes);
+  REQUIRE(mesh_at != std::string::npos);
+  on_the_mesh.insert(mesh_at + meshes.size(), "\"extras\":{\"hold_borders\":true},");
+  REQUIRE_MESSAGE(load(on_the_mesh, mesh, error), error);
+  REQUIRE(mesh.primitives.size() == 2);
+  CHECK_FALSE(mesh.primitives[0].hold_borders);
+  CHECK(mesh.hold_borders_ignored == 0);
+
   HoldLines lines;
   log::add_sink(&lines);
   struct Case {
@@ -976,7 +988,10 @@ TEST_CASE("gltf G348: a node's extras.hold_borders asks for its open borders") {
       {"{\"hold_borders\":true}", true, 0, ""},
       {"{\"hold_borders\":false}", false, 0, ""},
       {"{\"note\":\"hold_borders\"}", false, 0, ""},
-      {"{\"hold_borders\":1}", false, 1, "1"},
+      {"{\"hold_borders\":1}", true, 0, ""},
+      {"{\"hold_borders\":0}", false, 0, ""},
+      {"{\"hold_borders\":2}", false, 1, "2"},
+      {"{\"hold_borders\":-1}", false, 1, "-1"},
       {"{\"hold_borders\":\"true\"}", false, 1, "true"},
       {"{\"hold_borders\":null}", false, 1, "null"},
       {"{\"hold_borders\":{\"edges\":true}}", false, 1, "edges"},

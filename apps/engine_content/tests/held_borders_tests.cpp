@@ -89,7 +89,8 @@ TEST_CASE("engine-content: build says which open borders a file asked to have he
   const Case cases[] = {{"asks", "{\"hold_borders\":true}", false, 1, 4, 0},
                         {"refused", "{\"hold_borders\":true}", true, 0, 0, 0},
                         {"silent", "{\"note\":1}", false, 0, 0, 0},
-                        {"wrong", "{\"hold_borders\":1}", false, 0, 0, 1}};
+                        {"one", "{\"hold_borders\":1}", false, 1, 4, 0},
+                        {"wrong", "{\"hold_borders\":\"yes\"}", false, 0, 0, 1}};
   for (const Case& c : cases) {
     CAPTURE(c.stem);
     REQUIRE(write_quad(tmp.path(), c.stem, c.extras));

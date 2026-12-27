@@ -69,7 +69,8 @@ bool at(Vec3 p, f32 x, f32 y) { return p.x == x && p.y == y; }
 // ---- the wall, built as an import is -----------------------------------------------------------
 
 // `not_an_import`: the shared borders locked, and not said to be an import's, as a generator's are.
-enum class Locks { none, shared, not_an_import, last_copy };
+// `shared_and_open`: the open borders held beside them, as a file asks (G348).
+enum class Locks { none, shared, shared_and_open, not_an_import, last_copy };
 
 struct Built {
   ClusterLodMesh mesh;
@@ -82,10 +83,13 @@ Built build_wall(const test::PartBorderWall& wall, Locks locks) {
   Built out;
   Vector<PartBorderRange> ranges;
   for (const test::PartBorderWallPart& part : wall.parts)
-    ranges.push_back(PartBorderRange{part.first_index, part.index_count, false});
+    ranges.push_back(PartBorderRange{part.first_index, part.index_count, false,
+                                     locks == Locks::shared_and_open});
   Vector<u8> locked;
   if (locks != Locks::none)
     lock_part_borders(wall.positions, wall.indices, ranges, locked, out.stats);
+  OpenBorderStats open;
+  lock_open_borders(wall.positions, wall.indices, ranges, locked, open);
   if (locks == Locks::last_copy) {
     Vector<u32> position_of;
     const u32 distinct = position_weld_ids(wall.positions, position_of);
@@ -286,7 +290,8 @@ TEST_CASE("part borders: a closed solid in three materials is closed at every cu
         test::check_closed(built.mesh, built.part_of_cluster, slab.parts.size());
     const std::string how = locks == Locks::none            ? ", not held: "
                             : locks == Locks::not_an_import ? ", held but for finished groups: "
-                                                            : ", held: ";
+                            : locks == Locks::shared        ? ", held: "
+                                                            : ", held, open borders too: ";
     MESSAGE("strips of " << strip << how << report.cuts_open << " of " << report.cuts
                          << " cuts open (" << report.edges_open << " edges), "
                          << report.terminal_below << " clusters terminal below the top");
@@ -298,6 +303,8 @@ TEST_CASE("part borders: a closed solid in three materials is closed at every cu
     REQUIRE(held.fewest_leaves > 16);
     REQUIRE(held.terminal_below > 0);
     CHECK(held.cuts_open == 0);
+    // Asked to hold its open borders as well it has none, and is as closed.
+    CHECK(slab_at(strip, Locks::shared_and_open).cuts_open == 0);
     // The borders held and the finished groups not: this slab has the fault the word mends. The
     // count of terminal clusters does not say so, being the same either way.
     CHECK(slab_at(strip, Locks::not_an_import).cuts_open > 0);

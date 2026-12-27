@@ -82,6 +82,7 @@ Built build_module(const test::PartBorderWall& strip, bool hold) {
   AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(strip.uvs.data(), strip.uvs.size());
   attributes.locked = std::span<const u8>(locked.data(), locked.size());
+  attributes.locked_by_import = !locked.empty();  // as `assets::part_attribute_source` says it
   const ClusterLodOptions options = imported_lod_options(ClusterLodOptions{});
   Vector<ClusterLodMesh> parts;
   std::string error;
@@ -273,30 +274,32 @@ TEST_CASE("open borders: held, the outline is the finest level's at every cut") 
     // The two materials meet at the middle of each end, a vertex each when they share none.
     CHECK(held.open.vertices == outline + (c.split ? 2u : 0u));
     const test::OpenBorderReport report = test::check_open_borders(held.mesh);
-    MESSAGE(c.name << ": " << report.cuts << " cuts, " << report.levels << " levels, "
+    MESSAGE(std::string(c.name) << ": " << report.cuts << " cuts, " << report.levels << " levels, "
                    << report.finest_triangles << " to " << report.fewest_triangles
                    << " triangles, held");
     REQUIRE(report.edges == outline);
     REQUIRE(report.levels >= 3);
     CHECK(report.cuts_short == 0);
-    // An edge open inside the module is a crack in it. Said, not failed: it is the builder's own
-    // affair and not this rule's, whose marks only make a group that cannot be thinned commoner.
-    WARN(report.cuts_torn == 0);
+    // An edge open inside the module is a crack in it: a held outline makes a group that cannot be
+    // thinned commoner, and what such a group draws is held as well (`locked_by_import`).
+    CHECK(report.cuts_torn == 0);
 
     // The same module, not asked: the check has to refuse it.
     const Built loose = build_module(strip, false);
     CHECK(loose.open.parts == 0);
     const test::OpenBorderReport moved = test::check_open_borders(loose.mesh);
-    MESSAGE(c.name << ": " << moved.cuts << " cuts, " << moved.finest_triangles << " to "
-                   << moved.fewest_triangles << " triangles, not held");
+    MESSAGE(std::string(c.name) << ": " << moved.cuts << " cuts, " << moved.finest_triangles
+                                << " to " << moved.fewest_triangles << " triangles, not held");
     CHECK(moved.edges == outline);
     CHECK(moved.cuts_short > 0);
   }
 }
 
 // Two copies of one mesh, the second `length` along x from the first, seen from beside the first's
-// outer end, so the cut takes the second coarser. They share the mesh's grid and stand a whole
-// number of units apart, so where the two draw one row of the grid's points the two rows are one.
+// outer end, so the cut takes the second coarser. They share the mesh's grid, and for this fixture,
+// whose length is the largest extent, the grid's last step is the length: where the two draw one
+// row of the grid's points the two rows are one. Side by side they would be up to half a step
+// apart.
 TEST_CASE("open borders: two copies end to end meet at whatever levels the view draws them") {
   const test::OpenBorderModuleOptions options;
   const test::PartBorderWall strip = test::make_open_border_module(options);

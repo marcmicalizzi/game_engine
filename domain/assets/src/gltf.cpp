@@ -149,9 +149,10 @@ ProjectionRead projection_word(const cgltf_material& material) {
 }
 
 // **What a node's `extras.hold_borders` says** (G348; gltf.h, `Primitive::hold_borders`;
-// content_build.md, "Held borders"): `true` asks, `false` or no such key asks nothing, and any
-// other value is kept in `seen` for the line that says it was ignored. A node without a mesh has
-// nothing to hold and is not read.
+// content_build.md, "Held borders"): `true` asks, `false` or no such key asks nothing, the integers
+// 1 and 0 are the same two words as a tool with no boolean property writes them, and any other
+// value is kept in `seen` for the line that says it was ignored. A node without a mesh has nothing
+// to hold and is not read.
 struct HoldBordersRead {
   bool asked = false;
   std::string seen;
@@ -164,8 +165,11 @@ HoldBordersRead hold_borders_word(const cgltf_node& node) {
   if (!parse_json(node.extras.data, extras).ok || !extras.is_object()) return read;
   const JsonValue* hold = extras.find("hold_borders");
   if (hold == nullptr) return read;
+  u64 number = 0;
   if (hold->is_bool()) {
     read.asked = hold->as_bool();
+  } else if ((hold->is_int() || hold->is_uint()) && hold->get_u64(number) && number <= 1) {
+    read.asked = number == 1;
   } else {
     read.seen = write_json(*hold);
   }

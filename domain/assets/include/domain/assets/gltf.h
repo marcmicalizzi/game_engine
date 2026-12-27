@@ -208,7 +208,7 @@ struct Primitive {
   u32 index_count = 0;
   i32 material = -1;
   i32 skin = -1;
-  // Its node's `extras.hold_borders` is `true` (G348; docs/subsystems/content_build.md, "Held
+  // Its node's `extras.hold_borders` is `true` or 1 (G348; docs/subsystems/content_build.md, "Held
   // borders"): the open borders of this primitive are held at every level (`open_border_locks`).
   bool hold_borders = false;
 };
@@ -372,9 +372,9 @@ struct MeshData {
   u32 influences_over_four = 0;
   f32 influence_dropped_max = 0.0f;
   f64 influence_dropped_sum = 0.0;
-  // Nodes with a mesh whose `extras.hold_borders` is neither `true` nor `false` (G348;
-  // content_build.md, "Held borders"): said in the log, ignored, and counted here for a build's
-  // summary.
+  // Nodes of the file with a mesh whose `extras.hold_borders` is neither `true` nor `false`, nor 1
+  // nor 0 (G348; content_build.md, "Held borders"): said in the log, ignored, and counted here for
+  // a build's summary.
   u32 hold_borders_ignored = 0;
 };
 // A perch whose node says no size: a songbird's to a crow's branch, metres.

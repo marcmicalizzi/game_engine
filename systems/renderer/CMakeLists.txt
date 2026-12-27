@@ -235,6 +235,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/content_class_load_tests.cpp
                     # G346: a glTF in parts loads into the container the content build writes; no device.
                     tests/part_borders_load_tests.cpp
+                    # G348: strips laid edge to edge over a floor, their joints drawn on every
+                    # rasterizer and the ray path.
+                    tests/open_borders_gpu_tests.cpp
                     # C72: what the class read at the load reads, counted by kind, on a scene of
                     # many recipes over a pack; no device.
                     tests/class_read_cost_tests.cpp

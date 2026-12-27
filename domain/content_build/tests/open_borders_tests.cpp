@@ -110,10 +110,11 @@ TEST_CASE("content_build: a glTF that asks has its open borders at every cut, on
   CHECK(refused.data.build_key != held.data.build_key);
   CHECK(same_but_for_the_source(loose.data, refused.data));
 
-  // What holding the outline costs this module at its coarsest (geometry.md states the form).
-  FAIL_CHECK("pin owed: the module's coarsest triangles, held and not; this build: "
-             << held.result.coarsest_triangles << " and " << loose.result.coarsest_triangles
-             << " of " << held.result.triangles);
+  // What holding the outline costs this module at its coarsest (geometry.md, "The price": 290
+  // vertices held in two pieces, so never under 286). Taken on MSVC, 2026-12-27.
+  CHECK(held.result.triangles == 9216);
+  CHECK(held.result.coarsest_triangles == 287);
+  CHECK(loose.result.coarsest_triangles == 141);
 }
 
 TEST_CASE("content_build: a closed mesh that asks is the container it is without") {
