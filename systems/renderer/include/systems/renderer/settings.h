@@ -519,6 +519,9 @@ struct ResolvedSettings {
   // buffer, no pipeline, no pass, and the frame is the frame it always was to the byte. Never on
   // the direct path, which has no visibility buffer to read.
   bool reconstruction_inputs = false;
+  // The inputs asked for by themselves or for a named provider, not only by the accumulation: what
+  // is left of them where the accumulation falls to off (`accumulation_off`, R495).
+  bool reconstruction_inputs_asked = false;
   // **White balance** (R391, R400; renderer.md, "White balance"): the run's
   // (`renderer.display.white` and `renderer.display.white_degree`, read at load) where the run
   // names one, `off` included, and the scene's (`Sky::white` and `white_degree`) where it does not.
@@ -532,8 +535,12 @@ struct ResolvedSettings {
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one
   // (`Reconstruction::provider` is `Engine`). `reconstruction_phases` is the offsets a cycle holds
   // (`k_sample_phases` without the accumulation); the weight and the two clip widths are the
-  // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`).
+  // blend's (`renderer.reconstruction.weight`, `.clip_still`, `.clip_moving`). What is asked for:
+  // where the device has no room, the renderer's own copy goes to off (accumulation_off.h, R495).
   Accumulation accumulation = Accumulation::Off;
+  // R495: what the card's budget must have free beside the accumulation before it is made
+  // (`renderer.reconstruction.accumulation_reserve_mib`; renderer.md, "The budget asked first").
+  u64 accumulation_reserve_bytes = 0;
   u32 reconstruction_phases = 8;
   f32 accumulation_weight = 0.1f;
   f32 accumulation_clip_still = 0.0f;

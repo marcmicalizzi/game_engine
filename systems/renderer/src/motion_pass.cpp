@@ -1,5 +1,7 @@
+#include <accumulation_need.h>
 #include <cstring>
 #include <motion_pass.h>
+#include <noted_buffer.h>
 #include <renderer_log.h>
 
 namespace engine::renderer {
@@ -113,23 +115,36 @@ bool MotionPass::create(const gfx::Device& device, const GpuScene& scene, const 
   moved_buffers_.resize(frames_in_flight);
   fresh_buffers_.resize(frames_in_flight);
   moved_.reserve(k_motion_moved_capacity);
+  AccumulationExtent extent;  // of the parts that are not the screen's
+  extent.frames_in_flight = frames_in_flight;
+  extent.pool_bytes = scene.deform_pool.buffer.valid() ? scene.deform_pool.size : 0;
   for (u32 slot = 0; slot < frames_in_flight; ++slot) {
-    if (!gfx::create_buffer(device, sizeof(gfx::MotionParams) * k_max_views, k_address, true,
-                            params_[slot], error) ||
-        !gfx::create_buffer(device, sizeof(gfx::MovedInstance) * k_motion_moved_capacity, k_address,
-                            true, moved_buffers_[slot], error) ||
-        !gfx::create_buffer(device, u64{GpuScene::TableUpdate::k_fresh_capacity} * 2 * sizeof(u32),
-                            k_address, true, fresh_buffers_[slot], error)) {
+    if (!make_noted_buffer(device, accumulation_memory(AccumulationPart::MotionBlocks, extent),
+                           k_address, true, params_[slot], refusal_, error) ||
+        !make_noted_buffer(device, accumulation_memory(AccumulationPart::MovedInstances, extent),
+                           k_address, true, moved_buffers_[slot], refusal_, error) ||
+        !make_noted_buffer(device, accumulation_memory(AccumulationPart::FreshSlots, extent),
+                           k_address, true, fresh_buffers_[slot], refusal_, error)) {
       return false;
     }
   }
   // The second pool: this frame's blocks, written from last frame's inputs. Only where a pool is.
   // Copyable both ways, as the pool is: R295's case fills it with a sentinel and reads it back.
-  if (scene.deform_pool.buffer.valid() &&
-      !gfx::create_buffer(device, scene.deform_pool.size, k_screen, false, prev_pool_, error)) {
+  const AccumulationMemory pool = accumulation_memory(AccumulationPart::LastPool, extent);
+  if (pool.count != 0 &&
+      !make_noted_buffer(device, pool, k_screen, false, prev_pool_, refusal_, error)) {
     return false;
   }
   return resize(device, views, error);
+}
+
+// The device is idle (every caller waits first).
+void MotionPass::release_screen(const gfx::Device& device) noexcept {
+  gfx::destroy_buffer(device, output_);
+  gfx::destroy_buffer(device, prev_vis_);
+  gfx::destroy_buffer(device, prev_output_);
+  gfx::destroy_buffer(device, depth_);
+  reset();
 }
 
 bool MotionPass::resize(const gfx::Device& device, const ViewSet& views, std::string* error) {
@@ -138,9 +153,12 @@ bool MotionPass::resize(const gfx::Device& device, const ViewSet& views, std::st
   output_ = gfx::BufferResource{};
   prev_vis_ = gfx::BufferResource{};
   reset();
-  const u64 pixels = views.source_pixels();
-  return gfx::create_buffer(device, pixels * sizeof(u32), k_screen, false, output_, error) &&
-         gfx::create_buffer(device, pixels * sizeof(u64), k_screen, false, prev_vis_, error) &&
+  refusal_ = MemoryRefusal{};
+  const AccumulationExtent extent = accumulation_extent(views);
+  return make_noted_buffer(device, accumulation_memory(AccumulationPart::Motion, extent), k_screen,
+                           false, output_, refusal_, error) &&
+         make_noted_buffer(device, accumulation_memory(AccumulationPart::LastVisibility, extent),
+                           k_screen, false, prev_vis_, refusal_, error) &&
          (!keep_motion_ || keep_motion(device, views, error)) &&
          (!keep_depth_ || keep_depth(device, views, error));
 }
@@ -149,16 +167,18 @@ bool MotionPass::keep_depth(const gfx::Device& device, const ViewSet& views, std
   keep_depth_ = true;
   gfx::destroy_buffer(device, depth_);
   depth_ = gfx::BufferResource{};
-  return gfx::create_buffer(device, views.source_pixels() * sizeof(f32), k_screen, false, depth_,
-                            error);
+  return make_noted_buffer(
+      device, accumulation_memory(AccumulationPart::LastDepth, accumulation_extent(views)),
+      k_screen, false, depth_, refusal_, error);
 }
 
 bool MotionPass::keep_motion(const gfx::Device& device, const ViewSet& views, std::string* error) {
   keep_motion_ = true;
   gfx::destroy_buffer(device, prev_output_);
   prev_output_ = gfx::BufferResource{};
-  return gfx::create_buffer(device, views.source_pixels() * sizeof(u32), k_screen, false,
-                            prev_output_, error);
+  return make_noted_buffer(
+      device, accumulation_memory(AccumulationPart::LastMotion, accumulation_extent(views)),
+      k_screen, false, prev_output_, refusal_, error);
 }
 
 void MotionPass::destroy(const gfx::Device& device) noexcept {

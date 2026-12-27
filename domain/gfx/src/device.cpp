@@ -13,6 +13,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/image_chunks.h>
+#include <domain/gfx/memory_refusal.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_keep.h>
 #include <domain/gfx/resources.h>
@@ -668,6 +669,7 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
   // Device-local heaps only: host memory is the system's and is reported elsewhere. On an
   // integrated GPU every heap is device-local and the totals are the shared pool, which is the
   // honest answer there.
+  u32 largest = VK_MAX_MEMORY_HEAPS;
   for (u32 i = 0; i < mem.memoryHeapCount; ++i) {
     if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
     out.device_local_bytes += mem.memoryHeaps[i].size;
@@ -675,6 +677,22 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
       out.budget_bytes += budget.heapBudget[i];
       out.used_bytes += budget.heapUsage[i];
     }
+    if (largest == VK_MAX_MEMORY_HEAPS || mem.memoryHeaps[i].size > mem.memoryHeaps[largest].size)
+      largest = i;
+  }
+  if (largest == VK_MAX_MEMORY_HEAPS) return true;
+  if (out.valid) {
+    out.heap_budget_bytes = budget.heapBudget[largest];
+    out.heap_used_bytes = budget.heapUsage[largest];
+  }
+  if (impl_->handles.allocator != nullptr) {
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS] = {};
+    vmaGetHeapBudgets(impl_->handles.allocator, heaps);
+    // Two counts read one after the other, while a worker may be making or freeing a buffer: the
+    // second can be the larger, and then nothing is known to be free.
+    const VmaStatistics& held = heaps[largest].statistics;
+    if (held.blockBytes > held.allocationBytes)
+      out.heap_free_bytes = held.blockBytes - held.allocationBytes;
   }
   return true;
 }
@@ -1551,6 +1569,12 @@ void count_device_wait() noexcept { ++t_device_waits; }
 bool create_buffer(const Device& device, u64 size, BufferUsage usage, bool host_visible,
                    BufferResource& out, std::string* error) {
   ++t_buffers_created;
+  MemoryAsk ask;
+  ask.bytes = size;
+  if (detail::memory_refused(ask)) {  // a test's scope (memory_refusal.h, R495); false without one
+    set_error(error, "vmaCreateBuffer", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    return false;
+  }
   const Handles& h = device.handles();
   VkBufferCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1612,6 +1636,13 @@ bool create_image_2d(const Device& device, u32 width, u32 height, Format format,
                      ImageResource& out, std::string* error) {
   if (!image_extent_fits(width, height, device.caps().max_image_dimension_2d, error)) {
     out = ImageResource{};
+    return false;
+  }
+  MemoryAsk ask;
+  ask.width = width;
+  ask.height = height;
+  if (detail::memory_refused(ask)) {  // as `create_buffer`'s
+    set_error(error, "vmaCreateImage", VK_ERROR_OUT_OF_DEVICE_MEMORY);
     return false;
   }
   const Handles& h = device.handles();

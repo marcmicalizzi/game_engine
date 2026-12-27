@@ -93,7 +93,11 @@ the pond — and ends the run with every answer, which `world_queries_view_tests
 **`walk_poc_white`** (`white_probe.cpp`, hotload ABI 14, roadmap R400), whose state is the tick it is
 at (`white_probe.schema`): it reads the white the session is balanced to, asks for ones the host must
 refuse and for ones it must take, and ends the run with every answer, which `game_runner_tests.cpp`
-holds with no device, a new run after it included.
+holds with no device, a new run after it included. **`walk_poc_accumulation`**
+(`accumulation_probe.cpp`, hotload ABI 15, roadmap R496) is the same for the frame accumulation: its
+`set_accumulation` is what an options screen calls, thrown on fixed ticks, and
+`game_accumulation_tests.cpp` holds the answers with no device, `game_accumulation_view_tests.cpp` a
+live window that switches and its native replay.
 
 **Its own art** (hotload ABI 6): with `hud/panel.png` beside the scene file (or the module), every
 build draws that image nine-sliced as a panel behind the `[E] Pick up` prompt, and with

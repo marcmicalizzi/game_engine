@@ -42,6 +42,7 @@
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/exposure.h>
 #include <systems/renderer/far_forest_handoff.h>
@@ -1022,6 +1023,10 @@ class SceneRenderer {
     // A test's (T448): the zones the GPU timer holds a frame, 0 the renderer's own sum. No host
     // sets it; `timer_capacity_tests.cpp` makes a timer too small with it.
     u32 timer_zones = 0;
+    // A test's (R495): the memory budget the accumulation's question is answered with, in the
+    // device's place (accumulation_off.h). No host sets it; whatever its context points at outlives
+    // the renderer.
+    AccumulationBudgetSource accumulation_budget;
   };
 
   SceneRenderer() noexcept = default;
@@ -1367,6 +1372,17 @@ class SceneRenderer {
   // blocks; renderer.md, "Sampling over time: the accumulation"): zero without it. The linear
   // image and the encode it draws through are the frame passes'.
   u64 accumulation_bytes() const noexcept;
+  // **Why the accumulation is off** (accumulation_off.h; renderer.md, "A card with no room for the
+  // accumulation"; R495), for whoever shows the setting: `NoMemory` once the card's budget had no
+  // room for it or the device refused it, at the load, at a resize or at a switch, until it is
+  // asked for again (`request_accumulation`); and what was refused then, empty otherwise. Asked
+  // between frames, on the renderer's thread.
+  AccumulationOffReason accumulation_off_reason() const noexcept;
+  const MemoryRefusal& accumulation_refusal() const noexcept { return accumulation_refusal_; }
+  // What the card's budget answered the last time it was asked, and the numbers (renderer.md, "The
+  // budget asked first"): `DoesNotFit` beside `NoMemory` is a fall decided before anything was
+  // made, and another answer beside it one the device refused.
+  const AccumulationFit& accumulation_fit() const noexcept { return accumulation_fit_; }
   // The device bytes of the Hi-Z pyramid and the depth image (R4 stage 1): zero until a frame or a
   // setting reads them — two-pass occlusion or the occlusion term for the one, the direct path or
   // the resolve by pixel class for the other.
@@ -1460,6 +1476,23 @@ class SceneRenderer {
   // not be made), so the settings drawn are not the asked ones: the caller rebuilds, as for a
   // change the swap does not make. A plain read of a flag the frame's start sets.
   bool settings_swap_failed() const noexcept { return swap_failed_; }
+
+  // **The accumulation switched in a running session** (R496; renderer.md, "The accumulation
+  // switched in play"; src/accumulation_switch.cpp): asks for the engine's own accumulation on or
+  // off. The pipelines the other side needs are made on a thread of their own while the frames go
+  // on as they are; the first frame's start that finds them made waits for the device, makes or
+  // gives back the images, the inputs and the frame pass, and draws the other side from no history.
+  // A card with no room for it stays at off, and `accumulation_off_reason` says so. Asking for what
+  // is drawn takes back a switch not made yet. False, with `error` and nothing asked, on the direct
+  // path, beside a named provider, under `mean`, or for a module the library has not. Asked inside a
+  // frame it is begun at the next one's start. A renderer nobody asks holds a null pointer and
+  // makes nothing.
+  bool request_accumulation(bool on, std::string* error = nullptr);
+  // Blocks until the asked switch's pipelines are made or failed, so the next frame's start
+  // switches: a case's or a tool's call, never the frame's.
+  void finish_accumulation_switch();
+  bool accumulation_switching() const noexcept;  // asked for, and the other side still drawn
+  u64 accumulation_switches() const noexcept;    // made since the load
 
  private:
   struct Pipelines {
@@ -1695,14 +1728,47 @@ class SceneRenderer {
   // with the scene's other tables, so every pass that reads the scene stands after the fit.
   gfx::RgBuffer record_live_fit(gfx::RenderGraph& graph, gfx::RgBuffer table);
   // The engine's own accumulation (src/accumulation_pass.h): null unless
-  // `renderer.reconstruction.accumulation` is on or mean.
+  // `renderer.reconstruction.accumulation` is on or mean, and the device had room for it.
   class AccumulationPass* accumulation_ = nullptr;
+  // **The fall to off** (src/accumulation_fallback.cpp; R495). `create_inputs` makes the motion
+  // pass, `create_accumulation` that and all the accumulation needs, `resize_accumulation` the
+  // screen-sized part of it again; where either returned false, `fall_from_accumulation` is the one
+  // place that decides: false with `why` for anything but memory refused under `on`, and otherwise
+  // the whole of off, in `resolved_` and on the device, said once in the log.
+  MemoryRefusal accumulation_refusal_;  // what made this renderer fall; empty while it has not
+  MemoryRefusal linear_refusal_;        // `create_linear_target`'s last, empty where it was made
+  // **The budget asked first**: whether `wanted`'s accumulation fits, whole or (`screen_only`) what
+  // a resize makes again. Asked by the load, a resize and a switch on, once each; a false is a
+  // refusal like the device's, and `accumulation_refused` says so. It keeps the answer, and the
+  // bytes a resize gives back before it asks.
+  AccumulationFit accumulation_fit_;
+  u64 accumulation_screen_bytes_ = 0;
+  bool accumulation_fits(const ResolvedSettings& wanted, bool screen_only, std::string* why);
+  bool create_inputs(std::string* error);
+  bool create_accumulation(std::string* error);
+  bool resize_accumulation(std::string* error);
+  void release_accumulation_screen() noexcept;
+  bool fall_from_accumulation(const std::string& why, std::string* error);
+  MemoryRefusal accumulation_refused() const noexcept;
+  void leave_accumulation() noexcept;
+  void leave_inputs() noexcept;
+  void destroy_linear_pipelines() noexcept;
+  // **The switch in play** (src/accumulation_switch.h, R496): null until a host first asks.
+  struct AccumulationSwitch;
+  AccumulationSwitch* switch_ = nullptr;
+  static bool make_switch_entry(void* context, const gfx::PipelineJob& job);
+  bool start_accumulation_switch(std::string* error);
+  void adopt_accumulation_switch();  // at a frame's start, before its first command
+  void switch_accumulation(bool on);
+  void drop_accumulation_switch() noexcept;  // what is being made forgotten, its job ended
+  void end_accumulation_switch() noexcept;
   // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
   // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
   // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with
   // whichever of the two pipelines its slot holds.
   class SunAlternate* sun_alternate_ = nullptr;
   void embed_sun_alternate();
+  bool sun_alternates(const ResolvedSettings& resolved) const noexcept;
   bool create_sun_alternate(std::string* error);
   void destroy_sun_alternate() noexcept;
   void dispatch_sun_pass(gfx::CommandList cb, u32 view, u64 resolve_address, u32 width,
@@ -1879,7 +1945,7 @@ class SceneRenderer {
   };
   static PipelineSlotRef slot_in(Pipelines& table, ScenePipelineSlot slot, u8 index) noexcept;
   static bool make_swap_entry(void* context, const gfx::PipelineJob& job);
-  bool create_swap_entry(const SwapEntry& entry, std::string* error);
+  bool create_swap_entry(Pipelines& table, const SwapEntry& entry, std::string* error);
   void adopt_settings_swap();  // at a frame's start, before its first command
   bool make_cascade_blocks(u32 cascades, std::string* error);  // the cull and statistics blocks
   void drop_settings_swap() noexcept;  // a pending change forgotten, its job in flight ended
@@ -2002,6 +2068,8 @@ class SceneRenderer {
   u32 linear_storage_slot_ = gfx::BindlessSet::k_invalid_slot;
   u32 linear_sampled_slot_ = gfx::BindlessSet::k_invalid_slot;
   bool create_frame_pass_pipelines(std::string* error);
+  bool describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& resolve_desc,
+                                     gfx::GraphicsPipelineDesc& encode_desc, std::string* error);
   // The split's pipelines that are wanted and not yet made (resolve_classes.cpp): the classify
   // pass and the target's two with the renderer's own, the linear image's two once a frame pass
   // or the UI layer has made the linear resolve. Nothing under `renderer.resolve.classes=off`.

@@ -987,7 +987,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
-  view::GameRunner::say_white(resolved, s);  // R400
+  view::say_movable(resolved, s);  // the white and the accumulation: R400, R496
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1121,7 +1121,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
-  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
+  g_game->hand_graphics(renderer);  // as the last tick left it, for the frame to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;
@@ -1510,9 +1510,9 @@ view::SessionHeader live_header(const Options& options, const renderer::SceneDat
     h.has_game = true;
     h.game_module = g_game->module_name();
     h.game_build = g_game->build();
-    // What the session restored (`--game-state`), carried in the recording so its replay restores
-    // the same and not the file this session overwrites at its end; and the restored pose as the
-    // session's start, unless `--start` says where (roadmap P47).
+    h.game_accumulation = g_game->accumulation_recording();  // R496: its replay's game hears it too
+    // What the session restored (`--game-state`), so its replay restores the same and not the file
+    // written at this one's end; and that pose as the start, unless `--start` says (roadmap P47).
     if (g_game->restored_json().is_object()) h.game_restored = g_game->restored_json();
     if (const view::GameRunner::SavedSession* saved = g_game->restored_session();
         saved != nullptr && !options.start_given) {
@@ -4521,14 +4521,14 @@ int run_view(int argc, char** argv) {
     view::GameRunner::Config config;
     config.module = options.game;
     config.state_file = options.game_state;
-    // The game's content directory (ABI 6's images and fonts): beside the scene file — the command
-    // line's, or a replay's header's — and then beside the module.
+    config.accumulation = view::accumulation_run(
+        options, interactive.on, interactive.replay ? &interactive.header : nullptr);
+    // Beside which ABI 6's images and fonts are found: the scene file, a replay's header's too.
     config.scene = !options.scene.empty() ? options.scene
                    : interactive.replay   ? std::string(interactive.header.scene)
                                           : std::string();
-    // A replay of a `--game` recording restores what the live session restored — the header's
-    // `game.restored`, or nothing for one that started fresh — and never the state file, which the
-    // live session overwrote at its end (fly_camera.h `SessionHeader::game_restored`).
+    // A replay of a `--game` recording restores what the live session did, the header's or nothing,
+    // and never the state file that session overwrote (fly_camera.h `SessionHeader::game_restored`).
     if (interactive.replay && interactive.header.has_game) {
       config.restore_from_header = true;
       config.restore = interactive.header.game_restored.is_object()
@@ -5455,9 +5455,10 @@ int run_view(int argc, char** argv) {
     bool exit_requested = false;
     // **The run's end, seen** (`--on-end`, game_result_panel above): a live window stays on the
     // result panel when its module ends the run — the default for somebody at the window; an
-    // injected session ends at `end_run` as a replay does unless `--on-end panel` says otherwise.
+    // injected session, events or none, ends at that tick unless `--on-end panel` says otherwise.
     const bool end_panel = interactive.on && !interactive.replay && options.on_end != "quit" &&
-                           (options.on_end == "panel" || interactive.injected.events().empty());
+                           (options.on_end == "panel" || options.inject_input.empty());
+    const auto leaves = [&] { return view::run_leaves(game_over(), game_failed(), end_panel); };
 #if ENGINE_VIEW_GAME
     g_hud_end_panel = end_panel;
 #endif
@@ -5931,7 +5932,7 @@ int run_view(int argc, char** argv) {
           // walker stands, and what was pressed meanwhile reaches neither it nor the recording.
           if (game_held()) edge.clear();
           door.before_ticks(session);  // a write from outside lands at the next tick (T241)
-          (void)session.run(edge.events(), 0, SimTick{to});
+          (void)view::run_until(session, edge.events(), 0, SimTick{to}, leaves);  // W442
           if (session.tick().value > before) {
             // Fed, so recorded: what the log holds is exactly what the camera was flown with.
             // Events still waiting for a tick are neither, and a session that ends with some
@@ -6305,17 +6306,16 @@ int run_view(int argc, char** argv) {
       ++rendered;
 
       // A windowed path flight ends on the path's last frame by its own clock, not on a count.
-      // A game that ended the run (end_run, or an export that failed) ends it after this frame —
-      // unless this is a live window on the result panel (`end_panel`), which stays until Enter,
-      // Escape or the window's close, or R starts a new run; a failure ends it either way.
-      const bool stays = end_panel && game_over() && !game_failed();
+      // A game that ended the run (end_run, or an export that failed) ends it after this frame,
+      // but on the result panel, which stays until Enter, Escape, the window's close or a new run.
+      const bool stays = game_over() && !leaves();
       if (stays && !end_announced) {
         end_announced = true;
         std::fprintf(
             stderr, "engine-view: game: the run is over; Enter or Esc quits, R starts a new run\n");
       }
       const bool last = (options.frames != 0 && rendered >= options.frames && !path_in_window) ||
-                        session_done || (game_over() && !stays);
+                        session_done || leaves();
       if (last && !options.capture.empty()) {
         view_renderer.wait(value);
         view_renderer.collect_visible();

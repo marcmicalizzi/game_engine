@@ -16,6 +16,7 @@
 
 #include <domain/gfx/motion.h>
 #include <domain/gfx/render_graph.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <span>
@@ -85,6 +86,12 @@ class MotionPass {
   // The screen-sized two (the motion buffer, the kept visibility buffer), for a target resized.
   // The history does not survive it.
   bool resize(const gfx::Device& device, const ViewSet& views, std::string* error);
+  // The screen-sized buffers given back ahead of a `resize`, so that what is made between the two
+  // asks the device for its memory with these gone (R495; the accumulation's resize).
+  void release_screen(const gfx::Device& device) noexcept;
+  // What the device would not give the last `create`, `resize`, `keep_motion` or `keep_depth` that
+  // returned false (R495); empty where one failed for another reason.
+  const MemoryRefusal& refusal() const noexcept { return refusal_; }
   // A camera cut, a teleport, a load: the next frame has no last frame (its motion is zero but
   // for the offset's) and the phase starts again.
   void reset() noexcept;
@@ -203,6 +210,7 @@ class MotionPass {
   gfx::BufferResource
       depth_;  // f32 a source pixel: the point's last depth, only under `keep_depth`
   bool keep_depth_ = false;
+  MemoryRefusal refusal_;  // `refusal`
   gfx::BufferResource prev_pool_;
   Vector<gfx::BufferResource> params_;         // per frame slot: MotionParams a view, host-visible
   Vector<gfx::BufferResource> moved_buffers_;  // per frame slot: the moved table, host-visible

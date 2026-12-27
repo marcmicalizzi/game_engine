@@ -9623,7 +9623,175 @@ reset draws the same bytes, and the frame after a reset is the frame a fresh ren
 the pixels a moved instance leaves are, the frame after, within a quarter of what the mover's own
 colour was from what they settle to (a blend that kept the history would leave nine tenths); and
 the vertex tier (`RasterMode::Vertex`, which a card with mesh shaders takes when asked) accumulates
-twelve frames to the mesh path's bytes.
+twelve frames to the mesh path's bytes. `tests/accumulation_memory_tests.cpp` and
+`tests/accumulation_budget_tests.cpp` hold the fall below.
+
+### A card with no room for the accumulation
+
+Roadmap R495 (2026-12-26; built, not seen on a card). **Where the card's memory budget
+has no room for the accumulation ([asked first](#the-budget-asked-first)), or the device refuses any
+image or buffer it needs, at the load or at a resize, the session goes on without it**: the renderer
+falls to **the whole of off**, says so once in the log ("no memory for the
+accumulation; it is off for this session", a warning, with the image's name and the bytes asked
+for), and draws the frames of a load that never asked, to the byte. Before, such a load failed.
+
+- **One place decides**, `SceneRenderer::fall_from_accumulation` (`accumulation_fallback.cpp`). It
+  gives back what had been made (the frame pass and its linear image where no other pass wants it,
+  the motion pass, the alternating sun rays) and turns the renderer's own `ResolvedSettings` to
+  what `resolve_settings` gives with the accumulation off (`accumulation_off`): no offsets, no
+  turned cross-fade, no alternating sun ray, and [the inputs](#sampling-over-time-the-inputs) only
+  where the load asked for them by themselves. The sun pass's pipeline is made again where it was
+  the alternating one. Every reader follows those settings or a pass that is now null, and none
+  reads the tunable; `Reconstruction::provider` is `off` in every record from the next frame on.
+- **It lasts until it is asked for again**, by a new load or by
+  [a host in play](#the-accumulation-switched-in-play). A later resize to a smaller target does not
+  bring it back, so a picture does not change its look as a window is dragged. A host that goes
+  on asking for `on` with a change of the shadow maps still gets
+  [its swap](#a-settings-change-swapped-at-a-frames-boundary) (`request_settings`).
+- **A resize** happens between frames with the device idle, and that is the fall's boundary: the
+  last frame is the old size's, accumulated, and the next is the new size's without it. A settings
+  change's swap, which draws the old way until the new is made, does not fit: the old images are
+  the wrong size and there is nothing left to draw them with. The accumulation's old images go
+  before anything is asked for at the new size, so what is refused ahead of them would be refused
+  with it off too.
+- **A run that names `on` falls too**, as a default would, where `--shadows rt` is refused on a
+  device that cannot trace: a card short of memory gets a picture rather than an error, and the
+  warning and the record's provider say the frames were not accumulated. **The catch is a measuring
+  run**: its record is a native one, true of the plain frame it drew and taken by the budget tools,
+  and nothing in it says the accumulation was asked for. So a pair flown to price the accumulation,
+  off beside `on`, would read as costing nothing on a card where `on` fell, unless whoever reads it
+  holds the `on` side's provider to `engine` first. The other way is to refuse a run that names it,
+  which needs a setting that knows whether it was named. **`mean` still fails**, the load or the
+  resize: it is the reference a picture is held to.
+- **Only memory refused falls.** A shader or a pipeline that fails is a fault and fails the load as
+  it did, and so does a bindless set with no slot left. The refusal alone would miss two cards that
+  are full: one whose driver pages instead of refusing, and, as it is expected and not yet seen, one
+  whose driver lets the same buffer or image live in system memory (`create_buffer` and
+  `create_image_2d` prefer the card's own memory and do not require it, so the call succeeds and the
+  session accumulates slowly). The budget is asked first for those.
+- **Why it is off** is `SceneRenderer::accumulation_off_reason()` (`NotOff`, `NotAsked`,
+  `NoMemory`, and `Failed` for a switch in play whose pipelines failed) with `accumulation_refusal()`,
+  the image and the bytes: what a game's setting reads. `accumulation_fit()` beside it says whether
+  the budget decided it, and on what numbers.
+
+The cases refuse each allocation in turn through gfx's
+[test seam](gfx.md#an-allocation-refused-for-a-test), taking the list from the difference between
+two loads, so an image added later is refused too.
+
+#### The budget asked first
+
+Before anything of the accumulation is made, the renderer sums what it would take and asks the
+driver what the card's budget leaves (`SceneRenderer::accumulation_fits`; R495, 2026-12-26: the sum
+and the rule are tested with no device, the ask itself is not seen on a card). With no room,
+nothing is made and the renderer falls as above.
+
+- **The sum is of what is made.** Each buffer and image is a part in `accumulation_need.cpp`, with
+  its name, bytes, format, extent and count; the code that makes one takes all of those from there.
+  At the target's size it is 44 bytes a pixel: motion 4, last frame's visibility 8, motion 4 and
+  depth 4, two accumulated images of 8, the linear image 8. Beside them 276,640 bytes a frame slot,
+  two slots:
+
+  | Target | At the target's size | The slots | All |
+  |---|---|---|---|
+  | 1920x1080 | 91,238,400 | 553,280 | 91,791,680 (87.5 MiB) |
+  | 3840x2160 | 364,953,600 | 553,280 | 365,506,880 (348.6 MiB) |
+
+  More with an option on: a second [deformed-vertex pool](#sampling-over-time-the-inputs) of the
+  first's size in a scene that deforms, 8 bytes a pixel for each of the light's two witnesses, and
+  1,037,696 or 4,148,096 bytes for the alternating sun ray. The linear image is left out where a
+  frame pass made it already, and inputs asked for by themselves are taken off at a switch, which
+  gives them back first. These are the bytes asked for: what alignment and blocks add is the
+  reserve's.
+- **The rule** (`accumulation_room`): it fits where held + needed + reserve is no more than the
+  budget. *Held* and *budget* are this process's on the card's largest heap
+  ([gfx](gfx.md), "Device-local memory, and what it can and cannot see"), because the sum of
+  the heaps counts a window of host-visible memory no image goes in. **Where the driver reports no
+  budget the answer is "not known"**, never a guess from the heap's size: the accumulation is tried
+  and a refusal still falls.
+- **The reserve** is `renderer.reconstruction.accumulation_reserve_mib`, 256 MiB, read at the load.
+  **It is chosen, not measured.** It stands for one block of the device allocator's, the most a
+  small buffer can take at once on a large heap, and so for what a session makes later. The largest
+  growth of a session's usage after its load, over the scenes a game plays, would replace it. A
+  load adds the light cache's bytes to it, which are known and which it makes next.
+- **Asked at three places, once each, by no frame**: the load and a resize, on the thread that calls
+  them, and [a switch on](#the-accumulation-switched-in-play), in the `begin_frame` that makes it,
+  on the frame's thread. None is recording, and that thread is the only one that makes the
+  renderer's images; the switch's runner compiles pipelines and asks nothing. The switch asks before
+  it waits for the device, so an ask with no room costs one query. `mean` is not asked about.
+- **At a resize** the old images have just gone, and the allocator may keep their blocks: that much
+  of its free room is not counted as held. A target no larger than the last needs no reserve, so a
+  window made smaller falls only on a card already past its budget.
+- **When room comes back** nothing looks. The accumulation stays off until a new load or a host's
+  ask for it, as after any fall, and that ask puts the question again. A renderer that brought it
+  back by itself would change the picture without being told to, and on a card near its budget would
+  go back and forth.
+- **What is said**: the reason is `no memory`; the refusal names "the accumulation" and all its
+  bytes; the warning gains `budget_said` ("does not fit" where the fall was decided first, "fits" or
+  "not known" where the device refused) with `needed`, `held`, `budget` and `reserve`. An answer
+  that is not a no is one information line at the same place.
+- **A test's budget** comes through `SceneRenderer::Desc::accumulation_budget`, a function and its
+  context, which no host sets. This module's cases about what the accumulation draws or gives back
+  are told that none is reported (`renderer_test::unstated_budget`), so what else holds the card's
+  memory does not decide them. engine-view's own cases have no such seam: on a card nearly full
+  the two flights of `frame_loop_tests.cpp` that accumulate fail at their premise.
+- **Weak places.** The budget is the driver's estimate, and it has been seen not to see another
+  process: with 17.1 GB of a 32 GB card held by a compute job it still gave this one 31,614 MiB. On
+  a card shared like that the answer is a yes that is wrong, and the device's refusal is what is
+  left. A window dragged larger on a card inside its reserve loses the accumulation for the session.
+  What a full card does is not measured.
+
+`tests/accumulation_budget_tests.cpp` holds the sums and the rule with no device, and on one: that
+the bytes asked about are the bytes then made, at the load and at a resize; that one byte short
+makes nothing and draws off's frames, at all three places; that room, and no budget reported, leave
+the asks and the frames as they were; how often it is asked; and that with no stand-in the device's
+own budget is read.
+
+### The accumulation switched in play
+
+Roadmap R496 (2026-12-26; built, not seen on a card). **A renderer that is drawing turns
+the accumulation on and off with no reload**: `SceneRenderer::request_accumulation(on)`
+(`accumulation_switch.cpp`), which is how
+[a game's own setting](apps.md#the-accumulation-switched-by-a-game) reaches the picture. It follows
+[the shadow maps' swap](#a-settings-change-swapped-at-a-frames-boundary): the old picture is drawn
+until the new one can be.
+
+- **The ask** describes the pipelines the side not drawn needs, on the frame's thread, and wants
+  them of a `gfx::PipelineRunner` of the switch's own. On: the accumulation's, the motion pass's
+  where the inputs were not drawn, the linear resolve and the encode where no other frame pass or
+  overlay had them, and the alternating sun pass's where `accumulation_on` turns it on. Off: the
+  plain sun pass's, or nothing. Asked inside a frame, it is begun at the next one's start.
+- **The switch** is the first `begin_frame` that finds them made. It waits for the device once, so
+  no frame in flight reads what goes; then it makes or gives back the inputs, the linear image, the
+  history and the frame pass, puts the pipelines in, and turns `resolved_` to the other side. The
+  frame it begins is the first of the new side: its passes are new, so it reads no history.
+- **Each side is what a load gives**, because both go through the functions the load and the fall
+  use: `accumulation_on` and `accumulation_off` for the settings, `create_accumulation` and
+  `leave_accumulation` for what is made. The filter, the weights and the clips keep the values read
+  at the load; the phases, the turned fade and the sun ray are read when on is described.
+- **No room**: the switch falls as [a load does](#a-card-with-no-room-for-the-accumulation), all of
+  off, `accumulation_off_reason()` `NoMemory`, one warning. The card's
+  [budget is asked first](#the-budget-asked-first), before the wait for the device. Asking again
+  tries again. A pipeline that fails leaves the picture as it was and says `Failed`.
+- **Taken back** before it is made, an ask ends nothing: what is made waits for the next one. A
+  shader reload drops it, and so does a tile whose facts came in since (R402), and it is made again
+  from the next frame's start; a set of facts being made goes in first. A poll for changed shaders
+  waits while a pipeline is being made, which reads the modules a poll replaces.
+- **Refused**, with the reason: on the direct path, beside a named provider, under `mean`.
+- **What it allocates.** The frame that begins the pipelines and the switch's own do, and the few
+  after it whose slots meet the new passes; a settled frame costs one test of a pointer for a
+  renderer nobody asked, and one comparison for one that was. The timer has room for the inputs'
+  four zones in every renderer since, 64 bytes of queries a frame slot.
+- **Weak places.** The switch's frame is long by a wait for the device and the images; the classes'
+  linear twins (`renderer.resolve.classes`, a diagnostic) are compiled on it; the runner keeps a few
+  words for every pipeline it was ever asked for; and a world that streams new facts every frame
+  could put a switch off for as long as it does.
+
+**Its cost** is read, not pinned: fly the forest at 3840x2160, turn the setting on and off some
+seconds apart, and take from the frames' records the frames from the ask to the switch, the
+switch's own CPU milliseconds and the most of the ten after it, cold and with the pipeline cache.
+`accumulation_switch_tests.cpp` holds the bytes of each side against a renderer loaded that way,
+the ask taken back, the ask inside a frame, the card with no room, the inputs that stay, and the
+steady frames' allocations.
 
 ### Leg 3: the sharper read, reactive surfaces and the fade turned with the phase
 

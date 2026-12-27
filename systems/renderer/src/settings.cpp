@@ -6,6 +6,7 @@
 #include <domain/gfx/requirements.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/rt_capacity.h>
@@ -863,8 +864,20 @@ tunables::Enum<Accumulation> reconstruction_accumulation{
     "last frame's visibility buffer and clipped to the pixel's neighbourhood; mean, the plain mean "
     "of the frames since the last reset at the pixel's own place, which after one cycle of offsets "
     "is a function of the scene (a capture draws one cycle). Turns the inputs on; a frame drawn "
-    "with it is a reconstructed frame and its record has no cost (ADR-0064; renderer.md, Sampling "
-    "over time: the accumulation; read at load)"};
+    "with it is a reconstructed frame and its record has no cost. Where the device has no memory "
+    "for it, at the load or at a resize, on falls to off for the session with a warning in the "
+    "log, and mean fails (ADR-0064; renderer.md, Sampling over time: the accumulation; read at "
+    "load)"};
+// R495 (renderer.md, "The budget asked first"). Chosen, not measured: one block of the device
+// allocator's, which takes a large heap's memory 256 MiB at a time, so the next small buffer may
+// want that much at once.
+tunables::Int reconstruction_accumulation_reserve_mib{
+    "renderer.reconstruction.accumulation_reserve_mib", 256, 0, 65536,
+    "MiB of the card's memory budget that must be left beside the accumulation for it to be made, "
+    "at the load, at a resize to a larger target and at a switch on: with less, on falls to off as "
+    "where the device refuses it, with nothing made. A chosen number. 0 asks for the "
+    "accumulation's own bytes alone. Nothing where the device reports no budget (renderer.md, The "
+    "budget asked first; read at load)"};
 tunables::Int reconstruction_phases{
     "renderer.reconstruction.phases", 16, 1, 64,
     "The sub-pixel offsets a cycle holds under the accumulation, Halton(2,3)'s first of them (the "
@@ -1283,7 +1296,32 @@ void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& o
   out.white_by_scene = true;
 }
 
+// R162: why `renderer.shadow.sun_alternate` is refused under `out`; null where it stands.
+const char* sun_alternate_refused(const ResolvedSettings& out, RasterMode raster) noexcept {
+  if (!out.shadows || raster == RasterMode::Direct) return "the resolve traces no sun ray";
+  if (!shadow_sun_pass.get()) return "renderer.shadow.sun_pass is off";
+  if (out.accumulation == Accumulation::Mean)
+    return "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
+  if (out.accumulation != Accumulation::On)
+    return "the accumulation is off, or a named provider stands in its place";
+  if (out.accumulation_light_moments > 0.0f)
+    return "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+  return nullptr;
+}
+
 }  // namespace
+
+// What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
+// "accumulation switch: on is what a load that asked resolves to" holds the two together.
+void accumulation_on(ResolvedSettings& resolved) noexcept {
+  if (resolved.direct || resolved.reconstruction_provider[0] != '\0') return;
+  resolved.accumulation = Accumulation::On;
+  resolved.reconstruction_inputs = true;
+  resolved.reconstruction_phases = static_cast<u32>(reconstruction_phases.get());
+  resolved.accumulation_fade_turn = reconstruction_fade_turn.get();
+  resolved.sun_alternate = shadow_sun_alternate.get() &&
+                           sun_alternate_refused(resolved, resolved.settings.raster) == nullptr;
+}
 
 void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures& features,
                       const SceneData* scene, ResolvedSettings& out, const PairAccount* account) {
@@ -1468,10 +1506,14 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       out.accumulation = Accumulation::Off;
     }
   }
-  out.reconstruction_inputs =
-      (reconstruction_inputs.get() || out.accumulation != Accumulation::Off ||
-       out.reconstruction_provider[0] != '\0') &&
+  out.reconstruction_inputs_asked =  // without the accumulation: `accumulation_off` (R495)
+      (reconstruction_inputs.get() || out.reconstruction_provider[0] != '\0') &&
       s.raster != RasterMode::Direct;
+  out.reconstruction_inputs =
+      out.reconstruction_inputs_asked || out.accumulation != Accumulation::Off;
+  // Whichever side the load draws: a switch in play asks too (R496).
+  out.accumulation_reserve_bytes =
+      static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;
@@ -1495,17 +1537,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // pixel under the switch sees half the cycle's offsets; the second light witness restarts a pixel
   // whose sample strays two frames running, and a carried answer repeats every stray.
   if (shadow_sun_alternate.get()) {
-    const char* refused = nullptr;
-    if (!out.shadows || s.raster == RasterMode::Direct)
-      refused = "the resolve traces no sun ray";
-    else if (!shadow_sun_pass.get())
-      refused = "renderer.shadow.sun_pass is off";
-    else if (out.accumulation == Accumulation::Mean)
-      refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
-    else if (out.accumulation != Accumulation::On)
-      refused = "the accumulation is off, or a named provider stands in its place";
-    else if (out.accumulation_light_moments > 0.0f)
-      refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+    const char* refused = sun_alternate_refused(out, s.raster);
     out.sun_alternate = refused == nullptr;
     if (refused != nullptr) {
       ENGINE_LOG_WARN(log_renderer, "the sun's ray not on alternating pixels",

@@ -31,7 +31,9 @@
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
 
+#include <accumulation_need.h>
 #include <accumulation_pass.h>
+#include <accumulation_switch.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -1159,14 +1161,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   //   and its dispatches, one zone for every view), 1 spare. R173's instance passes (the mesh
   //   bounds, two a cull pass, two with the cascades) were counted into the spare room.
   // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
-  // - 4 with sampling over time's inputs: the motion pass and the pool's second write, once a run.
+  // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
+  //   whether the load asked for them or not, since a game may switch them in play (R496).
   // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
   // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
-                              : 65 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                                    1 + k_max_frame_steps +
+                              : 65 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
@@ -1274,6 +1276,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
                         shaders::k_resolve_half_sun_spirv_size);
   embed_sun_alternate();
+  AccumulationPass::embed(shaders_);  // R496: named at every load, loaded where one is drawn
   shaders_.add_embedded("resolve_classify", shaders::k_resolve_classify_spirv,
                         shaders::k_resolve_classify_spirv_size);
   shaders_.add_embedded("resolve_classify_water", shaders::k_resolve_classify_water_spirv,
@@ -1558,39 +1561,56 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
-  const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
-      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
-  const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
-  const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
-  if (encode == nullptr) return false;
-  gfx::BindlessSet& bindless = scene_->bindless();
-  const gfx::GraphicsPipelineDesc resolve_desc = resolve_desc_of(
-      *resolve, resolve_choice.specialization, k_frame_pass_format, bindless.pipeline_layout());
+  gfx::GraphicsPipelineDesc resolve_desc;
   gfx::GraphicsPipelineDesc encode_desc;
-  encode_desc.vertex = encode->module;
-  encode_desc.vertex_entry = "vs_encode";
-  encode_desc.fragment = encode->module;
-  encode_desc.fragment_entry = "fs_encode";
-  encode_desc.layout = bindless.pipeline_layout();
-  encode_desc.color_format = desc_.color_format;
+  if (!describe_frame_pass_pipelines(resolve_desc, encode_desc, error)) return false;
   gfx::PipelineBatch batch(device);  // the two side by side (pipeline_batch.h)
   return gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve_linear, error) &&
          gfx::create_graphics_pipeline(device, encode_desc, pipelines_.encode, error) &&
          batch.end(error);
 }
 
+// The two as described, for the creation above and for the switch in play, which makes them on a
+// thread of its own (R496): the library is asked here, on the frame's thread, for both.
+bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& resolve_desc,
+                                                  gfx::GraphicsPipelineDesc& encode_desc,
+                                                  std::string* error) {
+  const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
+  const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
+  if (encode == nullptr) return false;
+  gfx::BindlessSet& bindless = scene_->bindless();
+  resolve_desc = resolve_desc_of(*resolve, resolve_choice.specialization, k_frame_pass_format,
+                                 bindless.pipeline_layout());
+  encode_desc.vertex = encode->module;
+  encode_desc.vertex_entry = "vs_encode";
+  encode_desc.fragment = encode->module;
+  encode_desc.fragment_entry = "fs_encode";
+  encode_desc.layout = bindless.pipeline_layout();
+  encode_desc.color_format = desc_.color_format;
+  return true;
+}
+
 // The target's size, a colour attachment for the resolve, a storage image for the passes and a
 // sampled one for the encode; registered in the scene's bindless set at both bindings.
 bool SceneRenderer::create_linear_target(std::string* error) {
   destroy_linear_target();
+  linear_refusal_ = MemoryRefusal{};
   const gfx::Device& device = *device_;
+  AccumulationExtent extent;  // R495: its bytes are the accumulation's too (accumulation_need.h)
+  extent.width = width_;
+  extent.height = height_;
+  extent.linear = true;
+  const AccumulationMemory image = accumulation_memory(AccumulationPart::Linear, extent);
   if (!gfx::create_image_2d(
-          device, width_, height_, k_frame_pass_format,
+          device, image.width, image.height, image.format,
           gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled,
-          linear_, error) ||
-      !gfx::create_image_view(device, linear_, linear_view_, error)) {
+          linear_, error)) {
+    linear_refusal_ = MemoryRefusal{image.name, image.bytes};
     return false;
   }
+  if (!gfx::create_image_view(device, linear_, linear_view_, error)) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   linear_storage_slot_ = bindless.add_storage_image(linear_view_);
   linear_sampled_slot_ = bindless.add_sampled_image(linear_view_, gfx::ImageLayout::ShaderReadOnly);
@@ -1850,6 +1870,25 @@ bool SceneRenderer::create_motion(std::string* error) {
     }
   }
   if (!resolved_.reconstruction_inputs) return batch.end(error);
+  // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
+  // accumulation"), only under `renderer.reconstruction.accumulation`; where the card's budget or
+  // the device has no room for it the renderer goes on without it (R495; accumulation_off.h). The
+  // batch ends first whatever was refused: it holds the address of the pass's own pipeline until
+  // then.
+  if (resolved_.accumulation != Accumulation::Off) {
+    std::string why;
+    const bool made = accumulation_fits(resolved_, false, &why) && create_accumulation(&why);
+    return batch.end(error) && (made || fall_from_accumulation(why, error));
+  }
+  if (!create_inputs(error)) return false;
+  // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
+  // reconstruction provider"; R159), through the same stage as the engine's own.
+  if (resolved_.reconstruction_provider[0] != '\0')
+    return batch.end(error) && create_reconstruction(error);
+  return batch.end(error);
+}
+
+bool SceneRenderer::create_inputs(std::string* error) {
   motion_ = new MotionPass;
   if (!motion_->create(*device_, *scene_, views_, desc_.frames_in_flight, error)) return false;
   // What the inputs keep on the device, said once at load (renderer.md, "Sampling over time: the
@@ -1857,14 +1896,15 @@ bool SceneRenderer::create_motion(std::string* error) {
   ENGINE_LOG_INFO(log_renderer, "sampling over time's inputs",
                   log::field("device_bytes", motion_->device_bytes()),
                   log::field("pool_bytes", scene_->deform_pool.size));
-  // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
-  // reconstruction provider"; R159), through the same stage as the engine's own.
-  if (resolved_.reconstruction_provider[0] != '\0')
-    return batch.end(error) && create_reconstruction(error);
-  // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
-  // accumulation"), only under `renderer.reconstruction.accumulation`: a frame pass of the
-  // renderer's own, after every pass that composites light.
-  if (resolved_.accumulation == Accumulation::Off) return batch.end(error);
+  return true;
+}
+
+// The inputs, the accumulation as a frame pass of the renderer's own after every pass that
+// composites light, and the sun's alternating rays where they are asked for. Inside
+// `create_motion`'s batch, and false with whatever was made still made (`fall_from_accumulation`).
+bool SceneRenderer::create_accumulation(std::string* error) {
+  linear_refusal_ = MemoryRefusal{};
+  if (!create_inputs(error)) return false;
   motion_->set_phases(resolved_.reconstruction_phases);
   AccumulationPass::Options options;
   options.mean = resolved_.accumulation == Accumulation::Mean;
@@ -1882,6 +1922,7 @@ bool SceneRenderer::create_motion(std::string* error) {
   options.head_rows = resolved_.accumulation_head_rows;
   motion_->set_fade_turn(resolved_.accumulation_fade_turn);
   accumulation_ = new AccumulationPass;
+  if (switch_ != nullptr) accumulation_->take_pipeline(switch_->accumulate);  // R496: made ahead
   if (!motion_->keep_motion(*device_, views_, error) ||
       !motion_->keep_depth(*device_, views_, error) ||
       !accumulation_->create(*device_, *scene_, *motion_, shaders_, width_, height_,
@@ -1896,8 +1937,7 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
-  if (!create_sun_alternate(error)) return false;  // R162: nothing without its switch
-  return batch.end(error);
+  return create_sun_alternate(error);  // R162: nothing without its switch
 }
 
 bool SceneRenderer::exposure_state(ExposureState& out) {
@@ -2256,6 +2296,7 @@ void SceneRenderer::destroy() noexcept {
   // pipelines").
   drop_fact_set();
   runner_.reset();
+  end_accumulation_switch();  // R496: and for the accumulation's
   drop_settings_swap();  // R405: the same for a settings change's runner
   swap_runner_.reset();
   swap_.reset();
@@ -2338,6 +2379,9 @@ void SceneRenderer::destroy() noexcept {
   destroy_ui_layer();
   destroy_lamp_webs();  // R389
   destroy_linear_target();
+  accumulation_refusal_ = linear_refusal_ = MemoryRefusal{};  // R495: a load asks again
+  accumulation_fit_ = AccumulationFit{};
+  accumulation_screen_bytes_ = 0;
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
   targets_.destroy(device);
@@ -2453,6 +2497,9 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   // because the scene's working set is sized by it, and no layout changes its count with size.
   if (!views_.build(desc_.views, width_, height_, error)) return false;
   fill_view_layout();
+  // The accumulation's images at the old size go before anything is asked for at the new one, so
+  // what refuses here would refuse with the accumulation off as well (R495).
+  if (resolved_.accumulation != Accumulation::Off) release_accumulation_screen();
   // What the current settings read (a frame that asks for more makes it then: `Targets::ensure`).
   if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(),
                        (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u,
@@ -2460,12 +2507,17 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
       !create_color_target(error)) {
     return false;
   }
-  if (motion_ != nullptr && !motion_->resize(*device_, views_, error)) return false;
-  if (accumulation_ != nullptr && !accumulation_->resize(width_, height_, error)) return false;
-  if (sun_alternate_ != nullptr && !sun_alternate_->resize(views_, error)) return false;
+  if (resolved_.accumulation != Accumulation::Off) {
+    std::string why;  // R495: a size it has no room at is drawn without it, from the next frame on
+    if (!resize_accumulation(&why) && !fall_from_accumulation(why, error)) return false;
+  } else if (motion_ != nullptr && !motion_->resize(*device_, views_, error)) {
+    return false;
+  }
   if (reconstruction_ != nullptr && !reconstruction_->resize(width_, height_, error)) return false;
   // The frame passes' linear image and the overlay's UI layer are the target's size (frame_pass.h).
   if (ui_layer_.image.valid() && !create_ui_layer(error)) return false;
+  // The accumulation's resize has made the linear image already, unless it fell (R495).
+  if (accumulation_ != nullptr) return true;
   return !linear_wanted() || create_linear_target(error);
 }
 
@@ -2732,6 +2784,9 @@ bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* erro
   // R402b: the queue's thread compiles a set from the modules a poll replaces, so a poll waits for
   // the queue; a changed source is still changed at the next one.
   if (runner_ != nullptr && runner_->pending() != 0) return true;
+  // R496: the accumulation's switch compiles from them on a thread of its own, so it waits as well.
+  if (switch_ != nullptr && switch_->runner != nullptr && switch_->runner->pending() != 0)
+    return true;
   if (shaders_.poll_changes(changed, error) == 0) return true;
   return reload_pipelines(error);
 }
@@ -2741,6 +2796,7 @@ bool SceneRenderer::reload_pipelines(std::string* error) {
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
   drop_settings_swap();  // R405: so is a settings change's
+  drop_accumulation_switch();  // R496: and the accumulation's, begun again at the next frame
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
   retired_held_ = false;
@@ -3475,6 +3531,7 @@ void SceneRenderer::begin_frame() {
   // R405: a settings change made since, in at this frame's start, before its first command.
   // No string here: a debug build's heap proxy would make every frame after a change allocate.
   if (swap_ != nullptr) adopt_settings_swap();
+  if (switch_ != nullptr) adopt_accumulation_switch();  // R496: the same for a game's own switch
   commands_ = frames_.begin_frame();
   // The slot's last frame has completed: the chain's buffers retired while it was recorded go to
   // the worker (R128), as the slot's deferred frees did in `begin_frame` above.
