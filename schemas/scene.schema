@@ -176,8 +176,8 @@ struct MeshMaterialSnow @version(1) {
 /// Version 5: `projection` (roadmap R236).
 /// Version 6: `caster_policy` (roadmap T151).
 /// Version 7: `wetting` (roadmap W408).
-/// Version owed: `snow` (roadmap W410).
-struct Mesh @version(7) @additive(3, 4, 5, 6, 7) @W410_MESH_VERSION_OWED(version, additive) {
+/// Version 8: `snow` (roadmap W410).
+struct Mesh @version(8) @additive(3, 4, 5, 6, 7, 8) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -215,7 +215,7 @@ struct Mesh @version(7) @additive(3, 4, 5, 6, 7) @W410_MESH_VERSION_OWED(version
   wetting: MeshMaterialWetting[] @since(7)
   /// How its materials hold snow, in order, a later entry over an earlier one for the same material
   /// (W410). Empty: as the ground does.
-  snow: MeshMaterialSnow[] @W410_MESH_VERSION_OWED(since)
+  snow: MeshMaterialSnow[] @since(8)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -1281,8 +1281,8 @@ struct TerrainMaskIndex @version(1) {
 /// empty switches the role off, and a role has no default layer, so a block naming none is refused
 /// (T109). Angles are degrees of slope, elevations world metres.
 ///
-/// Version owed: `snow_on_things` (roadmap W410).
-struct TerrainMaskPriors @version(1) @W410_PRIORS_VERSION_OWED(version, additive) {
+/// Version 2: `snow_on_things` (roadmap W410).
+struct TerrainMaskPriors @version(2) @additive(2) {
   soil: string
   scree: string
   bedrock: string
@@ -1309,7 +1309,7 @@ struct TerrainMaskPriors @version(1) @W410_PRIORS_VERSION_OWED(version, additive
   /// share the numbers above give ground of its slope, height and aspect, drawn with the `snow`
   /// layer. Off, the default, draws what it drew. Shading only: it moves no mask and no mask's key.
   /// On with no `snow` layer named, the block is refused.
-  snow_on_things: bool = false @W410_PRIORS_VERSION_OWED(since)
+  snow_on_things: bool = false @since(2)
 }
 
 /// **Ground materials by place** (renderer.md, "Ground materials by place"; tileset.md, "The mask
