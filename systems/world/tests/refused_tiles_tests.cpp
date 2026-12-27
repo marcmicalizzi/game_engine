@@ -9,8 +9,9 @@
 // wait for its rock begins inside the outermost ring, where one that begins at the outermost is
 // handed once, whole; none hands a new version while nothing changes; a ring change meanwhile draws
 // the new ring's forms, built again or rewritten in place; when the room grows the tail is the one
-// a room never full holds, and no tile goes dark on the way; a room never full hands what it handed; the figures and the warning
-// say where the refused tiles are; and the far forest's hand-off parks their far tiles.
+// a room never full holds, and no tile goes dark on the way; a room never full hands what it
+// handed; the figures and the warning say where the refused tiles are; and the far forest's
+// hand-off parks their far tiles.
 #include <core/json/json.h>
 #include <core/log/log.h>
 #include <systems/renderer/far_forest.h>
