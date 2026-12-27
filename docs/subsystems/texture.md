@@ -566,6 +566,10 @@ let off (`texture::least_cluster_density`), and over them **`images_at_zero_dens
 0 and so whole at every distance (an image no triangle samples is 0 too, and its `triangles` say so).
 `--no-image-files` opens no image file the container names: the images it does not carry then have no
 size, bytes or `texels_per_m`, as an unreadable one has none, and `texture_bytes` leaves them out.
+Counted so on 2026-12-26 over the 4,236 built meshes one forest world's load names: of 19,329 image
+rows (an image once per mesh that samples it) **16,178, 84%, are at 0**, in 3,803 of the 3,923 meshes
+that sample any; 2,021 of the 16,178 are sampled by no triangle of level 0. Alpha-tested base colours,
+which the bound holds whole anyway, are in both figures.
 
 **Triangles are not capped yet.** The cluster DAG already draws only what the pixel needs; what is
 paid whole is the finest level in memory. Measured on a 27,918-triangle, 20 cm sphere (the densest
