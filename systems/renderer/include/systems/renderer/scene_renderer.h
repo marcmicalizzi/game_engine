@@ -1324,6 +1324,9 @@ class SceneRenderer {
   // capture's report name it, since a measurement bit (`k_resolve_diagnose_measure`) draws a wrong
   // picture by design. The sun pass's bit draws the same picture (renderer.md, "Shadows").
   u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
+  // R464: a lamp the frame lights casts no shadow (`SceneLightBits::unshadowed`), which the
+  // reference path tracer's pipeline is made by too (reference.cpp).
+  bool unshadowed_lamps() const noexcept { return unshadowed_lamps_; }
   // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
   bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
   // **The sun's ray on alternating pixels** (R162; src/sun_alternate.h): the device bytes it keeps,
@@ -1962,6 +1965,7 @@ class SceneRenderer {
   FireSet fires_;
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
+  bool unshadowed_lamps_ = false;  // R464: as `light_cap_`, `SceneLightBits::unshadowed`
   // R347: the frame's word for `gfx::ResolveParams::light_cap_rays`' upper half (renderer.md, "What
   // a traced hit is lit by"), 0 unless `renderer.lights.hits` is on and the pipelines carry its
   // bit.

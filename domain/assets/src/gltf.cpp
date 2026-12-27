@@ -148,6 +148,60 @@ ProjectionRead projection_word(const cgltf_material& material) {
   return read;
 }
 
+// **What a material's `extras.shape_masks` asks** (G335; gltf.h, `Material::shape`): `true` for the
+// engine's defaults, an object for the numbers it names and the defaults for the rest, `false` or
+// no key for nothing. `seen` holds whatever the engine does not read, for the line that says it was
+// ignored: a value of another kind asks for nothing, and a number outside the ranges a build solves
+// (cluster_file.h) is the default's.
+struct ShapeRead {
+  geometry::ClusterFileMaterialShape shape;
+  std::string seen;
+};
+
+ShapeRead shape_word(const cgltf_material& material) {
+  ShapeRead read;
+  if (material.extras.data == nullptr) return read;
+  JsonValue extras;
+  if (!parse_json(material.extras.data, extras).ok || !extras.is_object()) return read;
+  const JsonValue* ask = extras.find("shape_masks");
+  if (ask == nullptr) return read;
+  if (ask->is_bool() ? !ask->as_bool() : !ask->is_object()) {
+    if (!ask->is_bool()) read.seen = "shape_masks " + write_json(*ask);
+    return read;
+  }
+  read.shape.flags = geometry::k_material_shape_asks;
+  read.shape.curvature_radius_m = geometry::k_shape_curvature_radius_m;
+  read.shape.openness_radius_m = geometry::k_shape_openness_radius_m;
+  read.shape.rays = geometry::k_shape_rays;
+  if (ask->is_bool()) return read;
+  const auto refused = [&read](const char* key, const JsonValue& value) {
+    if (!read.seen.empty()) read.seen += ", ";
+    read.seen += std::string("shape_masks.") + key + " " + write_json(value);
+  };
+  const auto radius = [&](const char* key, f32& out) {
+    const JsonValue* value = ask->find(key);
+    if (value == nullptr) return;
+    f64 metres = 0.0;
+    // Compared as the f32 the record holds, so the limit written in decimal is inside the range.
+    if (value->get_f64(metres) && static_cast<f32>(metres) >= geometry::k_shape_radius_min_m &&
+        static_cast<f32>(metres) <= geometry::k_shape_radius_max_m)
+      out = static_cast<f32>(metres);
+    else
+      refused(key, *value);
+  };
+  radius("curvature_radius_m", read.shape.curvature_radius_m);
+  radius("openness_radius_m", read.shape.openness_radius_m);
+  if (const JsonValue* value = ask->find("rays")) {
+    u64 rays = 0;
+    if (value->get_u64(rays) && rays >= geometry::k_shape_rays_min &&
+        rays <= geometry::k_shape_rays_max)
+      read.shape.rays = static_cast<u32>(rays);
+    else
+      refused("rays", *value);
+  }
+  return read;
+}
+
 const char* result_text(cgltf_result result) noexcept {
   switch (result) {
     case cgltf_result_success: return "success";
@@ -1290,6 +1344,8 @@ bool collect_materials(const cgltf_data& data, MeshData& out, std::string* error
     entry.stochastic = sampling_word(source).word == SamplingWord::Stochastic;
     // R236: `extras.projection` asks for the maps by the surface's facing, the same rule.
     entry.projection = projection_word(source).bits;
+    // G335: `extras.shape_masks` asks for masks from the mesh's own shape, the same rule.
+    entry.shape = shape_word(source).shape;
     out.materials.push_back(std::move(entry));
   }
   return true;
@@ -1638,6 +1694,13 @@ void log_import(const cgltf_data& data, std::string_view name) {
                       log::field("file", name), log::field("material", material),
                       log::field("index", static_cast<u32>(i)),
                       log::field("value", projection.seen));
+    }
+    // And its `extras.shape_masks` (G335), the same.
+    const ShapeRead shape = shape_word(data.materials[i]);
+    if (!shape.seen.empty()) {
+      ENGINE_LOG_WARN(log_assets, "glTF material extras shape_masks value not read; ignored",
+                      log::field("file", name), log::field("material", material),
+                      log::field("index", static_cast<u32>(i)), log::field("value", shape.seen));
     }
   }
   const cgltf_scene* scene = data.scene;
@@ -2037,6 +2100,15 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
   // rebuilt; a file of one named object or of none keeps its key and its bytes.
   if (states_named_parts(*document.data))
     hash = hash_combine(hash, u64{0x4732323550415254ull});  // "G225PART"
+  // And for a material whose `extras.shape_masks` asks for masks from the mesh's shape (G335): its
+  // container now records what it asks for, so an entry built from the same bytes before, which
+  // asks for nothing, is rebuilt; every other file keeps its key.
+  for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
+    if (shape_word(document.data->materials[i]).shape.flags != 0) {
+      hash = hash_combine(hash, u64{0x4733333553484150ull});  // "G335SHAP"
+      break;
+    }
+  }
   out = hash;
   return true;
 }
@@ -2229,6 +2301,17 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
     data.material_specular.resize(data.materials.size(), geometry::ClusterFileMaterialSpecular{});
     for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
       data.material_specular[i] = cluster_file_specular(mesh.materials[i]);
+  }
+  // What the materials ask of the mesh's shape (G335), when one of them asks; a default the caller
+  // appended asks for nothing.
+  data.material_shape.clear();
+  bool any_shape = false;
+  for (const Material& m : mesh.materials)
+    any_shape = any_shape || m.shape.flags != 0;
+  if (any_shape) {
+    data.material_shape.resize(data.materials.size(), geometry::ClusterFileMaterialShape{});
+    for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
+      data.material_shape[i] = mesh.materials[i].shape;
   }
   data.lights = mesh.lights;
   data.cameras = mesh.cameras;

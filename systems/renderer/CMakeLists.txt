@@ -147,6 +147,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp
+                    # R464: a lamp's temperature, and one that casts no shadow; no device.
+                    tests/lamp_kelvin_shadow_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.

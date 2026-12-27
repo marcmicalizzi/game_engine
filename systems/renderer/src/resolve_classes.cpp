@@ -296,6 +296,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R244: on every class, where the scene holds colours; R261: where it holds a tint.
           vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
           scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          // R464: the choice's lamps that cast no shadow, on every class of a resolve that traces.
+          scene_unshadowed_specialize(folded.specialization,
+                                      resolved_.shadows && unshadowed_lamps_);
           // W387: the choice's switch for the baked channels' wave, on the water classes alone.
           water_channel_flume_specialize_class(folded.specialization, c);
           scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469

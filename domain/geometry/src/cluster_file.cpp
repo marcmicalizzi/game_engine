@@ -384,6 +384,12 @@ u64 encode(const ClusterFileData& data, std::string& out) {
     add_section(payloads, ClusterSection::NamedPartStrings, 1u, data.named_part_strings.size(),
                 data.named_part_strings.data());
   }
+  // What the materials ask of the mesh's shape (G335), only when one of them asks.
+  if (!data.material_shape.empty()) {
+    add_section(payloads, ClusterSection::MaterialShape,
+                static_cast<u32>(sizeof(ClusterFileMaterialShape)), data.material_shape.size(),
+                data.material_shape.data());
+  }
 
   u64 offset = k_header_bytes + k_record_bytes * payloads.size();
   for (Payload& payload : payloads) {
@@ -622,8 +628,19 @@ const char* cluster_section_name(u32 kind) noexcept {
     case ClusterSection::NamedParts: return "named_parts";
     case ClusterSection::ClusterNamedPart: return "cluster_named_part";
     case ClusterSection::NamedPartStrings: return "named_part_strings";
+    case ClusterSection::MaterialShape: return "material_shape";
   }
   return "unknown";
+}
+
+bool material_shape_valid(const ClusterFileMaterialShape& shape) noexcept {
+  if (shape.flags == 0) return true;
+  const auto in_range = [](f32 radius) {  // a NaN is in no range
+    return radius >= k_shape_radius_min_m && radius <= k_shape_radius_max_m;
+  };
+  return shape.flags == k_material_shape_asks && in_range(shape.curvature_radius_m) &&
+         in_range(shape.openness_radius_m) && shape.rays >= k_shape_rays_min &&
+         shape.rays <= k_shape_rays_max;
 }
 
 u64 cluster_file_hash(const ClusterFileData& data) {
@@ -1003,6 +1020,17 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
       return fail(error, "cluster file section material_specular is not 24- or 32-byte records");
     } else {
       copy_section(bytes, *specular, result.material_specular);
+    }
+  }
+  if (const ClusterFileSection* shape = found[static_cast<u32>(ClusterSection::MaterialShape)];
+      shape != nullptr && shape->element_count != 0) {
+    if (shape->element_size != sizeof(ClusterFileMaterialShape))
+      return fail(error, "cluster file section material_shape is not 16-byte records");
+    copy_section(bytes, *shape, result.material_shape);
+    for (u32 m = 0; m < result.material_shape.size(); ++m) {
+      if (!material_shape_valid(result.material_shape[m]))
+        return fail(error, "cluster file material " + std::to_string(m) +
+                               " asks for shape masks outside the ranges a build solves");
     }
   }
   if (const ClusterFileSection* lights = found[static_cast<u32>(ClusterSection::Lights)];
@@ -1477,6 +1505,11 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
                            " specular records for " + std::to_string(result.materials.size()) +
                            " materials");
   }
+  if (!result.material_shape.empty() && result.material_shape.size() != result.materials.size()) {
+    return fail(error, "cluster file has " + std::to_string(result.material_shape.size()) +
+                           " shape records for " + std::to_string(result.materials.size()) +
+                           " materials");
+  }
   u64 level_total = 0;
   for (const u32 count : result.mesh.level_cluster_counts)
     level_total += count;
@@ -1647,6 +1680,8 @@ constexpr ClusterSection k_resident_kinds[] = {
     ClusterSection::NamedParts,
     ClusterSection::ClusterNamedPart,
     ClusterSection::NamedPartStrings,
+    // 16 bytes a material, and only where a material asks for masks from the mesh's shape (G335).
+    ClusterSection::MaterialShape,
 };
 
 // The per-page streams, which a resident read leaves on disk. They are still *listed*, with zero

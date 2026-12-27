@@ -414,6 +414,8 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
     REQUIRE(got[v].size() == size_t{k_width} * k_height * 3);
     CHECK(rig.renderer.stats().lamp_lights == 1);
   }
+  // R464: the only lamp casts no shadow, so the shadowed value has no lamp to ask a ray toward.
+  if (!lamp.shadow) CHECK(got[2] == got[1]);
   const hit_lamps_ref::Lamp ref = reference_lamp(lamp);
   const brdf_ref::Dvec3 e = brdf_ref::dvec3(k_mirror_eye);
   const brdf_ref::Dvec3 lo = brdf_ref::dvec3(k_room_lo), hi = brdf_ref::dvec3(k_room_hi);
@@ -492,7 +494,9 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
       }
       const u32 i = (py * k_width + px) * 3;
       for (u32 v = 1; v < 3; ++v) {
-        const brdf_ref::Dvec3 want = (v == 2 && in_shadow) ? brdf_ref::Dvec3{} : seen;
+        // R464: a lamp that casts no shadow lights the wall point behind the board at both values.
+        const brdf_ref::Dvec3 want =
+            (v == 2 && in_shadow && lamp.shadow) ? brdf_ref::Dvec3{} : seen;
         for (u32 ch = 0; ch < 3; ++ch) {
           const f64 on = static_cast<f64>(got[v][i + ch]);
           const f64 off = static_cast<f64>(got[0][i + ch]);
@@ -516,7 +520,7 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
         // The unshadowed value lights the shadowed wall point: visibly more than the shadowed one.
         const f64 lit_on = static_cast<f64>(got[1][i + 1]) - static_cast<f64>(got[0][i + 1]);
         const f64 dark_on = static_cast<f64>(got[2][i + 1]) - static_cast<f64>(got[0][i + 1]);
-        CHECK(lit_on > dark_on + 0.25 * seen.y);
+        if (lamp.shadow) CHECK(lit_on > dark_on + 0.25 * seen.y);
       }
     }
   }
@@ -548,6 +552,22 @@ TEST_CASE("hit lamps: a mirror's reflection of a lamp-lit wall, and a board's sh
   MESSAGE("the mirror room: " << counts.checked << " floor pixels held on both values ("
                               << counts.shadowed << " see a wall point in the board's shadow), "
                               << "worst at " << counts.worst << " of the allowance");
+  CHECK(counts.checked > 1500);
+  CHECK(counts.shadowed > 100);
+}
+
+// R464 (renderer.md, "A lamp that casts no shadow"): the board's shadow on the wall is not drawn,
+// and the shadowed value is the unshadowed one's bytes. Fails with `light_casts` left out of
+// `hit_lamps`.
+TEST_CASE("hit lamps: a lamp that casts no shadow lights a mirror's wall through the board") {
+  FireDesc lamp = point_lamp(k_mirror_lamp, 3.0f);
+  lamp.shadow = false;
+  MirrorCounts counts;
+  mirror_room(lamp, true, counts);
+  if (counts.checked == 0) return;  // skipped, said above
+  MESSAGE("the lamp that casts none: " << counts.checked << " floor pixels held on both values ("
+                                       << counts.shadowed << " see a wall point behind the board), "
+                                       << "worst at " << counts.worst << " of the allowance");
   CHECK(counts.checked > 1500);
   CHECK(counts.shadowed > 100);
 }

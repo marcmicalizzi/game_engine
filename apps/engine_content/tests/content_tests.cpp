@@ -148,6 +148,8 @@ struct CubeOptions {
   // into one mesh and says so in an info line of the `assets` category, which is what the case for
   // a host's `--log <category>=info` listens for (roadmap T322).
   bool two_roots = false;
+  // The first material asks for masks from the mesh's shape (G335), with the engine's defaults.
+  bool shape_masks = false;
 };
 
 // The six base colors the generated materials cycle through; the first is the textured one.
@@ -272,7 +274,9 @@ bool write_cube_glb(const std::string& path, const CubeOptions& options = {}) {
     if (g == 0) materials += ",\"baseColorTexture\":{\"index\":0}";
     materials += ",\"metallicFactor\":0,\"roughnessFactor\":";
     materials += g == 0 ? "0.8" : "0.5";
-    materials += "}}";
+    materials += "}";
+    if (g == 0 && options.shape_masks) materials += ",\"extras\":{\"shape_masks\":true}";
+    materials += "}";
     index_accessors += "{\"bufferView\":3,\"byteOffset\":" + n(g * group_indices * 2) +
                        ",\"componentType\":5123,\"count\":" + n(group_indices) +
                        ",\"type\":\"SCALAR\"}";
@@ -1637,6 +1641,60 @@ TEST_CASE("engine-content: a classified source's line and info name its class; o
   CHECK(refused.output.find("content.class") != std::string::npos);
   CHECK(refused.output.find("cube.provenance.json") != std::string::npos);
   CHECK_FALSE(std::filesystem::exists(dir / "refused.clusters"));
+}
+
+// G335 (geometry.md, "Shape masks"): the masks are built beside a container whose material asks,
+// where the build has a root; a mesh that asks for none has the line, the sections and the folders
+// it had.
+TEST_CASE("engine-content: a material's ask builds the mesh's shape masks, and no other mesh's") {
+  const test::TempDir tmp("engine_content_shape");
+  const std::filesystem::path dir = tmp.native();
+  const std::string plain = slashes(dir / "plain.glb");
+  const std::string asking = slashes(dir / "asking.glb");
+  REQUIRE(write_cube_glb(plain));
+  REQUIRE(write_cube_glb(asking, CubeOptions{.shape_masks = true}));
+  const std::string ddc = slashes(dir / "ddc");
+
+  const Run without =
+      content({"build", plain, slashes(dir / "plain.clusters"), "--ddc", ddc, "--no-textures"});
+  REQUIRE_MESSAGE(without.exit_code == 0, without.output);
+  CHECK(without.result.find("shape_masks") == nullptr);
+  CHECK_FALSE(std::filesystem::exists(dir / "ddc" / "shape"));
+
+  const std::string out = slashes(dir / "asking.clusters");
+  const Run with = content({"build", asking, out, "--ddc", ddc, "--no-textures"});
+  REQUIRE_MESSAGE(with.exit_code == 0, with.output);
+  const JsonValue* masks = with.result.find("shape_masks");
+  REQUIRE_MESSAGE(masks != nullptr, with.output);
+  CHECK(text_of(*masks, "status") == "built");
+  CHECK(number(*masks, "triangles") == 12);
+  CHECK(number(*masks, "not_turning") == 0);
+  CHECK(number(*masks, "bytes") == 40u + 4u * number(*masks, "vertices"));
+  CHECK(std::filesystem::exists(text_of(*masks, "path")));
+  const Run again = content({"build", asking, out, "--ddc", ddc, "--no-textures"});
+  REQUIRE_MESSAGE(again.exit_code == 0, again.output);
+  REQUIRE(again.result.find("shape_masks") != nullptr);
+  CHECK(text_of(*again.result.find("shape_masks"), "status") == "skipped");
+
+  // With no root there is nowhere to put them, and the container says it asks all the same.
+  const std::string rootless = slashes(dir / "rootless.clusters");
+  const Run bare = content({"build", asking, rootless});
+  REQUIRE_MESSAGE(bare.exit_code == 0, bare.output);
+  CHECK(bare.result.find("shape_masks") == nullptr);
+  CHECK(file_bytes(rootless) == file_bytes(out));
+
+  // A manifest: the asking mesh's line has them and the other's does not.
+  const std::string manifest = slashes(dir / "meshes.json");
+  REQUIRE(write_text(manifest,
+                     "{\"meshes\":[{\"source\":\"plain.glb\",\"output\":\"a.clusters\"},"
+                     "{\"source\":\"asking.glb\",\"output\":\"b.clusters\"}]}"));
+  const Run all = content({"build-all", manifest, "--ddc", ddc, "--no-textures"});
+  REQUIRE_MESSAGE(all.exit_code == 0, all.output);
+  REQUIRE_MESSAGE(all.lines.size() == 3, all.output);
+  CHECK(all.lines[0].find("shape_masks") == nullptr);
+  REQUIRE_MESSAGE(all.lines[1].find("shape_masks") != nullptr, all.output);
+  // The same bytes as `out`, so the same masks, found.
+  CHECK(text_of(*all.lines[1].find("shape_masks"), "status") == "skipped");
 }
 
 TEST_CASE("engine-content: an image's sidecar classes its texture and never moves the container") {

@@ -50,7 +50,7 @@ struct ShadowTile {
 struct LampShadowMaps {
   u32 count = 0;
   u32 side = 0;      // texels a side of a tile
-  u32 too_wide = 0;  // lit spots with no map for a cone past what one holds
+  u32 too_wide = 0;  // lit spots that cast, with no map for a cone past what one holds
   gfx::LampShadowMap maps[gfx::k_max_lamp_maps];
 };
 
@@ -68,8 +68,8 @@ constexpr bool lamp_maps_fit_atlas(u32 cascades, u32 shadow_map) noexcept {
 }
 
 // **Whether a light of the array may have a map**: a lit spot whose cone one perspective holds and
-// whose reach is past its own globe. The one place a lamp's own word on casting is asked: a scene
-// that marks a lamp as casting no shadow (roadmap R464) leaves it out here.
+// whose reach is past its own globe. The one place the maps ask a lamp's own word on casting: a
+// lamp the scene marks as casting no shadow (`gfx::k_light_unshadowed`, R464) is none here.
 bool lamp_map_candidate(const gfx::ResolveLight& light) noexcept;
 
 // The frame's maps: at most `wanted` of the candidates among `lights[first..]`, **nearest the eye**

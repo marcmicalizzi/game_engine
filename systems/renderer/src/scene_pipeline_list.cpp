@@ -47,6 +47,10 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
   if (coated) spec.set(gfx::k_spec_scene_coat, 1u);
 }
 
+void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept {
+  if (unshadowed) spec.set(gfx::k_spec_scene_unshadowed_lamps, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -99,6 +103,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
   vertex_color_specialize(out.specialization, facts.vertex_color);
   scene_tint_specialize(out.specialization, facts.tint);  // R261
+  // R464: a lamp that casts no shadow; the maps and the unshadowed tier ask no ray toward one.
+  scene_unshadowed_specialize(out.specialization, shadows && facts.unshadowed_lamps);
   // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
   water_channel_flume_specialize(out.specialization, facts.water);
   scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)

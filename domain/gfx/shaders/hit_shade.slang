@@ -264,6 +264,11 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
     if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, dir, radiance, lit);
     sum += lit;
     if (!shadowed) continue;
+#ifdef RESOLVE_RAY_SHADOWS
+    // R464: a light that casts no shadow is in the sum and never the one the ray is asked toward:
+    // the choice is over the others, and the estimate's mean is still each light's own answer.
+    if (!light_casts(lights[i].spot.z)) continue;
+#endif
     const float w = dot(lit, float3(0.2126, 0.7152, 0.0722));
     if (!(w > 0.0)) continue;
     total += w;

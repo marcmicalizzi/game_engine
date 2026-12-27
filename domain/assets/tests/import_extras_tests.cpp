@@ -653,6 +653,131 @@ TEST_CASE("gltf T150: a material's extras.sampling asks for stochastic sampling"
   log::remove_sink(&lines);
 }
 
+namespace {
+
+// The import's lines about an `extras.shape_masks` it did not read (G335).
+struct ShapeLines final : log::Sink {
+  u32 count = 0;
+  std::string last_value;
+  void write(const log::Record& record) override {
+    if (record.message.find("shape_masks value not read") == std::string_view::npos) return;
+    ++count;
+    for (const log::Field& field : record.fields) {
+      if (field.key == "value" && field.kind == log::Field::Kind::String)
+        last_value = std::string(field.string());
+    }
+  }
+};
+
+}  // namespace
+
+// G335 (assets.md, "Masks an imported material asks for"): `extras.shape_masks` is `true` for the
+// engine's radii and rays or an object for the ones it names, reaches the container as one record a
+// material, and moves the source's key only for a file that asks. What the engine does not read is
+// ignored with one line.
+TEST_CASE("gltf G335: a material's extras.shape_masks asks for masks from the mesh's shape") {
+  const auto with_materials = [](const std::string& materials) {
+    std::string json = quad_with_extras(false);
+    const std::string at = "\"scene\":0,";
+    json.insert(json.find(at) + at.size(), "\"materials\":[" + materials + "],");
+    return json;
+  };
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(load(with_materials("{\"name\":\"plain\"},"
+                                      "{\"extras\":{\"shape_masks\":false}},"
+                                      "{\"extras\":{\"shape_masks\":true}},"
+                                      "{\"extras\":{\"shape_masks\":{\"curvature_radius_m\":0.001,"
+                                      "\"openness_radius_m\":2,\"rays\":128}}}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.materials.size() == 4);
+  CHECK(mesh.materials[0].shape.flags == 0u);
+  CHECK(mesh.materials[1].shape.flags == 0u);
+  CHECK(mesh.materials[2].shape.flags == geometry::k_material_shape_asks);
+  CHECK(mesh.materials[2].shape.curvature_radius_m == geometry::k_shape_curvature_radius_m);
+  CHECK(mesh.materials[2].shape.openness_radius_m == geometry::k_shape_openness_radius_m);
+  CHECK(mesh.materials[2].shape.rays == geometry::k_shape_rays);
+  CHECK(mesh.materials[3].shape.curvature_radius_m == 0.001f);  // the least there is
+  CHECK(mesh.materials[3].shape.openness_radius_m == 2.0f);
+  CHECK(mesh.materials[3].shape.rays == 128u);
+
+  // Into the container: a record a material when one asks, and no section at all when none does.
+  geometry::ClusterFileData data;
+  data.materials.resize(4, geometry::ClusterFileMaterial{});
+  write_import_sections(mesh, data);
+  REQUIRE(data.material_shape.size() == 4);
+  CHECK(data.material_shape[0].flags == 0u);
+  CHECK(data.material_shape[3].rays == 128u);
+  MeshData none;
+  const auto unasked = with_materials("{\"name\":\"plain\"},{\"extras\":{\"shape_masks\":false}}");
+  REQUIRE_MESSAGE(load(unasked, none, error), error);
+  data.materials.resize(2);
+  write_import_sections(none, data);
+  CHECK(data.material_shape.empty());
+
+  // The source's key: the bytes' own for a file that does not ask.
+  const test::TempDir tmp("assets_g335_shape");
+  REQUIRE(tmp.ok());
+  const auto key_is_bytes = [&](const char* stem, const std::string& materials) {
+    const std::string path = tmp.file(std::string(stem) + ".gltf");
+    const std::string json = with_materials(materials);
+    {
+      std::ofstream f(path, std::ios::binary);
+      f.write(json.data(), static_cast<std::streamsize>(json.size()));
+      REQUIRE(f.good());
+    }
+    u64 key = 0;
+    u64 bytes = 0;
+    std::string why;
+    REQUIRE_MESSAGE(source_mesh_hash(path, key, bytes, &why), why);
+    return key == bytes;
+  };
+  CHECK(key_is_bytes("plain", "{}"));
+  CHECK(key_is_bytes("off", "{\"extras\":{\"shape_masks\":false}}"));
+  CHECK_FALSE(key_is_bytes("asked", "{\"extras\":{\"shape_masks\":true}}"));
+
+  // What is not read: another kind of value asks for nothing, a number outside the ranges is the
+  // default's, and either way the file loads and one line says so.
+  ShapeLines lines;
+  log::add_sink(&lines);
+  struct Case {
+    const char* value;
+    bool asks;
+    const char* said;
+  };
+  const Case cases[] = {
+      {"true", true, ""},
+      {"\"yes\"", false, "yes"},
+      {"{\"openness_radius_m\":0}", true, "openness_radius_m"},
+      {"{\"rays\":4}", true, "rays"},
+      {"{\"curvature_radius_m\":\"wide\"}", true, "curvature_radius_m"},
+  };
+  for (const Case& c : cases) {
+    INFO(c.value);
+    lines.count = 0;
+    lines.last_value.clear();
+    MeshData loaded;
+    std::string why;
+    const std::string material = "{\"extras\":{\"shape_masks\":" + std::string(c.value) + "}}";
+    CHECK_MESSAGE(load(with_materials(material), loaded, why), why);
+    log::flush();
+    REQUIRE(loaded.materials.size() == 1);
+    const geometry::ClusterFileMaterialShape& shape = loaded.materials[0].shape;
+    CHECK((shape.flags != 0) == c.asks);
+    CHECK(geometry::material_shape_valid(shape));
+    const bool said = c.said[0] != '\0';
+    CHECK(lines.count == (said ? 1u : 0u));
+    CHECK_MESSAGE(lines.last_value.find(c.said) != std::string::npos, lines.last_value);
+    if (c.asks) {
+      CHECK(shape.openness_radius_m == geometry::k_shape_openness_radius_m);
+      CHECK(shape.curvature_radius_m == geometry::k_shape_curvature_radius_m);
+      CHECK(shape.rays == geometry::k_shape_rays);
+    }
+  }
+  log::remove_sink(&lines);
+}
+
 // R234 (assets.md, "Material extensions"; geometry.md, "A material's own reflectance"): four
 // materials on four triangles — an IOR alone, a specular factor and colour alone, both out of the
 // extensions' ranges, and neither — read, validated, and carried through section 55 of a container

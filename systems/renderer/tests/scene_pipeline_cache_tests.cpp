@@ -128,6 +128,18 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   traced.shadows = !traced.shadows;
   CHECK(scene_pipeline_list_key(hills, traced, k_target) != key);
   CHECK(scene_pipeline_list_key(hills, resolved, gfx::Format::B8G8R8A8Unorm) != key);
+  // A lamp that casts no shadow (R464) is a constant of the resolve that traces, and of no other.
+  SceneDesc lamplit = hills;
+  FireDesc lamp;
+  lamp.lamp = true;
+  lamp.intensity = 10.0f;
+  lamplit.lamps.push_back(lamp);
+  SceneDesc filled = lamplit;
+  filled.lamps[0].shadow = false;
+  CHECK(scene_pipeline_list_key(filled, traced, k_target) !=
+        scene_pipeline_list_key(lamplit, traced, k_target));
+  CHECK(scene_pipeline_list_key(filled, resolved, k_target) ==
+        scene_pipeline_list_key(lamplit, resolved, k_target));
 
   // T477: two switches the description carries. The highlight's (R458) is a constant of every
   // resolve pipeline, so it names another list over any scene.

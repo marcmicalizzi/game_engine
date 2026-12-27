@@ -186,6 +186,12 @@ struct Material {
   // not read is ignored with a log line, never refused. In the tail padding: the record keeps its
   // size.
   u32 projection = 0;
+  // **Masks from the mesh's own shape** (G335; assets.md, "Masks an imported material asks for"):
+  // the container's record as the material's `extras.shape_masks` asks for it, `true` for the
+  // engine's defaults or an object naming any of `curvature_radius_m`, `openness_radius_m` and
+  // `rays`; all zero for a material that does not ask. A value the engine does not read is ignored
+  // with a log line, never refused.
+  geometry::ClusterFileMaterialShape shape;
 };
 
 // An image referenced by a material, undecoded. `bytes` holds the encoded file for images that
@@ -469,8 +475,9 @@ u32 weld_vertices(MeshData& mesh);
 // images — the second-UV slots (section 50, one record per entry of `data.materials`, the default
 // material a caller appended included, and nothing when no material reads the second set), the
 // lights (51) and the cameras (52), and the stated reflectances (55, R234; likewise one per entry,
-// and nothing when no material states KHR_materials_ior or _specular) — after the caller has
-// filled `data.materials`.
+// and nothing when no material states KHR_materials_ior or _specular), and what the materials ask
+// of the mesh's shape (`MaterialShape`, G335; the same rule) — after the caller has filled
+// `data.materials`.
 geometry::ClusterFileMaterial cluster_file_material(const Material& material) noexcept;
 // Its section 33 record: the slots' sampling, the occlusion strength, and in `flags` the request
 // for stochastic sampling (`Material::stochastic`, T150), zero when it asks for nothing.

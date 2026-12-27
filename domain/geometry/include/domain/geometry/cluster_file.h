@@ -295,11 +295,17 @@ enum class ClusterSection : u32 {
   NamedParts = 56,
   ClusterNamedPart = 57,
   NamedPartStrings = 58,
+  // **Which materials ask for masks from the mesh's own shape** (G335; geometry.md, "Shape
+  // masks"): one `ClusterFileMaterialShape` per material, parallel to `Materials` — whether it
+  // asks, and the radii and rays it asks with. The masks themselves are not here: they are a
+  // derived node of their own beside the container (`shape_masks.h`), keyed by the container's
+  // content hash, which this section is part of. **Written only when some material asks**, so every
+  // other container is the bytes it was. Resident.
+  MaterialShape = 60,
 };
 
 // One past the highest kind this build knows, which is how wide a by-kind table has to be.
-inline constexpr u32 k_cluster_section_kinds =
-    static_cast<u32>(ClusterSection::NamedPartStrings) + 1;
+inline constexpr u32 k_cluster_section_kinds = static_cast<u32>(ClusterSection::MaterialShape) + 1;
 
 // Names the kinds this build knows, "unknown" for anything else; for diagnostics and for
 // `engine-content info`.
@@ -583,6 +589,32 @@ inline constexpr f32 clear_coat_roughness(u32 word) noexcept {
   return static_cast<f32>(word >> 16u) / 65535.0f;
 }
 
+// What a material asks of its mesh's shape (`ClusterSection::MaterialShape`; G335). 16 bytes,
+// parallel to `Materials`. `flags` is `k_material_shape_asks` or 0; a material that does not ask
+// holds zeros. The radii are metres in the mesh's own space, the lengths the masks are measured
+// over (shape_masks.h has the definitions), and `rays` the size of the openness's fixed set of
+// directions over the whole sphere, half of which are above any one face. A reader refuses an ask
+// outside the ranges: the radii decide how much of a mesh a point walks.
+struct ClusterFileMaterialShape {
+  u32 flags = 0;
+  f32 curvature_radius_m = 0.0f;
+  f32 openness_radius_m = 0.0f;
+  u32 rays = 0;
+};
+inline constexpr u32 k_material_shape_asks = 1u;
+inline constexpr f32 k_shape_radius_min_m = 0.001f;
+inline constexpr f32 k_shape_radius_max_m = 10.0f;
+inline constexpr u32 k_shape_rays_min = 8;
+inline constexpr u32 k_shape_rays_max = 1024;
+// What a material that says only that it asks gets: the bevel of a worn edge, the cover's own
+// crevice radius (`CoverGrowth::crevice_radius_m`), and twice the cover's rays, a vertex being read
+// by itself where the cover smooths its mask. Choices, not measurements (geometry.md).
+inline constexpr f32 k_shape_curvature_radius_m = 0.02f;
+inline constexpr f32 k_shape_openness_radius_m = 0.6f;
+inline constexpr u32 k_shape_rays = 64;
+// Whether a record is one a build can solve: it does not ask, or asks within the ranges above.
+bool material_shape_valid(const ClusterFileMaterialShape& shape) noexcept;
+
 // A punctual light the glTF declares (`KHR_lights_punctual`), as section 51 records it (G2). 80
 // bytes. In the mesh's space, like the positions: `position` the node's world translation,
 // `direction` its world -z normalized (where a spot or directional light points). `type` is
@@ -702,6 +734,10 @@ static_assert(sizeof(ClusterFileDoor) == 48, "a cluster file door is 48 bytes");
 static_assert(sizeof(ClusterFileUv1Slots) == 24, "a material's second-UV slots are 24 bytes");
 static_assert(sizeof(ClusterFileMaterialSpecular) == 32,
               "a material's reflectance record is 32 bytes");
+static_assert(sizeof(ClusterFileMaterialShape) == 16, "a material's shape record is 16 bytes");
+static_assert(static_cast<u32>(ClusterSection::MaterialShape) >
+                  static_cast<u32>(ClusterSection::NamedPartStrings),
+              "the kinds are append-only, and k_cluster_section_kinds counts from the highest");
 static_assert(sizeof(ClusterFileLight) == 80, "a cluster file light is 80 bytes");
 static_assert(sizeof(ClusterFileCamera) == 80, "a cluster file camera is 80 bytes");
 static_assert(sizeof(ClusterFileSection) == 24, "a cluster file section record is 24 bytes");
@@ -798,6 +834,9 @@ struct ClusterFileData {
   // Section 55 (R234): each material's stated reflectance, parallel to `materials`; empty when no
   // material states KHR_materials_ior or KHR_materials_specular.
   Vector<ClusterFileMaterialSpecular> material_specular;
+  // What each material asks of the mesh's shape (`ClusterSection::MaterialShape`, G335), parallel
+  // to `materials`; empty when none asks. An importer or a generator fills it alike.
+  Vector<ClusterFileMaterialShape> material_shape;
   Vector<ClusterFileLight> lights;
   Vector<ClusterFileCamera> cameras;
   // The leaves the mesh declares (section 53, S91), in the mesh's space; empty for most. Written

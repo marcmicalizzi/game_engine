@@ -3037,6 +3037,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       uint candidates = 0u;
       while (light_walk_next(rank, i)) {
         if (i < directional) continue;  // traced as below, uncounted
+        // R464: a light that casts no shadow asks no ray, so it takes none of the cap's.
+        if (!light_casts(lights[i].spot.z)) continue;
         float3 light_dir;
         float3 radiance;
         float light_distance;
@@ -3100,7 +3102,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           lit = brdf_coat_over(coat, surface, light_dir, radiance, lit);
       }
       float v = 1.0;
-      if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
+      // R464: a light that casts no shadow is added whole here, before the faint light's test,
+      // whose borrowed answer is a shadow too. An untraced module asks nothing: no pipeline of it is
+      // given the constant, and a map is asked for only by the light that has one.
+      if (
+#ifdef RESOLVE_RAY_SHADOWS
+          light_casts(lights[i].spot.z) &&
+#endif
+          (card_law || (foliage ? foliage_lights(material, surface, light_dir)
                                 : dot(surface.normal, light_dir) > 0.0)) &&
           !stop_skips(k_stop_light_shadows)) {
         if (weigh && max(lit.r, max(lit.g, lit.b)) <= rest) {

@@ -10,10 +10,10 @@
 // cover (roadmap R90; the film stands in).
 //
 // **Why one module, and why here** (cover.md, "Why this shape"): the host query — a BVH over a
-// cluster mesh's triangles for the closest point and occlusion — is generic, and a decal or a
-// footprint will want it one day; but today both of its readers are here, and a capability that
-// edits `domain/geometry` for its own use is the kind of edge ADR-0027 keeps out. So it lives here,
-// and moves to geometry with its second reader.
+// cluster mesh's triangles for the closest point and occlusion — is generic, and lived here while
+// both of its readers did. The shape masks are its second reader (G335) and no capability, so the
+// weld, the BVH and the sky's share are `domain/geometry/mesh_surface.h` now, which this module
+// links downwards; host.h keeps what is the cover's own.
 //
 // The registration points, ADR-0027 decision 2:
 //
