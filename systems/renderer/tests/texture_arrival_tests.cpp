@@ -400,8 +400,7 @@ TEST_CASE("texture arrivals: the bound counts the room's records whether or not 
 // **What a mesh's materials say of an image's density** (W446; texture.md, "Stage 1: the bound,
 // built", item 1): one rule for a mesh of the load and for a tile's. A projected material does not
 // sample by the UVs the density was measured on, so its textures are whole wherever they are seen.
-// What this does not see: the load's plan returns at its first line with no device, so that it
-// asks this function of the load's meshes is held by reading, not by this case.
+// The case after it holds that the load's plan asks this function.
 TEST_CASE("texture arrivals: a projected material's texture is whole on a load mesh as a tile's") {
   constexpr u32 k_projected = geometry::k_material_sampling_projected;
   SourceMesh mesh;
@@ -455,6 +454,68 @@ TEST_CASE("texture arrivals: a projected material's texture is whole on a load m
   CHECK(texture_source_density(mesh, 2) == -k_texture_never);
   mesh.texture_least_density.clear();
   CHECK(texture_source_density(mesh, 0) == -k_texture_never);
+}
+
+// **The load's plan asks that rule of each of its meshes** (W446). Two meshes share a texture, and
+// the second's material is projected: one texture held, at the first's density through the first
+// and whole through the second. A plan that read the measured density itself would bound both.
+TEST_CASE("texture arrivals: the load's plan holds a shared texture whole for its projected mesh") {
+  constexpr u64 k_shared = 0x446;
+  SceneData data;
+  data.sources.resize(2);
+  data.mesh_info.resize(2);
+  for (u32 m = 0; m < 2; ++m) {
+    SourceMesh& mesh = data.sources[m];
+    mesh.data.images.resize(1);
+    mesh.data.materials.resize(1);
+    mesh.data.materials[0].base_color_image = 0;
+    mesh.textures.resize(1);
+    mesh.textures[0].key = k_shared;
+    mesh.texture_least_density.push_back(m == 0 ? 0.25 : 0.5);
+    mesh.texture_sphere = Vec4{0.0f, 0.0f, 0.0f, 1.0f + static_cast<f32>(m)};
+    mesh.texture_ddc = "ddc";
+  }
+  data.sources[1].material_sampling_flags.push_back(geometry::k_material_sampling_projected);
+  gfx::InstanceDesc instances[2] = {standing(Vec3i{0, 0, 0}, 1.0f, 1.0f),
+                                    standing(Vec3i{0, 0, 0}, 9.0f, 1.0f)};
+  for (u32 m = 0; m < 2; ++m) {
+    instances[m].mesh = m;
+    instances[m].deform = gfx::k_invalid_deform;
+  }
+  {
+    TextureBoundState s;
+    texture_plan_meshes(data, instances, s);
+    REQUIRE(s.textures.size() == 1);
+    CHECK(s.textures[0].key == k_shared);
+    REQUIRE(s.by_key.find_value(k_shared) != nullptr);
+    CHECK(*s.by_key.find_value(k_shared) == 0);
+    REQUIRE(s.mesh_users.size() == 2);
+    REQUIRE(s.mesh_users[0].size() == 1);
+    REQUIRE(s.mesh_users[1].size() == 1);
+    CHECK(s.mesh_users[0][0].texture == 0);
+    CHECK(s.mesh_users[1][0].texture == 0);
+    CHECK(s.mesh_users[0][0].log2_texels_per_m == -2.0);
+    CHECK(s.mesh_users[1][0].log2_texels_per_m == -k_texture_never);
+    REQUIRE(s.mesh_sphere.size() == 2);
+    CHECK(s.mesh_sphere[1].w == 2.0f);
+  }
+  {
+    // Its twin, the flag alone cleared.
+    data.sources[1].material_sampling_flags[0] = 0;
+    TextureBoundState s;
+    texture_plan_meshes(data, instances, s);
+    REQUIRE(s.mesh_users.size() == 2);
+    REQUIRE(s.mesh_users[1].size() == 1);
+    CHECK(s.mesh_users[1][0].log2_texels_per_m == -1.0);
+  }
+  {
+    // A mesh an instance deforms refuses the key for both.
+    instances[1].deform = 0;
+    TextureBoundState s;
+    texture_plan_meshes(data, instances, s);
+    CHECK(s.textures.empty());
+    CHECK(s.by_key.find_value(k_shared) == nullptr);
+  }
 }
 
 // `renderer.textures.read_wait` (roadmap T475; texture.md, "Stage 3", item 9), driven as the reader

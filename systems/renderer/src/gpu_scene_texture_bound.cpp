@@ -557,16 +557,13 @@ void GpuScene::texture_bound_placed() noexcept {
 
 // ---- the load's half ------------------------------------------------------------------------
 
-bool GpuScene::texture_bound_plan(std::string* error) {
-  destroy_texture_bound();
-  if (!texture_bound_enabled() || device_ == nullptr || !device_->features().texture_compression_bc)
-    return true;
-  const SceneData& d = *data_;
+void texture_plan_meshes(const SceneData& d, std::span<const gfx::InstanceDesc> instances,
+                         TextureBoundState& s) {
   const u32 mesh_count = d.sources.size();
   // A mesh none of whose textures the bound holds: one an instance deforms (the density is the rest
   // pose's), the terrain (its layers are sampled by their own rule) and a water body (its own).
   Vector<u8> excluded(mesh_count, u8{0});
-  for (const gfx::InstanceDesc& instance : instance_table_)
+  for (const gfx::InstanceDesc& instance : instances)
     if (instance.mesh < mesh_count && instance.deform != gfx::k_invalid_deform)
       excluded[instance.mesh] = 1;
   if (d.terrain_mesh < mesh_count) excluded[d.terrain_mesh] = 1;
@@ -596,13 +593,12 @@ bool GpuScene::texture_bound_plan(std::string* error) {
       }
     }
   }
-  auto s = std::make_unique<TextureBoundState>();
-  s->mesh_users.resize(mesh_count);
-  s->mesh_sphere.assign(mesh_count, Vec4{});
+  s.mesh_users.resize(mesh_count);
+  s.mesh_sphere.assign(mesh_count, Vec4{});
   for (u32 m = 0; m < mesh_count; ++m) {
     const SourceMesh& mesh = d.sources[m];
     if (mesh.texture_least_density.size() != mesh.textures.size() || excluded[m] != 0) continue;
-    s->mesh_sphere[m] = mesh.texture_sphere;
+    s.mesh_sphere[m] = mesh.texture_sphere;
     for (u32 i = 0; i < mesh.textures.size(); ++i) {
       const u64 key = mesh.textures[i].key;
       if (key == 0 || refused.find_value(key) != nullptr) continue;
@@ -616,26 +612,35 @@ bool GpuScene::texture_bound_plan(std::string* error) {
       }
       if (!sampled) continue;
       u32 t = 0;
-      if (const u32* at = s->by_key.find_value(key)) {
+      if (const u32* at = s.by_key.find_value(key)) {
         t = *at;
       } else {
-        t = s->textures.size();
-        s->by_key.insert(key, t);
+        t = s.textures.size();
+        s.by_key.insert(key, t);
         TextureBoundState::Texture texture;
         texture.key = key;
         texture.path = texture::texture_cache_path(mesh.texture_ddc, key);
-        s->textures.push_back(std::move(texture));
+        s.textures.push_back(std::move(texture));
       }
       const f64 log2_sigma = texture_source_density(mesh, i);  // W446: a tile's mesh's own rule
       bool merged = false;
-      for (TextureBoundState::User& user : s->mesh_users[m]) {
+      for (TextureBoundState::User& user : s.mesh_users[m]) {
         if (user.texture != t) continue;
         user.log2_texels_per_m = std::min(user.log2_texels_per_m, log2_sigma);
         merged = true;
       }
-      if (!merged) s->mesh_users[m].push_back(TextureBoundState::User{t, log2_sigma});
+      if (!merged) s.mesh_users[m].push_back(TextureBoundState::User{t, log2_sigma});
     }
   }
+}
+
+bool GpuScene::texture_bound_plan(std::string* error) {
+  destroy_texture_bound();
+  if (!texture_bound_enabled() || device_ == nullptr || !device_->features().texture_compression_bc)
+    return true;
+  const u32 mesh_count = data_->sources.size();
+  auto s = std::make_unique<TextureBoundState>();
+  texture_plan_meshes(*data_, {instance_table_.data(), instance_table_.size()}, *s);
   if (s->textures.empty()) return true;
   // The run: a pair a texture and a few spare, while the set has freed nothing and its next slots
   // are consecutive. Never more than half of what is left, so the textures the bound does not
