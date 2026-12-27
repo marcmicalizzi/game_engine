@@ -2128,6 +2128,25 @@ TEST_CASE("flythrough: the coverage census counts the cubes behind the ridge uns
   CHECK(census.coverage().frames_compared == 3);
 }
 
+namespace {
+
+// One tunable for one case, put back after it.
+struct HeldTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  HeldTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~HeldTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+}  // namespace
+
 // **What a frame reaches, against the frame's own counts** (W430; reach_census.h). Rasterized with
 // traced shadows and no occlusion culling: the lists hold what the statistics say, the camera's
 // rays hit what was drawn and never what is only a caster, and the sun's stop on something.
@@ -2171,6 +2190,10 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   frame.camera = camera_path_frame(path, frames - 1, frames);  // over the ridge, the cubes in view
   CapturedFrame shot;
   REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+  // With the tunable at its default the call succeeds and counts nothing.
+  REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
+  CHECK(census.reach().frames() == 0);
+  const HeldTunable counted("renderer.rt.census_reach", "true");
   REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
   const Stats& stats = rig.renderer.stats();
   const ReachFrame& one = census.reach().last();
@@ -2191,7 +2214,7 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
       ++camera_on_casters;
   }
   CHECK(camera_on_casters == 0);
-  // The tables are the scene's, and a second frame makes no buffer and keeps the count.
+  // The tables are the scene's, and a second frame keeps the count.
   CHECK(census.reach().tables().mesh_of_cluster.size() == rig.data.lod.lod.size());
   REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
   REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
@@ -2234,6 +2257,7 @@ TEST_CASE("flythrough: the reach census counts the cascades' runs and claims no 
   frame.camera = camera_path_frame(path, frames - 1, frames);
   CapturedFrame shot;
   REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
+  const HeldTunable counted("renderer.rt.census_reach", "true");
   REQUIRE_MESSAGE(census.count_reach(rig.scene, rig.renderer, frame, &world.error), world.error);
   const Stats& stats = rig.renderer.stats();
   const ReachFrame& one = census.reach().last();
@@ -2709,25 +2733,6 @@ TEST_CASE("flythrough: the record and the summary carry the bounce's counts, non
                    summary);
   CHECK_FALSE(summary.gi.has_value());
 }
-
-namespace {
-
-// One tunable for one case, put back after it.
-struct HeldTunable {
-  tunables::Tunable* tunable = nullptr;
-  std::string previous;
-  HeldTunable(const char* name, const char* value) {
-    tunable = tunables::find(name);
-    REQUIRE(tunable != nullptr);
-    tunable->append_value(previous);
-    REQUIRE(tunable->set_from_text(value));
-  }
-  ~HeldTunable() {
-    if (tunable != nullptr) (void)tunable->set_from_text(previous);
-  }
-};
-
-}  // namespace
 
 // **A flight's records carry the frame's own counts, and nothing with the bounce off** (R327): with
 // the bounce on, every record of a frame that traced it carries counts of that frame, the cache's

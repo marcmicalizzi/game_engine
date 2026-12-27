@@ -369,8 +369,9 @@ class VisibleCensus {
   // **What the frame reached** (W430; reach_census.h): `frame`, the one `count` has just counted,
   // its drawn runs, its casters' and its cascades', and the clusters its structures give the
   // census's own rays (reach_rays.h) where it built any, into `reach()` and a log line a frame.
-  // Called only with `census_reach_tunable()`, whose first call makes the scene's tables, the
-  // rays' pipeline and every buffer; no later frame allocates. Blocking.
+  // With `census_reach_tunable()` off it does nothing and succeeds. On, the first call makes the
+  // scene's tables, the rays' pipeline and every buffer; the counter allocates nothing after it.
+  // Blocking.
   bool count_reach(GpuScene& scene, SceneRenderer& renderer, const FrameDesc& frame,
                    std::string* error = nullptr);
   const ReachCounter& reach() const noexcept { return reach_; }
@@ -415,7 +416,7 @@ class VisibleCensus {
   Vector<u8> coverage_kind_;
   Vector<u8> coverage_rank_;
   Vector<u32> coverage_triangles_;
-  ReachCounter reach_;   // the reach census's (W430), empty until `count_reach`
+  ReachCounter reach_;  // the reach census's (W430), empty until `count_reach`
   ReachRays reach_rays_;
 };
 

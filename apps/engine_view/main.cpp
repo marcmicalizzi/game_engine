@@ -3290,8 +3290,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
             ok = ok && census.count_coverage(scene_data, scene, view_renderer.stats(), coverage_ids,
                                              &error);
           }
-          if (ok && renderer::census_reach_tunable())  // W430
-            ok = census.count_reach(scene, view_renderer, frame, &error);
+          ok = ok && census.count_reach(scene, view_renderer, frame, &error);  // W430: if asked
           pairs_of[f] = view_renderer.stats().visible_pairs();
           if (ok && options.census_pixels) {
             pixels_of[f].assign(scene_data.parts.size(), 0u);

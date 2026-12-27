@@ -1,7 +1,5 @@
 // The reach census's rays (reach_rays.h; W430), and the census's half of it: the frame's runs and
 // marks into the counter (`VisibleCensus::count_reach`).
-#include <systems/renderer/reach_rays.h>
-
 #include <core/platform/process.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/path_trace.h>
@@ -11,6 +9,7 @@
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/reach_census.h>
+#include <systems/renderer/reach_rays.h>
 #include <systems/renderer/reference.h>
 #include <systems/renderer/settings.h>
 
@@ -82,12 +81,11 @@ bool ReachRays::create(const gfx::Device& device, GpuScene& scene, SceneRenderer
   // The scene's own constants, as the reference tracer's: a hit's material decides where the next
   // ray goes. Never the wet module's.
   const gfx::Specialization spec = trace_specialization(scene, renderer, false);
-  const bool made =
-      spec.count != 0u
-          ? gfx::create_compute_pipeline(device, shader->module, "path_trace_main", layouts,
-                                         sizeof(u64), spec, trace_, error)
-          : gfx::create_compute_pipeline(device, shader->module, "path_trace_main", layouts,
-                                         sizeof(u64), trace_, error);
+  const bool made = spec.count != 0u
+                        ? gfx::create_compute_pipeline(device, shader->module, "path_trace_main",
+                                                       layouts, sizeof(u64), spec, trace_, error)
+                        : gfx::create_compute_pipeline(device, shader->module, "path_trace_main",
+                                                       layouts, sizeof(u64), trace_, error);
   if (!made ||
       !gfx::create_buffer(device, sizeof(gfx::PathTraceParams) + sizeof(gfx::GroundDetailParams),
                           k_address, true, params_, error) ||
@@ -226,6 +224,7 @@ bool VisibleCensus::copy_cascades(const GpuScene& scene, const Stats& stats, u64
 
 bool VisibleCensus::count_reach(GpuScene& scene, SceneRenderer& renderer, const FrameDesc& frame,
                                 std::string* error) {
+  if (!census_reach_tunable()) return true;
   const Stats& stats = renderer.stats();
   if (device_ == nullptr || !staging_.buffer.valid() || scene.visible.size > staging_.size) {
     if (error != nullptr) *error = "the census was not created for this visible list";
