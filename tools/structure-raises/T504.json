@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T504",
+  "reason": "T504: bench.md says that after a step of the wall clock a flight's windows and the watts sampler's stamps disagree by the step, so that run's watts are read over the wrong samples, which no test mends",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/bench.md": 284
+  }
+}

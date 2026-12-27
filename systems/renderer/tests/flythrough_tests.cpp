@@ -41,6 +41,7 @@
 #include <systems/renderer/view_set.h>
 
 #include <doctest/doctest.h>
+#include <test_clocks.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -1366,6 +1367,24 @@ TEST_CASE("flythrough: with the inputs on, every repeat draws the same pairs") {
 // (tools/lib/BoardPower.psm1) reduces over these windows, so the load, the warm-up and the drain
 // never reach the watts a summary carries. The windows are placed by one wall reading and the
 // monotonic clock, which is why the warm-up's quarter second is a lower bound the test can hold.
+//
+// **The system clock may step during the case, and that is not the engine's fault** (T504: a run
+// failed when the clock was set back 1.8 s inside it). The case's own readings before and after the
+// call are other wall readings than the flight's one, so each has the steady clock on both sides of
+// it (test_clocks.h), which tells a step from a thread put aside. Where the clocks agree, the
+// windows lie between the two wall readings. After a step they need not, and the case holds them to
+// what one step allows. The flight's one reading was taken in its opening, between the reading
+// before the call and the flight's first hook call, which reads the clocks again. With one step in
+// the opening at most, it was taken by the clock as one of those two read it, and the windows,
+// which steady time places after it, lie whole in the call by that clock.
+// The order, the gap, that no window ends before it starts, and that the windows from the first
+// one's start are no longer than the call without its first warm-up, need no wall clock and are
+// held always. What an engine that is wrong turns red:
+//  - windows not placed on the wall clock at all (`on_wall` without its wall reading): red always;
+//  - windows that take in the warm-up: red always, by the gap; where the first alone does, by the
+//    length, unless what the call does before it and after the last window is itself 250 ms long;
+//  - a wall reading per window in place of the one: green with no step, as it always was; with one,
+//    red only where the step falls so that it breaks the order, the gap, the length or a bound.
 TEST_CASE("flythrough: every repeat's measured frames carry their wall-clock window") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1385,22 +1404,80 @@ TEST_CASE("flythrough: every repeat's measured frames carry their wall-clock win
   options.warmup = 1;
   options.warmup_seconds = 0.25;
   options.frames_in_flight = 2;
+  // The flight takes its one wall reading before its first submission, and the hook is called at
+  // the top of every submission, so the hook's first call closes the opening that reading lies in.
+  // It reads the clocks on that call, returns true on every call and touches nothing else, so what
+  // the flight draws and how its windows are placed are what they are without it.
+  struct Opening {
+    test::ClockReading clocks;
+    bool read = false;
+    static bool turn(void* context, const FlightStep&, std::string*) {
+      Opening& self = *static_cast<Opening*>(context);
+      if (self.read) return true;
+      self.clocks = test::read_clocks();
+      self.read = true;
+      return true;
+    }
+  };
+  Opening opening;
+  options.before_frame = &Opening::turn;
+  options.before_frame_context = &opening;
   Flight flight;
   std::string error;
-  const i64 before = time::wall_unix_ms();
+  const test::ClockReading before = test::read_clocks();
   REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
-  const i64 after = time::wall_unix_ms();
+  const test::ClockReading after = test::read_clocks();
+  REQUIRE(opening.read);
   REQUIRE(flight.windows.size() == 3);
+  // Each part of the call and the whole of it: a step back in one part and forward in the other
+  // cancels over the whole, and a small one can be lost in the rounding of a part.
+  const i64 opening_step_ms = test::clock_step_ms(before, opening.clocks);
+  const i64 later_step_ms = test::clock_step_ms(opening.clocks, after);
+  const i64 whole_step_ms = test::clock_step_ms(before, after);
+  const bool stepped = opening_step_ms != 0 || later_step_ms != 0 || whole_step_ms != 0;
   for (u32 r = 0; r < 3; ++r) {
     const scene::MeasuredWindow& w = flight.windows[r];
     CHECK(w.repeat == r);
     CHECK(w.start_unix_ms <= w.end_unix_ms);
+    if (r > 0) CHECK(w.start_unix_ms - flight.windows[r - 1].end_unix_ms >= 249);
+    // One wall reading placed both ends, so it cancels and the steady clock alone is left. The
+    // first repeat's warm-up lies in the call and before the first window: the flight submits until
+    // the steady clock has moved by `warmup_seconds`, 250 ms, and only then reads the start. So the
+    // real length is at most the call's less 250 ms, and the two ends' rounding (the difference of
+    // two rounded-down times is under a millisecond over the real one) and the span's make it 249.
+    CHECK(w.end_unix_ms - flight.windows[0].start_unix_ms <=
+          test::inner_span_ms(before, after) - 249);
+    if (stepped) continue;  // the place on the wall clock is judged below
     // The one wall reading is taken inside the call, so a window cannot start a millisecond (the
     // wall clock's own rounding) before the call began or end after it returned.
-    CHECK(w.start_unix_ms >= before - 1);
-    CHECK(w.end_unix_ms <= after + 1);
-    if (r > 0) CHECK(w.start_unix_ms - flight.windows[r - 1].end_unix_ms >= 249);
+    CHECK(w.start_unix_ms >= before.wall_ms - 1);
+    CHECK(w.end_unix_ms <= after.wall_ms + 1);
   }
+  if (!stepped) return;
+  // The clock stepped, so the wall readings are not all of one clock. One reading placed every
+  // window, so all of them lie in the call by the clock that reading was taken by. That is the
+  // clock as the case read it before the call (the step came after the flight's reading), or as the
+  // hook read it (the step came before). Each has the bounds above, with the end of the call that
+  // clock was not read at worked out from the reading it was, by the outer steady span; the
+  // millisecond is that sum's rounding (test_clocks.h). Where the step came after the opening the
+  // two are one interval, to the opening's own spread and rounding.
+  const i64 start = flight.windows[0].start_unix_ms;
+  const i64 end = flight.windows[2].end_unix_ms;
+  const i64 first_from = before.wall_ms - 1;
+  const i64 first_to = before.wall_ms + test::outer_span_ms(before, after) + 1;
+  const i64 hook_from = opening.clocks.wall_ms - test::outer_span_ms(before, opening.clocks) - 1;
+  const i64 hook_to = opening.clocks.wall_ms + test::outer_span_ms(opening.clocks, after) + 1;
+  MESSAGE("the system clock stepped against the steady clock by at least "
+          << opening_step_ms << " ms before the flight's first frame, " << later_step_ms
+          << " ms after it and " << whole_step_ms
+          << " ms over the whole call: the windows are held to the call by the clock before the "
+             "step or after it, whichever the flight read");
+  const bool by_the_first = start >= first_from && end <= first_to;
+  const bool by_the_hook = start >= hook_from && end <= hook_to;
+  CHECK_MESSAGE((by_the_first || by_the_hook),
+                "the windows run from " << start << " to " << end << ", and the call from "
+                                        << first_from << " to " << first_to << " or from "
+                                        << hook_from << " to " << hook_to);
 }
 
 // **The thread's own facts do not wait for the card's** (R228, record version 30): whether the slot
