@@ -513,7 +513,7 @@ std::string reason_of(const JsonValue& share) {
 
 }  // namespace
 
-TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line says how much") {
+TEST_CASE("tissue: a body part of which was not checked is exit 4 and the line says how much") {
   engine::test::TempDir tmp("content_tissue_not_checked");
   const std::string dir = tmp.file("example");
   REQUIRE(content({"tissue", "example", dir}).exit_code == 0);
@@ -594,7 +594,7 @@ TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line 
   }
 }
 
-TEST_CASE("tissue: a field whose thickness was not measured is exit 4, and why") {
+TEST_CASE("tissue: a field whose thickness was not measured is exit 4 and the line says why") {
   engine::test::TempDir tmp("content_tissue_not_evaluated");
   const std::string dir = tmp.file("example");
   REQUIRE(content({"tissue", "example", dir}).exit_code == 0);

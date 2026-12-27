@@ -786,7 +786,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(not_checked_text(report).empty());
   }
 
-  SUBCASE("a body just past that distance is named as not checked, neither passed nor failed") {
+  SUBCASE("a body just past that distance is named as not checked and neither passes nor fails") {
     // Past it upward by 1.3 mm and, on another axis and side of the origin, by 1.9 mm; each as
     // built and with an upper node raised a whole millimetre, which no tolerance would cover.
     for (const Vec3 by : {Vec3{0.0f, 0.0f, 0.486328125f}, Vec3{-0.421875f, 0.0f, 0.0f}}) {
@@ -812,7 +812,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     }
   }
 
-  SUBCASE("of two regions, the one past that distance is named with its share of the body") {
+  SUBCASE("the one of two regions past that distance is named with its share of the body") {
     // The slab where it is built, and the same cells again as a region 'far' with a thickness
     // field of its own, 1.9 mm past the distance along x.
     TissueFile slab = make_layered_slab();
@@ -886,7 +886,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     not_checked_for(report, "law not evaluated", fixture::read<Vec3>(slab, "fat.nodes").size());
   }
 
-  SUBCASE("a region with two fields, one of them not checked, is counted once and not checked") {
+  SUBCASE("a region with one of its two fields not checked is counted once and not checked") {
     for (const u32 unknown : {0u, 1u}) {
       INFO("field " << unknown << " of the region has a law this build does not evaluate");
       TissueFile slab = make_layered_slab();
