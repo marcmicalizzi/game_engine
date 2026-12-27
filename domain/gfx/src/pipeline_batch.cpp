@@ -226,8 +226,8 @@ void append_slow_creation(const PipelineRecorder& recorder, const PipelineReques
 // The line a request has in the run's record (T417; pipeline_record.h), or null for one that gets
 // none. Not recorded: a request under the size; one a reload made, whose shader is an edited file's
 // and no build's; one whose layout or a module's name the record has no words for: a module made
-// past the shader library, which names all of its own (gfx's tests make such ones, and
-// systems/water_live its two); one that has its line.
+// past the shader library, which names all of its own, and given no name since (gfx's tests make
+// such ones, and among the systems water_live and particles do); one that has its line.
 JsonValue record_line_of(const PipelineRecorder& recorder, const PipelineRequest& request,
                          const ShaderModuleHandle (&modules)[3]) {
   if (request.spirv_bytes < recorder.record_spirv_bytes.load(std::memory_order_relaxed)) return {};

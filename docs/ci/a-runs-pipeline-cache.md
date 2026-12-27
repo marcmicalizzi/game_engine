@@ -392,9 +392,10 @@ process of a run write its requests there ([gfx](../subsystems/gfx.md#pipelines-
   threshold of 512 KiB would have lost 41 s. The size stands in for slowness on that suite's evidence
   alone. What checks it is the record of slow creations of the same run: a `key` there and in no line
   here is a slow compile this record missed.
-- **What it leaves out**: the modules gfx's own tests make under no name, 190 s of the 3,185, and the
-  live water's step, which is over the size, also unnamed, and never took a second. Naming each beside
-  its `create_shader_module` would record them.
+- **What it leaves out**: a module made past the shader library and never named, whatever its size,
+  since a line finds its modules by name. gfx's own tests make such ones, 190 s of the 3,185; among
+  the systems, `water_live` and `particles` do. The live water's step is over the size and never took
+  a second. Naming each beside its `create_shader_module` would record those over the size.
 - **A process stops at 4,096 lines** and marks its file, so a record that was cut says so to whoever
   reads it (`PipelineRecordRead::full`); no suite has been recorded to say how near one comes.
 - **Read it back** with `PipelineRecord::read`. A file's last line may be cut short where a process was
