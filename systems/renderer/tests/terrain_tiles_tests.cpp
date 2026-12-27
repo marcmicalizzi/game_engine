@@ -33,9 +33,22 @@
 #include <set>  // engine-lint: allow-std-container a test's edge census
 #include <string>
 #include <tuple>
+#include <utility>
 
 using namespace engine;
 using namespace engine::renderer;
+
+// The set keeps its terrain's address, so `build` takes a terrain with a name and refuses a
+// temporary. (Written as a concept: an ill-formed call outside a template is an error, not false.)
+template <class T>
+concept builds_from = requires(TerrainTileSet& set, T&& terrain, const TerrainTilesDesc& tiles,
+                               const scene_gen::TileSource& source, WorldPos camera) {
+  set.build(std::forward<T>(terrain), tiles, source, camera, nullptr);
+};
+static_assert(builds_from<TerrainDesc&>);
+static_assert(builds_from<const TerrainDesc&>);
+static_assert(!builds_from<TerrainDesc>);
+static_assert(!builds_from<const TerrainDesc>);
 
 TEST_CASE("world tiles: stitch level markers cannot be mistaken for steep surface normals") {
   for (u32 level = 0; level < k_max_terrain_levels; ++level) {
