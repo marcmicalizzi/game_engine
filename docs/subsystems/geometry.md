@@ -602,9 +602,16 @@ go on to. An empty result is under any size limit, so until
 them. The group was drawn up to that error and by nothing past it, and in a mesh streamed by pages,
 alone on its page, not at any distance: a page is held where a group on it is terminal and asked for
 by a group's coarser version, and such a group was neither ("Pages and streaming"). Keeping it costs
-its own triangles at every distance, as it does for any group that cannot be simplified. The other
-ending weighed, a stand-in of stated error, would make a shape nothing has asked for. A mesh in which
-no group comes back empty takes the path it took and builds the bytes it built.
+its own triangles at every distance, as it does for any group that cannot be simplified, and in a mesh
+with no authored levels two things follow. In a mesh streamed by pages its page is a root, held in
+memory from the start: a full group is about 21 clusters of at most 1,488 bytes, 31 KB, so four or
+more share a page of 128 KiB, and *E* kept groups hold about *E*/4 pages more (a skinned mesh's, three
+to a page). And its triangles, up to about 2,600, are in the mesh's coarsest cut, which the far forest
+holds to `renderer.far_forest.max_triangles` (512 by default): a mesh they take over it is left out of
+the far tiles whole, and its instances are counted in `skipped_heavy`. Neither is measured on real
+content yet (2026-12-27). The other ending weighed, a stand-in of stated error, would make a shape
+nothing has asked for. A mesh in which no group comes back empty takes the path it took and builds
+the bytes it built.
 `emptied_groups_tests.cpp` holds it with no device, on a row of studs the sloppy simplifier can only
 empty: the cuts of a ladder of thresholds, and the page of a streamed mesh.
 
