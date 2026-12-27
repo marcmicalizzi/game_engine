@@ -1137,7 +1137,9 @@ bool write_piece_camera(const std::string& dir, const std::string& stem, const c
   out.set("format", JsonValue("engine.camera-path.v1"));
   out.set("name", JsonValue("piece-kit-" + stem));
   out.set("description", JsonValue(description));
-  out.set("interpolation", JsonValue("Smooth"));
+  // Straight between the keys, so the camera is never nearer the wall than a key says. A curve
+  // through them would arrive at the middle key still moving in, and overshoot it by metres.
+  out.set("interpolation", JsonValue("Linear"));
   out.set("fps", JsonValue(u64{60}));
   out.set("znear", JsonValue(0.1));
   JsonValue list = JsonValue::array();
@@ -1239,8 +1241,9 @@ bool write_piece_kit(const std::string& dir, JsonValue& summary, std::string& er
       return false;
   }
 
-  // The held view: 15 m before one facade and to its side. The path: 96 m off down to 10, then
-  // along the facade.
+  // The held view: 15 m before one facade and to its side. The path: 96 m off straight in to 10,
+  // then along the facade at 10. The distances are from the wall the pieces stand on, z = 14; the
+  // pieces stand up to 0.28 m proud of it.
   constexpr PieceKey k_held[] = {{0.0, {9.0, 6.0, 29.0}, {-4.0, 10.0, 14.0}},
                                  {10.0, {9.0, 6.0, 29.0}, {-4.0, 10.0, 14.0}}};
   constexpr PieceKey k_path[] = {{0.0, {30.0, 10.0, 110.0}, {0.0, 12.0, 14.0}},
