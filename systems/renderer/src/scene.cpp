@@ -4383,6 +4383,20 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
         loaded = kept_at(loaded);  // `k_not_loaded` is past every place, and stays itself
     }
   }
+#if ENGINE_DEBUG
+  // Each far tile and stand-in names an instance of its own mesh, whatever was left out (R538): the
+  // lean writes the record named without asking. An instance grid replaces every placed instance,
+  // the far forest's among them, so under one there is nothing to hold.
+  if (resolved.grid_instances <= 1) {
+    const auto draws = [&out](u32 instance, u32 mesh) {
+      return instance < out.instances.size() && out.instances[instance].mesh == mesh;
+    };
+    for (const FarForestTile& tile : out.far_forest.tiles)
+      ENGINE_ASSERT(draws(tile.instance, tile.mesh), "a far tile names another mesh's instance");
+    for (const FarStandIn& stand : out.far_forest.stand_ins)
+      ENGINE_ASSERT(draws(stand.instance, stand.mesh), "a stand-in names another mesh's instance");
+  }
+#endif
   out.pair_count = pair_count;
   out.max_joints = resolved.max_joints;
   if (out.skinned_instances == 0) out.instance_joints.clear();
