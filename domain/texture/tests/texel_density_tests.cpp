@@ -298,6 +298,24 @@ TEST_CASE("texel density: the anisotropic rule takes the grid and by its edges w
         doctest::Approx(0.088388347648318440).epsilon(1e-12));
 }
 
+// The quad the device cases stretch (texture_tests.cpp, "a quad with its UVs on a line ..."), by
+// itself: 2 m square, 16 repeats across and none down. Its singular values are 8 and 0, so 8 over
+// the root of 2 over 16. That file holds the quad its own loader reads to the same figure.
+TEST_CASE("texel density: a quad stretched to 8 repeats a metre and none has a density of 0.354") {
+  const Corner corners[6] = {
+      {Vec3{-1.0f, -1.0f, 0.0f}, Vec2{0.0f, 0.0f}}, {Vec3{1.0f, -1.0f, 0.0f}, Vec2{16.0f, 0.0f}},
+      {Vec3{1.0f, 1.0f, 0.0f}, Vec2{16.0f, 0.0f}},  {Vec3{-1.0f, -1.0f, 0.0f}, Vec2{0.0f, 0.0f}},
+      {Vec3{1.0f, 1.0f, 0.0f}, Vec2{16.0f, 0.0f}},  {Vec3{-1.0f, 1.0f, 0.0f}, Vec2{0.0f, 0.0f}}};
+  for (const bool grid : {false, true}) {
+    CAPTURE(grid);
+    const geometry::ClusterLodMesh lod = triangles_of(corners, grid);
+    REQUIRE(lod.mesh.quantized.empty() == !grid);
+    CHECK(least_of(lod, LeastDensity::minor) == 0.0);
+    CHECK(least_of(lod, LeastDensity::anisotropic) ==
+          doctest::Approx(0.35355339059327373).epsilon(1e-7));
+  }
+}
+
 TEST_CASE("texel density: needed_side rounds up to a power of two and gives up past the largest") {
   CHECK(needed_side(5.0, 1.0, 5.0) == 1);
   CHECK(needed_side(5.0, 1.0, 5.1) == 2);

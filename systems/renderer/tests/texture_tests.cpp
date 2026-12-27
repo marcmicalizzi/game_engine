@@ -1260,6 +1260,30 @@ u32 resident_top(const GpuScene& scene) {
 
 }  // namespace
 
+// The density the two cases after this one rest on, as a load measures it, with no device (W445).
+TEST_CASE("renderer: the quad with its UVs on a line has a density of 0.354 with the switch on") {
+  const test::TempDir tmp("renderer_texture_line_density");
+  const std::filesystem::path dir = tmp.native();
+  REQUIRE(write_quad(dir, 16.0f, "", "", "image.png", 0.0f));
+  Vector<u8> png;
+  REQUIRE(write_image(dir, k_size, smooth_image(k_size), png));
+  BoundSwitch on(true);
+  for (const bool floored : {false, true}) {
+    CAPTURE(floored);
+    const TunableScope hit_floor("renderer.textures.hit_floor", floored ? "true" : "false");
+    SceneDesc desc;
+    desc.meshes.push_back((dir / "quad.gltf").string());
+    desc.ddc = (dir / "ddc").string();
+    SceneData data;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    REQUIRE(!data.sources.empty());
+    REQUIRE(data.sources[0].texture_least_density.size() == 1);
+    CHECK(data.sources[0].texture_least_density[0] ==
+          doctest::Approx(floored ? 0.35355339059327373 : 0.0).epsilon(1e-6));
+  }
+}
+
 // **A quad whose UVs lie on a line is held by level, and every pixel is the whole scene's** (W445;
 // texture.md, "Stage 1: the bound, built", item 6). Its v is constant and its u repeats 16 times
 // over 2 m: 8 repeats a metre and none, so its density under `renderer.textures.hit_floor` is 8

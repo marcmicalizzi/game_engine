@@ -15,7 +15,8 @@
 // Beside them, the frame that waits for its reads (T475), which is the same state's; and the
 // density under `renderer.textures.hit_floor` (W445): the level kept is never coarser than one a
 // pixel or a ray's hit asks for, on random triangles; the fixture's simplified rocks have a
-// density; and the sampler takes no more taps than that density counts on.
+// density; the sampler takes no more taps than that density counts on; and the shader's floor is
+// that density's size and is on both widths taken from a hit, read out of its source.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
@@ -29,17 +30,22 @@
 #include <systems/renderer/scene.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <span>
 #include <string>
 #include <thread>
 #include <tile_mesh_fixture.h>
 #include <utility>
+#include <vector>
 
 namespace engine::renderer::detail {
 // gpu_scene.cpp's, declared here as gpu_scene_textures.cpp declares it.
@@ -1013,6 +1019,107 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
   CHECK(unbounded[row] == 0);
   CHECK(unbounded[point] == trials[point]);
   CHECK(coarse[point] == 0);
+}
+
+namespace {
+
+// The shader sources, or empty where a packaged run has none.
+std::string shader_dir() {
+  std::string dir = test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  if (!test::path_exists(dir + "/hit_shade.slang")) {
+    MESSAGE("no shader sources here (" << dir << "): nothing to read");
+    dir.clear();
+  }
+  return dir;
+}
+
+std::vector<std::string> read_lines(const std::string& path) {
+  std::vector<std::string> lines;
+  std::ifstream in(path);
+  std::string line;
+  while (std::getline(in, line))
+    lines.push_back(line);
+  return lines;
+}
+
+}  // namespace
+
+// **How large the shader's floor is.** The case above holds the density to a floor written here; a
+// device's mirror holds that the shader has one, and would not see it eight times too small (it
+// asks for level 5 where 1 is kept). So the shader's own share is read out of its source and held
+// to the density's, and then put where an eighth of the floor shows: the stretched quad of
+// texture_tests.cpp, 0.354 repeats a metre at the least of 1,024 texels, 26 m off in a view of
+// 1,276 pixels a radian and 0.98 for the corner's cos^2. Kept: 22.6 m past the sphere and the lead,
+// 6.28 texels, log2 2.65, less the margin 1.12: level 1. Asked at 26 m: 7.38 texels, level 2; an
+// eighth of it, level 0. What a card would add is the shader's arithmetic round the share: a mirror
+// that draws this quad at this place, the picture against the whole scene's.
+TEST_CASE("texture hit floor: the shader's floor is the density's and an eighth of it asks finer") {
+  f64 share = k_density_share;
+  if (const std::string dir = shader_dir(); !dir.empty()) {
+    const std::string named = "static const float k_hit_density_share = 1.0 / ";
+    u32 found = 0;
+    for (const std::string& line : read_lines(dir + "/hit_shade.slang")) {
+      if (line.compare(0, named.size(), named) != 0) continue;
+      share = 1.0 / std::strtod(line.c_str() + named.size(), nullptr);
+      ++found;
+    }
+    REQUIRE(found == 1);
+  }
+  CHECK(share == k_density_share);
+
+  constexpr u32 k_side = 1024;
+  constexpr f64 k_focal = 1276.0;
+  constexpr f64 k_away_m = 26.0;
+  TextureView view = looking_from(WorldPos{0.0, 0.0, 0.0});
+  view.log2_c2_over_f = std::log2(0.98 / k_focal);
+  const V3 across{2.0, 0.0, 0.0};
+  const V3 over{2.0, 2.0, 0.0};
+  const V2 repeats{16.0, 0.0};
+  const f64 density = floor_per_unit(across, over, repeats, repeats, k_density_share);
+  REQUIRE(density == doctest::Approx(0.35355339059327373).epsilon(1e-12));
+  const gfx::InstanceDesc quad = standing(Vec3i{0, 0, 0}, static_cast<f32>(k_away_m), 1.0f);
+  const TextureReach reach = texture_instance_reach(quad, Vec4{0.0f, 0.0f, 0.0f, 1.42f}, view.eye);
+  const u32 kept = texture_level(std::log2(density), texture_log2_side(k_side, k_side),
+                                 texture_footprint(reach, view, 2.0), k_margin);
+  REQUIRE(kept == 1);
+  const auto asked = [&](f64 of) {
+    const f64 uv = k_away_m / k_focal * floor_per_unit(across, over, repeats, repeats, of);
+    return level_asked(V2{uv, 0.0}, V2{0.0, uv}, k_side, k_side);
+  };
+  REQUIRE(asked(k_density_share / 64.0) < kept);  // the place shows an eighth
+  CHECK(asked(share) == 2);
+}
+
+// **Every width taken from a ray's hit is floored**: `shade_hit`'s and the water's refraction's,
+// which has its own copy of the lines. A copy without the floor reads level 0 of a stretched
+// triangle the bound has released. The device's cases are the mirror's (texture_tests.cpp) and the
+// pool's (water's refract_scene_tests.cpp).
+TEST_CASE("texture hit floor: what takes a width from a ray's hit floors it") {
+  const std::string dir = shader_dir();
+  if (dir.empty()) return;
+  std::vector<std::string> files;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".slang") continue;
+    const std::vector<std::string> lines = read_lines(entry.path().string());
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+      if (lines[i].find("sqrt(area_uv / max(area_m, 1e-12))") == std::string::npos) continue;
+      const std::string name = entry.path().filename().string();
+      INFO(name << " line " << i + 1);
+      files.push_back(name);
+      REQUIRE(i + 4 < lines.size());
+      CHECK(lines[i + 1].find("duv_dx = material_duv(material, float2(width, 0.0)") !=
+            std::string::npos);
+      CHECK(lines[i + 2].find("duv_dy = material_duv(material, float2(0.0, width)") !=
+            std::string::npos);
+      CHECK(lines[i + 3].find("if (k_hit_density_floor)") != std::string::npos);
+      CHECK(lines[i + 4].find("hit_density_floor(material, instance, tri, e1, e2, footprint_m, "
+                              "duv_dx, duv_dy);") != std::string::npos);
+    }
+  }
+  std::sort(files.begin(), files.end());
+  REQUIRE(files.size() == 2);
+  CHECK(files[0] == "hit_shade.slang");
+  CHECK(files[1] == "water_refract.slang");
 }
 
 // The fixture's rocks as the simplifier leaves them (mesh_texture_tests.cpp builds its four at one
