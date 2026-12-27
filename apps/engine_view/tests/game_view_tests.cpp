@@ -311,7 +311,7 @@ TEST_CASE("engine-view: --game ticks the fixture every tick of a walk and report
   const f64 walker = number_at(summary, {"interactive", "walk", "distance_m"});
   CHECK(walked > 1.0);
   CHECK(walked == doctest::Approx(walker).epsilon(1e-6));
-  REQUIRE(at(*game, {"state", "thirst"}) != nullptr);
+  REQUIRE(view_test::is_number(at(*game, {"state", "thirst"})));
   CHECK(number_at(*game, {"state", "thirst"}) < 100.0);
   CHECK(number_at(*game, {"state", "seconds"}) == doctest::Approx(2.0));
   CHECK(number_at(*game, {"state", "interactions"}) == 1.0);  // E, once, while walking
@@ -441,7 +441,7 @@ TEST_CASE("engine-view: a --game run that drains the meter ends through end_run"
   CHECK(number_at(*game, {"result", "distance"}) > 40.0);
   CHECK(number_at(*game, {"result", "days"}) == 0.0);
   // The session stopped at the frame the game ended it, long before the recording's end.
-  REQUIRE(summary.find("frames") != nullptr);
+  REQUIRE(view_test::is_number(summary.find("frames")));
   CHECK(number_at(summary, {"frames"}) < 600.0);
   JsonValue r;
   REQUIRE(read_json_file(report, r));

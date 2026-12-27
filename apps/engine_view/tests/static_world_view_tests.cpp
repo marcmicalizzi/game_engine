@@ -155,7 +155,7 @@ TEST_CASE("static world: imported meshes placed by hand fly through every raster
         continue;
       }
       ++records;
-      REQUIRE(value.find("repeat") != nullptr);  // without it no record is the second flight's
+      REQUIRE(view_test::is_number(value.find("repeat")));  // or no record is the second flight's
       if (number(value, "repeat") == 1) second += number(value, "allocations");
     }
     CHECK(records == 2 * k_frames);

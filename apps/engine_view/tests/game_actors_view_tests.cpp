@@ -983,7 +983,7 @@ TEST_CASE("engine-view: a cold restore from --game-state stands the actor where 
   const JsonValue* bar = bar_of(b);
   REQUIRE(bar != nullptr);
   CHECK(write_json(*bar->find("position")) == write_json(*saved_at));
-  REQUIRE(entry.find("yaw") != nullptr);
+  REQUIRE(view_test::is_number(entry.find("yaw")));
   CHECK(number(bar->find("yaw")) == number(entry.find("yaw")));
   CHECK(text(bar->find("clip")) == "bar/bend");
   CHECK(number(bar->find("speed")) == 2.0);

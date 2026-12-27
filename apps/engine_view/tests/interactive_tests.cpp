@@ -955,7 +955,7 @@ TEST_CASE("engine-view: an offscreen time-lapse and sun's day carry both summary
   const JsonValue* still_sun = still_summary.find("sun");
   REQUIRE(still_sun != nullptr);
   CHECK(number_of(still_sun, "time_s") == 0.0);
-  REQUIRE(still_sun->find("start_elevation_deg") != nullptr);
+  REQUIRE(view_test::is_number(still_sun->find("start_elevation_deg")));
   CHECK(number_of(still_sun, "elevation_deg") ==
         doctest::Approx(number_of(still_sun, "start_elevation_deg")).epsilon(1e-5));
   // Without --time-rate, offscreen, nothing moves the sand and there is no time-lapse.

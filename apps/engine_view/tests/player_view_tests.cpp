@@ -620,7 +620,7 @@ TEST_CASE("engine-view: --player's body stays in a streamed world and walks with
   REQUIRE(actor != nullptr);
   const JsonValue* eye = at(a, {"interactive", "trajectory", "last", "position"});
   const JsonValue* position = actor->find("position");
-  REQUIRE(eye != nullptr);  // two missing ones would compare equal
+  REQUIRE(view_test::are_numbers(eye, 3));  // two missing ones, or two nulls, would compare equal
   CHECK(std::fabs(element(position, 0) - element(eye, 0)) < 1e-3);
   CHECK(std::fabs(element(position, 2) - element(eye, 2)) < 1e-3);
   // The world streamed the scatter, and the body was not among what it streamed.

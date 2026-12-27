@@ -625,7 +625,7 @@ TEST_CASE("engine-view: renders a glTF mesh with one cluster DAG per material") 
   CHECK(scene_summary.number("meshes") == 1);
   CHECK(scene_summary.number("instances") == 2);
   CHECK(scene_summary.number("pairs") == number("clusters") * 2);
-  REQUIRE(scene_summary.value.find("visible_pairs_last") != nullptr);
+  REQUIRE(view_test::is_number(scene_summary.value.find("visible_pairs_last")));
   CHECK(scene_summary.number("visible_pairs_last") > 0);
   // A scene file that is not one, and a scene plus a mesh, are refused.
   const std::string broken_scene = slashes(dir / "broken.json");
@@ -772,8 +772,8 @@ TEST_CASE("engine-view: --animate plays a skinned glTF, deterministically") {
   CHECK(summary.number("skinned_instances") == 1);
   CHECK(summary.number("joints") == 2);
   CHECK(summary.text("clip") == "bar/bend");
-  REQUIRE(summary.value.find("deform_pool_bytes") != nullptr);
-  REQUIRE(summary.value.find("visible_pairs_last") != nullptr);
+  REQUIRE(view_test::is_number(summary.value.find("deform_pool_bytes")));
+  REQUIRE(view_test::is_number(summary.value.find("visible_pairs_last")));
   CHECK(summary.number("deform_pool_bytes") > 0);
   CHECK(summary.number("visible_pairs_last") > 0);
 

@@ -279,8 +279,8 @@ TEST_CASE("engine-view: --player walks and runs RiggedFigure on the procedural g
   CHECK(text(at(i1, {"interactive", "player", "gait", "graph_sampled"})) == "inertialize");
   CHECK(at(f, {"interactive", "player", "gait", "graph_sampled"}) == nullptr);
   // Two missing keys would compare equal below.
-  REQUIRE(at(i1, {"interactive", "player", "gait_changes"}) != nullptr);
-  REQUIRE(at(i1, {"interactive", "player", "gait", "cycles"}) != nullptr);
+  REQUIRE(view_test::is_number(at(i1, {"interactive", "player", "gait_changes"})));
+  REQUIRE(view_test::is_number(at(i1, {"interactive", "player", "gait", "cycles"})));
   REQUIRE_FALSE(text(at(i1, {"interactive", "trajectory", "hash"})).empty());
   REQUIRE_FALSE(text(at(i1, {"animation", "hash"})).empty());
   CHECK(number(at(i1, {"interactive", "player", "gait_changes"})) ==

@@ -448,7 +448,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     // The card chooses from the speeds it computes. One sub-step every tick on the RTX 5090
     // before W260's push (2026-11-29); with it, 27,306 sub-steps over the 18,000 ticks, at most
     // two, so two on 9,306 of them (2026-12-05; the count *derived*).
-    REQUIRE(block->find("most_substeps") != nullptr);
+    REQUIRE(view_test::is_number(block->find("most_substeps")));
     CHECK(number(*block, "most_substeps") <= 2.0);
     const f64 substeps = number(*block, "substeps");
     // The sources gave the discharge the scene states over the card's time, less what is still
@@ -492,7 +492,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
       const f64 dz = 0.5 * (low[1] + high[1]) - pond_z;
       if (dx * dx + dz * dz < pond_r * pond_r) in_pond += number(pool, "volume_m3");
     }
-    REQUIRE(block->find("volume_m3") != nullptr);
+    REQUIRE(view_test::is_number(block->find("volume_m3")));
     CHECK(in_pond >= 0.5 * number(*block, "volume_m3"));
     // No water stands against a wall (W225: the walls stand where the ground keeps the water off
     // them), and the full pond sheds through the open edge, behind the camera: 117.7 of the 180.0
@@ -514,7 +514,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(out >= 0.5 * number(*block, "source_m3"));
     CHECK(out >= 50.0 * number(*block, "account_bound_m3"));
     // The account closes: held + out == tick 0 + sources + round-off.
-    REQUIRE(block->find("account_drift_m3") != nullptr);
+    REQUIRE(view_test::is_number(block->find("account_drift_m3")));
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("hollow: source " << number(*block, "source_m3") << " out "
                               << number(*block, "open_out_m3") << " in the pond " << in_pond
@@ -624,8 +624,8 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
       // drawn cell's twist (the page): the bowl's |d2h/dx dz| is 160 |x z| / 65536 per m^2, and
       // the drawn lattice is 0.5 m (the world's default ring 0), a quarter of a square metre.
       const f64 bound = 160.0 * d.reach_m * d.reach_m / 65536.0 * 0.25 / 4.0;
-      REQUIRE(lw->find("bed_point_diff_max_m") != nullptr);
-      REQUIRE(lw->find("account_drift_m3") != nullptr);
+      REQUIRE(view_test::is_number(lw->find("bed_point_diff_max_m")));
+      REQUIRE(view_test::is_number(lw->find("account_drift_m3")));
       CHECK(number(*lw, "bed_point_diff_max_m") <= bound);
       // Closed walls and no source: the volume is tick 0's to single precision's round-off.
       const f64 substeps = number(*lw, "substeps");

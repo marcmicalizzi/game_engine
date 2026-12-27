@@ -442,7 +442,7 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
     CHECK(out == number(*block, "open_out_m3"));
     CHECK(out > 0.05 * number(*block, "source_m3"));
     CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
-    REQUIRE(block->find("account_drift_m3") != nullptr);
+    REQUIRE(view_test::is_number(block->find("account_drift_m3")));
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("into the brook: source " << number(*block, "source_m3") << " out " << out << " held "
                                       << number(*block, "volume_m3") << " drift "
@@ -478,7 +478,7 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
     CHECK(out_n >= 100.0 * number(*block2, "account_bound_m3"));
     CHECK(out_s > out_n);
     CHECK(out_s + out_n == number(*block2, "open_out_m3"));
-    REQUIRE(block2->find("account_drift_m3") != nullptr);
+    REQUIRE(view_test::is_number(block2->find("account_drift_m3")));
     CHECK(std::fabs(number(*block2, "account_drift_m3")) <= number(*block2, "account_bound_m3"));
     MESSAGE("two open edges: south " << out_s << " north " << out_n << " of source "
                                      << number(*block2, "source_m3"));
@@ -526,7 +526,7 @@ TEST_CASE("engine-view: a rill that runs in through an edge is a source of its d
     CHECK(std::fabs(number(*block, "source_m3") + number(*block, "source_remainder_m3") - owed) <=
           1e-4 * owed);
     CHECK(number(*block, "volume_m3") > 0.9 * owed);
-    REQUIRE(block->find("account_drift_m3") != nullptr);
+    REQUIRE(view_test::is_number(block->find("account_drift_m3")));
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("the rill: source " << number(*block, "source_m3") << " held "
                                 << number(*block, "volume_m3") << " drift "
@@ -618,7 +618,7 @@ TEST_CASE("engine-view: the rule beside baked water says what each water cost, b
     }
     CHECK(number((*bed_by_water)[2], "cells_asked") == number(channels, "cells_asked"));
     for (const JsonValue* part : {&sea, &lake, &channels})
-      REQUIRE(part->find("ms") != nullptr);
+      REQUIRE(view_test::is_number(part->find("ms")));
     const f64 parts = number(sea, "ms") + number(lake, "ms") + number(channels, "ms");
     CHECK(parts <= number(*block, "baked_check_ms"));
     MESSAGE("the rule took " << number(*block, "baked_check_ms") << " ms for "
