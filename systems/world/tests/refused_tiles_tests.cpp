@@ -374,9 +374,13 @@ TEST_CASE("refused tiles: a tile the room refuses draws the load's placements an
   CHECK(stats.ring_instances[0] == 3u * k_whole_tile + 6u * k_posts_a_tile);
   CHECK(stats.ring_mesh_starved[0] == 6u);
   CHECK(stats.ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
-  // The two a frame's record carries: what the six draw all the same, and what they leave out.
+  // The two a frame's record carries: what the six draw all the same, 6 x 3 = 18 posts, and what
+  // they leave out, 6 x 2 = 12 rocks, which are the 6 x 5 = 30 placements they have. Were the call
+  // of `draw_resident` in `admit_meshes` not made, nothing of the six would be drawn, and the two
+  // would say so: 0 and 30.
   CHECK(stats.mesh_starved_drawn == 6u * k_posts_a_tile);
   CHECK(stats.mesh_starved_left_out == 6u * k_rocks_a_tile);
+  CHECK(stats.mesh_starved_drawn + stats.mesh_starved_left_out == 6u * k_whole_tile);
   CHECK(all.stats().mesh_starved_drawn == 0u);  // a room that refuses none
   CHECK(all.stats().mesh_starved_left_out == 0u);
   CHECK(stats.ring_mesh_early[0] == 0u);  // refused, not only waiting
@@ -877,6 +881,10 @@ TEST_CASE("refused tiles: one with nothing of the load's draws nothing and is no
   CHECK(s.stats().ring_withheld[0] == 0u);  // the pair budget's, which refused none
   CHECK(s.stats().ring_mesh_starved[0] == 6u);
   CHECK(s.stats().ring_mesh_left_out[0] == 6u * k_rocks_a_tile);
+  // A tile here is its rock's two placements and no post, so the six draw 0 and leave out all
+  // 6 x 2 = 12, whether or not the part of them was taken.
+  CHECK(s.stats().mesh_starved_drawn == 0u);
+  CHECK(s.stats().mesh_starved_left_out == 6u * k_rocks_a_tile);
   CHECK(s.host.violations == 0u);
 }
 

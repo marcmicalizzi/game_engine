@@ -2568,6 +2568,43 @@ TEST_CASE("flythrough: the tiles the mesh room refused are counted with their wo
   CHECK(whole.refused->worst_tiles_frame == 2);
 }
 
+// W449, two repeats of a path of two frames, three tiles of five placements refused. In frame 0
+// they draw nothing and leave out 3 x 5 = 15; in frame 1 of the first repeat they draw the load's
+// 3 x 3 = 9 and leave out 3 x 2 = 6; in the second repeat's the room has taken them. So a frame
+// counts once a repeat (3 records of the 4 refused, 3 left out), a worst both repeats have is the
+// first one's, and the last frame is the last record's in the order flown, 0 and not the higher 1.
+TEST_CASE("flythrough: the tiles the mesh room refused are counted over every repeat") {
+  struct Flown {
+    u32 repeat, frame, tiles, drawn, left_out;
+  };
+  Vector<scene::FrameRecord> records;
+  for (const Flown& f :
+       {Flown{0, 0, 3, 0, 15}, Flown{0, 1, 3, 9, 6}, Flown{1, 0, 3, 0, 15}, Flown{1, 1, 0, 0, 0}}) {
+    scene::FrameRecord r;
+    r.repeat = f.repeat;
+    r.frame = f.frame;
+    r.world = scene::FrameWorld{};
+    r.world->refused_tiles = f.tiles;
+    r.world->refused_drawn = f.drawn;
+    r.world->refused_left_out = f.left_out;
+    records.push_back(std::move(r));
+  }
+  scene::FlythroughSummary summary;
+  summarize_refused(std::span<const scene::FrameRecord>(records.data(), records.size()), summary);
+  REQUIRE(summary.refused.has_value());
+  const scene::FlythroughRefused& r = *summary.refused;
+  CHECK(r.records == 4);
+  CHECK(r.tile_frames == 3);
+  CHECK(r.left_out_frames == 3);
+  CHECK(r.worst_tiles == 3);
+  CHECK(r.worst_tiles_frame == 0);
+  CHECK(r.worst_drawn == 9);
+  CHECK(r.worst_drawn_frame == 1);
+  CHECK(r.worst_left_out == 15);
+  CHECK(r.worst_left_out_frame == 0);
+  CHECK(r.last_left_out_frame == 0);
+}
+
 // **What the cluster cache could not hold rides the record** (R444, record version 33;
 // renderer.md, "An overflow is built in the frame's own set"): a frame's overflow and its unbuilt
 // misses reach its record and the record's JSON, each under its own name, and a record written

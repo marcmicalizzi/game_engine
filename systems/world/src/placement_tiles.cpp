@@ -1696,10 +1696,14 @@ void PlacementTiles::admit_meshes() {
       newly += block.starved ? 0u : 1u;
       block.starved = true;
       ++stats_.ring_mesh_starved[ring];
-      // A part leaves out what the room refused; what a tile drew before is whole, its last ring's.
-      const u32 out = block.partial
-                          ? static_cast<u32>(block.instances.size() - block.held_instances.size())
-                          : 0u;
+      // What of it nothing draws, asked of what it holds and not of how it came to hold that: all
+      // of its build but the part it holds, so the whole build of a tile that holds nothing, which
+      // every refused tile that drew nothing before is where the call above is not made. What a
+      // tile drew before is whole, its last ring's, and leaves out none.
+      const u32 placed = static_cast<u32>(block.instances.size());
+      const u32 held = static_cast<u32>(block.held_instances.size());
+      const bool whole_before = !block.partial && held != 0;
+      const u32 out = whole_before || held >= placed ? 0u : placed - held;
       stats_.ring_mesh_left_out[ring] += out;
       left_out += out;
       stats_.mesh_starved_ring = std::min(stats_.mesh_starved_ring, block.ring);
