@@ -477,10 +477,10 @@ and by a fifth at the sixth).
 `engine-content build --bound-closed-parts`, `MeshOptions` for a host that builds through the
 library, `SceneDesc::lod` for the renderer's own import, and one constant for all three,
 `k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
-would build every import again to do it. Not asked for, a build is the one before the rule: the same
-bytes under the same key, the source never asked which of its parts are closed, so it costs nothing;
-the rule's counts are then left out of the build's summary. It bounds the loose-island rule and
-does nothing without it. The part borders (below) are asked for apart from it, and the two may be
+would build every import again to do it; it comes on by default only on the owner's word, after
+pictures. Not asked for, a build is the one before the rule: the same bytes under the same key, the
+source never asked which of its parts are closed, so it costs nothing; the rule's counts are then
+left out of the build's summary. It bounds the loose-island rule and does nothing without it. The part borders (below) are asked for apart from it, and the two may be
 asked for together.
 
 **What it does, by the kind of part**, read from the triangles alone:
