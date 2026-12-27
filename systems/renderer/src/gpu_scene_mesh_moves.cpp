@@ -326,11 +326,18 @@ MeshRun MeshMover::slide(GpuScene& scene, u32 wanted) {
 
 // **Two passes, through a scratch.** A mesh slid by less than its own length overlaps where it was,
 // and regions of one copy may not overlap, nor may two of one pass read what the other writes: so
-// every stream is copied out whole, and then back. The gather declares the streams it reads as
-// written: the last frame's upload is behind a barrier that named that frame's readers, and a
-// declared write is ordered after everything before it and sees it, where a read of a buffer last
-// read is given no barrier at all. Their zones carry the terrain upload's name, which the timer
-// sums, so what a move costs the device is in the time an admission's copies already report.
+// every stream is copied out whole, and then back.
+//
+// **The gather declares each stream read and then written, the write last** (gfx.md, "Render graph
+// v0"). The read is what it does, and orders the copy behind a pass of this frame that wrote the
+// stream (the live bodies' fit, the LOD records). The write it does not do: the streams are
+// imported as last read everywhere, a read behind reads is given no barrier, and a write is given
+// one, which holds the copy behind the frames in flight and names the transfer read beside the
+// write, so the copy sees what an earlier frame uploaded. It is last because a pass leaves a buffer
+// in the state of its last declared use, and a pass behind one left as read may get no barrier.
+//
+// Their zones carry the terrain upload's name, which the timer sums, so what a move costs the
+// device is in the time an admission's copies already report.
 void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene, gfx::GpuTimer& timer,
                           std::span<const gfx::RgBuffer> streams) {
   if (!MeshMover::handed_over(scene)) return;
@@ -341,8 +348,11 @@ void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene, gfx::G
   graph.add_pass(
       "mesh gather", gfx::PassKind::Transfer,
       [streams, scratch](gfx::PassBuilder& b) {
-        for (const gfx::RgBuffer handle : streams)
-          if (handle.valid()) b.write(handle, gfx::Access::TransferWrite);
+        for (const gfx::RgBuffer handle : streams) {
+          if (!handle.valid()) continue;
+          b.read(handle, gfx::Access::TransferRead);
+          b.write(handle, gfx::Access::TransferWrite);  // last: see above
+        }
         b.write(scratch, gfx::Access::TransferWrite);
       },
       [mover, &timer](gfx::CommandList cb, gfx::RenderGraph&) {

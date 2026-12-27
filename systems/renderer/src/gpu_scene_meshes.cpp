@@ -26,7 +26,6 @@
 // same number of clusters.
 
 #include "mesh_mover.h"
-
 #include "texture_bound_reserve.h"  // W385: what an admission pushes and names, at the most
 
 #include <core/base/assert.h>
