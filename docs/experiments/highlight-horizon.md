@@ -515,7 +515,9 @@ its glow whole. Under a sky of one radiance the ramps have met that mean already
 - its means over the tables' points have not been summed.
 
 **What is owed**: the build on three compilers; the twin's case seen red with |Q|² out of its guard; the
-sizes of the resolve's modules before and after; the card case; the cost; and the pictures.
+sizes of the resolve's modules before and after; the card case; the cost; and the pictures. No case covers
+`horizon` under a frame's sky (its table's read and its ground, the branch every scene with a sky runs),
+under a film of water, or with a bounce gain other than 1, and each of the three is owed.
 
 ## Not found
 
