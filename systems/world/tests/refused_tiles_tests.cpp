@@ -685,20 +685,29 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
   const test::TempDir tmp{"engine_world_refused_walk"};
   renderer::SceneData scene = scene_of(tmp, {k_with_rock});
   scene.ring_forms.meshes[k_post].active = false;
-  Stage s(scene, two_rings(), 64, 1);  // one rock a budgeted commit
-  s.step(at(0, 0));                    // a whole first fill
+  // Two rocks a budgeted commit: five tiles come a tile walked, four of them in one commit, so some
+  // wait, and at one rock the row that is in the ring for seven steps would leave before its turn.
+  Stage s(scene, two_rings(), 64, 2);
+  s.step(at(0, 0));  // a whole first fill
   REQUIRE(s.stats().mesh_waiting == 0u);
   const u64 built = s.stats().tiles_built;
   const auto ring_at = [&](i32 x, i32 z) { return s.world.ring().ring_of(TileCoord{x, z}); };
   constexpr i32 k_side = 13;  // the box of tiles looked at: x from -3 to 9, z from -3 to 3
   u8 before[7][k_side] = {};
+  bool seen[7][k_side] = {};  // the tiles handed at some step
   u32 waited = 0;
   u32 came = 0;
+  u32 left_unseen = 0;  // the ones the ring let go before their rock was in: built, and no version
   u64 newest = 0;
   const auto handed_whole = [&] {
     for (const Host::Block& b : s.host.blocks) {
       const TileCoord t = tile_of_key(b.key);
       INFO("tile " << t.x << " " << t.z);
+      REQUIRE(t.x + 3 >= 0);
+      REQUIRE(t.x + 3 < k_side);
+      REQUIRE(t.z + 3 >= 0);
+      REQUIRE(t.z + 3 < 7);
+      seen[t.z + 3][t.x + 3] = true;
       CHECK(b.instances.size() == 2u + k_rocks_a_tile);
       CHECK(rocks_in(b) == k_rocks_a_tile);
       newest = b.version > newest ? b.version : newest;
@@ -713,8 +722,10 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
     // The premise: every tile the walk comes to comes in at the outermost of the two rings.
     for (i32 z = 0; z < 7; ++z) {
       for (i32 x = 0; x < k_side; ++x) {
-        if (before[z][x] != k_inactive || ring_at(x - 3, z - 3) == k_inactive) continue;
-        REQUIRE(ring_at(x - 3, z - 3) == 1u);
+        const u8 now = ring_at(x - 3, z - 3);
+        if (before[z][x] != k_inactive && now == k_inactive) left_unseen += seen[z][x] ? 0u : 1u;
+        if (before[z][x] != k_inactive || now == k_inactive) continue;
+        REQUIRE(now == 1u);
         ++came;
       }
     }
@@ -732,6 +743,7 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
   REQUIRE(s.stats().mesh_waiting == 0u);
   REQUIRE(s.stats().reformed == 0u);
   REQUIRE(s.stats().tiles_built == built + came);
+  REQUIRE_MESSAGE(left_unseen == 0u, "every tile that came was handed before the ring let it go");
   CHECK(newest == s.stats().tiles_built);
   CHECK(s.host.violations == 0u);
 }
