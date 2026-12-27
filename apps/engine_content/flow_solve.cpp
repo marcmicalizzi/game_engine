@@ -739,8 +739,9 @@ int flow_solve_command(int argc, char** argv) {
             line.bed_width_m > 0.0 ? 1.5 * line.bed_width_m + 4.0 * own.lattice_m : own.reach_m;
         std::fprintf(stderr,
                      "flow solve: %s runs along an open side: %u of its %u stations have no bank "
-                     "on one side at least (the ground within the %g m read there never rises "
-                     "over the bed), so the water spreads past it and is written no deeper than "
+                     "on one side at least (the ground there never rises over the bed before it "
+                     "falls away or the %g m read ends), or are held to the level of one above "
+                     "that has none, so the water spreads past it and is written no deeper than "
                      "it leaves that edge, under a quarter of the depth its discharge would ask "
                      "between banks; %s\n",
                      where.c_str(), at_edge, all, read_m,

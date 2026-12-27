@@ -358,8 +358,8 @@ void write_wide_scene(const test::TempDir& tmp, const char* name, const char* be
   field.origin_z_mm = -128000;
   for (u32 z = 0; z < field.height; ++z)
     for (u32 x = 0; x < field.width; ++x) {
-      const f64 bed = 20.0 - 0.002 * static_cast<f64>(x) +
-                      wide_section(std::fabs(static_cast<f64>(z) - 128.0));
+      const f64 bed =
+          20.0 - 0.002 * static_cast<f64>(x) + wide_section(std::fabs(static_cast<f64>(z) - 128.0));
       field.data.push_back(static_cast<f32>(flat ? 20.0 : bed));
     }
   std::string error;
@@ -457,6 +457,18 @@ TEST_CASE("engine-content flow: a line solved to a film is named") {
   CHECK(sheet.text.find("\"open_short_of_flow\":0") == std::string::npos);
   CHECK(sheet.text.find("written as a film") == std::string::npos);
   CHECK(sheet.text.find("bed_width_m") == std::string::npos);
+  // With a bed named on that ground the section is its own, 1.5 x 20 + 4 x 1 = 34 m a side whatever
+  // `--reach` says, and the remedy says so.
+  write_wide_scene(level, "named.json", R"(,"bed_width_m":20)", true);
+  const auto named = run({"flow", "solve", level.file("named.json"), level.file("named-flow.json"),
+                          "--ddc", level.file("ddc"), "--resistance", "manning", "--reach", "5"});
+  REQUIRE_MESSAGE(named.code == 0, named.text);
+  CHECK(named.text.find("\"wide\" runs along an open side: ") != std::string::npos);
+  CHECK(named.text.find("the 34 m read") != std::string::npos);
+  CHECK(named.text.find("(its section is read by its bed_width_m, not by --reach)") !=
+        std::string::npos);
+  CHECK(named.text.find("read farther with --reach") == std::string::npos);
+  CHECK(named.text.find("written as a film") == std::string::npos);
   // The fixture's three lines stand at their depths, and nothing is said of them.
   const std::string dir = tmp.file("fixture");
   const auto made = run({"flow", "fixture", dir});
