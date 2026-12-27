@@ -116,9 +116,9 @@ void build_joined(bool heightfield, Joined& out) {
   REQUIRE_MESSAGE(
       build_cluster_lod(ground.positions, ground.indices, ClusterLodOptions{}, parts[0], &error),
       error);
-  // `loose_islands` stays at its default, off. With it on, as in an import, the studs are forty free
-  // islands the regular simplifier cannot move: they would be thinned as islands, one of each pair
-  // kept, and never reach the simplifier that returns nothing (`simplify_loose`).
+  // `loose_islands` stays at its default, off. With it on, as in an import, the studs are forty
+  // free islands the regular simplifier cannot move: they would be thinned as islands, one of each
+  // pair kept, and never reach the simplifier that returns nothing (`simplify_loose`).
   ClusterLodOptions options;
   if (heightfield) options.up = Vec3{0.0f, 1.0f, 0.0f};
   REQUIRE_MESSAGE(build_cluster_lod(studs.positions, studs.indices, options, parts[1], &error),
