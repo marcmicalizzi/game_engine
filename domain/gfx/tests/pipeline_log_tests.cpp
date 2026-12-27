@@ -22,6 +22,8 @@
 #include <test_environment.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <shaders/fill.spv.h>
@@ -169,9 +171,13 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
 
   // Every creation is slow at a threshold of zero: one creation, one line.
   gfx::set_slow_pipeline_seconds(device, 0.0);
+  // The steady clock is read outside the wall clock at both ends, so a thread put aside between the
+  // two readings of a pair can only make the wall seem to fall behind, and never hides a step back.
+  const i64 before_ns = time::monotonic_ns();
   const i64 before_ms = time::wall_unix_ms();
   fill.make(2);
   const i64 after_ms = time::wall_unix_ms();
+  const i64 after_ns = time::monotonic_ns();
   const Vector<std::string> lines = lines_of(record);
   REQUIRE(lines.size() == 1);
   JsonValue line;
@@ -200,8 +206,33 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
   // The start is the wall clock less a monotonic span, each read to the millisecond.
   i64 start_ms = 0;
   REQUIRE(line.find("start_unix_ms")->get_i64(start_ms));
-  CHECK(start_ms >= before_ms - 2);
-  CHECK(start_ms <= after_ms + 2);
+  // **The system clock may step during the creation, and that is not the engine's fault** (T504, as
+  // in flythrough_tests.cpp's case of the measured windows). The record takes a wall reading of its
+  // own as it is written, so a step back on either side of that reading can put the start outside
+  // the case's two. More than twenty milliseconds of disagreement between the clocks is taken as a
+  // step, the figure of that case: this call is shorter, one small compile, so the clocks'
+  // ordinary disagreement is no more than there. A step back of up to the figure can still fail the
+  // case, as it always could.
+  constexpr i64 k_clock_step_ms = 20;
+  const i64 span_ms = (after_ns - before_ns) / 1'000'000;
+  const i64 moved_ms = (after_ms - before_ms) - span_ms;
+  if (std::abs(moved_ms) <= k_clock_step_ms) {
+    CHECK(start_ms >= before_ms - 2);
+    CHECK(start_ms <= after_ms + 2);
+  } else {
+    MESSAGE("the system clock and the steady clock disagree by "
+            << moved_ms
+            << " ms over the creation, taken as a step (the clock was set, or this thread was put "
+               "aside between two readings): its recorded start is checked only to within that "
+               "disagreement and the creation's length");
+    // The record's reading was taken before the step or after it, and nothing here says which. So
+    // the start lies within the call's steady length of the reading before, or of the one after,
+    // and is held to the reach of the two. What passes here unseen is a start wrong by less than
+    // the disagreement, as from an engine that takes the wrong length off its reading; a start that
+    // is not on the wall clock at all is still red.
+    CHECK(start_ms >= std::min(before_ms, after_ms - span_ms) - 2);
+    CHECK(start_ms <= std::max(after_ms, before_ms + span_ms) + 2);
+  }
 }
 
 TEST_CASE("pipeline created: a run that logs no holds records nothing; a key unheard is none") {
