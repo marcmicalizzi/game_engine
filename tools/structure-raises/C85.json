@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "C85",
+  "reason": "C85: protocol.md says what ok, outcome and not_checked of engine.run_tests mean, which counts are zero when, what an absent outcome is, and what its case holds, apps.md the answers of the run_tests tool, its cases and where a script reads the verdict, tissue.md that the host gives the same object",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 654,
+    "page:docs/subsystems/tissue.md": 180,
+    "page:docs/subsystems/protocol.md": 1783
+  }
+}
