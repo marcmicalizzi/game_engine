@@ -104,6 +104,8 @@ engine_module(NAME renderer LAYER systems
           src/overhead_map.cpp
           # W202: how large a streamed scene's page pool is, arithmetic only (page_pool.h).
           src/page_pool.cpp
+          # R222: the mesh room's arena compacts: the plan's arithmetic, and the move and its passes.
+          src/mesh_moves.cpp src/gpu_scene_mesh_moves.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp
           # R425: the static morph weights, told to a frame place when its turn comes.
@@ -306,6 +308,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/tail_budget_tests.cpp
                     # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).
                     tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
+                    # The mesh room's compaction, planned: arithmetic, no device (R222).
+                    tests/mesh_moves_tests.cpp
                     # R69: indirect light from the world-space cache.
                     tests/gi_cache_tests.cpp
                     # R431: the sample pass's terms out reach its pipeline alone; no device.
