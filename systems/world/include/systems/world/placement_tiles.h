@@ -375,10 +375,10 @@ class PlacementTiles {
   TileOwn tile_own_of(u64 key) const noexcept;
   // **A tile's own run** (T215): what it draws (`drawn`, its build or what it held while that
   // waits) less the near placements its hand-off cells hold (`cell_instances`, G205), which follow
-  // the run. Empty when the tile is fresh (never built since it activated, or yielded its meshes),
-  // withheld, or holds only cells — and never a subtraction past zero, which is how a yielded tile
-  // that kept its cells listed four billion instances (T214). The one place `drawn - count` is
-  // taken: every reader of a tile's own run asks it.
+  // the run. Empty when the tile is fresh (never built since it activated, or yielded its meshes
+  // with nothing else to draw, W449), withheld, or holds only cells — and never a subtraction past
+  // zero, which is how a yielded tile that kept its cells listed four billion instances (T214). The
+  // one place `drawn - count` is taken: every reader of a tile's own run asks it.
   static std::span<const renderer::SceneInstance> own_run(
       std::span<const renderer::SceneInstance> drawn, u32 cell_instances, bool fresh,
       bool withheld) noexcept {
