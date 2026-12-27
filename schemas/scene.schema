@@ -1856,7 +1856,7 @@ struct Look @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(8) @additive(4, 5, 6, 7, 8) @R472_SKY_VERSION_OWED(version, additive) {
+struct Sky @version(9) @additive(4, 5, 6, 7, 8, 9) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1940,7 +1940,7 @@ struct Sky @version(8) @additive(4, 5, 6, 7, 8) @R472_SKY_VERSION_OWED(version, 
   /// **The look the scene is shown with** (R472; `Look`). Null, the default: none, and the picture is
   /// the bytes it was, through the per-channel shoulder. A run may silence it
   /// (`renderer.display.look`). One that is named costs the frame passes' linear image.
-  look: Look? @R472_SKY_VERSION_OWED(since)
+  look: Look? @since(9)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
