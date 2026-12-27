@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S34",
+  "reason": "S34's first stage: plan 05's two status notes on the standard skeleton and on systems/animation say the two-bone IK solver exists and what drives it does not",
+  "date": "2026-12-23",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/plan/05-simulation.md": 287
+  }
+}
