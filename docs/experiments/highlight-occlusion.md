@@ -1,8 +1,8 @@
 # An indirect highlight that respects creases and the direction it reflects
 
 Roadmap R458, the grounding and a first stage (2026-12-24): sources read, forms derived and checked by
-small sums outside the engine. **The code beside it is built and its cases without a device pass; no
-card has drawn it yet.** It is off by default (`renderer.ambient.highlight`).
+small sums outside the engine. **The code beside it is built and its cases pass, the two that need a card
+on one since 2026-12-27; no picture has been judged.** It is off by default (`renderer.ambient.highlight`).
 
 Today the resolve multiplies the whole indirect term by one occlusion value, and gives a rough
 highlight the ambient at the surface's normal. Both are right for the diffuse part and wrong for the
@@ -168,8 +168,8 @@ smoothest lobe, whose share changes 1 / (4α) as fast as the opening's cosine. T
 display code, so the resolve is expected to meet `brdf_reference.h` within the 2 of 255 every other
 shading case is held to. `highlight_resolve_tests.cpp` asks it, and `highlight_fade_tests.cpp` asks it
 of a traced pixel at the end of R71's fade and of its neighbour past it, where the shader and the
-reference should agree within one code by the formulas. How far they do agree is not known: neither has
-met a card.
+reference should agree within one code by the formulas. Both ran on a card on 2026-12-27, and the worst pixel is
+1 of 255 from the reference in each.
 
 ## What is left out
 
