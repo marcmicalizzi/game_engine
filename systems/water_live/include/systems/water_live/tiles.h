@@ -67,10 +67,16 @@ struct TileRanges {
   /// `coarse_m + hysteresis_m` steps at twice the cell, and at the cell again once one is within
   /// `coarse_m`. 0: no tile does.
   f64 coarse_m = 0.0;
+  /// W405: a tile steps at twice the cell only while no coarse cell of its ground rises more than
+  /// this over the lowest of its four fine cells (`water_state::coarse_rise`). So a coarse tile
+  /// holds water at most this over where its fine cells would, and passes it at most three times
+  /// this under their crests.
+  f64 coarse_rise_m = 0.05;
 };
 
-/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m` and `.coarse_m` hold them
-/// now (W195). A host reads them once, for `TiledArea::create`, and never inside a step.
+/// The ranges as the tunables `water_live.tiles.wake_m`, `.hysteresis_m`, `.coarse_m` and
+/// `.coarse_rise_m` hold them now (W195, W405). A host reads them once, for `TiledArea::create`,
+/// and never inside a step.
 TileRanges tile_ranges() noexcept;
 
 /// Why a tile is awake: the reason that woke it since it last slept, except that an event on a tile
@@ -253,9 +259,22 @@ class TiledArea {
   bool coarse(u32 tile) const noexcept { return tiles_[tile].coarse; }
   u32 coarse_count() const noexcept { return coarse_count_; }
   /// Whether a tile may: its cells pair up from the world's grid (a tile the area's edge cuts at an
-  /// odd cell stays fine), and no fall lands in the area (a foot is laid on fine cells, and the
-  /// toe's branch reads the depth behind it from them, W377).
+  /// odd cell stays fine), its ground allows it (`ground_keeps_fine`), and no fall lands in the
+  /// area (a foot is laid on fine cells, and the toe's branch reads the depth behind it from them,
+  /// W377).
   bool can_coarsen(u32 tile) const noexcept;
+  /// The greatest rise of the tile's ground over one coarse cell, m (`water_state::coarse_rise`;
+  /// W405). 0 for a tile whose cells do not pair up: it has no coarse cells. Read from the bed the
+  /// first time the tile is asked to coarsen, and kept: an area's bed does not change.
+  f64 coarse_rise_m(u32 tile) const noexcept;
+  /// Whether that is over `TileRanges::coarse_rise_m`, so that the tile stays fine at any distance.
+  bool ground_keeps_fine(u32 tile) const noexcept;
+  /// The area's tiles the ground keeps fine, awake or not. It reads the bed of every tile not yet
+  /// asked: for a report, never a tick.
+  u32 ground_fine_count() const noexcept;
+  /// The awake tiles past the coarse range at the last tick that the ground alone kept fine: what
+  /// the range did not save there. 0 with the range off.
+  u32 kept_fine_count() const noexcept { return kept_fine_count_; }
   /// Takes an awake tile to twice the cell, or back, its water and momentum kept
   /// (water_state::coarsen, refine). begin_tick does this by TileRanges::coarse_m; the cases do it
   /// by hand. It allocates, as a wake does. False, changing nothing, for a sleeping tile or one
@@ -305,6 +324,7 @@ class TiledArea {
     // W195: stepping at twice the cell, from `twice` (kept once made, as the pages are).
     bool coarse = false;
     std::unique_ptr<CoarseTile> twice;
+    f64 rise_m = -1.0;  // coarse_rise_m, once read (W405); under 0: not yet
   };
   struct Decision {
     u64 apply_at = 0;
@@ -341,6 +361,7 @@ class TiledArea {
   // The coarse tiles (W195, src/tile_levels.cpp). Each is called only while there is one, or while
   // a range asks for one, but make_coarse_grid and keep_coarse, which are called for one.
   bool coarse_neighbour(u32 tile, u32 side) const noexcept;
+  bool cells_pair(u32 tile) const noexcept;
   void set_levels(std::span<const TileObserver> observers);
   void lay_coarse(u32 tile);
   void lay_page(u32 tile);
@@ -375,7 +396,8 @@ class TiledArea {
   bool landing_ = false;
   bool landed_before_ = false;
   Vector<f64> land_m_, land_x_, land_y_;
-  u32 coarse_count_ = 0;  // awake tiles at twice the cell (W195)
+  u32 coarse_count_ = 0;     // awake tiles at twice the cell (W195)
+  u32 kept_fine_count_ = 0;  // awake tiles past the range the ground kept fine, last tick (W405)
 };
 
 }  // namespace engine::water_live
