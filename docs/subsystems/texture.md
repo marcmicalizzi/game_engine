@@ -568,8 +568,12 @@ let off (`texture::least_cluster_density`), and over them **`images_at_zero_dens
 size, bytes or `texels_per_m`, as an unreadable one has none, and `texture_bytes` leaves them out.
 Counted so on 2026-12-26 over the 4,236 built meshes one forest world's load names: of 19,329 image
 rows (an image once per mesh that samples it) **16,178, 84%, are at 0**, in 3,803 of the 3,923 meshes
-that sample any; 2,021 of the 16,178 are sampled by no triangle of level 0. Alpha-tested base colours,
-which the bound holds whole anyway, are in both figures.
+that sample any; 2,021 of the 16,178 are sampled by no triangle of level 0. **What the count does not
+say.** 11,222 of the 16,178 have `uv_per_m` 0 as well: those 2,021, and 9,201 where more than 1% of
+level 0's surface has no density, so one triangle can be the cause in at most the other 4,956. The
+figures are rows and not bytes, of one world. They count UVs on a line and UVs on a point alike, and
+they include what the bound holds whole anyway: alpha-tested base colours, and meshes an instance
+deforms.
 
 **Triangles are not capped yet.** The cluster DAG already draws only what the pixel needs; what is
 paid whole is the finest level in memory. Measured on a 27,918-triangle, 20 cm sphere (the densest

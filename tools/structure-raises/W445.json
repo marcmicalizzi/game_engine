@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W445",
-  "reason": "info's least density per image, how many images are at 0, --no-image-files, and what the count over one world found",
-  "date": "2026-12-26",
+  "reason": "info's least density per image, how many images are at 0, --no-image-files, what the count over one world found and what it does not say",
+  "date": "2026-12-27",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": 75,
-    "page:docs/subsystems/texture.md": 967
+    "page:docs/subsystems/texture.md": 1316
   }
 }
