@@ -57,3 +57,4 @@ gi_update 708 10.7  # b80-F31, the shader cache's stored measurement
 terrain_footprint_reads 689 10.5  # b80-F31, the shader cache's stored measurement
 terrain_full_reads 689 10.8  # b80-F31, the shader cache's stored measurement
 path_trace_terrain 644 4.0  # b80-F31, the shader cache's stored measurement
+path_trace_reach 593 9.1  # W430 (2026-12-27), msvc-debug, other builds beside it
