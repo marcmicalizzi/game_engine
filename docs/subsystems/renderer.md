@@ -6848,16 +6848,18 @@ triangles, by mesh and by instance, and logs both once (`FarForestStats`).
 instances as their outermost ring form instead (`FarForestData::stand_ins`): prefix instances of
 meshes the tail already has, parked and restored with their tile. **Off, nothing is mended**: an
 unfit mesh is still merged and a heavy one still missing. On, a form with the motion contract is left
-as it was (`left_merged`, or `left_undrawn` for one that draws nothing), since the prefix would pose every one; a larger target, a longer lens or a
-finer threshold after the load is not tested again; a tile withheld inside the ring is nearer than
-the test; and, until the row's second stage leaves them out, collision, the crowns' sounds and the
-overhead map read the prefix and meet a stand-in beside its streamed instance: a second body (its
-mesh's, even where that instance declares a box or none), a second sound where it has leaves, and a
-place on the map. **What it costs**: every stand-in's form is in the prefix's pairs for the whole run, parked or drawn, so many
-of them leave the tail less and past the cap the load is refused; and on the traced path the
-clusters of those drawn are built every frame, since only the tail's instances take a rigid form's
-static structure and the resident cache leaves such a mesh out. **Either way** a mesh that passes
-but has an image with no built texture draws nothing past the ring, counted in `skipped_textures`.
+as it was (`left_merged`, or `left_undrawn` for one that draws nothing), since the prefix would pose
+every one; a larger target, a longer lens or a finer threshold after the load is not tested again; a
+tile withheld inside the ring is nearer than the test; and, until the row's second stage leaves them
+out, collision, the crowns' sounds and the overhead map read the prefix and meet a stand-in beside
+its streamed instance: a second body (its mesh's, even where that instance declares a box or none), a
+second sound where it has leaves, and a place on the map. **What it costs**: every stand-in's form is
+in the prefix's pairs for the whole run, parked or drawn, so many of them leave the tail less and
+past the cap the load is refused; and on the traced path the clusters of those drawn are built every
+frame, since only the tail's instances take a rigid form's static structure
+(`k_instance_static_rt`) and the resident cache leaves such a mesh out. That is settled before any
+frame time of the setting is quoted. **Either way** a mesh that passes but has an image with no built
+texture draws nothing past the ring, counted in `skipped_textures`.
 
 **Why a star and not a sprite.** A camera-facing quad has no shader here, and the visibility buffer's
 masked variants need geometry whose coverage every rasterizer, the ray loops and the cascades compute
