@@ -299,11 +299,13 @@ TEST_CASE("water_live: the card's checks wake a dam's next tile at the reference
   // tiles_tests.cpp's dam, the reference stepping beside and its state copied to the card at every
   // tick. The card reads it, the read-back comes a slot late, and the east tile wakes at the
   // reference's tick at one, four and ten ticks a frame over two slots, the last the most that is
-  // never late (tile_table_tests.cpp holds the pace); at eleven it wakes later, and is counted.
+  // never late (tile_table_tests.cpp holds the pace); at twelve it wakes six ticks later, and is
+  // counted. (Eleven a frame can be late too, by three at most, but not on this dam: its check at
+  // 240 is the tenth of a frame's ticks there, and is met before 270.)
   gfx::Device device;
   if (!open_device(device)) return;
   const DomainDesc d = tile_floor(128, 32, 0, 0, 0.0);
-  for (const u32 ticks : {1u, 4u, 10u, 11u}) {
+  for (const u32 ticks : {1u, 4u, 10u, 12u}) {
     CAPTURE(ticks);
     Followed f;
     f.event = {0.0, 0.0, 15.9, 8.0};
@@ -331,12 +333,14 @@ TEST_CASE("water_live: the card's checks wake a dam's next tile at the reference
       CHECK(woke == f.east_woke);
       CHECK(tiles.table().stats().late == 0u);
     } else {
-      // At eleven a frame a check at tick T of a frame's ticks T - j to T - j + 10 is met by the
-      // frame three on, whose first tick is T - j + 33: late, by 3 - j, for a j of 0, 1 or 2.
+      // At twelve a frame a check at tick T of a frame's ticks T - j to T - j + 11 is met by the
+      // frame three on, whose first tick is T - j + 36: late, by 6 - j, for a j under 6. The dam's
+      // check is at 240 and its j is 0: met at 276, 6 late, the one decision that is.
       const u64 check = f.east_woke - water_live::k_check_ticks;
-      const u64 first = check - check % 11 + 33;
-      CHECK(woke == std::max(first, f.east_woke));
-      CHECK(tiles.table().stats().late == (first > f.east_woke ? 1u : 0u));
+      CHECK(check % 12 == 0u);
+      CHECK(woke == check - check % 12 + 36);
+      CHECK(tiles.table().stats().late == 1u);
+      CHECK(tiles.table().stats().most_late_ticks == 6u);
     }
   }
 }
@@ -431,7 +435,9 @@ TEST_CASE("water_live: a steady frame of the tiles allocates nothing and makes n
     made += recorded + (mem::allocations_on_thread() - before_commit);
     buffers += made_buffers;
   }
-  CHECK(tiles.table().stats().checks_read >= 12u);  // 0 to 360 by thirties, but for the last slots'
+  // The checks are 0 to 390 by thirties, fourteen; the last is in frame 97, whose slot comes round
+  // in frame 99, the run's last.
+  CHECK(tiles.table().stats().checks_read == 14u);
   CHECK(tiles.table().awake_count() == 2u);
   CHECK(made == 0u);
   CHECK(buffers == 0u);

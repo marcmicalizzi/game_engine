@@ -360,6 +360,51 @@ TEST_CASE("water_live: a settle read late is dropped once a later check finds th
   }
 }
 
+TEST_CASE("water_live: a tile a late settle retired is woken by the need read before it did") {
+  // Twenty ticks a frame over two slots, so a frame's checks are met three frames on. Two tiles
+  // 16 m long, awake from tick 0, the west one never within the bound; at 32 m/s a crossing is one
+  // period, so the east one's run begun at 30 settles at 60, the first tick of its frame: due at
+  // 90, met at 120. The check at 90 read the east tile awake and needs it, and is folded once it
+  // has retired. It is woken for that need, due at 120, at 140: 20 late. The reference retires it
+  // at 90, ahead of that tick's check, and wakes it at 120. Taken for a tile that is awake, it
+  // would sleep until the check at 120 is met, at 180, and nothing would have counted it.
+  TileTable table;
+  std::string error;
+  REQUIRE_MESSAGE(table.create(tile_floor(128, 64, 0, 0, 0.2), &error), error);
+  const TileEvent both{1.0, 1.0, 31.0, 2.0};
+  std::vector<Read> slots[2];
+  std::vector<TileChange> east;
+  u64 tick = 0;
+  for (u32 frame = 0; frame < 10; ++frame) {
+    table.begin_recording();
+    for (u32 k = 0; k < 20; ++k, ++tick)
+      table.decide(due(tick, when(tick == 0, both)));
+    for (const TileChange& c : table.changes())
+      if (c.tile == 1) east.push_back(c);
+    std::vector<Read>& slot = slots[frame % 2];
+    for (const Read& r : slot)
+      CHECK(fold(table, r));
+    slot.clear();
+    for (usize c = 0; c < table.checks().size(); ++c) {
+      Read r = take_check(table, c);
+      say(r, 0, 32.0f);
+      r.readings[0].flags |= water_live::k_reading_outside;
+      if (r.check.tick >= 90) r.readings[0].flags |= k_need_east;
+      slot.push_back(r);
+    }
+  }
+  REQUIRE(east.size() == 3u);
+  CHECK(east[0].kind == TileChangeKind::wake);
+  CHECK(east[0].tick_lo == 0u);
+  CHECK(east[1].kind == TileChangeKind::retire);
+  CHECK(east[1].tick_lo == 120u);
+  CHECK(east[2].kind == TileChangeKind::wake);
+  CHECK(east[2].tick_lo == 140u);
+  CHECK(table.stats().wakes_by_need == 1u);
+  CHECK(table.stats().late == 2u);
+  CHECK(table.stats().most_late_ticks == 30u);
+}
+
 TEST_CASE("water_live: a tile that retires and wakes at one tick is one change") {
   // The settle of the case above read in time, due at 120, and an event at 120: the reference
   // retires the tile and wakes it. On the card the two would be two groups of one dispatch over one

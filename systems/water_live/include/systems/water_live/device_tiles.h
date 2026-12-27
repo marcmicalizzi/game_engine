@@ -17,6 +17,8 @@
 // recording read, so a check is read when its slot comes round and never waited for. With `s` slots
 // and `n` ticks a frame a check's decisions meet `prepare` at most n (s + 1) ticks after the check,
 // so none is late while n (s + 1) <= `k_check_ticks`: ten ticks a frame at two slots, six at four.
+// Where the frames are uneven it is the ticks of any s + 1 frames in a row that must come to at
+// most `k_check_ticks`: one long frame can make a decision late at a low average.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>

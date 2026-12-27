@@ -264,8 +264,9 @@ bool TileTable::fold(const TileCheck& check, std::span<const u32> tiles,
   last_folded_ = check.tick;
   ++stats_.checks_read;
   const u64 apply_at = check.tick + k_check_ticks;
-  // The needs. A neighbour this check read was awake at its tick, whatever it is now: needed, it
-  // does not settle here. One it did not read slept, and is woken.
+  // The needs. A neighbour this check read and that is awake still does not settle here. One it did
+  // not read slept, and is woken; so is one a late settle has retired since the check, which the
+  // reference had retired before it and woke by it.
   read_.assign(tile_count(), u8{0});
   needed_.assign(tile_count(), u8{0});
   for (const u32 tile : tiles)
@@ -276,7 +277,7 @@ bool TileTable::fold(const TileCheck& check, std::span<const u32> tiles,
       const i32 nb = neighbour(r.tile, side);
       if (nb < 0) continue;
       const u32 to = static_cast<u32>(nb);
-      if (read_[to] != 0) {
+      if (read_[to] != 0 && tiles_[to].awake) {
         needed_[to] = 1;
         continue;
       }
