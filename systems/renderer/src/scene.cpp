@@ -3829,9 +3829,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // **Several meshes and no instance is refused** (W444): the load's own instance is of mesh 0, so
   // the rest would be loaded and never drawn, with nothing said. A streamed world's list may be
   // empty: its reader left the placement entries in `streamed`, and their tiles place the meshes.
+  // A grid is copies of mesh 0 too, and is refused the same way.
   // The caller's list is what is asked, not `resolved`'s, which the streamed tail takes from.
-  if (desc.meshes.size() > 1 && desc.instances.empty() && desc.grid_instances <= 1 &&
-      desc.streamed.empty()) {
+  if (desc.meshes.size() > 1 && desc.instances.empty() && desc.streamed.empty()) {
     error = "SceneDesc::instances must name every instance of a scene of more than one mesh: " +
             std::to_string(desc.meshes.size()) + " meshes and " +
             std::to_string(desc.instances.size()) + " instances";

@@ -774,8 +774,9 @@ struct SceneDesc {
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
   // Empty: one identity instance of mesh 0. With more than one mesh the load refuses an empty list
-  // (W444), unless `grid_instances` is over 1 or `streamed` holds entries, whose tiles place the
-  // meshes. A scene file's reader names one a mesh itself (`read_scene_file`).
+  // (W444), a `grid_instances` grid's too (copies of mesh 0), unless `streamed` holds entries,
+  // whose tiles place the meshes. A scene file's reader names one a mesh itself
+  // (`read_scene_file`).
   Vector<SceneInstance> instances;
   // **The sward's paint blocks** (G308 stage 2; docs/experiments/sward-brush-paint.md): a placement
   // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
@@ -1042,8 +1043,9 @@ struct SceneFileOptions {
 // `{"meshes":[{"path":"..."}],"instances":[{"mesh":0,"translation":[x,y,z],"rotation":[x,y,z,w],
 // "scale":[x,y,z]}]}` — is a valid scene of the same type and reads exactly as it always did.
 // Mesh paths resolve against the file's own directory, so a scene file is movable as a unit; an
-// empty instance list gives one identity instance of every mesh. The terrain, when present, is
-// the last mesh and has one identity instance, after the file's own.
+// empty instance list gives one identity instance of each of the file's own meshes, when it has no
+// scatters, ruins or placements either. The terrain, when present, is the last mesh and has one
+// identity instance, after the file's own.
 bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error);
 bool read_scene_file(const std::string& path, const SceneFileOptions& options, SceneDesc& out,
                      std::string& error);

@@ -354,7 +354,7 @@ TEST_CASE("cooked load: a scene of more meshes than the job queues hold runs not
 // that compared two such pictures held nothing of its second mesh. Refused, with both counts; one
 // mesh with no instance is still placed once, named instances are the caller's, and a streamed
 // world's list may be empty, since the entries in `streamed` place its meshes by tile. No device.
-TEST_CASE("load: several meshes and no instance is refused, a streamed world's empty list is not") {
+TEST_CASE("load: several meshes with no instance are refused unless a streamed world places them") {
   const test::TempDir tmp("load_no_instance");
   REQUIRE(tmp.ok());
   std::string error;
@@ -380,6 +380,9 @@ TEST_CASE("load: several meshes and no instance is refused, a streamed world's e
   CHECK(error ==
         "SceneDesc::instances must name every instance of a scene of more than one mesh: "
         "2 meshes and 0 instances");
+  SceneDesc grid = two;
+  grid.grid_instances = 2;  // copies of mesh 0 alone
+  CHECK_FALSE(load_scene(grid, refused, error));
 
   SceneDesc named = two;
   named.instances.push_back(SceneInstance{0, Transform3::identity()});
@@ -390,7 +393,8 @@ TEST_CASE("load: several meshes and no instance is refused, a streamed world's e
   CHECK(placed.instances[0].mesh == 0u);
   CHECK(placed.instances[1].mesh == 1u);
 
-  // As a scene file's reader leaves a streamed entry: its meshes loaded, none of its instances.
+  // As a scene file's reader leaves a streamed entry, as far as the list goes: its meshes loaded,
+  // none of its instances.
   SceneDesc world = two;
   StreamedPlacements entry;
   entry.generator = "test";
