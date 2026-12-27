@@ -11,7 +11,8 @@ enum SwitchTiming : u8 {
   /// next comes in.
   AtOnce = 0
   /// Not in a place a player is in: there, once they have gone and come back. **Not built**: a
-  /// switch that asks for it takes effect as it was authored and refuses every change by name.
+  /// document with a switch that asks for it is refused by this name where its switches are read,
+  /// so a world never runs with one.
   OnceLeft = 1
 }
 

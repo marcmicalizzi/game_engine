@@ -692,10 +692,9 @@ TEST_CASE("world layers: what a system asks for is applied after its tick and is
 TEST_CASE("world layers: a refused switch changes nothing and says why") {
   doc::Document d = village();
   layer_switch(d, 102, "village.rebuilt", "rebuilt", false);
-  layer_switch(d, 103, "camp", "base", true, "OnceLeft");
   Rig rig(d);
   rig.bind();
-  REQUIRE(rig.switches.size() == 4);
+  REQUIRE(rig.switches.size() == 3);
   rig.look_from(0.0f, 0.0f);
   rig.take();
   const u64 before = rig.hash().value;
@@ -705,10 +704,6 @@ TEST_CASE("world layers: a refused switch changes nothing and says why") {
   CHECK(says(rig.refused({good, LayerChange{id_of(k_hut), false}}), "no layer switch"));
   CHECK(says(rig.refused({good, good}), "named twice"));
   CHECK(says(rig.refused({good, LayerChange{id_of(102), true}}), "'rebuilt'"));
-  // The policy that is not built is refused by its name.
-  const std::string once_left = rig.refused({good, LayerChange{id_of(103), false}});
-  CHECK(says(once_left, "OnceLeft"));
-  CHECK(says(once_left, "'camp'"));
   CHECK(rig.hash().value == before);
 
   // The document refuses the world's write-back: the hut would lose what was done to it.
@@ -722,7 +717,7 @@ TEST_CASE("world layers: a refused switch changes nothing and says why") {
   CHECK_FALSE(rig.holds(k_ruin));
   CHECK(rig.take().empty());
   CHECK(rig.states() == 0);
-  CHECK(rig.switches.stats().refused == 5);
+  CHECK(rig.switches.stats().refused == 4);
   CHECK(rig.switches.stats().switched == 0);
 
   // No store: every switch stands as it was authored.
@@ -736,6 +731,48 @@ TEST_CASE("world layers: a refused switch changes nothing and says why") {
   none.store = &closed;
   CHECK_FALSE(rig.switches.bind(none, error));
   CHECK(says(error, "not open"));
+}
+
+TEST_CASE("world layers: a switch that asks for OnceLeft is refused by name on every road") {
+  // As it is read for a world: nothing is bound.
+  doc::Document asks = village();
+  layer_switch(asks, 103, "camp", "base", true, "OnceLeft");
+  Rig none(asks);
+  std::string error;
+  CHECK_FALSE(none.switches.bind(none.binding(), error));
+  CHECK(says(error, "OnceLeft"));
+  CHECK(says(error, "'camp'"));
+  CHECK(none.switches.size() == 0);
+
+  // And as an author's edit of a running world's document, with a change of `shown` beside it: the
+  // edit is not half taken, and the hut stands.
+  doc::Document d = village();
+  Rig rig(d);
+  rig.bind();
+  rig.look_from(0.0f, 0.0f);
+  REQUIRE(rig.holds(k_hut));
+  rig.take();
+  set_in(d, k_base, k_before_switch, "timing", JsonValue("OnceLeft"));
+  set_in(d, k_base, k_before_switch, "shown", JsonValue(false));
+  LayerSwitchReport report;
+  for (u32 call = 0; call < 2; ++call) {
+    CAPTURE(call);  // the second is refused as well: a refused edit is not forgotten
+    error.clear();
+    CHECK_FALSE(rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report,
+                                     error));
+    CHECK(says(error, "OnceLeft"));
+    CHECK(says(error, "'village.before'"));
+    CHECK(rig.switches.shown(id_of(k_before_switch)));
+    CHECK(rig.holds(k_hut));
+    CHECK(rig.take().empty());
+  }
+  // With the policy that is built, the rest of the edit is followed.
+  set_in(d, k_base, k_before_switch, "timing", JsonValue("AtOnce"));
+  REQUIRE_MESSAGE(rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report,
+                                       error),
+                  error);
+  CHECK(report.switched == 1);
+  CHECK_FALSE(rig.holds(k_hut));
 }
 
 TEST_CASE("world layers: two switches on one layer are refused naming both") {

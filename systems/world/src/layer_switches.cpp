@@ -173,6 +173,17 @@ bool LayerSwitches::read_switches(std::span<const Id128> ids, Vector<Switch>& ou
         error += ": " + ctx.diagnostics[0].path + ": " + ctx.diagnostics[0].message;
       return false;
     }
+    // A policy that is not built is refused here, where a switch is read, and not where one is
+    // changed: an author's edit reaches a layer by `refresh` as a game's call does by `apply`, and
+    // a policy kept on one of the two roads is one nobody can rely on.
+    switch (read.authored.timing) {
+      case SwitchTiming::AtOnce: break;
+      case SwitchTiming::OnceLeft:
+        error = "the switch " + quoted_name(read.authored.name) +
+                " asks for OnceLeft, a change only once the player has left, which is not built: "
+                "AtOnce is";
+        return false;
+    }
     out.push_back(std::move(read));
   }
   std::sort(out.begin(), out.end(),
@@ -337,14 +348,6 @@ bool LayerSwitches::plan(std::span<const LayerChange> changes, Vector<LayerChang
               ", which the document does not have";
       return false;
     }
-    // The seam for when a change is seen: a later policy takes its own way from here.
-    switch (s->authored.timing) {
-      case SwitchTiming::AtOnce: break;
-      case SwitchTiming::OnceLeft:
-        error = name + " asks for OnceLeft, a change only once the player has left, which is not "
-                       "built: AtOnce is";
-        return false;
-    }
     if (shown_now(*s) != change.shown) wanted.push_back(change);
   }
   return true;
@@ -435,6 +438,8 @@ bool LayerSwitches::apply(std::span<const LayerChange> changes, SimTick tick, Ga
     state->shown = change.shown;
     state->tick = tick.value;
   }
+  // The seam for when a change is seen (`SwitchTiming`), here and at the end of `refresh`: every
+  // switch read is `AtOnce`, and a later policy holds its layers back from `hide`.
   Vector<std::string> hidden;
   hidden_layers(switches_, hidden);
   hide(std::move(hidden), report.world);
