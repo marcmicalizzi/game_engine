@@ -447,7 +447,9 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
 // block (absent or null); on, the block counts every census frame, and the timed pass's visible
 // pairs are the same in both, since the census reads after the timed pass and never inside it.
 // The `reach` block (W430; renderer/reach_census.h) under its own tunable is held to the same, and
-// a third flight with that tunable alone shows that neither block comes with the other's.
+// a third flight with that tunable alone shows that neither block comes with the other's. The
+// fourth is the third with traced shadows, where the census traces its own rays
+// (path_trace_reach.slang): a device that cannot trace them leaves it out and says so.
 TEST_CASE("engine-view: the census's coverage and reach blocks are there with their tunables") {
   const test::TempDir tmp("engine_view_coverage");
   const std::string scene = tmp.file("scene.json");
@@ -488,8 +490,12 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
     REQUIRE(clusters->find("count") != nullptr);
     return number_of(*clusters, "count");
   };
-  JsonValue summaries[3];  // both off, both on, the reach census alone
-  for (u32 on = 0; on < 3; ++on) {
+  // Both off, both on, the reach census alone, and the reach census alone with traced shadows.
+  constexpr u32 k_flights = 4;
+  constexpr u32 k_traced = 3;
+  JsonValue summaries[k_flights];
+  bool traced = true;
+  for (u32 on = 0; on < k_flights; ++on) {
     CAPTURE(on);
     const std::string jsonl = tmp.file("run" + std::to_string(on) + ".jsonl");
     const std::string tunable =
@@ -516,9 +522,18 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
                           "--height",
                           "90",
                           "--shadows",
-                          "off",
+                          on == k_traced ? "rt" : "off",
                           "--ddc",
                           tmp.file("ddc")});
+    if (run.exit_code == 3 && on == k_traced) {
+      // Three flights have drawn on this device, so all it can lack here is what shadow rays need.
+      const bool no_rays = run.output.find("cannot trace rays") != std::string::npos ||
+                           run.output.find("ray queries") != std::string::npos;
+      REQUIRE_MESSAGE(no_rays, run.output);
+      MESSAGE("the traced flight is unavailable here: " << run.output);
+      traced = false;
+      break;
+    }
     if (run.exit_code == 3) {
       MESSAGE("engine-view unavailable here: " << run.output);
       return;
@@ -542,6 +557,7 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   const JsonValue* reach_on = summaries[1].find("reach");
   REQUIRE(reach_on != nullptr);
   REQUIRE_FALSE(reach_on->is_null());
+  REQUIRE(walk_clusters_of(*reach_on, "drawn") > 0);  // the premise: the flight drew something
   CHECK(number_of(*reach_on, "frames") == 6);
   CHECK(number_of(*reach_on, "frames_with_rays") == 0);  // no shadows, so no structures to trace
   // Each block answers to its own tunable: with the reach census alone there is no `coverage`.
@@ -551,13 +567,23 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   const JsonValue* reach_alone = summaries[2].find("reach");
   REQUIRE(reach_alone != nullptr);
   REQUIRE_FALSE(reach_alone->is_null());
+  REQUIRE(walk_clusters_of(*reach_alone, "drawn") > 0);
   CHECK(number_of(*reach_alone, "frames") == 6);
+  // With traced shadows the census's own rays ran in every frame, and hit something.
+  if (traced) {
+    const JsonValue* reach_traced = summaries[k_traced].find("reach");
+    REQUIRE(reach_traced != nullptr);
+    REQUIRE_FALSE(reach_traced->is_null());
+    REQUIRE(walk_clusters_of(*reach_traced, "drawn") > 0);
+    REQUIRE(number_of(*reach_traced, "frames") == 6);
+    REQUIRE(number_of(*reach_traced, "frames_with_rays") == 6);
+    REQUIRE(walk_clusters_of(*reach_traced, "hit") > 0);
+  }
   // The timed pass is the same flight either way.
   const JsonValue* pairs_off = summaries[0].find("visible_pairs");
   const JsonValue* pairs_on = summaries[1].find("visible_pairs");
   REQUIRE(pairs_off != nullptr);
   REQUIRE(pairs_on != nullptr);
-  REQUIRE(walk_clusters_of(*reach_on, "drawn") > 0);  // the premise: the flight drew something
   const JsonValue* median_off = pairs_off->find("median");
   const JsonValue* median_on = pairs_on->find("median");
   REQUIRE(median_off != nullptr);
@@ -567,7 +593,6 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   CHECK(median_off->get_f64(a));
   CHECK(median_on->get_f64(b));
   CHECK(a == b);
-  REQUIRE(walk_clusters_of(*reach_alone, "drawn") > 0);
 }
 
 // `--deform identity` fills the per-frame vertex pool with the rest pose, so the picture and the
