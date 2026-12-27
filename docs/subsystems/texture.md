@@ -559,7 +559,13 @@ scale against the uncapped scene, byte for byte ("a mesh the tail places at twic
 container less the images it carries), `texture_bytes` (every sampled image's whole built chain in
 the format its slots ask for, what a load uploads), and per image its size, format, `built_bytes`,
 `surface_m2`, `uv_area`, `uv_per_m`, `uv_per_m_mean`, and `texels_per_m` (and its mean) at level 0
-and scale 1. With the table above that is a budget read before any scene is loaded.
+and scale 1. With the table above that is a budget read before any scene is loaded. Two fields say
+what the texture bound would do (W445; "Stage 1: the bound, built" below): per image
+**`uv_per_m_least`**, the smallest density of any triangle of any level with no share of the surface
+let off (`texture::least_cluster_density`), and over them **`images_at_zero_density`**, how many are
+0 and so whole at every distance (an image no triangle samples is 0 too, and its `triangles` say so).
+`--no-image-files` opens no image file the container names: the images it does not carry then have no
+size, bytes or `texels_per_m`, as an unreadable one has none, and `texture_bytes` leaves them out.
 
 **Triangles are not capped yet.** The cluster DAG already draws only what the pixel needs; what is
 paid whole is the finest level in memory. Measured on a 27,918-triangle, 20 cm sphere (the densest
