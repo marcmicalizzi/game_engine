@@ -1095,6 +1095,7 @@ class SceneRenderer {
   // The geometry residency this renderer drives; inactive for a scene uploaded whole. A caller
   // that wants to measure convergence from cold calls `reset_residency()` on it.
   GeometryStreamer& streamer() noexcept { return streamer_; }
+  const GeometryStreamer& streamer() const noexcept { return streamer_; }
   gfx::ShaderLibrary& shaders() noexcept { return shaders_; }
   // The renderer's own color target; null when it was created without one.
   const gfx::ImageResource& color_target() const noexcept { return color_; }

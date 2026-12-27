@@ -1891,6 +1891,7 @@ void describe_run(const renderer::SceneData& scene_data, const Options& options,
   summary.clusters = scene_data.cluster_count();
   if (view.valid()) renderer::summarize_stats(view.stats(), summary);
   renderer::summarize_textures(gpu_scene, summary.textures);
+  renderer::summarize_geometry(gpu_scene, view.streamer(), summary.geometry.emplace());
   // Offscreen's target; a window's run puts its swapchain's in after this.
   summary.output = output_summary(view, resolved, options, nullptr);
 }

@@ -102,6 +102,8 @@ engine_module(NAME renderer LAYER systems
           src/handoff_band.cpp
           # W407: what stands overhead round the eye, made by whoever reads it (overhead_map.h).
           src/overhead_map.cpp
+          # W202: how large a streamed scene's page pool is, arithmetic only (page_pool.h).
+          src/page_pool.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp
           # R425: the static morph weights, told to a frame place when its turn comes.
@@ -125,6 +127,8 @@ target_include_directories(engine_renderer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/streaming_tests.cpp
                     # T187: counts a scene or a camera path states, refused past their bounds.
                     tests/hostile_scene_tests.cpp
+                    # W202: what a page pool over thousands of small meshes holds, counted.
+                    tests/page_pool_tests.cpp
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp

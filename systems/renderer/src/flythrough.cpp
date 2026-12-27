@@ -8,6 +8,8 @@
 #include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flythrough.h>
+#include <systems/renderer/page_pool.h>
+#include <systems/renderer/page_source.h>
 
 #include <algorithm>
 #include <cmath>
@@ -473,6 +475,56 @@ void summarize_textures(const GpuScene& scene, scene::FlythroughTextures& out) {
           : bound.feedback_ms_total / static_cast<f64>(bound.feedback_frames);
   out.residency_feedback_ms_max = bound.feedback_ms_max;
   out.residency_worst_demote_ms = bound.worst_demote_ms;
+}
+
+void summarize_geometry(const GpuScene& scene, const GeometryStreamer& streamer,
+                        scene::FlythroughGeometry& out) {
+  out = scene::FlythroughGeometry{};
+  const SceneData& data = scene.data();
+  const geometry::ClusterMesh& mesh = data.lod.mesh;
+  const bool ray_tracing = scene.indices8.buffer.valid();
+  out.streamed = scene.streamed();
+  out.meshes = static_cast<u32>(data.parts.size());
+  out.table_bytes = scene.clusters.size + scene.lods.size + scene.meshes.size;
+  out.payload_bytes = scene.quantized.size + scene.attributes.size + scene.triangles.size +
+                      scene.vertices.size + scene.indices8.size;
+  out.arena_bytes = scene.mesh_room().bytes + scene.terrain_ring_bytes();
+  u64 vertices = 0;
+  u64 triangles = 0;
+  for (const geometry::ClusterDesc& cluster : mesh.clusters) {
+    vertices += cluster.vertex_count;
+    triangles += cluster.triangle_count;
+  }
+  out.payload_whole_bytes = pool_payload_bytes(vertices, triangles, ray_tracing);
+  out.payload_used_bytes = out.payload_whole_bytes;
+  out.host_table_bytes = u64{mesh.clusters.capacity()} * sizeof(geometry::ClusterDesc) +
+                         u64{data.lod.lod.capacity()} * sizeof(geometry::ClusterLodDesc);
+  out.host_payload_bytes = paged_stream_bytes(data);
+  if (!scene.streamed()) return;
+
+  out.pages = scene.page_count();
+  out.slots = scene.page_slots();
+  // Off the buffers and not by the plan's formula, so a stream added to the pool is in it: a paged
+  // scene has no arenas, and every stream of its pool is so many bytes a slot.
+  out.slot_bytes = out.slots > 0 ? out.payload_bytes / out.slots : 0u;
+  u64 held_vertices = 0;
+  u64 held_triangles = 0;
+  for (u32 p = 0; p < scene.page_count(); ++p) {
+    const geometry::ClusterPageDesc& page = data.pages.pages[p];
+    out.pinned_pages += (page.flags & geometry::k_page_root) != 0 ? 1u : 0u;
+    if (streamer.slot_of_page(p) == GeometryStreamer::k_no_page_slot) continue;
+    held_vertices += page.vertex_count;
+    held_triangles += page.triangle_count;
+  }
+  out.payload_used_bytes = pool_payload_bytes(held_vertices, held_triangles, ray_tracing);
+  out.page_table_bytes = scene.page_table.size + scene.page_of_cluster.size +
+                         scene.page_children.size + scene.residency.size + scene.page_used.size +
+                         scene.page_requests.size + scene.request_count.size +
+                         scene.request_mask.size + scene.stream_params.size;
+  out.staging_bytes = scene.page_stage.size;
+  for (u32 slot = 0; slot < streamer.feedback_slots(); ++slot)
+    out.staging_bytes += streamer.feedback(slot).size;
+  out.host_source_bytes = streamer.source_bytes();
 }
 
 bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const FlightOptions& options,

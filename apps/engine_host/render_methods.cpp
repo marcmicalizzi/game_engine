@@ -1406,6 +1406,7 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
     renderer::summarize_stats(scene->view->stats(), summary);
     summary.pair_breakdown = scene->gpu->pair_summary();
     renderer::summarize_textures(*scene->gpu, summary.textures);
+    renderer::summarize_geometry(*scene->gpu, scene->view->streamer(), summary.geometry.emplace());
     JsonValue machine = JsonValue::object();
     machine.set("start", bench::machine_state_json(machine_start));
     machine.set("end", bench::machine_state_json(machine_end));
