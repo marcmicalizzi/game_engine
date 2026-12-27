@@ -205,8 +205,8 @@ gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer
   params.lamp_count = renderer.stats().fire_lights + renderer.stats().lamp_lights;
   params.lamps = params.lamp_count != 0 ? renderer.frame_lamps_address() : 0;
   // The ground's wetness (R344), by the words the frame's resolve was given (record_frame): the
-  // records, the grids of the place that frame wrote — the one before the next recording's — and the
-  // clocks at the same world time.
+  // records, the grids of the place that frame wrote — the one before the next recording's — and
+  // the clocks at the same world time.
   if (scene_wets_ground(scene)) {
     const FramePlace drawn = FramePlaces::before(renderer.frame_places().write());
     params.water_shores = scene.water_shores_address();

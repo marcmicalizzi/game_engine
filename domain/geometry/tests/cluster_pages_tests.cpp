@@ -394,10 +394,10 @@ TEST_CASE("cluster pages: the partition from the descriptors is the builder's ow
     Vector<u32> page_of;
     u32 page_count = 0;
     const Vector<u32> before_bytes = bytes_of(before);
-    REQUIRE_MESSAGE(partition_cluster_pages(lods_of(before, 0, count),
-                                            span_of(before_bytes, 0, count), options, page_of,
-                                            page_count, &error),
-                    error);
+    REQUIRE_MESSAGE(
+        partition_cluster_pages(lods_of(before, 0, count), span_of(before_bytes, 0, count), options,
+                                page_of, page_count, &error),
+        error);
     CHECK(page_count == pages.pages.size());
     u32 differ = 0;
     for (u32 c = 0; c < count; ++c)
@@ -405,10 +405,10 @@ TEST_CASE("cluster pages: the partition from the descriptors is the builder's ow
     CHECK(differ == 0);
 
     const Vector<u32> after_bytes = bytes_of(after);
-    REQUIRE_MESSAGE(partition_cluster_pages(lods_of(after, 0, count),
-                                            span_of(after_bytes, 0, count), options, page_of,
-                                            page_count, &error),
-                    error);
+    REQUIRE_MESSAGE(
+        partition_cluster_pages(lods_of(after, 0, count), span_of(after_bytes, 0, count), options,
+                                page_of, page_count, &error),
+        error);
     CHECK(page_count == pages.pages.size());
     differ = 0;
     for (u32 c = 0; c < count; ++c)
