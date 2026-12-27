@@ -23,47 +23,33 @@
 // call in any value written but the exact ones (`floor`, `fabs`). So the kit is the same files on
 // every toolchain, as the content build's own output is, and a scene that names them measures the
 // same meshes on every machine.
+//
+// The vector, the noise, the mesh of parts and the glTF writer are kit_gltf.h's, which the town kit
+// (town_kit_commands.cpp) writes its files with too.
 #include "content_commands.h"
+#include "kit_gltf.h"
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/json/json.h>
-#include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 
 #include <cmath>
 #include <cstdio>
-#include <initializer_list>
-#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::content {
 
 namespace {
 
+using namespace kit;
+
 constexpr int k_exit_ok = 0;
 constexpr int k_exit_error = 1;
 constexpr int k_exit_usage = 2;
-
-struct V3 {
-  f64 x = 0.0;
-  f64 y = 0.0;
-  f64 z = 0.0;
-};
-
-V3 operator+(V3 a, V3 b) { return V3{a.x + b.x, a.y + b.y, a.z + b.z}; }
-V3 operator-(V3 a, V3 b) { return V3{a.x - b.x, a.y - b.y, a.z - b.z}; }
-V3 operator*(V3 a, f64 s) { return V3{a.x * s, a.y * s, a.z * s}; }
-f64 dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 cross(V3 a, V3 b) {
-  return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-V3 unit(V3 a) {
-  const f64 len = std::sqrt(dot(a, a));
-  return len > 0.0 ? a * (1.0 / len) : V3{0.0, 1.0, 0.0};
-}
 
 // cos and sin of k * 7.5 degrees, k = 0..48 (48 is 0 again, written as 0 so a seam closes exactly):
 // 7.5 degrees by halving 30 twice, then a rotation by it, in doubles. Only sqrt, so the same bits
@@ -92,63 +78,7 @@ const Circle& circle() {
   return table;
 }
 
-// The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
-// `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
-u32 hash3(u32 x, u32 y, u32 seed) {
-  u32 h = x * 0x8da6b343u ^ y * 0xd8163841u ^ seed * 0xcb1ab31fu;
-  h ^= h >> 16;
-  h *= 0x7feb352du;
-  h ^= h >> 15;
-  h *= 0x846ca68bu;
-  h ^= h >> 16;
-  return h;
-}
-
-f64 unit_hash(u32 x, u32 y, u32 seed) {
-  return static_cast<f64>(hash3(x, y, seed) >> 8) * (1.0 / 16777216.0);
-}
-
-f64 smooth(f64 t) { return t * t * (3.0 - 2.0 * t); }
-
-// Value noise of period `period` lattice cells over [0, 1), so a texture tiles.
-f64 noise2(f64 u, f64 v, u32 period, u32 seed) {
-  const f64 x = u * static_cast<f64>(period);
-  const f64 y = v * static_cast<f64>(period);
-  const f64 fx = std::floor(x);
-  const f64 fy = std::floor(y);
-  const u32 x0 = static_cast<u32>(static_cast<i64>(fx) % static_cast<i64>(period));
-  const u32 y0 = static_cast<u32>(static_cast<i64>(fy) % static_cast<i64>(period));
-  const u32 x1 = (x0 + 1) % period;
-  const u32 y1 = (y0 + 1) % period;
-  const f64 tx = smooth(x - fx);
-  const f64 ty = smooth(y - fy);
-  const f64 a = unit_hash(x0, y0, seed) + (unit_hash(x1, y0, seed) - unit_hash(x0, y0, seed)) * tx;
-  const f64 b = unit_hash(x0, y1, seed) + (unit_hash(x1, y1, seed) - unit_hash(x0, y1, seed)) * tx;
-  return a + (b - a) * ty;
-}
-
-f64 clamp01(f64 v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
-u8 byte(f64 v) { return static_cast<u8>(clamp01(v) * 255.0 + 0.5); }
-
 // --- images ---------------------------------------------------------------------------------
-
-struct Image {
-  u32 width = 0;
-  u32 height = 0;
-  std::vector<u8> rgba;
-  void resize(u32 w, u32 h) {
-    width = w;
-    height = h;
-    rgba.assign(static_cast<usize>(w) * h * 4, 0);
-  }
-  void put(u32 x, u32 y, f64 r, f64 g, f64 b, f64 a) {
-    u8* p = rgba.data() + (static_cast<usize>(y) * width + x) * 4;
-    p[0] = byte(r);
-    p[1] = byte(g);
-    p[2] = byte(b);
-    p[3] = byte(a);
-  }
-};
 
 // A twig along the card's u with 18 leaves, alternate, 55 degrees off it, longest at the twig's
 // base, and one at its tip: alpha 1 on the leaves and the twig, 0 off them with a one-texel soft
@@ -295,71 +225,6 @@ void ground(Image& image) {
 }
 
 // --- meshes ---------------------------------------------------------------------------------
-
-struct Primitive {
-  std::vector<f32> positions;  // xyz
-  std::vector<f32> normals;    // xyz
-  std::vector<f32> uvs;        // uv
-  std::vector<u32> indices;
-  u32 material = 0;
-
-  u32 vertex(V3 p, V3 n, f64 u, f64 v) {
-    const u32 index = static_cast<u32>(positions.size() / 3);
-    positions.push_back(static_cast<f32>(p.x));
-    positions.push_back(static_cast<f32>(p.y));
-    positions.push_back(static_cast<f32>(p.z));
-    const V3 m = unit(n);
-    normals.push_back(static_cast<f32>(m.x));
-    normals.push_back(static_cast<f32>(m.y));
-    normals.push_back(static_cast<f32>(m.z));
-    uvs.push_back(static_cast<f32>(u));
-    uvs.push_back(static_cast<f32>(v));
-    return index;
-  }
-  V3 at(u32 i) const {
-    return V3{static_cast<f64>(positions[i * 3]), static_cast<f64>(positions[i * 3 + 1]),
-              static_cast<f64>(positions[i * 3 + 2])};
-  }
-  void triangle(u32 a, u32 b, u32 c) {
-    indices.push_back(a);
-    indices.push_back(b);
-    indices.push_back(c);
-  }
-  // Two triangles a b c, a c d, wound counter-clockwise seen from the side `facing` points to.
-  void quad(u32 a, u32 b, u32 c, u32 d, V3 facing) {
-    const V3 pa = at(a);
-    const V3 pb = at(b);
-    const V3 pc = at(c);
-    if (dot(cross(pb - pa, pc - pa), facing) >= 0.0) {
-      triangle(a, b, c);
-      triangle(a, c, d);
-    } else {
-      triangle(a, c, b);
-      triangle(a, d, c);
-    }
-  }
-  u32 triangles() const { return static_cast<u32>(indices.size() / 3); }
-};
-
-struct Material {
-  std::string name;
-  std::string image;  // PNG beside the file; empty: the factor alone
-  f64 color[4] = {1.0, 1.0, 1.0, 1.0};
-  f64 roughness = 0.9;
-  bool masked = false;
-  bool clamp = false;  // a card: its UVs are [0, 1] and must not wrap
-};
-
-struct Mesh {
-  std::vector<Primitive> primitives;
-  std::vector<Material> materials;
-  u32 triangles() const {
-    u32 t = 0;
-    for (const Primitive& p : primitives)
-      t += p.triangles();
-    return t;
-  }
-};
 
 // A tube from `p0` (radius r0) to `p1` (radius r1) with `sides` sides (a divisor of 48) and
 // `rings` rings, its texture wrapping `wraps` times round and repeating every `v_metres` along it.
@@ -632,181 +497,6 @@ void make_ground(Mesh& mesh) {
     }
 }
 
-// --- the glTF writer ------------------------------------------------------------------------
-
-void append(std::string& bin, const void* data, usize bytes) {
-  bin.append(static_cast<const char*>(data), bytes);
-  while (bin.size() % 4 != 0)
-    bin.push_back('\0');
-}
-
-JsonValue numbers(std::initializer_list<f64> values) {
-  JsonValue a = JsonValue::array();
-  for (const f64 v : values)
-    a.push_back(JsonValue(v));
-  return a;
-}
-
-bool write_mesh(const std::string& dir, const std::string& stem, const Mesh& mesh,
-                std::string& error) {
-  std::string bin;
-  JsonValue views = JsonValue::array();
-  JsonValue accessors = JsonValue::array();
-  auto add_view = [&](const void* data, usize bytes, u64 target) {
-    JsonValue view = JsonValue::object();
-    view.set("buffer", JsonValue(u64{0}));
-    view.set("byteOffset", JsonValue(static_cast<u64>(bin.size())));
-    view.set("byteLength", JsonValue(static_cast<u64>(bytes)));
-    view.set("target", JsonValue(target));
-    append(bin, data, bytes);
-    views.push_back(std::move(view));
-    return static_cast<u64>(views.size() - 1);
-  };
-  auto add_accessor = [&](u64 view, u64 component, u64 count, const char* type) {
-    JsonValue a = JsonValue::object();
-    a.set("bufferView", JsonValue(view));
-    a.set("componentType", JsonValue(component));
-    a.set("count", JsonValue(count));
-    a.set("type", JsonValue(type));
-    accessors.push_back(std::move(a));
-    return static_cast<u64>(accessors.size() - 1);
-  };
-  JsonValue primitives = JsonValue::array();
-  for (const Primitive& p : mesh.primitives) {
-    const u64 count = p.positions.size() / 3;
-    const u64 pos = add_accessor(add_view(p.positions.data(), p.positions.size() * 4, 34962), 5126,
-                                 count, "VEC3");
-    f32 lo[3] = {p.positions[0], p.positions[1], p.positions[2]};
-    f32 hi[3] = {lo[0], lo[1], lo[2]};
-    for (usize i = 0; i < p.positions.size(); ++i) {
-      lo[i % 3] = p.positions[i] < lo[i % 3] ? p.positions[i] : lo[i % 3];
-      hi[i % 3] = p.positions[i] > hi[i % 3] ? p.positions[i] : hi[i % 3];
-    }
-    accessors[static_cast<usize>(pos)].set(
-        "min",
-        numbers({static_cast<f64>(lo[0]), static_cast<f64>(lo[1]), static_cast<f64>(lo[2])}));
-    accessors[static_cast<usize>(pos)].set(
-        "max",
-        numbers({static_cast<f64>(hi[0]), static_cast<f64>(hi[1]), static_cast<f64>(hi[2])}));
-    const u64 nrm =
-        add_accessor(add_view(p.normals.data(), p.normals.size() * 4, 34962), 5126, count, "VEC3");
-    const u64 uv =
-        add_accessor(add_view(p.uvs.data(), p.uvs.size() * 4, 34962), 5126, count, "VEC2");
-    const u64 idx = add_accessor(add_view(p.indices.data(), p.indices.size() * 4, 34963), 5125,
-                                 p.indices.size(), "SCALAR");
-    JsonValue attributes = JsonValue::object();
-    attributes.set("POSITION", JsonValue(pos));
-    attributes.set("NORMAL", JsonValue(nrm));
-    attributes.set("TEXCOORD_0", JsonValue(uv));
-    JsonValue prim = JsonValue::object();
-    prim.set("attributes", std::move(attributes));
-    prim.set("indices", JsonValue(idx));
-    prim.set("material", JsonValue(static_cast<u64>(p.material)));
-    primitives.push_back(std::move(prim));
-  }
-  JsonValue materials = JsonValue::array();
-  JsonValue images = JsonValue::array();
-  JsonValue textures = JsonValue::array();
-  for (const Material& m : mesh.materials) {
-    JsonValue pbr = JsonValue::object();
-    pbr.set("baseColorFactor", numbers({m.color[0], m.color[1], m.color[2], m.color[3]}));
-    pbr.set("metallicFactor", JsonValue(0.0));
-    pbr.set("roughnessFactor", JsonValue(m.roughness));
-    if (!m.image.empty()) {
-      JsonValue image = JsonValue::object();
-      image.set("uri", JsonValue(m.image));
-      images.push_back(std::move(image));
-      JsonValue texture = JsonValue::object();
-      texture.set("source", JsonValue(static_cast<u64>(images.size() - 1)));
-      texture.set("sampler", JsonValue(static_cast<u64>(m.clamp ? 1 : 0)));
-      textures.push_back(std::move(texture));
-      JsonValue info = JsonValue::object();
-      info.set("index", JsonValue(static_cast<u64>(textures.size() - 1)));
-      pbr.set("baseColorTexture", std::move(info));
-    }
-    JsonValue material = JsonValue::object();
-    material.set("name", JsonValue(m.name));
-    material.set("pbrMetallicRoughness", std::move(pbr));
-    if (m.masked) {
-      material.set("alphaMode", JsonValue("MASK"));
-      material.set("alphaCutoff", JsonValue(0.5));
-      material.set("doubleSided", JsonValue(true));
-    }
-    materials.push_back(std::move(material));
-  }
-  // 0: repeat, for the bark, the rock and the ground; 1: clamped, for a card.
-  JsonValue samplers = JsonValue::array();
-  for (const u64 wrap : {u64{10497}, u64{33071}}) {
-    JsonValue s = JsonValue::object();
-    s.set("magFilter", JsonValue(u64{9729}));
-    s.set("minFilter", JsonValue(u64{9987}));
-    s.set("wrapS", JsonValue(wrap));
-    s.set("wrapT", JsonValue(wrap));
-    samplers.push_back(std::move(s));
-  }
-  JsonValue gltf = JsonValue::object();
-  JsonValue asset = JsonValue::object();
-  asset.set("version", JsonValue("2.0"));
-  asset.set("generator", JsonValue("engine-content static-kit"));
-  gltf.set("asset", std::move(asset));
-  gltf.set("scene", JsonValue(u64{0}));
-  JsonValue scene = JsonValue::object();
-  JsonValue roots = JsonValue::array();
-  roots.push_back(JsonValue(u64{0}));
-  scene.set("nodes", std::move(roots));
-  JsonValue scenes = JsonValue::array();
-  scenes.push_back(std::move(scene));
-  gltf.set("scenes", std::move(scenes));
-  JsonValue node = JsonValue::object();
-  node.set("name", JsonValue(stem));
-  node.set("mesh", JsonValue(u64{0}));
-  JsonValue nodes = JsonValue::array();
-  nodes.push_back(std::move(node));
-  gltf.set("nodes", std::move(nodes));
-  JsonValue m = JsonValue::object();
-  m.set("name", JsonValue(stem));
-  m.set("primitives", std::move(primitives));
-  JsonValue meshes = JsonValue::array();
-  meshes.push_back(std::move(m));
-  gltf.set("meshes", std::move(meshes));
-  gltf.set("materials", std::move(materials));
-  if (images.size() > 0) {
-    gltf.set("images", std::move(images));
-    gltf.set("textures", std::move(textures));
-    gltf.set("samplers", std::move(samplers));
-  }
-  gltf.set("accessors", std::move(accessors));
-  gltf.set("bufferViews", std::move(views));
-  JsonValue buffer = JsonValue::object();
-  buffer.set("byteLength", JsonValue(static_cast<u64>(bin.size())));
-  buffer.set("uri", JsonValue(stem + ".bin"));
-  JsonValue buffers = JsonValue::array();
-  buffers.push_back(std::move(buffer));
-  gltf.set("buffers", std::move(buffers));
-  if (io::write_file(io::join_path(dir, stem + ".bin"), bin) != io::Status::Ok) {
-    error = "cannot write " + io::join_path(dir, stem + ".bin");
-    return false;
-  }
-  if (io::write_file(io::join_path(dir, stem + ".gltf"), write_json(gltf) + "\n") !=
-      io::Status::Ok) {
-    error = "cannot write " + io::join_path(dir, stem + ".gltf");
-    return false;
-  }
-  return true;
-}
-
-bool write_image(const std::string& dir, const char* name, const Image& picture,
-                 std::string& error) {
-  const std::string path = io::join_path(dir, name);
-  if (image::write_png(path, picture.width, picture.height, 4,
-                       std::span<const u8>(picture.rgba.data(), picture.rgba.size())) !=
-      io::Status::Ok) {
-    error = "cannot write " + path;
-    return false;
-  }
-  return true;
-}
-
 int usage(const char* why) {
   std::fprintf(stderr,
                "engine-content static-kit: %s\n"
@@ -847,7 +537,7 @@ int static_kit_command(int argc, char** argv) {
   for (const Made& made : k_meshes) {
     Mesh mesh;
     made.make(mesh);
-    if (!write_mesh(dir, made.stem, mesh, error)) {
+    if (!write_mesh(dir, made.stem, "static-kit", mesh, error)) {
       std::fprintf(stderr, "engine-content static-kit: %s\n", error.c_str());
       return k_exit_error;
     }
