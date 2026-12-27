@@ -241,6 +241,8 @@ if(TARGET engine_gfx_tests)
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
                                           tests/highlight_resolve_tests.cpp
                                           tests/highlight_fade_tests.cpp
+                                          # R539: the horizon in it, a wall's and a level floor's.
+                                          tests/highlight_horizon_resolve_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           # R469: a clear coat; its last case alone needs a device.
