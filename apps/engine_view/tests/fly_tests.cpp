@@ -526,8 +526,11 @@ Flown fly_live(EndsRun game, bool failed, bool panel, u64 frame, input::InputLog
   return out;
 }
 
-// The offscreen replay loop (`run_offscreen`): four ticks a frame, never past the header's count,
-// over after the frame the game ended its run in.
+// **A copy of the offscreen replay loop's arithmetic** (`run_offscreen`, main.cpp) over the real
+// `FlySession::run`: four ticks a frame, never past the header's count, over after the frame the
+// game ended its run in. So it pins this file's idea of the replay and not `run_offscreen`, which
+// a change there leaves green; the case with a device (game_accumulation_view_tests.cpp) flies the
+// real loop.
 Flown fly_replay(EndsRun game, const input::InputLog& recording) {
   const input::ActionMap map = view::default_fly_map();
   view::SessionHeader header;
@@ -607,6 +610,27 @@ TEST_CASE("fly camera: a session whose game ends its run is as long live as repl
     REQUIRE_MESSAGE(session.start(map, synthetic_header(), &error), error);
     CHECK(view::run_until(session, {}, 0, SimTick{60}, [] { return true; }) == 0);
     CHECK(session.tick().value == 0);
+  }
+  // **A game may be over before its first tick** (a load that fails ends the run): the recording is
+  // a header with no events and `ticks` 0, written and read back here as the program does both.
+  SUBCASE("a game over before its first tick records none, and its replay runs none") {
+    const EndsRun over{0, true};
+    input::InputLog recording;
+    const Flown live = fly_live(over, false, false, 4, recording);
+    CHECK(live.ticks == 0);
+    const test::TempDir tmp("engine_view_no_ticks");
+    const std::string path = tmp.file("no-ticks.jsonl");
+    REQUIRE(recording.save(path) == io::Status::Ok);
+    input::InputLog loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loaded.load(path, &error) == io::Status::Ok, error);
+    CHECK(loaded.events().empty());
+    const input::ActionMap map = view::default_fly_map();
+    const input::InputState probe(map);
+    REQUIRE_MESSAGE(loaded.check_map(probe, &error), error);
+    const Flown replay = fly_replay(over, loaded);
+    CHECK(replay.ticks == 0);
+    CHECK(replay.hash == live.hash);
   }
 }
 
