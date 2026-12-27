@@ -419,6 +419,7 @@ class Materializer {
   // what the driver already holds is asked again by `regate`, or by the next full pass that meets
   // it. A driver with no gate runs exactly the branches it ran before gates existed.
   void set_gate(const MaterializeGate& gate) noexcept { gate_ = gate; }
+  bool gated() const noexcept { return gate_.admits != nullptr; }
   // Asks the gate again about `ids`, the records its owner's answer changed for: a held one it now
   // refuses is let go, and one it now admits is brought in where `scope` covers it (`Live` for a
   // streamed world, so that a record of a tile nobody simulates waits for that tile's pass; `Whole`

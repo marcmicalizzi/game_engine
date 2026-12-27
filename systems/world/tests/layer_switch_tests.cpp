@@ -10,7 +10,9 @@
 // and one 40 m east (11); after it a ruin of each (20, 21); and over them the layer the world
 // writes back to.
 #include <core/ids/id128.h>
+#include <core/json/json.h>
 #include <core/json/json_value.h>
+#include <core/schema/json_reflect.h>
 #include <core/schema/materialize.h>
 #include <core/time/time.h>
 #include <domain/doc/document.h>
@@ -19,6 +21,7 @@
 #include <domain/sim/materialize.h>
 #include <domain/sim/scheduler.h>
 #include <foundation/io/vfs.h>
+#include <foundation/store/database.h>
 #include <foundation/store/event_log.h>
 #include <systems/world/document_tiles.h>
 #include <systems/world/layer_switches.h>
@@ -35,6 +38,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -145,6 +149,7 @@ struct FakeWorld {
   std::map<u64, Id128> by_handle;
   u64 next = 1;
   Trace trace;
+  std::map<Id128, f64> made_at;          // the x a record's entity was last made or updated with
   Vector<sim::WriteBackChange> pending;  // what a system moved since the last flush
 
   static sim::EntityHandle materialize(void* c, const sim::EntityRecord& record, u8) {
@@ -154,6 +159,12 @@ struct FakeWorld {
     if (it == self->entities.end()) {
       it = self->entities.emplace(record.entity, self->next).first;
       self->by_handle[self->next++] = record.entity;
+    }
+    const sim::RecordSource& source = *record.source;
+    for (usize i = 0; i < source.values.size(); ++i) {
+      if (std::string_view(source.mapping->fields[i].property) != "position") continue;
+      f64 x = 0.0;
+      if ((*source.values[i])[0].get_f64(x)) self->made_at[record.entity] = x;
     }
     self->trace.push_back(static_cast<i64>(record.entity.lo));
     return sim::EntityHandle{it->second};
@@ -345,6 +356,7 @@ TEST_CASE("world layers: a document with no switch streams and is stored as it w
   Rig bound(same);
   bound.bind();
   REQUIRE(bound.switches.size() == 0);  // the premise: bound, and nothing to switch
+  CHECK_FALSE(bound.driver.gated());    // not even a gate that admits everything
 
   LayerSwitchReport report;
   std::string error;
@@ -439,14 +451,17 @@ TEST_CASE("world layers: what the world moved is in the document before its laye
   REQUIRE(rig.holds(k_hut));
   rig.move(k_hut, 12.0, 8.0);
   REQUIRE(x_of(d, k_hut) == 8.0);
+  REQUIRE(rig.fake.made_at.at(id_of(k_hut)) == 8.0);
 
   rig.apply(Rig::fire());
   CHECK_FALSE(rig.holds(k_hut));
   CHECK(x_of(d, k_hut) == 12.0);
+  rig.fake.made_at.clear();
   // It comes back where the world left it, not where it was authored.
   rig.apply(Rig::fire(true));
   CHECK(rig.holds(k_hut));
-  CHECK(x_of(d, k_hut) == 12.0);
+  REQUIRE(rig.fake.made_at.count(id_of(k_hut)) == 1);
+  CHECK(rig.fake.made_at.at(id_of(k_hut)) == 12.0);
 }
 
 TEST_CASE("world layers: a switch writes no command to the document") {
@@ -481,10 +496,13 @@ TEST_CASE("world layers: a property a hidden layer sets on another layer's thing
   const JsonValue* name = d.property(id_of(k_rock), "name");
   REQUIRE(name != nullptr);
   CHECK(name->as_string() == "scorched");
-  rig.take();
+  // Shown and hidden again with the rock in the world: a gate that asked which layers have a record
+  // of it, and not which one defines it, would let it go here.
   rig.apply(Rig::fire());
-  for (const i64 n : rig.take())
-    CHECK(n != static_cast<i64>(k_rock));
+  rig.take();
+  rig.apply(Rig::fire(true));
+  CHECK(rig.holds(k_rock));
+  CHECK(rig.take() == Trace{-static_cast<i64>(k_ruin), static_cast<i64>(k_hut)});
 }
 
 TEST_CASE("world layers: an edit in a hidden layer is unmade until the layer is shown") {
@@ -731,6 +749,136 @@ TEST_CASE("world layers: a refused switch changes nothing and says why") {
   none.store = &closed;
   CHECK_FALSE(rig.switches.bind(none, error));
   CHECK(says(error, "not open"));
+}
+
+TEST_CASE("world layers: a store that does not take the state refuses the switch") {
+  doc::Document d = village();
+  Rig rig(d);
+  rig.bind();
+  rig.look_from(0.0f, 0.0f);
+  rig.take();
+  const u64 before = rig.hash().value;
+  {
+    // Somebody else's transaction is open, so the switch's cannot begin.
+    store::Transaction other;
+    REQUIRE(rig.store.database().begin(other) == store::Status::Ok);
+    CHECK(says(rig.refused(Rig::fire()), "the store did not take"));
+  }
+  CHECK(rig.take().empty());
+  CHECK(rig.holds(k_hut));
+  CHECK_FALSE(rig.holds(k_ruin));
+  CHECK(rig.switches.shown(id_of(k_before_switch)));
+  CHECK_FALSE(rig.switches.shown(id_of(k_after_switch)));
+  CHECK(rig.states() == 0);
+  CHECK(rig.hash().value == before);
+  // Nothing of the refused call is in the way of the next.
+  CHECK(rig.apply(Rig::fire()).switched == 2);
+  CHECK(rig.holds(k_ruin));
+}
+
+TEST_CASE("world layers: the driver has a gate only while a layer is hidden") {
+  doc::Document d = village();
+  Rig rig(d);
+  rig.bind();
+  CHECK(rig.driver.gated());
+  rig.look_from(0.0f, 0.0f);
+  rig.apply({LayerChange{id_of(k_after_switch), true}});
+  CHECK_FALSE(rig.driver.gated());
+  CHECK(rig.holds(k_hut));
+  CHECK(rig.holds(k_ruin));
+  rig.apply({LayerChange{id_of(k_before_switch), false}});
+  CHECK(rig.driver.gated());
+  rig.switches.unbind();
+  CHECK_FALSE(rig.driver.gated());
+}
+
+TEST_CASE("world layers: there and back in one tick is the same world and not the same store") {
+  doc::Document d = village();
+  Rig rig(d);
+  rig.bind();
+  rig.look_from(0.0f, 0.0f);
+  rig.take();
+  const StateHash before = rig.hash();
+  rig.apply(Rig::fire());
+  rig.apply(Rig::fire(true));
+  CHECK(rig.take() == Trace{-static_cast<i64>(k_hut), static_cast<i64>(k_ruin),
+                            -static_cast<i64>(k_ruin), static_cast<i64>(k_hut)});
+  const StateHash after = rig.hash();
+  CHECK(after.document == before.document);
+  CHECK(after.event_count == 4);  // each change happened
+  CHECK(after.projection_count == 2);
+  CHECK(after.value != before.value);
+}
+
+TEST_CASE("world layers: a switch before the first pass makes nothing to let go") {
+  doc::Document d = village();
+  Rig rig(d);
+  rig.bind();
+  const LayerSwitchReport report = rig.apply(Rig::fire());
+  CHECK(report.switched == 2);
+  CHECK(report.world.created == 0);
+  CHECK(rig.take().empty());
+  rig.look_from(0.0f, 0.0f);
+  CHECK(rig.holds(k_ruin));
+  const Trace seen = rig.take();
+  CHECK(std::count(seen.begin(), seen.end(), static_cast<i64>(k_hut)) == 0);
+}
+
+TEST_CASE("world layers: bound in a running world it lets go what is hidden and no more") {
+  doc::Document d = village();
+  Rig rig(d);
+  rig.look_from(0.0f, 0.0f);
+  REQUIRE(rig.holds(k_hut));
+  REQUIRE(rig.holds(k_ruin));
+  rig.take();
+  rig.bind();
+  CHECK(rig.take() == Trace{-static_cast<i64>(k_ruin)});
+  rig.apply(Rig::fire());
+  rig.take();
+  // Bound again, the state read back from the store is the one it had.
+  rig.switches.unbind();
+  rig.bind();
+  CHECK_FALSE(rig.switches.shown(id_of(k_before_switch)));
+  CHECK(rig.take().empty());
+  CHECK(rig.holds(k_ruin));
+}
+
+TEST_CASE("world layers: a state in the store that does not fit the document is said or waits") {
+  doc::Document d = village();
+  layer_switch(d, 102, "village.rebuilt", "rebuilt", false);
+  Rig rig(d);
+  const u32 kind = schema::stable_type_id(schema::type_of<LayerSwitchState>().qualified_name);
+  auto put = [&](u64 n, const std::string& blob) {
+    store::ProjectionRecord row;
+    row.entity = id_of(n);
+    row.tile = k_layer_switch_tile;
+    row.kind = kind;
+    row.blob = std::span<const u8>(reinterpret_cast<const u8*>(blob.data()), blob.size());
+    REQUIRE(rig.store.log().upsert_projection(row) == store::Status::Ok);
+  };
+  auto put_shown = [&](u64 n) {
+    LayerSwitchState state;
+    state.record = id_of(n);
+    state.shown = true;
+    put(n, write_json(schema::to_json(state)));
+  };
+  // Of a switch the document no longer has, and of one whose layer it does not have.
+  put_shown(999);
+  put_shown(102);
+  rig.bind();
+  CHECK(rig.switches.size() == 3);
+  CHECK(rig.switches.shown(id_of(102)));  // the game's word, for when the layer is there
+  rig.look_from(0.0f, 0.0f);
+  CHECK(rig.holds(k_hut));
+  CHECK_FALSE(rig.holds(k_ruin));
+  CHECK(rig.states() == 2);  // read, and neither row is dropped
+
+  // One that does not read refuses the bind: a guess would show the wrong side.
+  put(k_before_switch, "not a state");
+  std::string error;
+  CHECK_FALSE(rig.switches.bind(rig.binding(), error));
+  CHECK(says(error, "does not read"));
+  CHECK_FALSE(rig.driver.gated());
 }
 
 TEST_CASE("world layers: a switch that asks for OnceLeft is refused by name on every road") {
