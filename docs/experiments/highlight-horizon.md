@@ -203,11 +203,11 @@ its largest is 0.030, so the last digit of an error is not to be read. S and the
 of the stretched cosine lobe they are derived for, summed: what the table shows is that lobe's distance
 from GGX and nothing of their algebra's.
 
-- For a metal the overlap widened has the least error in every column, and a level floor's 1. Eight
-  of the ten forms are furthest out at n·v 0.05, a view three degrees off the surface.
+- For a metal the overlap widened has the least error in every column of this table, and a level floor's
+  1. Eight of the ten forms are furthest out at n·v 0.05, a view three degrees off the surface.
 - For F0 0.04 the order is another: the overlap alone is the nearest (0.027 in the mean) and the widened
   forms are no nearer than 0.040. Schlick's rise weighs the lobe to its grazing side, which none of the
-  forms knows.
+  ten forms knows ([which form fits which part](#which-form-fits-which-part)).
 - Today's form is out by 0.90 at the worst and 0.23 in the mean over roughness 0.2 to 0.6, and R458's
   direction by 0.45 and 0.14.
 
@@ -235,11 +235,71 @@ bias's. That is why the order turns between a metal and a dielectric: the widene
 of the bias's lobe for the sky where the surface faces above the side, and 0.004 of the scale's. The plain
 overlap is out the other way on the scale, −0.028, and by +0.013 on the bias.
 
+### At four F0s, and by roughness
+
+The forms that can be chosen, those that keep a level floor whole and are not refused, with today's beside
+them, over the same points at each F0; the mean over roughness 0.2 to 0.6 is given in its two halves too.
+The split is there twice: with the lobe's own two sums for its weights, which leaves only the forms' error,
+and with the resolve's fit, which is what a pixel would get. Every one of them has a level floor's 1
+everywhere. The case prints all thirteen forms.
+
+| F0 | Form | Largest | Where | Mean | Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.04 | today | +0.925 | 0.20, 0.10, 30, 0 | 0.231 | +0.925 | 0.20, 0.10, 30, 0 | 0.274 | 0.309 | 0.238 |
+| 0.04 | the overlap | +0.306 | 1.00, 0.05, 90, 120 | 0.027 | -0.163 | 0.30, 0.05, 15, 60 | 0.012 | 0.005 | 0.018 |
+| 0.04 | the overlap widened | +0.401 | 1.00, 0.05, 45, 0 | 0.042 | -0.320 | 0.50, 0.35, 150, 180 | 0.031 | 0.016 | 0.046 |
+| 0.04 | the width by F0 | +0.306 | 1.00, 0.05, 90, 120 | 0.027 | -0.163 | 0.30, 0.05, 15, 60 | 0.012 | 0.005 | 0.018 |
+| 0.04 | the split, the lobe's weights | +0.262 | 1.00, 0.05, 45, 0 | 0.028 | +0.198 | 0.40, 0.50, 30, 0 | 0.020 | 0.010 | 0.030 |
+| 0.04 | the split, the resolve's weights | +0.401 | 1.00, 0.05, 45, 0 | 0.031 | +0.193 | 0.40, 0.50, 30, 0 | 0.019 | 0.010 | 0.029 |
+| 0.2 | today | +0.916 | 0.20, 0.10, 30, 0 | 0.203 | +0.916 | 0.20, 0.10, 30, 0 | 0.252 | 0.302 | 0.202 |
+| 0.2 | the overlap | +0.435 | 1.00, 0.05, 90, 120 | 0.046 | -0.210 | 0.30, 0.05, 15, 60 | 0.027 | 0.008 | 0.045 |
+| 0.2 | the overlap widened | +0.201 | 0.25, 0.50, 30, 0 | 0.029 | +0.201 | 0.25, 0.50, 30, 0 | 0.025 | 0.014 | 0.036 |
+| 0.2 | the width by F0 | +0.365 | 1.00, 0.05, 90, 180 | 0.042 | -0.190 | 0.30, 0.05, 15, 60 | 0.024 | 0.008 | 0.041 |
+| 0.2 | the split, the lobe's weights | +0.170 | 0.20, 0.70, 45, 0 | 0.027 | +0.170 | 0.20, 0.70, 45, 0 | 0.024 | 0.012 | 0.036 |
+| 0.2 | the split, the resolve's weights | +0.172 | 1.00, 0.05, 45, 0 | 0.028 | -0.169 | 0.30, 0.05, 15, 60 | 0.024 | 0.012 | 0.035 |
+| 0.5 | today | -0.905 | 0.20, 0.20, 150, 180 | 0.191 | -0.905 | 0.20, 0.20, 150, 180 | 0.240 | 0.296 | 0.184 |
+| 0.5 | the overlap | +0.478 | 1.00, 0.05, 90, 180 | 0.058 | -0.281 | 0.60, 0.05, 45, 0 | 0.038 | 0.015 | 0.062 |
+| 0.5 | the overlap widened | -0.201 | 0.50, 0.05, 45, 0 | 0.031 | -0.201 | 0.50, 0.05, 45, 0 | 0.029 | 0.016 | 0.042 |
+| 0.5 | the width by F0 | -0.279 | 0.80, 0.05, 90, 0 | 0.044 | -0.263 | 0.60, 0.05, 45, 0 | 0.032 | 0.013 | 0.051 |
+| 0.5 | the split, the lobe's weights | -0.212 | 0.50, 0.05, 45, 0 | 0.032 | -0.212 | 0.50, 0.05, 45, 0 | 0.030 | 0.016 | 0.044 |
+| 0.5 | the split, the resolve's weights | -0.212 | 0.50, 0.05, 45, 0 | 0.032 | -0.212 | 0.50, 0.05, 45, 0 | 0.030 | 0.016 | 0.045 |
+| 1 | today | -0.898 | 0.20, 0.20, 150, 180 | 0.185 | -0.898 | 0.20, 0.20, 150, 180 | 0.233 | 0.291 | 0.175 |
+| 1 | the overlap | +0.496 | 1.00, 0.05, 90, 180 | 0.065 | +0.345 | 0.40, 0.05, 165, 180 | 0.045 | 0.019 | 0.071 |
+| 1 | the overlap widened | -0.262 | 0.40, 0.05, 30, 0 | 0.034 | -0.262 | 0.40, 0.05, 30, 0 | 0.033 | 0.019 | 0.048 |
+| 1 | the width by F0 | -0.262 | 0.40, 0.05, 30, 0 | 0.034 | -0.262 | 0.40, 0.05, 30, 0 | 0.033 | 0.019 | 0.048 |
+| 1 | the split, the lobe's weights | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | -0.271 | 0.40, 0.05, 30, 0 | 0.034 | 0.019 | 0.050 |
+| 1 | the split, the resolve's weights | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | 0.019 | 0.050 |
+
+- **The order turns with the roughness as well as with F0.** Of the two overlaps
+  the plain one is the nearer or level at every F0 at 0.2 to 0.3; at 0.4 to 0.6 it is the nearer at F0 0.04
+  alone, and the widened one from 0.2 up.
+- **The split is the steadiest and the best at no F0 but 0.2.** It is within 0.004 of the better overlap's
+  mean at every F0, and at 0.04 over roughness 0.2 to 0.6 it is behind the plain overlap, 0.020 against
+  0.012, though each of its parts has the form that fits it best. There the plain overlap's errors on the
+  two parts, 0.0145 and 0.0127 of the whole in the mean, take from each other and leave 0.0115; the split's,
+  0.0126 and 0.0127, do not, and leave 0.0199 (arithmetic, apart from the case).
+- **The resolve's weights cost the split little**, but at roughness 1 under a grazing view, where the fit's
+  bias is held at zero and the dielectric gets the widened form whole (+0.401).
+- **The width by F0 widens too late.** From 0.2 up the widened form is already the nearer one, and a
+  straight line to 1 has given it a sixth of its widening there: 0.042 in the mean against 0.029.
+
+What each costs, by reading, to a pixel that has the three cosines and the lobe's reflectance:
+
+- today's: an addition and a multiplication;
+- the overlap: three arc tangents, three square roots, five divisions;
+- the overlap widened: that, with one root and three divisions more for the leaned axis and the width;
+- the width by F0: as the overlap widened, and four plain operations more. For **one** F0: a coloured
+  metal's three channels take three evaluations, or one F0 to stand for them;
+- the Fresnel split: both overlaps, so six arc tangents, seven roots and thirteen divisions, whatever the
+  colour, and a few multiplications. The two weights are in the resolve already.
+
+**The choice between the forms is not made.** That needs the pictures' eye as much as the means.
+
 **What it decides.** The form goes into the resolve as a third value of the constant 458
 (`renderer.ambient.highlight` becoming a choice of three, off still the default), at the primary surface
 alone, with the sky read along the lobe. A traced hit and a clear coat follow it. A ray carried further
 for metals is R71's glossy stage. The table is judged with a level floor and grazing views in mind, where
-S alone is wrong by construction, and against its cost: the overlap is the dearest by its arc tangents.
+S alone is wrong by construction, and against its cost.
 
 ## Not found
 

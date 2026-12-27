@@ -128,10 +128,15 @@ struct Misses {
 struct Row {
   Misses all;    // the whole grid
   Misses mid;    // roughness 0.2 to 0.6
+  Misses satin;  // of that, 0.2 to 0.3
+  Misses dull;   // and 0.4 to 0.6
   Misses level;  // a level floor, facing up, whose share is 1: the whole grid
   void add(double share, double truth, const Place& place) {
     all.add(share - truth, place);
-    if (place.roughness <= 0.6) mid.add(share - truth, place);
+    if (place.roughness <= 0.6) {
+      mid.add(share - truth, place);
+      (place.roughness <= 0.3 ? satin : dull).add(share - truth, place);
+    }
     if (place.up.tilt == 0.0) level.add(share - 1.0, place);  // the sum's is 1 there, exactly
   }
   // A floor that is out by rounding alone is right everywhere.
@@ -172,15 +177,16 @@ std::string table(const std::vector<Row>& rows, double f0) {
   std::ostringstream out;
   out << std::fixed << std::setprecision(2) << "| F0 " << f0;
   out << " | Largest | Where: roughness, n.v, tilt, azimuth | Mean | Largest, 0.2 to 0.6 | Where | "
-         "Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n.v |\n"
-         "|---|---|---|---|---|---|---|---|---|";
+         "Mean, 0.2 to 0.6 | Mean, 0.2 to 0.3 | Mean, 0.4 to 0.6 | A level floor's share, the "
+         "worst | Where: roughness, n.v |\n|---|---|---|---|---|---|---|---|---|---|---|";
   for (std::size_t f = 0; f < rows.size(); ++f) {
     const Row& row = rows[f];
     out << "\n| " << name_of(f) << " | ";
     put_worst(out, row.all);
     out << " | " << row.all.mean() << " | ";
     put_worst(out, row.mid);
-    out << " | " << row.mid.mean() << " | " << 1.0 + row.level.worst << " | ";
+    out << " | " << row.mid.mean() << " | " << row.satin.mean() << " | " << row.dull.mean() << " | "
+        << 1.0 + row.level.worst << " | ";
     if (row.keeps_a_floor())
       out << "everywhere |";
     else
@@ -211,18 +217,24 @@ std::string part_table(const std::vector<PartRow>& parts, const std::vector<Row>
   return out.str();
 }
 
-// Three points of the grid one by one, for a sum or a form worked out elsewhere to be laid beside:
-// a middling metal seen from the side, a rougher one, and a wall seen at grazing.
-constexpr Place k_points[] = {
-    {0.3, 0.5, {60.0, 60.0}}, {0.5, 0.5, {75.0, 60.0}}, {0.6, 0.1, {90.0, 120.0}}};
+// Points one by one, for a sum or a form worked out elsewhere to be laid beside: a middling metal
+// seen from the side, a rougher one, and a wall seen at grazing. Then the horizon's edge, the
+// mirror on it, as the surface gets smoother (the first is smoother than the grid goes): the sum
+// goes to a half there, and so does a form that is right at the smooth end.
+constexpr Place k_points[] = {{0.3, 0.5, {60.0, 60.0}},  {0.5, 0.5, {75.0, 60.0}},
+                              {0.6, 0.1, {90.0, 120.0}}, {0.05, 0.5, {30.0, 0.0}},
+                              {0.2, 0.5, {30.0, 0.0}},   {0.3, 0.5, {30.0, 0.0}}};
 
 std::string point_table() {
   std::ostringstream out;
   out << std::fixed << "| Roughness, n.v, tilt, azimuth |";
   for (const Place& point : k_points)
-    out << " " << std::setprecision(1) << point.roughness << ", " << point.n_dot_v << ", "
+    out << " " << std::setprecision(2) << point.roughness << ", " << point.n_dot_v << ", "
         << std::setprecision(0) << point.up.tilt << ", " << point.up.azimuth << " |";
-  out << "\n|---|---|---|---|\n| the lobe summed |" << std::setprecision(4);
+  out << "\n|---|";
+  for (std::size_t i = 0; i < std::size(k_points); ++i)
+    out << "---|";
+  out << "\n| the lobe summed |" << std::setprecision(4);
   for (const Place& point : k_points)
     out << " "
         << horizon::horizon_light(point.roughness, point.n_dot_v, point.up.tilt, point.up.azimuth,
@@ -509,5 +521,5 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
     MESSAGE("the sky share of a highlight, each form less the lobe summed, over "
             << tables[i].front().all.count << " points:\n"
             << table(tables[i], k_f0s[i]));
-  MESSAGE("the sky share itself at three of them:\n" << point_table());
+  MESSAGE("the sky share itself, point by point, for F0 1:\n" << point_table());
 }
