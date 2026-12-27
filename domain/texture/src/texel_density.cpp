@@ -246,11 +246,17 @@ f64 anisotropic_density(const F3& a, const F3& b, f64 area2, f64 u1, f64 v1, f64
 }
 
 // **On the 16-bit grid** where the mesh has one, which is where a pixel and a ray's hit read a
-// triangle's corners. A triangle with no area there is drawn by no pixel, but a ray meets the float
-// one. With its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it counts
-// at its edges' stretch, the finest its hit can ask for; and with all three corners on one place it
-// has no edge, its hit reads a whole repeat of the texture (`hit_density_floor`), a level the bound
-// always keeps, and it is left out.
+// triangle's corners. A triangle with no area there is drawn by no rasterizer, but a ray meets the
+// float one. **Under traced primaries a pixel's own ray does**, and it is not covered: the resolve
+// takes that pixel's derivatives on the grid's plane, which such a triangle has not got, so they
+// are 0 and it reads level 0 whatever is counted here. It is a sliver under a step or so of the
+// grid wide, a speck where it is seen at all (texture.md, item 6's limits). What follows is of the
+// ray that brings a hit back.
+//
+// With its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it counts at its
+// edges' stretch, the finest its hit can ask for; and with all three corners on one place it has no
+// edge, its hit reads a whole repeat of the texture (`hit_density_floor`), a level the bound always
+// keeps, and it is left out.
 void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32> cluster_material,
                        std::span<const MaterialSlots> materials, Vector<f64>& out) {
   Vector<u8> sampled;

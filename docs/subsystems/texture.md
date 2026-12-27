@@ -1057,7 +1057,13 @@ ceiling and decides nothing ADR-0063 leaves open.
      length before the transform, so it can read finer than the density, with the switch or without
      it: by two levels at the most, before the margin's 1.53, where one scale is 16 times the other
      and makes the UVs even (by arithmetic). An image no triangle samples stays at 0
-     (W451).
+     (W451). **A pixel of a closed triangle under traced primaries** (`--raster rt`): no
+     rasterizer draws one, but a pixel's ray meets the float triangle, and the resolve, which takes
+     the pixel's derivatives on the grid's plane, finds none and reads level 0. Where the bound
+     has let that level go the pixel reads the finest one held instead. Such a triangle is a sliver
+     about a step of the grid wide or less, so this is a rare speck, and not measured. Without the
+     switch it can be met only on a texture whose other triangles give it a density; with it, on
+     the textures the switch frees too.
    - **What it is worth**, from the count above ("What an asset costs"): of the 16,178 rows at 0,
      11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
      triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density
