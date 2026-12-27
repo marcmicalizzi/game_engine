@@ -1,0 +1,58 @@
+// A layer of a document that a running game can switch (docs/subsystems/world.md, "A layer a game
+// can switch"; roadmap W412): the record that makes a layer switchable, which an author writes, and
+// what the world's store keeps of the game's choice, which nobody authors. In the world
+// capability's own file, as the world's settings are: ENGINE_WITH_WORLD=OFF takes it out with the
+// store that keeps the state.
+namespace engine.world
+
+/// When a switch's change is seen.
+enum SwitchTiming : u8 {
+  /// In the instant it is switched, wherever a tile is live; a tile that is not live has it when it
+  /// next comes in.
+  AtOnce = 0
+  /// Not in a place a player is in: there, once they have gone and come back. **Not built**: a
+  /// switch that asks for it takes effect as it was authored and refuses every change by name.
+  OnceLeft = 1
+}
+
+/// Makes one layer of the document switchable: a village as it stands before a fire is one layer,
+/// the same village after it another, and a switch on each says which the world holds. It covers
+/// the objects its layer **defines**. A property the layer sets on another layer's object is the
+/// document's and still composes, whether the layer is shown or not, so ground both sides share is
+/// in neither of the two layers. A layer has at most one switch. A document with no such record has
+/// no switchable layer.
+struct LayerSwitch @version(1) @kind(record) {
+  /// What a game calls it by.
+  name: string
+  /// The document layer it shows and hides, by the layer's name.
+  layer: string
+  /// Whether the layer is shown before any game has said. Once one has, the game's word stands
+  /// over a later edit of this field.
+  shown: bool = true
+  timing: SwitchTiming = AtOnce
+}
+
+/// The state a game left a switch in, as the world's store keeps it (`foundation/store`,
+/// `projections`, under `world::k_layer_switch_tile`): there from the first change on, and the
+/// authored `shown` stands until then.
+struct LayerSwitchState @version(1) {
+  /// The `LayerSwitch` record.
+  record: id128
+  shown: bool = true
+  /// The tick after which it last changed.
+  tick: u64 = 0
+}
+
+/// One change of one switch, as a row of the world's event log under `world::k_layer_switch_tile`.
+struct LayerSwitched @version(1) @kind(event) {
+  /// The `LayerSwitch` record.
+  record: id128
+  shown: bool = true
+}
+
+/// One call from outside the simulation, as the recorded door keeps it (docs/subsystems/world.md,
+/// "The door in the store"): every change it asked for, together, since a replay that made them one
+/// by one would make the world's entities in another order.
+struct LayerSwitchCall @version(1) @kind(event) {
+  changes: LayerSwitched[]
+}

@@ -8,6 +8,7 @@
 #include <foundation/io/vfs.h>
 #include <foundation/store/event_log.h>
 #include <systems/world/door_events.h>
+#include <systems/world/layer_switches.h>
 #include <systems/world/save_game.h>
 #include <systems/world/state_hash.h>
 
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <schemas/doc.h>
 #include <schemas/world.h>
+#include <schemas/world_layers.h>
 #include <schemas/world_tiles.h>
 #include <string>
 #include <utility>
@@ -285,6 +287,15 @@ store::Status collect_versions(const SaveInputs& inputs, const SaveManifest& man
     const store::Status status = holds_agent_edit(*inputs.store, edits);
     if (status != store::Status::Ok) return status;
     if (edits) add_type<doc::AgentEdit>(out);
+    // And the two a switched layer leaves (W412), by the same rule: only once a game switched one.
+    u64 switches = 0;
+    const store::Status counted =
+        store::EventLog(*inputs.store).count_projections(k_layer_switch_tile, switches);
+    if (counted != store::Status::Ok) return counted;
+    if (switches != 0) {
+      add_type<LayerSwitchState>(out);
+      add_type<LayerSwitched>(out);
+    }
   }
   std::sort(out.begin(), out.end(),
             [](const SaveVersion& a, const SaveVersion& b) { return a.name < b.name; });
