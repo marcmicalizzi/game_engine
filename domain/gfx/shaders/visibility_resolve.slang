@@ -3103,8 +3103,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       }
       float v = 1.0;
       // R464: a light that casts no shadow is added whole here, before the faint light's test,
-      // whose borrowed answer is a shadow too. An untraced module asks nothing: no pipeline of it is
-      // given the constant, and a map is asked for only by the light that has one.
+      // whose borrowed answer is a shadow too. An untraced module asks nothing: no pipeline of it
+      // is given the constant, and a map is asked for only by the light that has one.
       if (
 #ifdef RESOLVE_RAY_SHADOWS
           light_casts(lights[i].spot.z) &&
