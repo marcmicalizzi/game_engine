@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W449",
+  "reason": "world.md gains the rule for a tile with no mesh of its own in: what it draws, when that is made again, its cost, its limits and its figures (W449, first stage)",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -2,
+    "page:docs/subsystems/world.md": 4599
+  }
+}
