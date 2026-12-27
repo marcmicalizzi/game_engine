@@ -2,9 +2,9 @@
 // docs/experiments/highlight-horizon.md), with no device: the share of a specular lobe that comes
 // from above the horizon, by the lobe summed and by each closed form that could stand for it. The
 // one case holds what the derivations say and nothing else, and prints how far each form is from
-// the sum, as the table the page wants:
+// the sum, as the table the page wants (without -s, which prints every check that passes as well):
 //
-//   engine_gfx_tests -s --test-case="gfx: the share of a highlight above the horizon*"
+//   engine_gfx_tests --test-case="gfx: the share of a highlight above the horizon*"
 #include "energy_fit.h"
 #include "highlight_horizon_reference.h"
 
