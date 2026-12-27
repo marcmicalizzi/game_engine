@@ -97,6 +97,10 @@ TEST_CASE("mcp: run_tests is not OK from a host that reports no outcome") {
         Answer{R"({"ok":false,"checks":[],"passed":2,"failed":1,"errors":1,"warnings":0,)"
                R"("skipped":1})",
                "FAILED: 2 passed, 1 failed", false},
+        // A host that contradicts itself: its `ok` is not a pass beside another outcome.
+        Answer{R"({"ok":true,"outcome":"not_checked","checks":[],"passed":3,"failed":0,)"
+               R"("errors":0,"warnings":0,"skipped":1})",
+               "OUTCOME NOT UNDERSTOOD (not_checked): 3 passed, 0 failed", true},
         Answer{R"({"ok":true,"outcome":"pass","checks":[],"passed":3,"failed":0,"errors":0,)"
                R"("warnings":0,"skipped":1})",
                "OK: 3 passed, 0 failed", true}}) {

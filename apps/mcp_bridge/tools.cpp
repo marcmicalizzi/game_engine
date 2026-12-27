@@ -2156,12 +2156,19 @@ void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   JsonValue r;
   if (!b.call("engine.run_tests", args, r, out)) return;
   // A host at version 1 of the result sends no outcome, and its `ok` says only that no error check
-  // failed: that is not "OK" here.
+  // failed: that is not "OK" here. Nor is an `ok` beside any outcome but "pass".
   const std::string outcome = text_of(r, "outcome");
-  const char* verdict = "FAILED";
-  if (outcome == "not_checked") verdict = "NOT CHECKED";
-  if (bool_of(r, "ok")) verdict = outcome.empty() ? "OUTCOME NOT REPORTED" : "OK";
-  out.summary = std::string(verdict) + ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
+  std::string verdict = "FAILED";
+  if (!bool_of(r, "ok")) {
+    if (outcome == "not_checked") verdict = "NOT CHECKED";
+  } else if (outcome == "pass") {
+    verdict = "OK";
+  } else if (outcome.empty()) {
+    verdict = "OUTCOME NOT REPORTED";
+  } else {
+    verdict = "OUTCOME NOT UNDERSTOOD (" + outcome + ")";
+  }
+  out.summary = verdict + ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
                 std::to_string(uint_of(r, "failed")) + " failed (" +
                 std::to_string(uint_of(r, "errors")) + " errors, " +
                 std::to_string(uint_of(r, "warnings")) + " warnings), " +
@@ -3186,7 +3193,8 @@ constexpr ToolDef k_tools[] = {
      "Run the document, tissue and content validators that are safe inside the host and get one "
      "structured report. It is OK, FAILED or NOT CHECKED: the last means no error check failed but "
      "a part of the tissue could not be checked, which is not a pass; not_checked names each "
-     "region and why. An older host reports no outcome, which is said and is not a pass either.",
+     "region and why. An outcome an older host did not report, or one this tool does not "
+     "understand, is said and is not a pass either.",
      "engine.run_tests", true, false, true, &schema_run_tests, &run_run_tests},
     {"acquire_lease", "Acquire a lease",
      "Claim tiles (or object types) of a layer for a time before editing them. Refused at once, "
