@@ -71,9 +71,12 @@ class TerrainRingSet final : public TerrainLevelSet {
   // terrain's own time, on `jobs` when given. The scene's grid is the outer ring and is never built
   // here. False, with a sentence, for a terrain whose ground provider makes no rings (the waves; a
   // provider this build does not carry), a scene grid whose spacing is not a whole number of
-  // millimetres, or tunables that leave no moving ring. `desc` must outlive the set.
+  // millimetres, or tunables that leave no moving ring. **The set keeps `desc`'s address**, its own
+  // (`desc()`) and its sampler's, **so `desc` must outlive the set**.
   bool build(const TerrainDesc& desc, WorldPos camera, jobs::JobSystem* jobs,
              std::string* error = nullptr);
+  // Refused: a temporary description is gone when its line ends; the set would hold its address.
+  bool build(const TerrainDesc&&, WorldPos, jobs::JobSystem*, std::string* = nullptr) = delete;
   bool valid() const noexcept override { return levels_ > 1; }
   // Levels including the scene's grid: 1 + the moving rings.
   u32 level_count() const noexcept override { return levels_; }
