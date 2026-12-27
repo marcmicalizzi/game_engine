@@ -494,8 +494,11 @@ and by a fifth at the sixth).
   sum. A later level's error is never under an earlier one's, so every level's error is at least
   the distance of each such vertex from the corner it stands for. A regular level never gives a
   closed part its area back (step 4 above), though it may have flattened it to an open sheet.
-- **An open island is as it was**: the same triangles, vertices and errors, no box and no sum. A
-  mesh with no closed part is the same bytes (the test holds a crown's and the needles').
+- **An open island is as it was**: the same growth and the same error, no box and no sum, and a mesh
+  with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
+  holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
+  where it was removed before, the group's one error counts the closed parts' sums, and a group that
+  leaves too many pairs goes on as step 2 says, open parts and all.
 
 What it does not do. A building of single sheets is open and still grows; a sheet whose two faces
 are cut along different diagonals reads as closed. One mesh holding several buildings is held to
