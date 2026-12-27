@@ -481,8 +481,9 @@ inside a larger stream's flood bed: `links`, every one of their `courses`, of th
 `farther_along_than_wide` and the `crossings`, `course_m`, the `seconds` it took and a `list` of
 `{link, inside, beds, course_m, along_m, bed_width_m, farther_along_than_wide, crosses, from, to}`
 (names as `<layer> link <index>`, ends as `[x, z]`), in the placements' order and then by link; each
-is said on the error stream too, and `channels` adds
-`entries_uncounted`, the entries whose `flow` the solve would refuse. Nothing written reads it
+is said on the error stream too, and `channels` adds `entries_uncounted`, the entries whose `flow` the
+solve would refuse, and has the discharge's and the sentences' time in its `seconds`, where `flow
+solve` has the count's alone. Nothing written reads it
 ([channels](channels.md#a-small-stream-inside-a-larger-ones-flood-bed)).
 `engine-content flow fixture <dir>` writes the closed-form scene the solver is held to. What is
 solved and why, the description's fields and the fixture's derivation:
