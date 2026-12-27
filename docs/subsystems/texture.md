@@ -1021,7 +1021,7 @@ ceiling and decides nothing ADR-0063 leaves open.
    texture, exactly" and "with the bound on a tile's admission allocates nothing"; and world's
    `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
 6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**,
-   its cost in a frame not yet measured). Its lesser singular value is 0, so by item 1 it holds its
+   not yet run on a card, its cost in a frame not measured). Its lesser singular value is 0, so by item 1 it holds its
    texture whole. No pixel needs that: a material's sampler takes at most 16 taps along the longer
    axis, so it reads no finer than that axis over 16. That rests on the level of detail as "The
    measurement" above gives it; the API specification's own section has still to be read against it.
