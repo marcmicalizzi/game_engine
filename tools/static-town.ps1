@@ -1,19 +1,24 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  What a scene of several thousand distinct static meshes costs to load: time, peak commit and
-  standing device bytes (docs/experiments/static-town.md; roadmap W433).
+  What a town of static meshes costs to load: time, peak commit and standing device bytes
+  (docs/experiments/static-town.md; roadmap W433).
 
 .DESCRIPTION
-  tools/static-town.ps1 [-Meshes 4000] [-Seed 433] [-Out <dir>] [-Preset msvc-release] [-Bin <dir>]
+  tools/static-town.ps1 [-Setting ceiling|town] [-Meshes <n>] [-Seed 433] [-PictureSide <n>]
+                        [-Out <dir>] [-Preset msvc-release] [-Bin <dir>]
                         [-Ddc <dir>] [-Materials <dir>] [-Loads 3] [-Frames 60]
                         [-Width 3840 -Height 2160] [-Raster rt] [-Shadows rt] [-Jobs <n>]
                         [-PageBudgetPct <n>]
                         [-WaitQuiet 300] [-Stage all|loads] [-NoLock] [-DryRun]
                         [-EngineContent <exe>] [-EngineView <exe>]
 
-  1. **The kit**: `engine-content town-kit <out>`, which leaves a whole kit of the same count and
-     seed as it is.
+  -Setting ceiling, the default, is 4,000 distinct meshes placed once each, with pictures of 256
+  texels a side; -Setting town is a town's shape, 150 meshes placed 5,010 times, with pictures of
+  2,048. -Meshes and -PictureSide ask for others.
+
+  1. **The kit**: `engine-content town-kit <out>`, which leaves a whole kit of the same setting,
+     count, seed and picture side as it is.
   2. **The content build**: `engine-content build-all <out>/manifest.json --cache --ddc <ddc>`, which
      skips what the cache has. Neither takes the GPU lock: they open no device.
   3. **The loads**, all offscreen, under one `tools/gpu-lock.ps1 run` (-NoLock leaves it out):
@@ -23,12 +28,17 @@
        so the timed ones find the pipelines cached and the containers read once already: what they
        time is a second start, not a first after a reboot.
   4. **result.json** in the results folder: the kit's record, the build's counts, the memory run's
-     figures, every timed load's milestones with the median, and each run's `machine_state`.
+     figures, every timed load's milestones with the median, and the machine's state round each load.
+
+  **The states bracket a load.** engine-view waits for a quiet machine, and samples it, after its
+  scene is loaded: `--wait-quiet`, `quiet` and `machine_state` are the flight's that follows. So a
+  load's `state_before` is the end of the run before it (the memory run's for the first), its
+  `state_after` the start of its own flight, and it counts as quiet only when both runs say quiet.
 
   The load's time is the `gpu_scene` milestone less `main`: from the program's first line to the
   scene on the device. A path flight records no `first_frame`, so the first picture is not in it.
 
-  -Out defaults to `town-kit\<meshes>-<seed>` in the local folder (docs/ci/machine-paths.md) and is
+  -Out defaults to `town-kit\<setting>-<meshes>-<seed>` in the local folder (docs/ci/machine-paths.md) and is
   refused inside the repository: a kit is hundreds of megabytes and is never committed. -Ddc defaults
   to `<out>\ddc`, a root of the kit's own, so deleting the folder deletes all of it. Each run of the
   script writes a results folder of its own, `<out>\results\<time>`.
@@ -44,8 +54,10 @@
 #>
 [CmdletBinding()]
 param(
-  [int]$Meshes = 4000,
+  [string]$Setting = 'ceiling',
+  [int]$Meshes = 0,
   [long]$Seed = 433,
+  [int]$PictureSide = 0,
   [string]$Out = '',
   [string]$Preset = 'msvc-release',
   [string]$Bin = '',
@@ -81,7 +93,14 @@ function Stop-Failed([string]$message) {
 }
 
 # ---- the arguments ------------------------------------------------------------------------------
+if (@('ceiling', 'town') -notcontains $Setting) { Stop-Usage "-Setting takes ceiling or town, not '$Setting'" }
+$Setting = $Setting.ToLowerInvariant()
+if (-not $PSBoundParameters.ContainsKey('Meshes')) { $Meshes = if ($Setting -eq 'town') { 150 } else { 4000 } }
+if (-not $PSBoundParameters.ContainsKey('PictureSide')) { $PictureSide = if ($Setting -eq 'town') { 2048 } else { 256 } }
 if ($Meshes -lt 1) { Stop-Usage "-Meshes is at least 1, not $Meshes" }
+if ($PictureSide -lt 16 -or $PictureSide -gt 4096 -or ($PictureSide -band ($PictureSide - 1)) -ne 0) {
+  Stop-Usage "-PictureSide is a power of two from 16 to 4096, not $PictureSide"
+}
 if ($Seed -lt 0 -or $Seed -gt [uint32]::MaxValue) { Stop-Usage "-Seed is an unsigned 32-bit number, not $Seed" }
 if ($Loads -lt 1) { Stop-Usage "-Loads is at least 1, not $Loads" }
 if ($Frames -lt 1) { Stop-Usage "-Frames is at least 1, not $Frames" }
@@ -91,7 +110,7 @@ if ($PageBudgetPct -lt 0 -or $PageBudgetPct -gt 100) { Stop-Usage "-PageBudgetPc
 if ($WaitQuiet -lt 0) { Stop-Usage "-WaitQuiet is seconds, not $WaitQuiet" }
 if (@('all', 'loads') -notcontains $Stage) { Stop-Usage "-Stage takes all or loads, not '$Stage'" }
 
-if (-not $Out) { $Out = Join-Path (Get-EngineLocalRoot) "town-kit/$Meshes-$Seed" }
+if (-not $Out) { $Out = Join-Path (Get-EngineLocalRoot) "town-kit/$Setting-$Meshes-$Seed" }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\', '/')
 if (-not $Ddc) { $Ddc = Join-Path $Out 'ddc' }
 $Ddc = [IO.Path]::GetFullPath($Ddc)
@@ -119,7 +138,8 @@ if (-not $DryRun) {
 
 # ---- what runs ----------------------------------------------------------------------------------
 $manifest = Join-Path $Out 'manifest.json'
-$kitArguments = @('town-kit', $Out, '--meshes', "$Meshes", '--seed', "$Seed")
+$kitArguments = @('town-kit', $Out, '--meshes', "$Meshes", '--seed', "$Seed", '--setting', $Setting,
+  '--picture-side', "$PictureSide")
 $buildArguments = @('build-all', $manifest, '--cache', '--ddc', $Ddc)
 if ($Jobs -gt 0) { $buildArguments += @('--jobs', "$Jobs") }
 
@@ -175,14 +195,19 @@ foreach ($file in @($kitFile, $buildFile)) {
   if (-not (Test-Path -LiteralPath $file)) { Stop-Failed "$file is missing; run without -Stage loads" }
 }
 $kit = Get-Content -LiteralPath $kitFile -Raw | ConvertFrom-Json
-if (-not $kit.complete -or $kit.meshes -ne $Meshes -or $kit.seed -ne $Seed) {
-  Stop-Failed "$kitFile is not a whole kit of $Meshes meshes at seed $Seed"
+if (-not $kit.complete -or $kit.setting -ne $Setting -or $kit.meshes -ne $Meshes -or $kit.seed -ne $Seed -or
+    $kit.picture_side -ne $PictureSide) {
+  Stop-Failed "$kitFile is not a whole $Setting kit of $Meshes meshes at seed $Seed with pictures of $PictureSide"
 }
 
 # ---- 3: the loads -------------------------------------------------------------------------------
-# One lock for every load, so nothing else's work lands between two that are compared.
+# One lock for every load, so nothing else's work lands between two that are compared. The child is
+# told that the lock is seen to: `gpu-lock.ps1 run` runs its command without a lock, and says so,
+# where the lock's folder is missing, and a child that looked for the holder alone would start
+# itself again without end.
 if (-not $NoLock -and -not $env:ENGINE_GPU_LOCK_HOLDER) {
-  $self = @('-NoProfile', '-File', $PSCommandPath, '-Stage', 'loads', '-Meshes', "$Meshes", '-Seed', "$Seed",
+  $self = @('-NoProfile', '-File', $PSCommandPath, '-NoLock', '-Stage', 'loads', '-Setting', $Setting,
+    '-PictureSide', "$PictureSide", '-Meshes', "$Meshes", '-Seed', "$Seed",
     '-Out', $Out, '-Ddc', $Ddc, '-Materials', $Materials, '-Results', $Results, '-Loads', "$Loads",
     '-Frames', "$Frames", '-Width', "$Width", '-Height', "$Height", '-Raster', $Raster, '-Shadows', $Shadows,
     '-PageBudgetPct', "$PageBudgetPct", '-WaitQuiet', "$WaitQuiet", '-EngineContent', $EngineContent, '-EngineView', $EngineView)
@@ -228,6 +253,7 @@ $memory = [ordered]@{
   machine_state = $m.machine_state
 }
 $timed = @()
+$previous = $m
 for ($i = 1; $i -le $Loads; $i++) {
   $s = $summaries["load-$i"]
   $at = @{}
@@ -239,10 +265,16 @@ for ($i = 1; $i -le $Loads; $i++) {
     load_ms = $at['gpu_scene'] - $at['main']
     scene_loaded_ms = $at['scene_loaded'] - $at['main']
     load = $s.load
-    quiet = $s.quiet
-    machine_state = $s.machine_state
+    quiet = ($previous.quiet -eq $true -and $s.quiet -eq $true)
+    state_before = Get-Figure $previous 'machine_state.end'
+    state_after = Get-Figure $s 'machine_state.start'
   }
+  $previous = $s
 }
+# Whether the kit was there already: the town-kit call's own word, which -Stage loads without a call
+# of its own does not have.
+$kitSaid = Join-Path $Results 'kit.out'
+$kept = if (Test-Path -LiteralPath $kitSaid) { (Read-LastJson $kitSaid).kept } else { $true }
 $sorted = @($timed | ForEach-Object { [double]$_.load_ms } | Sort-Object)
 $middle = [int][Math]::Floor($sorted.Count / 2)
 $median = if ($sorted.Count % 2) { $sorted[$middle] } else { ($sorted[$middle - 1] + $sorted[$middle]) / 2 }
@@ -251,6 +283,9 @@ $result = [ordered]@{
   date = (Get-Date).ToString('yyyy-MM-dd')
   device = $m.device
   kit = $kit
+  kit_kept = $kept
+  # The memory run opened the same files and made the same pipelines just before.
+  loads_are = 'second starts'
   build = Get-Content -LiteralPath $buildFile -Raw | ConvertFrom-Json
   settings = [ordered]@{ width = $Width; height = $Height; raster = $Raster; shadows = $Shadows; frames = $Frames
     page_budget_pct = $PageBudgetPct }
@@ -261,7 +296,7 @@ $result = [ordered]@{
 $resultFile = Join-Path $Results 'result.json'
 $result | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $resultFile -Encoding utf8
 $quiet = @($timed | Where-Object { $_.quiet -eq $true }).Count
-Write-Output ("static-town: {0} meshes, load {1:n0} ms (median of {2}, {3} quiet), peak commit {4:n0} MiB, scene on the device {5:n0} MiB" -f
-  $Meshes, $median, $Loads, $quiet, $memory.peak_commit_mib, $memory.scene_device_mib)
+Write-Output ("static-town: {0}, {1} meshes, load {2:n0} ms (median of {3}, {4} quiet), peak commit {5:n0} MiB, scene on the device {6:n0} MiB" -f
+  $Setting, $Meshes, $median, $Loads, $quiet, $memory.peak_commit_mib, $memory.scene_device_mib)
 Write-Output "static-town: $resultFile"
 exit 0
