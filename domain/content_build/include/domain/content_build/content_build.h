@@ -262,6 +262,9 @@ struct BuildResult {
   // it (`emptied`), summed over the primitives; zero for a generated mesh, whose generator builds
   // its own levels.
   geometry::AggregateStats loose_islands;
+  // How tightly the clusters hold their triangles (R546), of the whole mesh as it was written, a
+  // generated one's too.
+  geometry::ClusterShapes cluster_shapes;
   // The borders the import's parts share, held (G346): zero when it was not asked for, when none do
   // and for a generated mesh; and
   // the triangles no cut goes under (every cluster with no coarser version), which is what holding

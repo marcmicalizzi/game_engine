@@ -305,6 +305,37 @@ struct LodReach {
 };
 LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept;
 
+// How tightly a mesh's clusters hold their triangles (R546; geometry.md, "What a cluster holds"),
+// over one set of them. A cluster's **spread** is the surface area of the axis-aligned box of its
+// triangles' corners over the triangles' summed area, both in the mesh's own axes: 2 for a flat
+// patch in an axis plane, more for one oblique to the axes, curved, or made of parts apart. A
+// cluster whose triangles have no area has no spread: it is counted in `degenerate` and is in none
+// of the three spread figures. Its **pieces** are the connected parts among its triangles, two
+// triangles being connected when they share a corner's exact position: vertices split for a normal
+// or a UV, or never welded, still join, and two parts of a mesh that touch at a corner are one
+// piece. A median is the upper middle and the 95th percentile the element at n * 95 / 100 of the
+// sorted n, so each is a value some cluster has; all are 0 for a set with nothing to order.
+struct ClusterShape {
+  u32 clusters = 0;
+  u32 degenerate = 0;
+  u32 many_pieces = 0;  // clusters of more than one piece
+  f64 spread_median = 0.0;
+  f64 spread_p95 = 0.0;
+  f64 spread_worst = 0.0;
+  u32 pieces_median = 0;
+  u32 pieces_p95 = 0;
+  u32 pieces_worst = 0;
+};
+// The finest level's clusters, and every level's. The level is each cluster's own record's, since
+// nothing promises that clusters are stored in level order; a caster rung (`lod_caster_only`),
+// which no picture draws, is in neither set. A function of the clusters and not of their order or
+// of any thread, and it changes nothing in the mesh.
+struct ClusterShapes {
+  ClusterShape finest;
+  ClusterShape all;
+};
+ClusterShapes measure_cluster_shapes(const ClusterLodMesh& mesh);
+
 bool build_cluster_lod(std::span<const Vec3> positions, std::span<const u32> indices,
                        const ClusterLodOptions& options, ClusterLodMesh& out,
                        std::string* error = nullptr, const AttributeSource& attributes = {});

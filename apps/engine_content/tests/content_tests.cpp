@@ -1358,6 +1358,17 @@ TEST_CASE("engine-content: stats reports the metrics of a container") {
   REQUIRE(built_loose->find("outside_farthest_m")->get_f64(built_farthest));
   CHECK(stats_farthest == built_farthest);
 
+  // How tightly the clusters hold their triangles (R546): the build measured the mesh it wrote, so
+  // the container read back says the same, figure for figure.
+  const JsonValue* stats_shape = stats.result.find("cluster_shape");
+  const JsonValue* built_shape = built.result.find("cluster_shape");
+  REQUIRE(stats_shape != nullptr);
+  REQUIRE(built_shape != nullptr);
+  CHECK(write_json(*stats_shape) == write_json(*built_shape));
+  const JsonValue* every_level = stats_shape->find("all_levels");
+  REQUIRE(every_level != nullptr);
+  CHECK(number(*every_level, "clusters") == clusters);
+
   // The bytes add up to the file, section by section, with the header and the alignment named.
   const JsonValue* bytes = stats.result.find("bytes");
   REQUIRE(bytes != nullptr);

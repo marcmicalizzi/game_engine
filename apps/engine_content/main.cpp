@@ -557,6 +557,9 @@ int build(const BuildCommandOptions& options_in) {
     }
     summary.set("loose_islands", std::move(loose));
   }
+  // How tightly the clusters hold their triangles, as `stats` says it of the container
+  // (geometry.md, "What a cluster holds").
+  summary.set("cluster_shape", content_build::cluster_shape_json(result.cluster_shapes));
   // The borders its parts share, where they are held, and the triangles no cut goes under, which
   // holding them can raise (geometry.md, "Part borders: locked where two parts meet").
   {

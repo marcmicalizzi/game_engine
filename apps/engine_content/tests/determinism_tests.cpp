@@ -288,6 +288,42 @@ void check_bound_counts(const Output& built, bool asked) {
   REQUIRE(loose->find("outside_farthest_m") != nullptr);
   REQUIRE(loose->find("outside_farthest_m")->get_f64(farthest));
   CHECK(farthest == 0.0);
+  // And how tightly the clusters hold their triangles (R546), over the finest level and over every
+  // level, whose clusters are the summary's own two counts; each set of figures in its order.
+  const JsonValue* shape = line.find("cluster_shape");
+  REQUIRE(shape != nullptr);
+  for (const char* set : {"level_0", "all_levels"}) {
+    CAPTURE(std::string(set));
+    const JsonValue* of = shape->find(set);
+    REQUIRE(of != nullptr);
+    u64 in_set = 0, in_mesh = 1;
+    REQUIRE(of->find("clusters") != nullptr);
+    REQUIRE(of->find("clusters")->get_u64(in_set));
+    const bool finest = std::string(set) == "level_0";
+    const JsonValue* counted = line.find(finest ? "leaf_clusters" : "clusters");
+    REQUIRE(counted != nullptr);
+    REQUIRE(counted->get_u64(in_mesh));
+    CHECK(in_set == in_mesh);
+    for (const char* key : {"degenerate", "many_pieces"}) {
+      CAPTURE(std::string(key));
+      CHECK(of->find(key) != nullptr);
+    }
+    for (const char* key : {"spread", "pieces"}) {
+      CAPTURE(std::string(key));
+      const JsonValue* figures = of->find(key);
+      REQUIRE(figures != nullptr);
+      f64 median = 0.0, p95 = 0.0, worst = 0.0;
+      REQUIRE(figures->find("median") != nullptr);
+      REQUIRE(figures->find("median")->get_f64(median));
+      REQUIRE(figures->find("p95") != nullptr);
+      REQUIRE(figures->find("p95")->get_f64(p95));
+      REQUIRE(figures->find("worst") != nullptr);
+      REQUIRE(figures->find("worst")->get_f64(worst));
+      CHECK(median > 0.0);
+      CHECK(median <= p95);
+      CHECK(p95 <= worst);
+    }
+  }
   for (const char* key :
        {"closed_parts", "open_parts", "closed_grown", "closed_left", "open_short"}) {
     CAPTURE(std::string(key));

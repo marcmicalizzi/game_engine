@@ -468,6 +468,7 @@ bool build_generated(const std::string& input, const std::string& output,
   out.vertices = lod.mesh.vertices.size();
   out.pages = data.pages.pages.size();
   out.page_bytes = options.page_bytes;
+  out.cluster_shapes = geometry::measure_cluster_shapes(lod);
   out.materials = data.materials.size();
   out.images = data.image_paths.size();
   out.bytes = io::stat_file(output, info) == io::Status::Ok ? info.size : 0;
@@ -1462,6 +1463,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   out.vertices = lod.mesh.vertices.size();
   out.pages = data.pages.pages.size();
   out.page_bytes = options.page_bytes;
+  // Of the merged mesh as it was written, so `stats` finds the same figures in the container.
+  out.cluster_shapes = geometry::measure_cluster_shapes(lod);
   if (out.pages != 0) {
     u64 page_total = 0;
     for (const geometry::ClusterPageDesc& page : data.pages.pages)

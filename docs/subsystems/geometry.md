@@ -693,6 +693,48 @@ every mesh's key moves, a generated one's among them, and each is built again on
 group comes back with its bytes but for section 15, the key. A test that pins a whole container pins
 that section with it.
 
+### What a cluster holds
+
+**Why it is measured** (R546, 2026-12-27). A ray tests the triangles of every cluster whose box it
+enters, so a cluster whose box is mostly empty costs a frame that traces its primaries and shadows
+time that no count of clusters or triangles shows. An import makes such clusters in two ways, and
+both are only visible in the clusters themselves:
+
+- **One cluster holds parts that do not touch.** The clusterizer grows a cluster over adjacent
+  triangles, and where they run out it takes the nearest ones there are, joined or not. Several small
+  pieces written as one primitive can so share clusters, with the gaps between them inside the boxes.
+- **A flat part lies oblique to its mesh's axes.** The boxes are along the axes of the mesh, so a wall
+  whose turn was baked into its positions has a deeper box than the same wall turned by its instance.
+
+**The two figures**, by `measure_cluster_shapes`, each cluster by itself:
+
+- **`spread`**: the surface area of the axis-aligned box of the cluster's triangles over the
+  triangles' summed area. A flat patch in an axis plane reads 2, whatever its size. The same patch
+  turned off the axes, a curved one and one with a gap in it read more: a wall twice as wide as tall
+  reads 3.54 turned 16.11 degrees about the vertical, and two squares of 1 m with 3 m between them
+  read 5. Folded sheets can read under 2. It is a shape's figure and not a cost: how much a given
+  spread costs a ray is not established. A cluster whose triangles have no area is counted in
+  `degenerate` and has no spread.
+- **`pieces`**: the connected parts among the cluster's triangles, two triangles being connected when
+  they share a corner's **exact position**. Not its source vertex: a hard edge or a seam splits
+  vertices that stand at one point, and a merged file's pieces share none, so by vertex a cube would
+  be six pieces. Two parts that touch at a corner read as one. A cluster can hold two pieces of one
+  sound part, its triangles having been divided so; the figure is read against another form of the
+  same mesh, not alone.
+
+`engine-content build` and `engine-content stats` print both as `cluster_shape`, the same figures
+from one function: `level_0` for the finest level and `all_levels` for every level, each with
+`clusters`, `degenerate`, `many_pieces` (the clusters of more than one piece), and `spread` and
+`pieces` as `median` (the upper middle), `p95` and `worst`. A cluster's level is its own record's and
+not its place in the file; a caster rung is in neither set, no picture drawing it. The object is not
+under `clusters`, which is a count in both summaries. Nothing of it is kept in a container: it is
+found from the clusters, in a fixed order and in doubles, so any container already built can be asked,
+no byte of one moves and no key does. `cluster_spread_tests.cpp` holds the figures to clusters written
+out by hand.
+
+**What is not established**: the figures of any real import, and whether either of the two ways costs
+a frame anything (roadmap R546).
+
 ### Coverage errors for an imported alpha-tested part
 
 The forest's own cards go by a **coverage error** held to the foliage threshold ("Two errors",

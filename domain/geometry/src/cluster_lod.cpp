@@ -2778,6 +2778,133 @@ LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept {
   return out;
 }
 
+namespace {
+
+// One cluster's figures (`ClusterShape`): `spread` is negative where the triangles have no area.
+struct ShapeOfCluster {
+  f64 spread = -1.0;
+  u32 pieces = 0;
+};
+
+// `order` and `parent` are scratch, one entry a vertex of the cluster.
+ShapeOfCluster shape_of_cluster(const ClusterMesh& mesh, const ClusterDesc& desc,
+                                Vector<u32>& order, Vector<u32>& parent) {
+  ShapeOfCluster out;
+  const Vec3* corner = mesh.vertices.data() + desc.vertex_offset;
+  // Whether local vertex a stands before b on x, then y, then z.
+  const auto before = [&](u32 a, u32 b) {
+    if (corner[a].x != corner[b].x) return corner[a].x < corner[b].x;
+    if (corner[a].y != corner[b].y) return corner[a].y < corner[b].y;
+    return corner[a].z < corner[b].z;
+  };
+  const auto root = [&](u32 v) {
+    while (parent[v] != v) {
+      parent[v] = parent[parent[v]];
+      v = parent[v];
+    }
+    return v;
+  };
+  // The lower root stays one, so the parts found do not depend on the order of the joins.
+  const auto join = [&](u32 a, u32 b) {
+    const u32 ra = root(a), rb = root(b);
+    parent[std::max(ra, rb)] = std::min(ra, rb);
+  };
+  order.resize(desc.vertex_count);
+  parent.resize(desc.vertex_count);
+  for (u32 v = 0; v < desc.vertex_count; ++v) {
+    order[v] = v;
+    parent[v] = v;
+  }
+  std::sort(order.begin(), order.end(),
+            [&](u32 a, u32 b) { return before(a, b) || (!before(b, a) && a < b); });
+  for (u32 i = 1; i < desc.vertex_count; ++i) {
+    if (!before(order[i - 1], order[i])) join(order[i - 1], order[i]);  // one position
+  }
+
+  f64 lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  f64 area = 0.0;
+  for (u32 t = 0; t < desc.triangle_count; ++t) {
+    const u32 packed = mesh.triangles[desc.triangle_offset + t];
+    f64 p[3][3];
+    for (u32 k = 0; k < 3; ++k) {
+      const Vec3 q = corner[ClusterMesh::unpack(packed, k)];
+      p[k][0] = static_cast<f64>(q.x);
+      p[k][1] = static_cast<f64>(q.y);
+      p[k][2] = static_cast<f64>(q.z);
+      for (u32 a = 0; a < 3; ++a) {
+        lo[a] = std::min(lo[a], p[k][a]);
+        hi[a] = std::max(hi[a], p[k][a]);
+      }
+    }
+    join(ClusterMesh::unpack(packed, 0), ClusterMesh::unpack(packed, 1));
+    join(ClusterMesh::unpack(packed, 0), ClusterMesh::unpack(packed, 2));
+    f64 u[3], v[3];
+    for (u32 a = 0; a < 3; ++a) {
+      u[a] = p[1][a] - p[0][a];
+      v[a] = p[2][a] - p[0][a];
+    }
+    const f64 nx = u[1] * v[2] - u[2] * v[1];
+    const f64 ny = u[2] * v[0] - u[0] * v[2];
+    const f64 nz = u[0] * v[1] - u[1] * v[0];
+    area += 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+  }
+  if (area > 0.0) {
+    const f64 dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
+    out.spread = 2.0 * (dx * dy + dy * dz + dz * dx) / area;
+  }
+  // The parts that hold a triangle: every triangle's root, each counted at its first sight, which
+  // is marked by sending the root out of the range of the vertices.
+  for (u32 v = 0; v < desc.vertex_count; ++v)
+    order[v] = root(v);
+  for (u32 t = 0; t < desc.triangle_count; ++t) {
+    const u32 r = order[ClusterMesh::unpack(mesh.triangles[desc.triangle_offset + t], 0)];
+    if (parent[r] == ~u32{0}) continue;
+    parent[r] = ~u32{0};
+    ++out.pieces;
+  }
+  return out;
+}
+
+// The three figures of a set of values, ordered here.
+template <typename T>
+void order_figures(Vector<T>& values, T& median, T& p95, T& worst) {
+  if (values.empty()) return;
+  std::sort(values.begin(), values.end());
+  const u64 n = values.size();
+  median = values[static_cast<u32>(n / 2)];
+  p95 = values[static_cast<u32>(n * 95 / 100)];
+  worst = values[static_cast<u32>(n - 1)];
+}
+
+}  // namespace
+
+ClusterShapes measure_cluster_shapes(const ClusterLodMesh& mesh) {
+  ClusterShapes out;
+  Vector<u32> order, parent;
+  Vector<f64> spreads[2];  // 0: the finest level's, 1: every level's
+  Vector<u32> pieces[2];
+  ClusterShape* sets[2] = {&out.finest, &out.all};
+  const u32 count = std::min(mesh.mesh.clusters.size(), mesh.lod.size());
+  for (u32 c = 0; c < count; ++c) {
+    if (lod_caster_only(mesh.lod[c])) continue;
+    const ShapeOfCluster shape = shape_of_cluster(mesh.mesh, mesh.mesh.clusters[c], order, parent);
+    for (u32 s = mesh.lod[c].level == 0 ? 0u : 1u; s < 2; ++s) {
+      ++sets[s]->clusters;
+      if (shape.pieces > 1) ++sets[s]->many_pieces;
+      pieces[s].push_back(shape.pieces);
+      if (shape.spread < 0.0)
+        ++sets[s]->degenerate;
+      else
+        spreads[s].push_back(shape.spread);
+    }
+  }
+  for (u32 s = 0; s < 2; ++s) {
+    order_figures(spreads[s], sets[s]->spread_median, sets[s]->spread_p95, sets[s]->spread_worst);
+    order_figures(pieces[s], sets[s]->pieces_median, sets[s]->pieces_p95, sets[s]->pieces_worst);
+  }
+  return out;
+}
+
 bool measure_lod_cover(const ClusterLodMesh& mesh, std::span<const u32> cut, LodCutCover& out,
                        std::string* error) {
   out = LodCutCover{};

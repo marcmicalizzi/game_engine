@@ -70,6 +70,30 @@ JsonValue page_summary(const geometry::ClusterPages& pages) {
   return out;
 }
 
+JsonValue cluster_shape_json(const geometry::ClusterShapes& shapes) {
+  const auto set_json = [](const geometry::ClusterShape& shape) {
+    JsonValue spread = JsonValue::object();
+    spread.set("median", JsonValue(shape.spread_median));
+    spread.set("p95", JsonValue(shape.spread_p95));
+    spread.set("worst", JsonValue(shape.spread_worst));
+    JsonValue pieces = JsonValue::object();
+    pieces.set("median", JsonValue(shape.pieces_median));
+    pieces.set("p95", JsonValue(shape.pieces_p95));
+    pieces.set("worst", JsonValue(shape.pieces_worst));
+    JsonValue set = JsonValue::object();
+    set.set("clusters", JsonValue(shape.clusters));
+    set.set("degenerate", JsonValue(shape.degenerate));
+    set.set("many_pieces", JsonValue(shape.many_pieces));
+    set.set("spread", std::move(spread));
+    set.set("pieces", std::move(pieces));
+    return set;
+  };
+  JsonValue out = JsonValue::object();
+  out.set("level_0", set_json(shapes.finest));
+  out.set("all_levels", set_json(shapes.all));
+  return out;
+}
+
 namespace {
 
 // printf into a string: the tables below are report output, formatted exactly as engine-content
@@ -749,6 +773,7 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
   summary.set("bytes", std::move(bytes));
   summary.set("quantization", std::move(quantization));
   summary.set("loose_islands", std::move(loose_islands));
+  summary.set("cluster_shape", cluster_shape_json(geometry::measure_cluster_shapes(data.mesh)));
   summary.set("materials", JsonValue(data.materials.size()));
   // The images, slot by slot: a container is only drawable on its own when every image either
   // names a file or carries its bytes, so the per-image line says which it is and what it costs.
