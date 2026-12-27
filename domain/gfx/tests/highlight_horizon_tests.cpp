@@ -56,51 +56,106 @@ constexpr Form k_forms[] = {
     {"the normal's cosine lobe (today)", horizon::horizon_normal},
     {"R458's direction", horizon::horizon_along},
     {"S", horizon::horizon_split},
-    {"S, the surface's horizon guessed", horizon::horizon_split_own},
+    // Refused: its clamp hides a wrong formula (`horizon_split_own`). It is here to show by how
+    // much.
+    {"refused: S, the surface's horizon guessed", horizon::horizon_split_own},
     {"the overlap", horizon::horizon_split_overlap},
     {"S to R458 by alpha", horizon::horizon_split_blended},
-    {"S guessed, to R458 by alpha", horizon::horizon_split_own_blended},
+    {"refused: S guessed, to R458 by alpha", horizon::horizon_split_own_blended},
     {"the overlap to R458 by alpha", horizon::horizon_split_overlap_blended},
     {"S widened about R458's direction", horizon::horizon_wide},
+    {"the overlap widened about R458's direction", horizon::horizon_wide_overlap},
 };
 
-// The largest error, with its sign (the form less the sum), and the mean of its size.
+// A point of the grid.
+struct Place {
+  double roughness = 0.0;
+  double n_dot_v = 0.0;
+  Up up;
+};
+
+// The largest error, with its sign (the form less the sum) and its place, and the mean of its size.
 struct Misses {
   double worst = 0.0;
+  Place at;
   double sum = 0.0;
   u32 count = 0;
-  bool add(double error) {
+  void add(double error, const Place& place) {
     sum += std::fabs(error);
     ++count;
-    if (std::fabs(error) <= std::fabs(worst)) return false;
+    if (std::fabs(error) <= std::fabs(worst)) return;
     worst = error;
-    return true;
+    at = place;
   }
   double mean() const { return count > 0 ? sum / static_cast<double>(count) : 0.0; }
 };
 struct Row {
   Misses metal;       // F0 1, the whole grid
   Misses metal_mid;   // F0 1, roughness 0.2 to 0.6
+  Misses level;       // a level floor, facing up, whose share is 1: the whole grid
   Misses dielectric;  // F0 0.04, the whole grid
-  double roughness = 0.0;
-  double n_dot_v = 0.0;
-  Up up;
 };
+
+// The largest and its place: roughness, n.v, tilt, azimuth.
+void put_worst(std::ostringstream& out, const Misses& misses) {
+  out << std::setprecision(3) << std::showpos << misses.worst << std::noshowpos << " | "
+      << std::setprecision(2) << misses.at.roughness << ", " << misses.at.n_dot_v << ", "
+      << std::setprecision(0) << misses.at.up.tilt << ", " << misses.at.up.azimuth
+      << std::setprecision(3);
+}
 
 std::string table(const std::vector<Row>& rows) {
   std::ostringstream out;
   out << std::fixed;
   out << "| Form | Largest | Where: roughness, n.v, tilt, azimuth | Mean | Largest, 0.2 to 0.6 | "
-         "Mean, 0.2 to 0.6 | Largest, F0 0.04 | Mean, F0 0.04 |\n|---|---|---|---|---|---|---|---|";
+         "Where | Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n.v | "
+         "Largest, F0 0.04 | Mean, F0 0.04 |\n|---|---|---|---|---|---|---|---|---|---|---|";
   for (std::size_t f = 0; f < rows.size(); ++f) {
     const Row& row = rows[f];
-    out << "\n| " << k_forms[f].name << std::setprecision(3) << " | " << std::showpos
-        << row.metal.worst << std::noshowpos << " | " << std::setprecision(2) << row.roughness
-        << ", " << row.n_dot_v << ", " << std::setprecision(0) << row.up.tilt << ", "
-        << row.up.azimuth << std::setprecision(3) << " | " << row.metal.mean() << " | "
-        << std::showpos << row.metal_mid.worst << std::noshowpos << " | " << row.metal_mid.mean()
-        << " | " << std::showpos << row.dielectric.worst << std::noshowpos << " | "
-        << row.dielectric.mean() << " |";
+    out << "\n| " << k_forms[f].name << " | ";
+    put_worst(out, row.metal);
+    out << " | " << row.metal.mean() << " | ";
+    put_worst(out, row.metal_mid);
+    out << " | " << row.metal_mid.mean() << " | " << 1.0 + row.level.worst << " | ";
+    // A floor that is out by rounding alone is right everywhere.
+    if (std::fabs(row.level.worst) < 1e-12)
+      out << "everywhere";
+    else
+      out << std::setprecision(2) << row.level.at.roughness << ", " << row.level.at.n_dot_v;
+    out << std::setprecision(3) << " | " << std::showpos << row.dielectric.worst << std::noshowpos
+        << " | " << row.dielectric.mean() << " |";
+  }
+  return out.str();
+}
+
+// Three points of the grid one by one, for a sum or a form worked out elsewhere to be laid beside:
+// a middling metal seen from the side, a rougher one, and a wall seen at grazing.
+constexpr Place k_points[] = {
+    {0.3, 0.5, {60.0, 60.0}}, {0.5, 0.5, {75.0, 60.0}}, {0.6, 0.1, {90.0, 120.0}}};
+
+std::string point_table() {
+  std::ostringstream out;
+  out << std::fixed << "| Roughness, n.v, tilt, azimuth |";
+  for (const Place& point : k_points)
+    out << " " << std::setprecision(1) << point.roughness << ", " << point.n_dot_v << ", "
+        << std::setprecision(0) << point.up.tilt << ", " << point.up.azimuth << " |";
+  out << "\n|---|---|---|---|\n| the lobe summed |" << std::setprecision(4);
+  for (const Place& point : k_points)
+    out << " "
+        << horizon::horizon_light(point.roughness, point.n_dot_v, point.up.tilt, point.up.azimuth,
+                                  1.0, 1.0, 0.0)
+               .sky_share
+        << " |";
+  for (const Form& form : k_forms) {
+    out << "\n| " << form.name << " |";
+    for (const Place& point : k_points) {
+      const ref::Dvec3 up = horizon::up_at(point.up.tilt, point.up.azimuth);
+      const double across = std::sqrt(1.0 - point.n_dot_v * point.n_dot_v);
+      out << " "
+          << form.share(ref::alpha_of(point.roughness), point.n_dot_v, up.z,
+                        point.n_dot_v * up.z - across * up.x)
+          << " |";
+    }
   }
   return out.str();
 }
@@ -163,13 +218,11 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
           Row& row = rows[f];
           const double share = k_forms[f].share(alpha, n_dot_v, a, y);
           REQUIRE(std::isfinite(share));
-          if (row.metal.add(share - metal)) {
-            row.roughness = roughness;
-            row.n_dot_v = n_dot_v;
-            row.up = ups[k];
-          }
-          if (roughness <= 0.6) row.metal_mid.add(share - metal);
-          row.dielectric.add(share - dielectric);
+          const Place place{roughness, n_dot_v, ups[k]};
+          row.metal.add(share - metal, place);
+          if (roughness <= 0.6) row.metal_mid.add(share - metal, place);
+          if (k == 0) row.level.add(share - 1.0, place);  // facing up: the sum's is 1, above
+          row.dielectric.add(share - dielectric, place);
         }
         if (roughness == 1.0) {
           // Every treatment of the rough end reaches the cosine lobe about the normal at alpha 1.
@@ -177,13 +230,15 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
           for (const double end : {horizon::horizon_split_blended(alpha, n_dot_v, a, y),
                                    horizon::horizon_split_own_blended(alpha, n_dot_v, a, y),
                                    horizon::horizon_split_overlap_blended(alpha, n_dot_v, a, y),
-                                   horizon::horizon_wide(alpha, n_dot_v, a, y)})
+                                   horizon::horizon_wide(alpha, n_dot_v, a, y),
+                                   horizon::horizon_wide_overlap(alpha, n_dot_v, a, y)})
             worst_exact = std::max(worst_exact, std::fabs(end - cosine));
         }
       }
-      // The two forms with the surface's own horizon in them have a level floor's 1 and a ceiling's
-      // 0 at every alpha and view. S has neither, and is not asked.
-      for (const auto form : {horizon::horizon_split_own, horizon::horizon_split_overlap}) {
+      // The three forms with the surface's own horizon in them have a level floor's 1 and a
+      // ceiling's 0 at every alpha and view. S has neither, and is not asked.
+      for (const auto form : {horizon::horizon_split_own, horizon::horizon_split_overlap,
+                              horizon::horizon_wide_overlap}) {
         worst_exact = std::max(worst_exact, std::fabs(form(alpha, n_dot_v, 1.0, n_dot_v) - 1.0));
         worst_exact = std::max(worst_exact, std::fabs(form(alpha, n_dot_v, -1.0, -n_dot_v)));
       }
@@ -272,4 +327,5 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   MESSAGE("the sky share of a highlight, each form less the lobe summed, over "
           << rows.front().metal.count << " points:\n"
           << table(rows));
+  MESSAGE("the sky share itself at three of them:\n" << point_table());
 }
