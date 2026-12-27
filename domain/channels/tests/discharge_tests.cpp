@@ -569,6 +569,66 @@ TEST_CASE("discharge: a course is found in a bed of any width at a bounded cost"
   CHECK(right.courses[0].from == WorldPos{30, 0, -249});
 }
 
+TEST_CASE("discharge: a course beside a stream that runs at a slant is measured square to it") {
+  ChannelLayer layer;
+  layer.name = "region";
+  NetworkFlow flow;
+  ChannelNetwork n;
+  // Four along x to three along z, 160 steps of (1, 0.75), 1.25 m each: 200 m, exact. The bed is
+  // the river's of the cases above, 12 m to the left, which is (-0.6, 0.8), and 5 to the right.
+  n.links.push_back(walked({WorldPos{0, 0, 0}, WorldPos{160, 0, 120}}, 1e8f, 100));
+  give_bed(n.links[0], 12.0f, 5.0f);
+  REQUIRE(n.links[0].line[1].at == WorldPos{1, 0, 0.75});
+  // Beside it, from its 25th metre to its 175th, `left_m` to its left: 120 of the same steps, each
+  // square to one of the river's own points. Five times that distance is 4 z - 3 x, exact.
+  const auto beside = [&](f64 left_m) {
+    const f64 x = -0.6 * left_m, z = 0.8 * left_m;
+    ChannelLink link = walked({WorldPos{20, 0, 15}, WorldPos{140, 0, 105}}, 2e5f, 200);
+    for (ChannelPoint& p : link.line) {
+      p.at.x += std::round(2 * x) / 2;
+      p.at.z += std::round(2 * z) / 2;
+      REQUIRE(4 * p.at.z - 3 * p.at.x == 5 * left_m);
+    }
+    REQUIRE(link.line.size() == 121);
+    return link;
+  };
+  // 10 m to the left is inside the 12 there and 2.5 to the right inside the 5: the whole 150 m,
+  // begun and ended in the bed.
+  for (const f64 left_m : {10.0, -2.5}) {
+    n.links.resize(1);
+    n.links.push_back(beside(left_m));
+    const CoursesInBeds found = count_courses(layer, n, flow);
+    REQUIRE(found.courses.size() == 1);
+    CHECK(found.course_m == 150.0);
+    REQUIRE(found.courses[0].beds.size() == 1);
+    CHECK(found.courses[0].beds[0].along_m == 150.0);
+    CHECK(found.courses[0].beds[0].bed_width_m == 17.0);
+    CHECK(found.farther_along_than_wide == 1);
+    CHECK(found.crossings == 0);
+  }
+  // 15 m to the left is past the bed, 5 to the right on its edge and 10 to the right past it.
+  for (const f64 left_m : {15.0, -5.0, -10.0}) {
+    n.links.resize(1);
+    n.links.push_back(beside(left_m));
+    CHECK(count_courses(layer, n, flow).courses.empty());
+  }
+  // Square across it at its hundredth metre, from 20 m to the right to 20 to the left in steps of
+  // 1.25: 3.75 m on the right, where the fourth is the edge, and 11.25 on the left. 15 m, none of
+  // them along it.
+  n.links.resize(1);
+  n.links.push_back(walked({WorldPos{92, 0, 44}, WorldPos{68, 0, 76}}, 2e5f, 200));
+  REQUIRE(n.links[1].line[16].at == WorldPos{80, 0, 60});
+  const CoursesInBeds across = count_courses(layer, n, flow);
+  REQUIRE(across.courses.size() == 1);
+  CHECK(across.course_m == 15.0);
+  CHECK(across.courses[0].from == WorldPos{82.25, 0, 57});
+  CHECK(across.courses[0].to == WorldPos{73.25, 0, 69});
+  REQUIRE(across.courses[0].beds.size() == 1);
+  CHECK(across.courses[0].beds[0].along_m == 0.0);
+  CHECK(across.crossings == 1);
+  CHECK(across.farther_along_than_wide == 0);
+}
+
 TEST_CASE("discharge: a course is counted in the bed of no stream that is not larger") {
   ChannelLayer layer;
   NetworkFlow flow;
