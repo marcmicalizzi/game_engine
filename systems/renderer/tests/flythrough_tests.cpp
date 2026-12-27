@@ -18,6 +18,9 @@
 #include <core/schema/type_info.h>
 #include <core/time/time.h>
 #include <domain/assets/gltf.h>
+#include <domain/geometry/cluster.h>
+#include <domain/geometry/cluster_lod.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -26,6 +29,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/camera_path.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/caster_volume.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
@@ -34,6 +38,7 @@
 #include <systems/renderer/settings.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/view_set.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -2145,24 +2150,104 @@ struct HeldTunable {
   }
 };
 
+// What the cull pass keeps of a camera's frame, by its own tests (cluster_cull.slang: the cut, the
+// frustum, the sun's caster volume, the cone) on the CPU, and so on every machine.
+struct KeptOnCpu {
+  u32 drawn_pairs = 0;
+  u32 caster_pairs = 0;
+  u32 caster_only = 0;  // clusters some pair keeps as a caster and no pair draws
+};
+
+// The sun's volume alone: the stand-in point lights' volumes, which the frame has beside it, only
+// add casters.
+KeptOnCpu kept_on_cpu(const SceneData& data, const Camera& camera, const RenderSettings& settings,
+                      u32 width, u32 height) {
+  ViewSet views;
+  std::string error;
+  REQUIRE_MESSAGE(views.build(ViewSetDesc{}, width, height, &error), error);
+  views.update(camera);
+  const Mat4& view_proj = views[0].view_proj;  // the frame's space: the eye at the origin
+  const Frustum frustum = frustum_from_view_proj(view_proj);
+  const CasterBounds bounds{relative(data.center, camera.position), data.radius};
+  CasterVolume volume;
+  REQUIRE(fit_directional_caster_volume(view_proj, lighting_options(settings).sun,
+                                        settings.shadow_distance, bounds, volume));
+  geometry::LodView cut;
+  cut.znear = camera.znear;
+  cut.proj_scale = views[0].proj_scale;
+  cut.threshold_px = settings.lod_px;
+  constexpr u8 k_drawn = 1;
+  constexpr u8 k_caster = 2;
+  Vector<u8> kept;
+  kept.assign(data.lod.mesh.clusters.size(), u8{0});
+  KeptOnCpu out;
+  for (const gfx::InstanceDesc& instance : data.instances) {
+    const Mat4 to_frame = gfx::instance_matrix(instance, frame_eye(camera));
+    const Vec3 eye_in_mesh = transform_point(inverse(to_frame), Vec3{});
+    const auto moved = [&](const Vec4& sphere) {
+      return Vec4{transform_point(to_frame, sphere.xyz()), sphere.w * instance.scale_max};
+    };
+    const geometry::ClusterMeshPart& part = data.parts[instance.mesh];
+    for (u32 k = 0; k < part.cluster_count; ++k) {
+      const u32 c = part.first_cluster + k;
+      geometry::ClusterLodDesc lod = data.lod.lod[c];
+      lod.own = moved(lod.own);
+      lod.parent = moved(lod.parent);
+      lod.own_error *= instance.scale_max;
+      if (lod.parent_error < geometry::k_lod_terminal_error) lod.parent_error *= instance.scale_max;
+      if (!geometry::lod_selects(lod, cut)) continue;
+      const geometry::ClusterDesc& desc = data.lod.mesh.clusters[c];
+      const Vec3 center = transform_point(to_frame, desc.center);
+      const f32 radius = desc.radius * instance.scale_max;
+      const bool inside = frustum_contains_sphere(frustum, center, radius);
+      if (!inside && !caster_volume_contains_sphere(volume, center, radius)) continue;
+      const bool uniform = (instance.flags & gfx::k_instance_uniform_scale) != 0;
+      const bool caster = !inside || (uniform && geometry::cluster_backfacing(desc, eye_in_mesh));
+      kept[c] = static_cast<u8>(kept[c] | (caster ? k_caster : k_drawn));
+      ++(caster ? out.caster_pairs : out.drawn_pairs);
+    }
+  }
+  for (const u8 bits : kept)
+    out.caster_only += bits == k_caster ? 1u : 0u;
+  return out;
+}
+
 }  // namespace
 
 // **What a frame reaches, against the frame's own counts** (W430; reach_census.h). Rasterized with
 // traced shadows and no occlusion culling: the lists hold what the statistics say, the camera's
 // rays hit what was drawn and never what is only a caster, and the sun's stop on something.
 TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hits") {
-  Gpu gpu;
-  if (!gpu.ok) {
-    MESSAGE("renderer unavailable here: " << gpu.why);
-    return;
-  }
+  constexpr u32 k_width = 170;
+  constexpr u32 k_height = 98;
   World world;
   REQUIRE_MESSAGE(world.write(), world.error);
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
   settings.occlusion = false;
+  // The witness, on the CPU and so with no device too: the frame below draws clusters and keeps
+  // others only as casters. Without both, what the case says of casters holds as 0 == 0.
+  {
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(world.desc, data, world.error), world.error);
+    CameraPath flown;
+    REQUIRE_MESSAGE(parse_camera_path(k_path_json, &data.terrain, flown, world.error), world.error);
+    const u32 last = flown.frame_count() - 1;
+    const KeptOnCpu expected =
+        kept_on_cpu(data, camera_path_frame(flown, last, last + 1), settings, k_width, k_height);
+    MESSAGE("on the CPU: " << expected.drawn_pairs << " pairs drawn, " << expected.caster_pairs
+                           << " kept as casters, " << expected.caster_only
+                           << " clusters casters alone");
+    REQUIRE(expected.drawn_pairs > 0);
+    REQUIRE(expected.caster_only > 0);
+  }
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
   Rig rig;
-  if (!rig.build(gpu.device, world.desc, settings, 170, 98)) {
+  if (!rig.build(gpu.device, world.desc, settings, k_width, k_height)) {
     const bool unavailable = rig.error == "unavailable";
     if (unavailable) {
       MESSAGE("traced shadows are unavailable on " << gpu.device.adapter().name);
@@ -2170,6 +2255,8 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
     }
     FAIL(rig.error);
   }
+  // The device traces shadows and the renderer was built to trace them, so the census's rays have
+  // structures to ask: refusing them here is a fault and never a poorer device, which left above.
   std::string why;
   const bool reach_rays_available = ReachRays::available(rig.renderer.settings(), gpu.device, &why);
   REQUIRE_MESSAGE(reach_rays_available, why);
@@ -2197,6 +2284,7 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   const ReachFrame& one = census.reach().last();
   CHECK(one.rays);
   CHECK(one.drawn_entries == stats.visible_pairs());
+  REQUIRE(stats.shadow_casters > 0);  // the premise: the frame kept casters to count
   CHECK(one.caster_entries == stats.shadow_casters);
   CHECK(one.cascade_entries == 0);
   const auto clusters = [&one](ReachClass c) {
@@ -2206,11 +2294,17 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   CHECK(clusters(ReachClass::hit_camera) > 0);
   CHECK(clusters(ReachClass::hit_shadow) > 0);
   CHECK(clusters(ReachClass::hit_bounce) > 0);
+  u32 caster_only = 0;
   u32 camera_on_casters = 0;
   for (const u8 bits : census.reach().walk_clusters()) {  // one frame: the walk is the frame
-    if ((bits & k_reach_ray_camera) != 0 && reach_in_class(bits, ReachClass::caster_only))
-      ++camera_on_casters;
+    if (!reach_in_class(bits, ReachClass::caster_only)) continue;
+    ++caster_only;
+    if ((bits & k_reach_ray_camera) != 0) ++camera_on_casters;
   }
+  MESSAGE("reach: " << stats.shadow_casters << " pairs kept as casters, " << caster_only
+                    << " clusters casters alone, " << camera_on_casters
+                    << " of them hit by the camera's rays");
+  REQUIRE(caster_only > 0);  // the premise: with none, the next line holds of nothing
   CHECK(camera_on_casters == 0);
   // The tables are the scene's, and a second frame keeps the count.
   CHECK(census.reach().tables().mesh_of_cluster.size() == rig.data.lod.lod.size());
@@ -2253,8 +2347,6 @@ TEST_CASE("flythrough: the reach census counts the cascades' runs and claims no 
   REQUIRE(frames > 0);
   FrameDesc frame;
   frame.camera = camera_path_frame(path, frames - 1, frames);
-  // The device traces shadows and the renderer was built to trace them, so the census's rays have
-  // structures to ask: refusing them here is a fault and never a poorer device, which left above.
   CapturedFrame shot;
   REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
   const HeldTunable counted("renderer.rt.census_reach", "true");
