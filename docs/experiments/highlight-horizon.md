@@ -146,7 +146,9 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 - facing up the share is 1 and facing down 0, at every roughness and view;
 - the whole is the lobe's directional albedo by [R386's integral](brdf-energy-fit.md);
-- the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons;
+- the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
+  an allowance across the azimuths of one over their number for each grid, which is argued in the case and
+  not proved;
 - S and the overlap are the stretched cosine lobe's, summed separately, and each treatment reaches its
   exact ends.
 
