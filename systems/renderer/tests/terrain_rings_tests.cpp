@@ -19,9 +19,17 @@
 #include <cmath>
 #include <span>
 #include <string>
+#include <type_traits>
 
 using namespace engine;
 using namespace engine::renderer;
+
+// The sampler keeps its terrain description's address, so it is made from one with a name and
+// refuses a temporary (T507).
+static_assert(std::is_constructible_v<TerrainSampler, TerrainDesc&>);
+static_assert(std::is_constructible_v<TerrainSampler, const TerrainDesc&>);
+static_assert(!std::is_constructible_v<TerrainSampler, TerrainDesc>);
+static_assert(!std::is_constructible_v<TerrainSampler, const TerrainDesc>);
 
 namespace {
 

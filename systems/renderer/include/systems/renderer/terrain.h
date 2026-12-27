@@ -214,6 +214,8 @@ f32 terrain_height(const TerrainDesc& desc, f32 x, f32 z) noexcept;
 class TerrainSampler {
  public:
   explicit TerrainSampler(const TerrainDesc& desc) noexcept;
+  // Refused: a temporary description is gone when its line ends; the sampler would read it after.
+  explicit TerrainSampler(const TerrainDesc&&) = delete;
   ~TerrainSampler();
   TerrainSampler(const TerrainSampler&) = delete;
   TerrainSampler& operator=(const TerrainSampler&) = delete;
