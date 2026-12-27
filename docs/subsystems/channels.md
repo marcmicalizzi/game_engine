@@ -514,7 +514,7 @@ laid on a bed that was cut separately: a level at a share of the cut's depth, cl
 downstream; a described width; a described parabola for its depth; wet where a catchment passed an
 area. The owner walked it as steps, overhangs, water going uphill and beds with no water, and five
 rows mended one symptom each of the description not being the ground. **The description is now
-solved**: `engine.scene.WaterChannel` (version 6; 7 adds `derived_from`, "The cook") carries, at every station, the steady
+solved**: `engine.scene.WaterChannel` (version 6; 7 adds `derived_from`, "The cook"; 9 adds `bed_width_m`, "A bed its author names") carries, at every station, the steady
 one-dimensional flow of the station's discharge through the ground's own section there.
 
 | Field, one entry a station | What it is |
@@ -720,7 +720,8 @@ through **the sections the ground has**, by the textbook's method
   lattice apart. The **thalweg** is the lowest sample within the bed's half width of the line (the
   nearest hollow to the line where the line names no width); each **bank's crest** is the highest
   ground reached walking out from it before the ground falls away by 2 cm and a quarter of what
-  it has climbed (so a ledge on a high bank's face is not its top). A level wets only ground
+  it has climbed (so a ledge on a high bank's face is not its top; inside a bed its author names
+  no rise is a bank, [below](#a-bed-its-author-names)). A level wets only ground
   connected to the thalweg under it, and no further than the crests: a hollow beyond a bank is
   not wet, and water is never written outside its bed. Area, wetted perimeter, top width and first
   moment are sums over the wet samples' trapezoids; there is no described shape.
@@ -994,6 +995,97 @@ the over-bank stations) over a basin 5 m deep or more. The row that mends it —
 breach limit becomes a standing body of the plan at its spill, links split at its shore as at a
 scene's body, a shallower pit breached by the cut — is not built.
 
+### A bed its author names
+
+(2026-12-25, roadmap W437; a proof of concept's need: 90 m³/s down a bed about 70 m wide and 2 to
+3 m deep, written as a film of millimetres at any `--reach`.) The crest's rule fits a stream's
+cut, where the first rise that falls again is the bank. A wide river's bed has shoals, and the
+first of them was read as the bank: the level is never written over a bank, so the river was
+lowered to the shoal. No number in the rule tells a shoal from a low bank, so the author says:
+**`bed_width_m`** on an author's `water_channels` block (`WaterChannel` version 9,
+`FlowLine::bed_width_m`), the bed's width from bank to bank across the line, one for the whole
+line, 0 for none.
+
+- **Inside half the named width each side of the line the walk never stops**: a rise there is the
+  bed's shape. Past it the rule above holds as it was, begun afresh at the bed's edge, and on each
+  side the bank is the higher of the highest rise inside the bed and the crest that walk finds: to
+  leave by that side the water must pass both. The river spills at the lower of its two sides. The
+  thalweg is the lowest sample inside that half width, and the section is read one and a half widths
+  and four lattices each side, across the line's direction over the named width (W122's rule for a
+  planner's width).
+- **A line that names no bed is solved as it was, and so is a planner's.** `FlowLine::width` bounds
+  the thalweg and the section and says nothing of the crests; a line with both is refused. A cooked
+  block now writes `"bed_width_m":0` where its author named none, as every field is written. On a
+  block that declares its writer (`derived_from`, "The cook") the width is read by nothing: the
+  block is kept or replaced, never solved as an author's.
+- **Bankfull is still the ground's.** The bankfull stage is where water first spills out of its
+  banks ([the grounding](../experiments/channels.md)); the named width says how far apart the banks
+  stand, not how high, and the level is still held to the lower one. `width_m` stays what the solve
+  writes, from one bank's top to the other's, so a named bed makes it the whole river's width (76 m
+  on the cases' 70 m bed, where the film wrote 2). The placements keep clear by it: half the width,
+  a quarter of it and 0.4 m from the line ([scene_gen](scene_gen.md#exclusion)), 57 m there, where
+  the bank's top stands at 38. `bank_width_widths` on the block is the author's control of that.
+- **A width named wrong.** Too narrow, and a shoal past it can be read as the bank again; the cook
+  says so where that bank holds under a quarter of the depth asked, and is silent where it holds
+  more. Too wide, and a hollow past a true bank counts as bed: the thalweg can be found in it.
+- **What it costs** is samples: 1.5 widths and four lattices each side. For a 70 m bed at a 0.25 m
+  lattice, 849 a node against 97 at the default `--reach` of 12 m, and 27 MB a kilometre of line;
+  at 0.5 m, 429 against 49, and 7 MB. Both the reading and each level tried grow with them; the
+  seconds are not measured (2026-12-25). The bound is 4,000 samples a side (`k_section_samples`):
+  a bed over 2,664 lattices wide (666 m at 0.25 m, 1,332 m at 0.5 m) is refused, and a finer
+  lattice lowers that width as it raises the cost.
+
+**What it cannot do.** A level still wets only ground joined to the thalweg under it. A bar or an
+island that stands above the level inside the named bed stops the water, and one thread is left dry
+with the whole discharge in the other, which stands too high for it. **The thread that is kept is
+the one holding the section's lowest sample inside the half width**, on either side of the bar, a
+tie going to the line's; it is chosen again at every node, so round an island it can change side
+from node to node with the bed's noise. And the written reaches are measured from the line: where
+the kept thread lies past the bar, `wet_left_m` or `wet_right_m` runs from the line across the
+near thread and the bar, and describes as wet a thread the solve left dry (the cases `a bar over
+the level leaves the far thread dry` and `past a bar the lower thread is kept`). **At an island,
+split the line there**: one line a thread, each with its share of the discharge and its own bed's
+width. A bar the level just drowns joins its far thread at once, so the wetted area steps. Letting a
+section go on over any crest its level drowns, and counting the threads of a divided one, is W440's.
+
+**What else is settled and what is not.** A pit inside a named bed is wet from bank to bank and no
+pool is counted, because a pool is written only where the level stands over a bank; where it does,
+a pool is still looked for 25 m each side of the thalweg, which a wider bed passes, and whether a
+real line meets that is not known. With no plan the grain follows the bank's height, held to 1 m,
+so naming the bed coarsens it: the bank is the bank's and no longer the shoal's, and whether that
+grain is a wide river's own is not known. A weir in the ground aslant to the line is open too: the
+level drops square to the line, so samples beside such a weir can stand dry. The cases' bed (shoals
+of 0.3 m and a ripple of 5 cm across 70 m) is a shape made for them: no source is behind the height
+or the spacing of its bars, and W440 owes one.
+
+**A line solved to a film is named.** A station with a bank on both sides is **short of its
+discharge** where its level was lowered to its bank and the depth written is under a quarter
+(`k_short_depth_share`) of what its discharge asks: the section's normal depth with a wall at each
+crest, or the solved depth where that is less. In a wide section the discharge goes as the depth to
+the five thirds, so a quarter of the depth carries about a tenth of the water, (1/4)^(5/3), and a
+tenth of the depth about a fiftieth. Where more than half of an author's line's stations are short,
+these and the open ones below together, `flow solve` says so on the error stream, a sentence with
+its count for each of the two causes that holds over a quarter of the stations. This one's gives the
+likely cause (a shoal read as the bank) and the remedy (`bed_width_m`), or, where a bed is already
+named, that it stops short of its banks or the banks are too low. The printed line counts the
+stations as `over_bank.short_of_flow`; no written file changes. A larger share would name lines that
+only spill; a tenth missed a river lowered to a shoal of 0.3 m, read past its top (`--reach` 24),
+where its walls ask about 2.1 (0.14 of it). It is not the run's `film_m`, which is water under
+5.5 mm whatever its discharge.
+
+**Beside an open side the cause is another** (2026-12-26). Where a side has no bank within the
+section read, the level is held at that edge's critical depth
+([The section under the line](#the-section-under-the-line)). That passes the whole discharge, so a
+line slower than a Froude number of about 1/8 is always this shallow, and no shoal was read. A
+lowered level is carried down the line until the solved one comes under it
+([The profile](#the-profile)), so a station with banks below an open one can be held as shallow: it
+is counted with the open ones, unless its own bank alone would leave it short. Such stations are
+counted apart (`over_bank.open_short_of_flow`), and their sentence names the open side and how far
+was read.
+What an author does: cut a bed under the line, raise a bank, or read farther with `--reach` where a
+bank stands past the section. A wide flat bed whose banks stand past it shows as open too, and
+naming its width is as right there, since that lengthens the section.
+
 ### The cook
 
 `engine-content flow solve <scene.json> <out.json> [--ddc <dir>] [--entry <i>] [--lattice <m>]
@@ -1029,12 +1121,14 @@ set's heightfield's spacing unless `--lattice` names one. It writes the blocks a
 (each dry link, its reason, its discharge and the film's depth) and prints one line: links wet and
 dry, the scene's own blocks replaced, kept and dropped as laid, kilometres, stations a
 kilometre, crests, falls, jumps, drowned feet, hanging tails, the largest Froude number, the
-stations over a bank (count, worst, where), the rises by kind with the worst of each and where,
-and the solve's seconds a kilometre. `--jobs` is 1 by default: until the tile set's point read
+stations over a bank (count, worst, where), the planner's courses inside a larger stream's flood bed
+([there](#a-small-stream-inside-a-larger-ones-flood-bed)), the rises by kind with the worst of each
+and where, and the solve's seconds a kilometre. `--jobs` is 1 by default: until the tile set's point read
 gives up its lock (T128), readers on a pool are slower than one thread.
 
-**An author's line** is a `water_channels` block whose name is not a planner's link: its `points`
-and a `discharge_m3s`. It is solved with Ferguson's law on its section's own bed ("The profile")
+**An author's line** is a `water_channels` block whose name is not a planner's link: its `points`,
+a `discharge_m3s` and, on a wide bed, its `bed_width_m`, which the written block keeps
+([above](#a-bed-its-author-names)). It is solved with Ferguson's law on its section's own bed ("The profile")
 unless `--resistance manning` holds its own
 `manning_n`; a line that runs into a body — a lattice past its last point stands inside a body's
 circle or polygon — ends at the body's level as a mouth, and any other ends at normal depth. The
@@ -1484,6 +1578,96 @@ of a thalweg under the bank's top, 15 cm on a 0.6 m channel: a change of colour,
 the bars' own material apart from the bed's. W93's continuation reached the bed's material and
 stopped there.
 
+### A small stream inside a larger one's flood bed
+
+(2026-12-27, roadmap W450; a reported small stream inside a larger one's flood bed, its water a few
+centimetres over that bed and its sheet cut off straight over the larger stream's.) Lines join
+where they reach one cell of the lattice, and every line is routed before any flood bed is laid; the
+bed is as wide as the valley's floor allows, and the ground is the lowest of all the cuts. So a
+stream that comes down beside a larger one can run on for a long way in the larger one's bed, on
+ground that is no longer its own. **The solve counts and names these courses and changes none of
+them.** `engine-content channels` and `engine-content flow solve` print them as `in_beds` and say a
+sentence of each on the error stream ([apps](apps.md#engine-content-flow-a-streams-water-from-its-discharge));
+no plan, cut, block or key depends on the count (`courses_in_beds`).
+
+**A course inside a larger stream's flood bed** is a stretch of one link's kept points
+(`ChannelLink::keep`: past them a tributary is inside its trunk's banks and the two have joined),
+one after another, each inside the flood bed of one other link that is larger there. Every one is
+counted, however short: a single point inside is a course, of no length.
+
+- **Inside**: the point stands nearer to a stretch between two neighbouring points of the other
+  link's line than the bed reaches there on the point's side (`flood_left` and `flood_right`, read
+  between the two points as the cut reads them). A point on the edge is outside, and there is no
+  tolerance.
+- **Larger**: the other link's discharge at the upper point of that stretch, `network_flow`'s, is
+  greater than the course's own at its point. An equal one is not larger.
+- **Its metres along the larger link** (`along_m`): the steps the point's nearest place takes along
+  that link's line, summed with their signs and none counted longer than the course's own step, the
+  sum given without its sign. **The bed's width there** (`bed_width_m`): its two reaches together,
+  where they are widest beside the course.
+- **Farther along than wide** (`farther_along_than_wide`): those metres are more than that width.
+  These courses are counted a second time, apart from the rest.
+- **Crossing** (`crosses`, counted as `crossings`): the course comes into the bed on one side of the
+  larger link's line and leaves it on the other, read at its first and last point inside. One that
+  comes in and leaves on the same side is not a crossing, nor is one that begins or ends in the bed.
+  These are counted apart too.
+- **Where beds overlap**: stretches of one link in different beds that share a point, or follow one
+  another with none between, are one course. Every bed of it is named (`beds`, a row each), the one
+  whose link has the greatest discharge beside it first (of equals, the lower index), and each has
+  its own metres along, width and crossing. The course counts once in each of the three counts, and
+  its metres once: it goes farther along than wide if it does in any of its beds, and it crosses if
+  it crosses any of them.
+
+**How to read the three counts.** `courses` is every one, and not every one is a fault: a tributary
+that comes in at a small angle passes through its trunk's bed on its way to the junction. One that
+comes in at a wide angle does not. A flood bed has no reach within two of its stream's widths of
+either end of its link, since its heading is read over four, and opens over two more; so at the
+default widths a straight tributary stands in a straight trunk's bed only where the two meet at
+under about 23 degrees, or 38 where the bed is widest inside a bend (arithmetic, not a measurement).
+The second count sets apart the ones that run on in a bed, with no number of its own: a straight
+course at 45 degrees or more to the larger stream is across the bed before it has gone as far along
+it as the bed is wide. It alone would miss a course of a hundred metres in a bed a hundred wide, so
+no course is left out and each prints its metres beside the width. With a `flow.stage` or a runoff
+of 0 and no source no stream is larger than another, so all three counts are 0 though the beds
+overlap as they did. The clipped step is for a larger stream that winds, where the nearest place
+jumps from one limb to the next. A tributary in its own trunk's bed is counted, and so is a dry
+link, whose cut is laid all the same. **Not counted**: an author's line, which has no flood bed and
+is no link; two entries' links against each other; and a course inside a larger link's channel where
+that link has no flood bed. A larger stream is a link from junction to junction with no bed near
+either, so a course that runs on past a junction comes out as two, each held against its own link's
+bed. A course can be in the second count and the third at once: one that crosses at a slant, or one
+that runs down one bed and across another, whose rows say which bed is which.
+
+**What it costs** follows the lines' length, never every point against every bed: each cell's length
+of a line with a bed marks the cells its box touches, the marks are sorted, and each kept point is
+tried against the lines marked in its own cell. A mark only nominates a stretch and the definition
+above decides, so the cell's size is the cost's alone: it is the lattice's, a metre or an eighth of
+the plan's widest reach, whichever is the largest. **That bounds the marks**: a box is at most 18
+cells across and touches 20, so a cell's length of bed, or a shorter run of it, is at most 400 marks
+of 24 bytes however wide the bed is, where no step of the line is longer than a cell. By that
+arithmetic a kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000
+marks; the dearest there is one 64 m wide, some 77,000 and under 2 MB; past that they fall, some
+49,000 at 100 m and 10,000 at 500 m. A point inside a bed takes a short test for each point of the
+larger line within the bed's width and two cells: some fifty at 18 m and 1,100 at 500 m, where the
+solve takes 0.13 to 0.16 s a kilometre ([the cook](#the-cook)). It is always counted, on one thread,
+and `in_beds.seconds` says what it took. `engine-content channels` had no discharge and now asks
+`network_flow` for it: one pass over the lines' points and one more a point source, with no ground
+read. On the ridged ground [above](#one-plan), 63.6 km of line and some 127,000 points, that is
+about a millisecond with no source; and were every metre of it in a bed 18 m wide, the count would
+sort 570,000 marks and make 6.6 million short tests, about a tenth of a second: together under 3 %
+of the 4.7 s the command takes there with its plan read. That is arithmetic. **Measured once**
+(2026-12-27), and an upper bound, being a debug build on a machine whose processor was 82 to 100 %
+busy: on a synthetic 4 km mountain, 10.4 km of line with 10.2 km of bed about 12 m wide, 0.112 s of
+the 11.3 s `channels` took and 0.095 s of the 48.2 s `flow solve` took. No course lay in a bed
+there, so the tests of one that does are not in it.
+
+**Why it is only counted.** To carry such a course to the larger stream's channel where it enters
+the bed moves lines, cuts and water, and is a new version of the plan. It is owed two things first:
+how many courses a real world has and where, which is this count's to say; and a reading of the
+published work on how a tributary crosses a larger river's floodplain (it can join at once, or run
+beside the river for a long way before it does), so that the rule is a river's and not this
+lattice's. Neither is done.
+
 ## The steep reaches
 
 (2026-11-10, roadmap W93, continued; the owner's pictures: the steep `stream` view "still reads
@@ -1856,7 +2040,8 @@ a new tile set (on the forest, 54 GB cooked again); the solve alone cannot move 
   of a free overfall is about 0.7 of it (Rouse 1936, the end-depth ratio of 0.715, read through
   Chanson's account, not opened itself) — so the station is written at its solved
   level up to the edge plus its critical depth, flagged over its bank (the draw lays it with no
-  margin past its wet edge) and counted (`open_bank`). On a steep bed the flow is shooting, below
+  margin past its wet edge) and counted (`open_bank`; what an author does about a line thin for it:
+  [A bed its author names](#a-bed-its-author-names)). On a steep bed the flow is shooting, below
   critical depth, and that bound never acts; in a pit on such a bench it does, and the pit's water
   is the pool rule's ([The profile](#the-profile), "A pit on a line is a pool").
 
@@ -2198,7 +2383,9 @@ junction (`keep`), its bed is lowered — never raised — over its last `conflu
 own widths to the trunk's bed, reaching it at that point and holding it to the junction, and its
 surface is lowered the same way to the trunk's surface there (keeping a centimetre of water), so the
 two ribbons meet at the trunk's bank line without overlapping. The tributary's cut runs on to the
-junction, where the tile set's union of sections opens it into the trunk's.
+junction, where the tile set's union of sections opens it into the trunk's. A trunk's flood bed
+joins nothing: a line that enters one short of its junction is
+[counted](#a-small-stream-inside-a-larger-ones-flood-bed) and left as it is.
 
 ## Hollows
 

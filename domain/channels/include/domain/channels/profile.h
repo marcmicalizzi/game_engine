@@ -93,6 +93,16 @@ inline constexpr f64 k_pool_reach_m = 25.0;
 // counted (`ProfileStats::under_ground`). Water the draw lays there is inside the ground the
 // walker sees; on the forest it was the section reading a hollow beside the line.
 inline constexpr f64 k_under_ground_m = 0.05;
+// The most samples a section is read each side of the line: what bounds a section's cost. A bed's
+// named width whose section would want more is refused; `reach_m` and a planner's widths stop here.
+inline constexpr f64 k_section_samples = 4000;
+// **A station short of its discharge** (W437; channels.md, "A bed its author names"): its level was
+// lowered to its bank, and the depth written there is under this share of its section's normal
+// depth for its discharge. In a wide section the discharge goes as the depth to the five thirds, so
+// a quarter of the depth carries (1/4)^(5/3), about a tenth, of the water: the river is not in what
+// is written. A tenth of the depth, about a fiftieth of the water, would pass over a river lowered
+// to a shoal a few decimetres high.
+inline constexpr f64 k_short_depth_share = 0.25;
 
 enum class Resistance : u8 { Jarrett = 0, Manning = 1, Ferguson = 2 };
 
@@ -115,6 +125,10 @@ struct FlowLine {
   Vector<WorldPos> points;
   Vector<f64> discharge;
   Vector<f64> width;
+  // **The bed an author names** (W437), metres across the line; 0: none. Not `width`: that one is a
+  // planner's and bounds where the thalweg is looked for, and this one says as well that a crest
+  // inside it is the bed's shape and no bank. A line carries one or the other.
+  f64 bed_width_m = 0;
   // Optionally the bed's D84 at each point, metres (the plan's sediment; empty: what the plan's
   // sediment law gives the section's bank height and slope). Read by `Resistance::Ferguson` alone.
   Vector<f64> d84;
@@ -169,6 +183,14 @@ struct ProfileStats {
   u32 open_bank = 0;
   f64 over_bank_worst_m = 0;
   WorldPos over_bank_at{};
+  // Of `over_bank`, stations short of their discharge (`k_short_depth_share`) with a bank on both
+  // sides, and not for an open side's level carried down to them: a line most of whose stations are
+  // is solved over its bed's shoals, or down a bed too small for it (W437).
+  u32 short_of_flow = 0;
+  // Stations as shallow with no bank on one side at least (`open_bank`), or held to the level
+  // carried down from one, where their own bank would not leave them short. No station is in both
+  // counts, and this one may pass `open_bank`.
+  u32 open_short_of_flow = 0;
   // Stations written as a pool standing in a pit of the line (`k_pool_pit_m`), and stations in a
   // pit whose level met no ground within `k_pool_reach_m` (left over their bank).
   u32 pools = 0;
@@ -205,8 +227,9 @@ struct Profile {
 };
 
 // **The solve.** False with a sentence for a line of fewer than two points, a point or a
-// discharge that is not a positive finite number, arrays of the wrong length, an absent ground or
-// options out of range (a lattice of 1 cm to 100 m, an n of 0.005 to 1).
+// discharge that is not a positive finite number, arrays of the wrong length, an absent ground,
+// options out of range (a lattice of 1 cm to 100 m, an n of 0.005 to 1), or a named bed that is
+// negative, under a lattice, beside a `width`, or too wide for `k_section_samples`.
 bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
                    const ProfileOptions& options, Profile& out, std::string& error);
 

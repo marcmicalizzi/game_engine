@@ -1129,7 +1129,7 @@ struct TerrainMaterialLayer @version(6) {
   far_color: vec3? @since(6)
 }
 
-struct TerrainMaterials @version(1) {
+struct TerrainMaterials @version(2) @additive(2) {
   /// The layers. With `Terrain.masks` they are a **palette** of any number (up to 254) of which
   /// each mask tile names at most `layer_budget`.
   layers: TerrainMaterialLayer[]
@@ -1140,6 +1140,11 @@ struct TerrainMaterials @version(1) {
   /// Triplanar detail fades to the map's mip-chain average over these eye distances, metres.
   detail_near_m: f32 = 32
   detail_far_m: f32 = 128
+  /// The layer, by its name, that the terrain's root is drawn as (W438; renderer.md, "The root by a
+  /// layer's name"): the ground under a cover short of one and past the masks' tiles takes that
+  /// layer's far colour (`far_color`, or its image's mean) and mean roughness in place of the
+  /// engine's sand. A name the palette lacks, or a `Snow` layer's, is refused. Empty: the sand.
+  root: string @since(2)
 }
 
 /// A region's outline as cells (W224; water_live.md, "A mask region over a live domain"): a grid of
@@ -2110,8 +2115,9 @@ struct WaterBody @version(6) {
 /// Version 7 adds `derived_from`: what wrote a block that is not its author's own. Version 8 adds
 /// `bed_sigma_m` and `bed_grain_m`: the bed's clasts, which the draw stands waves over (W172);
 /// additive, both 0 when absent, so a version 7 block reads as itself with no clasts and an older
-/// block still walks to the sentence that refuses it.
-struct WaterChannel @version(8) @additive(8) {
+/// block still walks to the sentence that refuses it. Version 9 adds `bed_width_m`, the bed an
+/// author names (W437); additive, 0 when absent: the line names none and solves as it did.
+struct WaterChannel @version(9) @additive(8, 9) {
   name: string
   /// The centreline, downstream, world positions; each point's y is the **water surface's**
   /// height there: the solved level. There is no second level.
@@ -2206,6 +2212,13 @@ struct WaterChannel @version(8) @additive(8) {
   /// (the two are not tied by one ratio across beds) or from `manning_n`.
   bed_sigma_m: f32 = 0 @since(8) @unit(m)
   bed_grain_m: f32 = 0 @since(8) @unit(m)
+  /// **The width of the bed the author names**, metres across the line, bank to bank (W437;
+  /// docs/subsystems/channels.md, "A bed its author names"): read by `engine-content flow solve`
+  /// alone, for a line its author wrote. Inside half of it each side of the line a rise of the
+  /// ground is the bed's own shape and never a bank. 0, the default: no bed is named, and the
+  /// first crest beside the line's hollow is its bank. Never `width_m`, which the solve writes. On a
+  /// block that declares its writer (`derived_from`) nothing reads it: that block is no author's.
+  bed_width_m: f32 = 0 @since(9) @unit(m)
 }
 
 /// One bed of a formation's sequence (`Formation`; renderer.md, "Formation bands"; the grounding,

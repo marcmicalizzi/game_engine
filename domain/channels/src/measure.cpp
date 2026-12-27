@@ -1,9 +1,15 @@
 // What the water's description draws, measured (W91; channels.md, "Against the proof of
 // concept"): the falls the flowing water will draw and the ribbon edges that stand over the ground.
+// And what the plan's lines do to one another: the courses inside a larger stream's flood bed
+// (W450; channels.md, "A small stream inside a larger one's flood bed").
 #include "detail.h"
+
+#include <domain/channels/discharge.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 namespace engine::channels {
 namespace {
@@ -195,6 +201,338 @@ SeatStats measure_seat(const ChannelLayer& p, const ChannelNetwork& n,
     }
   }
   return out;
+}
+
+namespace {
+// Where a flood bed may lie: one cell of the index, one link, and the stretches of its line
+// [first, end) whose bed's box touches the cell (stretch i runs from point i to point i + 1).
+struct BedMark {
+  u64 cell = 0;
+  u32 link = 0;
+  u32 first = 0;
+  u32 end = 0;
+};
+// A point of a course inside another link's bed, by its nearest place on that link's line.
+struct BedPlace {
+  u32 link = 0;       // the bed's
+  u32 point = 0;      // the course's
+  f64 d2 = 0;         // the distance between the two, squared
+  f64 along = 0;      // the place's distance down the bed's line, metres
+  f64 width = 0;      // the bed's two reaches there, together
+  f64 discharge = 0;  // the bed's link's, at the stretch's upper point
+  bool left = false;  // which side of the bed's line the point stands
+};
+// Points [first, last] of a course inside one bed.
+struct BedStretch {
+  u32 first = 0;
+  u32 last = 0;
+  u32 link = 0;
+  f64 discharge = 0;       // the greatest beside the stretch
+  f64 along = 0;           // metres gone down the bed's line, negative up it
+  f64 width = 0;           // the bed's widest beside the stretch
+  bool from_left = false;  // the sides of its first and last point
+  bool to_left = false;
+};
+
+i32 cell_of(f64 v, f64 cell) { return static_cast<i32>(std::floor(v / cell)); }
+u64 cell_key(i32 cx, i32 cz) {
+  return (static_cast<u64>(static_cast<u32>(cz)) << 32) | static_cast<u64>(static_cast<u32>(cx));
+}
+f64 reach_at(const Vector<f32>& reach, u32 i) { return i < reach.size() ? wide(reach[i]) : 0.0; }
+
+// Whether stretch `i` of `link`'s flood bed holds (x, z), and by which place. The reading is the
+// cut's (tileset, `TerrainEdits::segment_at`): the nearest place held to the stretch's two ends,
+// the reach read between them, left the side of (-dz, dx). Past a stretch's end the cut blends its
+// two sides by the direction; here the point's own side alone is read.
+bool bed_holds(const ChannelLink& link, const Vector<f64>& s, u32 i, f64 x, f64 z, BedPlace& out) {
+  const WorldPos& a = link.line[i].at;
+  const WorldPos& b = link.line[i + 1].at;
+  const f64 ex = b.x - a.x, ez = b.z - a.z;
+  const f64 len2 = ex * ex + ez * ez;
+  if (!(len2 > 0)) return false;
+  const f64 t = std::clamp(((x - a.x) * ex + (z - a.z) * ez) / len2, 0.0, 1.0);
+  const f64 dx = x - (a.x + t * ex), dz = z - (a.z + t * ez);
+  const auto read = [&](const Vector<f32>& reach) {
+    const f64 r0 = reach_at(reach, i), r1 = reach_at(reach, i + 1);
+    return r0 + t * (r1 - r0);
+  };
+  const f64 left = read(link.flood_left), right = read(link.flood_right);
+  out.left = ex * (z - a.z) - ez * (x - a.x) >= 0;
+  const f64 reach = out.left ? left : right;
+  out.d2 = dx * dx + dz * dz;
+  out.along = s[i] + t * (s[i + 1] - s[i]);
+  out.width = left + right;
+  return out.d2 < reach * reach;
+}
+}  // namespace
+
+void CoursesInBeds::add(const CoursesInBeds& other) {
+  links += other.links;
+  farther_along_than_wide += other.farther_along_than_wide;
+  crossings += other.crossings;
+  course_m += other.course_m;
+  marks += other.marks;
+  for (const CourseInBed& c : other.courses)
+    courses.push_back(c);
+}
+
+CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
+                              const NetworkFlow& flow) {
+  CoursesInBeds out;
+  const u32 count = n.links.size();
+  if (flow.links.size() != count) return out;
+  // The index's cell is the lattice's (a network made by hand may name none), and no less than an
+  // eighth of the widest reach, so that a wide bed's box is a few hundred cells and not the square
+  // of its width. A mark only nominates a stretch and `bed_holds` decides, so the size moves what
+  // the count costs and nothing it finds.
+  f64 widest = 0;
+  for (const ChannelLink& link : n.links) {
+    for (const f32 reach : link.flood_left)
+      widest = std::max(widest, wide(reach));
+    for (const f32 reach : link.flood_right)
+      widest = std::max(widest, wide(reach));
+  }
+  const f64 cell = std::max({1.0, static_cast<f64>(n.spacing_mm) / 1000.0, widest / 8});
+  // Every line's distances, and the cells each flood bed's box touches. A mark is laid once a
+  // cell's length of line and not once a stretch, since a line's points stand far closer together
+  // than the lattice's. A block's box is a cell's length of line, a step and the widest reach on
+  // each side: 18 cells across and so 20 touched at the most, 400 marks, where no step is longer
+  // than a cell.
+  Vector<Vector<f64>> s(count);
+  Vector<BedMark> marks;
+  for (u32 k = 0; k < count; ++k) {
+    const ChannelLink& link = n.links[k];
+    const u32 m = link.line.size();
+    s[k].assign(m, 0.0);
+    for (u32 i = 1; i < m; ++i) {
+      const f64 dx = link.line[i].at.x - link.line[i - 1].at.x;
+      const f64 dz = link.line[i].at.z - link.line[i - 1].at.z;
+      s[k][i] = s[k][i - 1] + std::sqrt(dx * dx + dz * dz);
+    }
+    const auto reach = [&](u32 i) {
+      return std::max(reach_at(link.flood_left, i), reach_at(link.flood_right, i));
+    };
+    for (u32 i = 0; i + 1 < m;) {
+      if (!(reach(i) > 0) && !(reach(i + 1) > 0)) {
+        ++i;
+        continue;
+      }
+      const u32 first = i;
+      const WorldPos& from = link.line[first].at;
+      f64 x0 = from.x, x1 = from.x, z0 = from.z, z1 = from.z, r = reach(first);
+      do {
+        ++i;
+        const WorldPos& at = link.line[i].at;
+        x0 = std::min(x0, at.x);
+        x1 = std::max(x1, at.x);
+        z0 = std::min(z0, at.z);
+        z1 = std::max(z1, at.z);
+        r = std::max(r, reach(i));
+      } while (i + 1 < m && s[k][i] - s[k][first] < cell);
+      // A millimetre more, the plan's own step, so that no rounding here loses a point.
+      r += 1e-3;
+      const i32 cx0 = cell_of(x0 - r, cell), cx1 = cell_of(x1 + r, cell);
+      const i32 cz0 = cell_of(z0 - r, cell), cz1 = cell_of(z1 + r, cell);
+      for (i32 cz = cz0; cz <= cz1; ++cz)
+        for (i32 cx = cx0; cx <= cx1; ++cx)
+          marks.push_back(BedMark{cell_key(cx, cz), k, first, i});
+    }
+  }
+  out.marks = marks.size();
+  if (marks.empty()) return out;
+  std::sort(marks.begin(), marks.end(), [](const BedMark& a, const BedMark& b) {
+    if (a.cell != b.cell) return a.cell < b.cell;
+    return a.link != b.link ? a.link < b.link : a.first < b.first;
+  });
+
+  const auto name_of = [&](u32 k) { return p.name + " link " + std::to_string(k); };
+  Vector<BedPlace> places;
+  Vector<BedStretch> stretches;
+  Vector<BedStretch> beds;
+  for (u32 k = 0; k < count; ++k) {
+    const ChannelLink& link = n.links[k];
+    const u32 m = std::min<u32>(link.keep, link.line.size());
+    const Vector<f64>& mine = flow.links[k].discharge;
+    if (mine.size() != link.line.size()) continue;
+    // Each kept point against the larger links marked in its cell: at most one place a link.
+    places.clear();
+    u64 held = 0;
+    u32 begin = 0, end = 0;
+    for (u32 i = 0; i < m; ++i) {
+      const f64 x = link.line[i].at.x, z = link.line[i].at.z;
+      const u64 key = cell_key(cell_of(x, cell), cell_of(z, cell));
+      if (i == 0 || key != held) {
+        held = key;
+        const BedMark* at =
+            std::lower_bound(marks.begin(), marks.end(), key,
+                             [](const BedMark& mark, u64 wanted) { return mark.cell < wanted; });
+        begin = static_cast<u32>(at - marks.begin());
+        end = begin;
+        while (end < marks.size() && marks[end].cell == key)
+          ++end;
+      }
+      for (u32 q = begin; q < end; ++q) {
+        const BedMark& mark = marks[q];
+        const Vector<f64>& theirs = flow.links[mark.link].discharge;
+        if (mark.link == k || theirs.size() != n.links[mark.link].line.size()) continue;
+        for (u32 j = mark.first; j < mark.end; ++j) {
+          if (!(theirs[j] > mine[i])) continue;
+          BedPlace here;
+          if (!bed_holds(n.links[mark.link], s[mark.link], j, x, z, here)) continue;
+          here.link = mark.link;
+          here.point = i;
+          here.discharge = theirs[j];
+          // The marks of a cell are in order of link and then of stretch, so of two places as
+          // near the upper one stays.
+          if (!places.empty() && places.back().point == i && places.back().link == mark.link) {
+            if (here.d2 < places.back().d2) places.back() = here;
+          } else {
+            places.push_back(here);
+          }
+        }
+      }
+    }
+    // By bed, then down the course: every stretch with no point between out of the bed.
+    std::sort(places.begin(), places.end(), [](const BedPlace& a, const BedPlace& b) {
+      return a.link != b.link ? a.link < b.link : a.point < b.point;
+    });
+    stretches.clear();
+    for (u32 i = 0; i < places.size();) {
+      BedStretch found;
+      found.first = found.last = places[i].point;
+      found.link = places[i].link;
+      found.discharge = places[i].discharge;
+      found.width = places[i].width;
+      found.from_left = found.to_left = places[i].left;
+      for (++i;
+           i < places.size() && places[i].link == found.link && places[i].point == found.last + 1;
+           ++i) {
+        // No step longer than the course's own: where the larger line winds, the nearest place
+        // jumps from one limb to the next, which is no distance gone along it.
+        const f64 step = s[k][places[i].point] - s[k][found.last];
+        found.along += std::clamp(places[i].along - places[i - 1].along, -step, step);
+        found.width = std::max(found.width, places[i].width);
+        found.discharge = std::max(found.discharge, places[i].discharge);
+        found.to_left = places[i].left;
+        found.last = places[i].point;
+      }
+      stretches.push_back(found);
+    }
+    // Stretches that share a point, or follow one another, are one course.
+    std::sort(stretches.begin(), stretches.end(), [](const BedStretch& a, const BedStretch& b) {
+      return a.first != b.first ? a.first < b.first : a.link < b.link;
+    });
+    for (u32 i = 0; i < stretches.size();) {
+      // One entry a bed, each bed's stretches in this course summed in it: a course can leave a
+      // bed and come back to it with another bed holding it between.
+      const u32 first = stretches[i].first;
+      u32 last = stretches[i].last;
+      beds.clear();
+      beds.push_back(stretches[i]);
+      for (++i; i < stretches.size() && stretches[i].first <= last + 1; ++i) {
+        const BedStretch& next = stretches[i];
+        last = std::max(last, next.last);
+        BedStretch* bed = std::find_if(beds.begin(), beds.end(),
+                                       [&](const BedStretch& b) { return b.link == next.link; });
+        if (bed == beds.end()) {
+          beds.push_back(next);
+          continue;
+        }
+        bed->last = next.last;
+        bed->to_left = next.to_left;
+        bed->along += next.along;
+        bed->width = std::max(bed->width, next.width);
+        bed->discharge = std::max(bed->discharge, next.discharge);
+      }
+      std::sort(beds.begin(), beds.end(), [](const BedStretch& a, const BedStretch& b) {
+        return a.discharge != b.discharge ? a.discharge > b.discharge : a.link < b.link;
+      });
+      CourseInBed course;
+      course.link = name_of(k);
+      course.from = link.line[first].at;
+      course.to = link.line[last].at;
+      course.length_m = s[k][last] - s[k][first];
+      // Every bed is named, each with its own figures. The course is one, and counts once in each
+      // count: farther along than wide if it does in any of its beds, crossing if it crosses any.
+      for (const BedStretch& bed : beds) {
+        BedOfCourse one;
+        one.inside = name_of(bed.link);
+        one.along_m = std::fabs(bed.along);
+        one.bed_width_m = bed.width;
+        one.farther_along_than_wide = one.along_m > one.bed_width_m;
+        // Into the bed and out of it again, not begun or ended there.
+        one.crosses = bed.first > 0 && bed.last + 1 < m && bed.from_left != bed.to_left;
+        course.farther_along_than_wide =
+            course.farther_along_than_wide || one.farther_along_than_wide;
+        course.crosses = course.crosses || one.crosses;
+        course.beds.push_back(std::move(one));
+      }
+      out.farther_along_than_wide += course.farther_along_than_wide ? 1u : 0u;
+      out.crossings += course.crosses ? 1u : 0u;
+      out.course_m += course.length_m;
+      out.courses.push_back(std::move(course));
+    }
+    out.links += stretches.empty() ? 0u : 1u;
+  }
+  return out;
+}
+
+JsonValue courses_in_beds_json(const CoursesInBeds& found) {
+  const auto place = [](const WorldPos& at) {
+    JsonValue out = JsonValue::array();
+    out.push_back(JsonValue(round_to(at.x, 1e3)));
+    out.push_back(JsonValue(round_to(at.z, 1e3)));
+    return out;
+  };
+  JsonValue list = JsonValue::array();
+  for (const CourseInBed& c : found.courses) {
+    JsonValue one = JsonValue::object();
+    one["link"] = JsonValue(c.link);
+    one["course_m"] = JsonValue(round_to(c.length_m, 1e3));
+    one["farther_along_than_wide"] = JsonValue(c.farther_along_than_wide);
+    one["crosses"] = JsonValue(c.crosses);
+    one["from"] = place(c.from);
+    one["to"] = place(c.to);
+    JsonValue beds = JsonValue::array();
+    for (const BedOfCourse& b : c.beds) {
+      JsonValue bed = JsonValue::object();
+      bed["inside"] = JsonValue(b.inside);
+      bed["along_m"] = JsonValue(round_to(b.along_m, 1e3));
+      bed["bed_width_m"] = JsonValue(round_to(b.bed_width_m, 1e3));
+      bed["farther_along_than_wide"] = JsonValue(b.farther_along_than_wide);
+      bed["crosses"] = JsonValue(b.crosses);
+      beds.push_back(std::move(bed));
+    }
+    one["beds"] = std::move(beds);
+    list.push_back(std::move(one));
+  }
+  JsonValue out = JsonValue::object();
+  out["links"] = JsonValue(found.links);
+  out["courses"] = JsonValue(found.courses.size());
+  out["farther_along_than_wide"] = JsonValue(found.farther_along_than_wide);
+  out["crossings"] = JsonValue(found.crossings);
+  out["course_m"] = JsonValue(round_to(found.course_m, 1e3));
+  out["list"] = std::move(list);
+  return out;
+}
+
+std::string course_in_bed_text(const CourseInBed& c) {
+  char length[48];
+  std::snprintf(length, sizeof(length), " runs %.1f m", c.length_m);
+  char ends[160];
+  std::snprintf(ends, sizeof(ends), ", from (%.1f, %.1f) to (%.1f, %.1f)", c.from.x, c.from.z,
+                c.to.x, c.to.z);
+  // One bed is said in the sentence; of several each is named after it, the largest stream's first.
+  std::string beds;
+  for (const BedOfCourse& b : c.beds) {
+    char along[128];
+    std::snprintf(along, sizeof(along), ", %.1f m along it where the bed is %.1f m wide%s",
+                  b.along_m, b.bed_width_m, b.crosses ? ", and crosses it" : "");
+    beds += (beds.empty() ? "" : "; ") + b.inside + along;
+  }
+  if (c.beds.size() == 1) return c.link + length + " inside the flood bed of " + beds + ends;
+  return c.link + length + " inside the flood beds of " + std::to_string(c.beds.size()) +
+         " larger links" + ends + ": " + beds;
 }
 
 }  // namespace engine::channels

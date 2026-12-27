@@ -14,6 +14,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <string>
 
 using namespace engine;
@@ -292,8 +293,11 @@ TEST_CASE("profile: a step is critical at its crest, falls, shoots, jumps and me
   // Taken again for W172 (msvc-debug, 2026-12-18), from 8629341850483424636: WaterChannel
   // version 8's two new fields, `bed_sigma_m` and `bed_grain_m`, are written as 0 (to_json writes
   // a default), which moves the text and no number in it. The Linux containers must reproduce it.
+  // Taken again for W437 (msvc-debug, 2026-12-26), from 11973442351278408650: the block gained
+  // version 9's `bed_width_m`, a key an author writes and the solve leaves at 0. The text without
+  // that key still gave the value before, so no number of the solve moved.
   MESSAGE("profile text hash " << hash_bytes(text.data(), text.size()));
-  CHECK(hash_bytes(text.data(), text.size()) == 11973442351278408650ull);
+  CHECK(hash_bytes(text.data(), text.size()) == 10913491171272674212ull);
 }
 
 TEST_CASE("profile: a line with no width on a ground it knows nothing of, by Jarrett's law") {
@@ -514,6 +518,12 @@ TEST_CASE("profile: a bed too small for its water is flagged, and no water is wr
   REQUIRE_MESSAGE(solve_profile(line, ground, manning(), over, error), error);
   CHECK(over.stats.over_bank == over.stats.stations);
   CHECK(over.stats.over_bank_worst_m > 0.3);
+  // Short of its flow (W437): by hand 6 m^3/s asks 1.03 m between walls 2.5 m apart, and the banks
+  // hold 0.25 of it, 0.24 of the depth asked and about a twelfth of the water.
+  CHECK(over.stats.short_of_flow == over.stats.stations);
+  CHECK(held.stats.short_of_flow == 0);
+  CHECK(over.stats.open_bank == 0);  // a bank on both sides, so none of them an open side's
+  CHECK(over.stats.open_short_of_flow == 0);
   for (const ProfileStation& s : over.stations) {
     CHECK((s.flags & scene_gen::k_channel_over_bank) != 0);
     // Written at the bank's top: 0.25 m of water, reaching the crests and no further.
@@ -746,17 +756,22 @@ TEST_CASE("profile: a fall's foot beside a shelf has no more head than its lip")
 }
 
 namespace {
-// A ground with no bed across a line running +x (W129.1): a floor falling 1 % along x and level
+// A ground with no bed across a line running +x (W129.1): a floor falling `slope` along x and level
 // across, to `flat_half` either side of z = 0; past it the ground falls away at one in ten (a level
 // spur), or, with a flat half past the section's reach, it is level from edge to edge (a lake's
-// floor filled flat, which no cut crosses).
+// floor filled flat, which no cut crosses). From `banks_from_x` on it is a bed of 10 m between
+// banks that climb `bank_rise` a metre.
 struct Level {
   f64 flat_half = 1.0;
+  f64 slope = 0.01;
+  f64 banks_from_x = 1e9;
+  f64 bank_rise = 1.0;
 };
 f64 level_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
   const Level& l = *static_cast<const Level*>(context);
   const f64 x = static_cast<f64>(x_mm) / 1000.0, z = std::fabs(static_cast<f64>(z_mm) / 1000.0);
-  const f64 floor = 30.0 - 0.01 * x;
+  const f64 floor = 30.0 - l.slope * x;
+  if (x >= l.banks_from_x) return floor + l.bank_rise * std::max(0.0, z - 5.0);
   return z <= l.flat_half ? floor : floor - 0.1 * (z - l.flat_half);
 }
 }  // namespace
@@ -974,7 +989,444 @@ f64 bench_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
   }
   return g - std::max(0.0, 1.0 - 2.0 * std::fabs(z + 2.0));
 }
+
+// **A wide river's bed** (W437; channels.md, "A bed its author names"): 70 m from bank to bank,
+// falling 2 in 1,000 along +x and the same both sides of the line at z = 0. Beside the line a
+// ripple 5 cm high with its crest at 1 m and its trough at 2 m; then a shoal rising to 0.3 m at
+// 16 m and falling to nothing at 30 m; 0.1 m at the banks' feet, 35 m out. The banks rise 1:1 for
+// `bank` metres and the ground past them falls away at one in ten. Every corner stands on the half
+// metre and on the metre, so a section sampled there is the ground's own. Optionally: a bar
+// `bar` metres high from 8 m left of the line, and the bed past it `past_bar` lower; a hollow half
+// a metre under the bed past a left bank 1 m high, with a hill behind it; a pit in the bed's long
+// profile between x 40 and 60; the ripple left out. The shape is made for the cases: no source is
+// behind the height or the spacing of its shoals (W440 owes one).
+struct WideBed {
+  f64 bank = 3.0;
+  f64 bar = 0.0;
+  f64 past_bar = 0.0;
+  bool hollow = false;
+  f64 pit = 0.0;
+  bool ripple = true;
+};
+f64 wide_floor(f64 d) noexcept {
+  if (d <= 1.0) return 0.05 * d;
+  if (d <= 2.0) return 0.05 * (2.0 - d);
+  if (d <= 16.0) return 0.3 * (d - 2.0) / 14.0;
+  if (d <= 30.0) return 0.3 * (30.0 - d) / 14.0;
+  return 0.1 * (d - 30.0) / 5.0;
+}
+f64 wide_bed(const WideBed& g, f64 x) noexcept {
+  return 20.0 - 0.002 * x - g.pit * std::max(0.0, 1.0 - std::fabs(x - 50.0) / 10.0);
+}
+f64 wide_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
+  const WideBed& g = *static_cast<const WideBed*>(context);
+  const f64 bed = wide_bed(g, static_cast<f64>(x_mm) / 1000.0);
+  const f64 z = static_cast<f64>(z_mm) / 1000.0, d = std::fabs(z);
+  if (d <= 35.0) {
+    if (g.bar > 0.0 && z > 8.0) {
+      const f64 up = std::min(z - 8.0, g.bar + 12.0 - z);  // 1:1 up from 8 m, down past 12 m
+      return bed + std::max(wide_floor(d) - g.past_bar, std::min(up, g.bar));
+    }
+    if (!g.ripple && d <= 2.0) return bed;
+    return bed + wide_floor(d);
+  }
+  const f64 out = d - 35.0;
+  if (g.hollow && z > 0.0) {
+    if (out <= 1.0) return bed + 0.1 + out;                // the low bank's top, 1.1 m up
+    if (out <= 9.0) return bed + 1.1 - 0.2 * (out - 1.0);  // down to 0.5 m under the bed
+    if (out <= 15.0) return bed - 0.5;
+    return bed - 0.5 + std::min(out - 15.0, 8.0);  // the hill behind it
+  }
+  return bed + 0.1 + (out <= g.bank ? out : g.bank - 0.1 * (out - g.bank));
+}
+scene_gen::Ground wide_ground(const WideBed& g) {
+  scene_gen::Ground ground;
+  ground.surface_fn = &wide_height;
+  ground.context = &g;
+  return ground;
+}
+ProfileOptions wide_options() {
+  ProfileOptions o = manning();
+  o.lattice_m = 0.5;
+  o.reach_m = 12.0;
+  return o;
+}
+// The normal depth of the whole bed between its banks, by a sum of its own over the ground's
+// corners (half a metre apart) and Manning's formula: nothing of the solver's.
+f64 wide_normal_depth(f64 discharge, f64 n) {
+  const auto height = [](f64 d) { return d <= 35.0 ? wide_floor(d) : 0.1 + (d - 35.0); };
+  f64 lo = 0.4, hi = 3.0;
+  for (u32 pass = 0; pass < 80; ++pass) {
+    const f64 y = 0.5 * (lo + hi);
+    f64 area = 0.0, perimeter = 0.0;
+    for (f64 d = 0.0; height(d) < y; d += 0.5) {
+      const f64 ha = height(d), hb = height(d + 0.5);
+      const f64 share = hb > y ? (y - ha) / (hb - ha) : 1.0;  // to the water's edge
+      const f64 end = ha + share * (hb - ha);
+      area += 0.5 * share * 0.5 * ((y - ha) + (y - end));
+      perimeter += share * std::sqrt(0.25 + (hb - ha) * (hb - ha));
+    }
+    const f64 radius = area / perimeter;  // both sides alike
+    const f64 carried = 2.0 * area * std::cbrt(radius * radius) * std::sqrt(0.002) / n;
+    (carried < discharge ? lo : hi) = y;
+  }
+  return 0.5 * (lo + hi);
+}
+// A profile's block as text.
+std::string stations_text(const Profile& p) {
+  JsonWriteOptions flat;
+  flat.pretty = false;
+  return write_json(schema::to_json(describe_profile("line", p, 7)), flat);
+}
 }  // namespace
+
+TEST_CASE("profile: a shoal inside a named bed is not its bank") {
+  const WideBed bed;
+  const f64 q = 110.0;
+  const f64 want = wide_normal_depth(q, 0.04);
+  // By hand: 70 m of bed, its mean height 0.129 m, 0.04 for n: 1.35 m carries 109 m^3/s.
+  REQUIRE(want > 1.3);
+  REQUIRE(want < 1.4);
+  std::string error;
+  // Named: the whole bed carries the water, at its normal depth, from bank to bank, and the
+  // shoals stand a metre under the level.
+  FlowLine line = fixture_line("wide", 0, 120, 0, q);
+  line.bed_width_m = 70.0;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  REQUIRE(p.stations.size() >= 2);
+  f64 worst = 0.0;
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    worst = std::max(worst, std::fabs(s.level - (wide_bed(bed, s.x) + want)));
+    CHECK(s.flags == 0);
+    CHECK(s.wet_left == doctest::Approx(35.0 + want - 0.1).epsilon(1e-3));
+    CHECK(s.wet_right == doctest::Approx(35.0 + want - 0.1).epsilon(1e-3));
+    CHECK(s.width == doctest::Approx(76.0));  // from bank's top to bank's top: 2 x (35 + 3)
+    CHECK(s.froude < 1.0);
+  }
+  MESSAGE("named bed: normal depth " << want << " m, the level's worst distance " << worst);
+  CHECK(worst <= 0.001);  // the station's level is rounded to the millimetre
+  CHECK(p.stats.over_bank == 0);
+  CHECK(p.stats.short_of_flow == 0);
+  CHECK(p.stats.rises_other == 0);
+  check_head_falls(p);
+
+  // The same line naming no bed: the ripple's crest a metre from the line is its bank, and the
+  // river is a film 5 cm deep and 2 m wide.
+  line.bed_width_m = 0.0;
+  Profile film;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), film, error), error);
+  CHECK(film.stats.over_bank == film.stats.stations);
+  CHECK(film.stats.short_of_flow == film.stats.stations);
+  for (const ProfileStation& s : film.stations) {
+    CHECK(s.depth <= 0.051);
+    CHECK(s.wet_left <= 1.0 + 1e-6);
+    CHECK(s.wet_right <= 1.0 + 1e-6);
+  }
+
+  // What is refused, each with its sentence and none of it solved.
+  const auto refused = [&](const FlowLine& bad, const char* why) {
+    Profile none;
+    std::string said;
+    CHECK_FALSE(solve_profile(bad, wide_ground(bed), wide_options(), none, said));
+    CHECK_MESSAGE(said.find(why) != std::string::npos, said);
+    CHECK(none.stations.empty());
+  };
+  line.bed_width_m = -70.0;
+  refused(line, "named width must be a lattice at least");
+  line.bed_width_m = 0.25;  // under the lattice, 0.5 m
+  refused(line, "named width must be a lattice at least");
+  line.bed_width_m = std::numeric_limits<f64>::quiet_NaN();
+  refused(line, "named width must be a lattice at least");
+  line.bed_width_m = std::numeric_limits<f64>::infinity();
+  refused(line, "named width must be a lattice at least");
+  line.bed_width_m = 1400.0;  // 1.5 x 1,400 + 4 x 0.5 = 2,102 m, over 4,000 samples of 0.5 m
+  refused(line, "too wide for the lattice");
+  line.bed_width_m = 70.0;
+  line.width.assign(2, 70.0);
+  refused(line, "not both");
+}
+
+TEST_CASE("profile: a river lowered to a shoal of a few decimetres is short of its flow") {
+  // The wide bed without the ripple beside the line, and no bed named: the bank is the shoal's top,
+  // 0.3 m up at 16 m each side, and the river is lowered to it. By hand 110 m^3/s asks about 2.1 m
+  // between walls 32 m apart, so the shoal holds 0.14 of the depth: over a tenth, under a quarter.
+  // The section reads 24 m each side, past the shoal's top; at the default 12 its end is the bank.
+  WideBed bed;
+  bed.ripple = false;
+  ProfileOptions options = wide_options();
+  options.reach_m = 24.0;
+  std::string error;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(fixture_line("over a shoal", 0, 120, 0, 110.0), wide_ground(bed),
+                                options, p, error),
+                  error);
+  CHECK(p.stats.over_bank == p.stats.stations);
+  CHECK(p.stats.short_of_flow == p.stats.stations);
+  CHECK(p.stats.open_bank == 0);  // the shoal is a bank on both sides
+  CHECK(p.stats.open_short_of_flow == 0);
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    CHECK(s.depth == doctest::Approx(0.3).epsilon(4e-3));
+    // The solved level stood between 1.5 and 2.5 m, so the share lies between 0.12 and 0.2.
+    CHECK(s.depth + s.over_m > 1.5);
+    CHECK(s.depth + s.over_m < 2.5);
+    CHECK(s.wet_left == doctest::Approx(16.0).epsilon(4e-3));
+    CHECK(s.wet_right == doctest::Approx(16.0).epsilon(4e-3));
+  }
+}
+
+TEST_CASE("profile: a station with an open side is never counted as lowered to a shoal") {
+  // Ground level across the whole section, 6 m read each side: no bank, so both sides are edges and
+  // the water stands over them at its critical depth. By hand, 1 m^3/s over 12 m (the walls at the
+  // section's ends wet nothing, so R is the depth y): critical y^3 = Q^2 / (g 12^2), y = 0.089 m;
+  // normal y^(5/3) = Q n / (12 sqrt(S)), y = 0.517 m at S = 1e-4 and 0.130 m at S = 0.01. So the
+  // same water is 0.17 of the depth asked on the one and 0.69 on the other.
+  for (const f64 slope : {1e-4, 0.01}) {
+    CAPTURE(slope);
+    Level l;
+    l.flat_half = 100.0;
+    l.slope = slope;
+    scene_gen::Ground ground;
+    ground.surface_fn = &level_height;
+    ground.context = &l;
+    std::string error;
+    Profile p;
+    REQUIRE_MESSAGE(
+        solve_profile(fixture_line("open ground", 0, 40, 0, 1.0), ground, manning(), p, error),
+        error);
+    REQUIRE(p.stations.size() >= 2);
+    CHECK(p.stats.open_bank == p.stats.stations);
+    CHECK(p.stats.open_short_of_flow == (slope < 0.001 ? p.stats.stations : 0u));
+    CHECK(p.stats.short_of_flow == 0);
+    for (const ProfileStation& s : p.stations) {
+      CAPTURE(s.x);
+      CHECK(std::fabs(s.depth - 0.089) <= 0.002);
+      CHECK(s.over_m > 0.0);
+    }
+  }
+}
+
+TEST_CASE("profile: a level carried down from an open side is counted as the open side's") {
+  // The open ground above for 20 m, then a bed of 10 m between banks. The open half writes 0.089 m
+  // of the 0.517 asked, and that level is carried down the rest without falling while the bed does:
+  // 0.091 m at x = 40. By hand, banks 1 m up ask 0.580 m and would lower nothing themselves, so the
+  // carry alone leaves those stations short; banks 0.1 m up ask 0.526 and hold 0.10, short whatever
+  // stands above them, and each is counted as lowered to a bank, though the level written is the
+  // carried one, the lower of the two.
+  for (const f64 bank_rise : {1.0, 0.1}) {
+    CAPTURE(bank_rise);
+    Level l;
+    l.flat_half = 100.0;
+    l.slope = 1e-4;
+    l.banks_from_x = 20.0;
+    l.bank_rise = bank_rise;
+    scene_gen::Ground ground;
+    ground.surface_fn = &level_height;
+    ground.context = &l;
+    std::string error;
+    Profile p;
+    REQUIRE_MESSAGE(
+        solve_profile(fixture_line("a gap above", 0, 40, 0, 1.0), ground, manning(), p, error),
+        error);
+    u32 above = 0;
+    for (const ProfileStation& s : p.stations)
+      if (s.x < 20.0) ++above;
+    REQUIRE(above > 0);
+    REQUIRE(above < p.stats.stations);
+    const u32 banked = p.stats.stations - above;
+    // The premise: the upper half alone is open, and the banked half is written at its level.
+    REQUIRE(p.stats.open_bank == above);
+    REQUIRE(p.stats.over_bank == p.stats.stations);
+    for (const ProfileStation& s : p.stations) {
+      CAPTURE(s.x);
+      REQUIRE(std::fabs(s.depth - 0.090) <= 0.002);
+    }
+    CHECK(p.stats.short_of_flow == (bank_rise < 0.5 ? banked : 0u));
+    CHECK(p.stats.open_short_of_flow == (bank_rise < 0.5 ? above : p.stats.stations));
+  }
+}
+
+TEST_CASE("profile: a line that names no bed keeps its stations") {
+  // The stations of three grounds from lines that carry no width: the wide bed's film, a trench
+  // too small for its water and the bench by Ferguson's law.
+  std::string error, text;
+  const WideBed bed;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(fixture_line("wide", 0, 60, 0, 40.0), wide_ground(bed),
+                                wide_options(), p, error),
+                  error);
+  text += stations_text(p);
+  const Trench trench;
+  scene_gen::Ground ground;
+  ground.surface_fn = &trench_height;
+  ground.context = &trench;
+  REQUIRE_MESSAGE(
+      solve_profile(fixture_line("trench", 0, 40, 0, 1.25), ground, manning(), p, error), error);
+  text += stations_text(p);
+  Bench bench;
+  bench.lip = true;
+  ground.surface_fn = &bench_height;
+  ground.context = &bench;
+  REQUIRE_MESSAGE(
+      solve_profile(fixture_line("bench", 0, 40, 0, 0.021), ground, ProfileOptions{}, p, error),
+      error);
+  text += stations_text(p);
+  // The tree before W437 gave 12948799962552251699, and so did this one with the key the block
+  // gained, `bed_width_m`, left out of the text (msvc-debug, 2026-12-26); this is the text with it.
+  CHECK(hash_bytes(text.data(), text.size()) == 1956938983146614325ull);
+}
+
+TEST_CASE("profile: a planner's line keeps its stations with its width") {
+  // `width` is a planner's: it bounds the thalweg's search and the section, and says nothing of
+  // the crests. On the wide bed it still stops at the ripple beside the line.
+  std::string error, text;
+  const WideBed bed;
+  FlowLine line = fixture_line("link", 0, 60, 0, 40.0);
+  line.width.assign(2, 70.0);
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  CHECK(p.stats.over_bank == p.stats.stations);
+  for (const ProfileStation& s : p.stations) {
+    CHECK(s.wet_left <= 1.0 + 1e-6);
+    CHECK(s.wet_right <= 1.0 + 1e-6);
+    CHECK(s.width == 70.0);
+  }
+  text += stations_text(p);
+  Bench bench;
+  scene_gen::Ground ground;
+  ground.surface_fn = &bench_height;
+  ground.context = &bench;
+  line = fixture_line("cut", 0, 40, 0, 0.021);
+  line.width.push_back(1.0);
+  line.width.push_back(1.5);
+  REQUIRE_MESSAGE(solve_profile(line, ground, ProfileOptions{}, p, error), error);
+  text += stations_text(p);
+  // The tree before W437 gave 11483143664119514430, and so did this one with `bed_width_m` left out
+  // of the text (msvc-debug, 2026-12-26); this is the text with it.
+  CHECK(hash_bytes(text.data(), text.size()) == 12862540967922752979ull);
+}
+
+TEST_CASE("profile: a hollow past a named bed is not wet") {
+  // Past the left bank, 1.1 m over the bed, a hollow lies half a metre under it, and a hill
+  // stands behind the hollow. The bed asks 1.36 m, so the level is lowered to that bank and the
+  // hollow stays dry: outside the bed the rule is what it was.
+  WideBed bed;
+  bed.hollow = true;
+  FlowLine line = fixture_line("beside a hollow", 0, 120, 0, 110.0);
+  line.bed_width_m = 70.0;
+  std::string error;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  CHECK(p.stats.over_bank == p.stats.stations);
+  CHECK(p.stats.short_of_flow == 0);  // over its bank, and no film
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    CHECK(std::fabs(s.level - (wide_bed(bed, s.x) + 1.1)) <= 0.001);
+    CHECK(s.wet_left <= 36.0 + 1e-6);
+    CHECK(s.wet_left > 35.9);
+    CHECK(s.wet_right == doctest::Approx(36.0).epsilon(1e-3));
+  }
+}
+
+TEST_CASE("profile: a bar over the level leaves the far thread dry") {
+  // The first stage's limit, held here so that a change of it is seen (W440): a bar 2.5 m high
+  // from 8 m left of the line stands clear of the water, the bed past it is as low as at the line
+  // and inside the named width, and none of it is wet. The whole discharge goes down the near
+  // thread, which stands higher for it.
+  WideBed bed;
+  bed.bar = 2.5;
+  const f64 far_floor = wide_floor(30.0);
+  REQUIRE(far_floor == 0.0);
+  FlowLine line = fixture_line("past a bar", 0, 120, 0, 110.0);
+  line.bed_width_m = 70.0;
+  std::string error;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  CHECK(p.stats.over_bank == 0);
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    CHECK(s.depth > wide_normal_depth(110.0, 0.04));
+    CHECK(s.depth < bed.bar);
+    CHECK(s.level > wide_bed(bed, s.x) + far_floor + 1.0);  // the far thread lies under the level
+    CHECK(s.wet_left > 8.0);
+    CHECK(s.wet_left < 10.5);  // the bar's near edge
+    CHECK(s.wet_right > 35.0);
+  }
+}
+
+TEST_CASE("profile: past a bar the lower thread is kept") {
+  // The same limit from the other side (W440): the bed past the bar is 4 cm lower, so the section's
+  // lowest sample lies there, 30 m left of the line, and that thread carries the whole discharge.
+  // The reaches are measured from the line, so the block's left one runs across the line's own
+  // thread and the bar to the far bank, and describes as wet a thread the solve left dry. What it
+  // pins is the thalweg looked for over the named half width, not the crests' rule.
+  WideBed bed;
+  bed.bar = 2.5;
+  bed.past_bar = 0.04;
+  FlowLine line = fixture_line("beside the lower thread", 0, 120, 0, 60.0);
+  line.bed_width_m = 70.0;
+  std::string error;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  CHECK(p.stats.over_bank == 0);
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    CHECK(std::fabs(s.bed - (wide_bed(bed, s.x) - 0.04)) <= 0.001);  // the far thread's floor
+    CHECK(s.level < wide_bed(bed, s.x) + bed.bar);                   // the bar stands clear
+    CHECK(s.level > wide_bed(bed, s.x) + 1.0);  // and the line's own thread lies under the level
+    CHECK(s.wet_right == 0.0);                  // which the solve did not wet
+    CHECK(s.wet_left > 35.0);
+  }
+}
+
+TEST_CASE("profile: a pit in a named bed is wet from bank to bank") {
+  // A pool's level is looked for 25 m each side (`k_pool_reach_m`), less than half this bed. A pit
+  // is written as a pool only where the level stands over a bank, and a named bed's banks are its
+  // own: the station is the section's, wet past 25 m, and no pool is counted.
+  WideBed bed;
+  bed.pit = 0.5;
+  FlowLine line = fixture_line("over a pit", 0, 120, 0, 110.0);
+  line.bed_width_m = 70.0;
+  std::string error;
+  Profile p;
+  REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), wide_options(), p, error), error);
+  CHECK(p.stats.over_bank == 0);
+  CHECK(p.stats.pools == 0);
+  CHECK(p.stats.pools_open == 0);
+  f64 deepest = 0.0;
+  for (const ProfileStation& s : p.stations) {
+    CAPTURE(s.x);
+    deepest = std::max(deepest, s.depth);
+    CHECK(s.wet_left > 35.0);
+    CHECK(s.wet_right > 35.0);
+  }
+  CHECK(deepest > wide_normal_depth(110.0, 0.04) + 0.3);  // the pit is there
+  check_head_falls(p);
+}
+
+TEST_CASE("profile: a named bed's grain is its bank's and not its shoal's") {
+  // A line with no plan takes its D84 from its bank's height, held to 1 m: banks of 2 m and 3 m
+  // give one grain, and it is coarser than the one the 5 cm ripple gives the same line unnamed.
+  const auto grain = [](f64 bank, f64 named) {
+    WideBed bed;
+    bed.bank = bank;
+    FlowLine line = fixture_line("grain", 0, 120, 0, 110.0);
+    line.bed_width_m = named;
+    ProfileOptions o = wide_options();
+    o.resistance = Resistance::Ferguson;
+    std::string error;
+    Profile p;
+    REQUIRE_MESSAGE(solve_profile(line, wide_ground(bed), o, p, error), error);
+    REQUIRE(p.stations.size() >= 2);
+    return p.stations[p.stations.size() / 2].d84;
+  };
+  const f64 three = grain(3.0, 70.0), two = grain(2.0, 70.0), ripple = grain(3.0, 0.0);
+  MESSAGE("D84: named " << three << " m, naming no bed " << ripple << " m");
+  CHECK(three == doctest::Approx(two).epsilon(1e-9));
+  CHECK(three > ripple);
+}
 
 TEST_CASE(
     "profile: the section is read in the bed under the line, never on the hillside beside it") {
