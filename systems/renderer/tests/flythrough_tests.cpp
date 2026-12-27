@@ -2171,10 +2171,8 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
     FAIL(rig.error);
   }
   std::string why;
-  if (!ReachRays::available(rig.renderer.settings(), gpu.device, &why)) {
-    MESSAGE("the reach census traces no rays here: " << why);
-    return;
-  }
+  const bool reach_rays_available = ReachRays::available(rig.renderer.settings(), gpu.device, &why);
+  REQUIRE_MESSAGE(reach_rays_available, why);
   CameraPath path;
   REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
                   world.error);
@@ -2255,6 +2253,8 @@ TEST_CASE("flythrough: the reach census counts the cascades' runs and claims no 
   REQUIRE(frames > 0);
   FrameDesc frame;
   frame.camera = camera_path_frame(path, frames - 1, frames);
+  // The device traces shadows and the renderer was built to trace them, so the census's rays have
+  // structures to ask: refusing them here is a fault and never a poorer device, which left above.
   CapturedFrame shot;
   REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &world.error), world.error);
   const HeldTunable counted("renderer.rt.census_reach", "true");
