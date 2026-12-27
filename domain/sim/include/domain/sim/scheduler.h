@@ -323,7 +323,7 @@ struct EntityRecord {
 enum class LeaveReason : u8 {
   // What it stood for is gone from where it was: deleted, or found by a pass over the document to
   // have been put somewhere else by an edit, or to be no longer something this world makes an
-  // entity of.
+  // entity of, or refused by the driver's gate.
   Removed,
   // What it stood for is still there, as far as the last pass knew; only nobody simulates it here
   // from now on. A caller that lets go of a record looks for its deletion and for no other edit.

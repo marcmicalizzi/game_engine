@@ -38,6 +38,8 @@ struct FakeWorld {
   std::map<u64, Id128> by_handle;
   u64 next = 1;
   Trace trace;
+  u32 removed = 0;   // left as gone from where they were
+  u32 unloaded = 0;  // left as there still, and not simulated
 
   static EntityHandle materialize(void* context, const EntityRecord& record, u8) {
     auto* self = static_cast<FakeWorld*>(context);
@@ -50,8 +52,9 @@ struct FakeWorld {
     self->trace.push_back(static_cast<i64>(record.entity.lo));
     return EntityHandle{it->second};
   }
-  static void dematerialize(void* context, EntityHandle handle, LeaveReason) {
+  static void dematerialize(void* context, EntityHandle handle, LeaveReason reason) {
     auto* self = static_cast<FakeWorld*>(context);
+    ++(reason == LeaveReason::Removed ? self->removed : self->unloaded);
     const auto it = self->by_handle.find(handle.value);
     if (it == self->by_handle.end()) return;
     self->trace.push_back(-static_cast<i64>(it->second.lo));
@@ -202,6 +205,17 @@ TEST_CASE("sim gate: a refused record is skipped with its reason and let go wher
   REQUIRE(d.apply(doc::cmd_set(id_of(5), "label", JsonValue("c")), nullptr, nullptr));
   CHECK(rig.driver.materialize(d).dematerialized == 1);
   CHECK(rig.take() == Trace{-5});
+  CHECK(rig.world.removed == 1);
+
+  // A pass over everything meets one nobody edited, and it leaves as gone all the same: its record
+  // is as the entity had it, which alone would say that it is only not simulated any more.
+  gate.refused.insert(id_of(10));
+  const MaterializeReport all = rig.driver.materialize(d, MaterializeScope::untiled());
+  CHECK(all.full);
+  CHECK(all.dematerialized == 1);
+  CHECK(rig.take() == Trace{-10});
+  CHECK(rig.world.removed == 2);
+  CHECK(rig.world.unloaded == 0);
 }
 
 TEST_CASE("sim gate: regate lets go before it brings in and asked twice it does nothing") {
@@ -224,6 +238,8 @@ TEST_CASE("sim gate: regate lets go before it brings in and asked twice it does 
   CHECK(report.created == 1);
   CHECK(report.live == 1);
   CHECK(rig.take() == Trace{-5, -10, -50, 20});
+  CHECK(rig.world.removed == 3);  // what is switched off is gone from where it was
+  CHECK(rig.world.unloaded == 0);
 
   const u64 calls = rig.driver.stats().hook_calls;
   const MaterializeReport again = rig.driver.regate(d, ids);
@@ -292,6 +308,8 @@ TEST_CASE("sim gate: a record of a tile that is not live waits for its tile") {
   CHECK(rig.driver.holds(id_of(2)));
   CHECK(rig.driver.dematerialize(MaterializeScope::of_tile({0, 0})) == 1);
   CHECK_FALSE(rig.driver.holds(id_of(1)));
+  CHECK(rig.world.unloaded == 1);  // a gate that admits a record says nothing of why it goes
+  CHECK(rig.world.removed == 0);
 }
 
 TEST_CASE("sim gate: a child of a refused parent is an orphan and links when the parent comes") {

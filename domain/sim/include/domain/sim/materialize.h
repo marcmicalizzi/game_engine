@@ -361,7 +361,8 @@ class Materializer {
   // dematerializes what went. The first call, and any call the change feed cannot answer, is a full
   // pass; later whole-document calls follow the feed. The document must outlive the driver's use
   // of it (write-back reads it); it is the one it was last called with. The hooks hear of a record
-  // it lets go as `Removed`, unless it is where the world itself put it (`LeaveReason`).
+  // it lets go as `Removed`, unless it is where the world itself put it (`LeaveReason`); one the
+  // gate refuses is `Removed` whoever lets go of it.
   MaterializeReport materialize(const doc::Document& document,
                                 const MaterializeScope& scope = MaterializeScope::whole());
 
@@ -421,12 +422,12 @@ class Materializer {
   void set_gate(const MaterializeGate& gate) noexcept { gate_ = gate; }
   bool gated() const noexcept { return gate_.admits != nullptr; }
   // Asks the gate again about `ids`, the records its owner's answer changed for: a held one it now
-  // refuses is let go, and one it now admits is brought in where `scope` covers it (`Live` for a
-  // streamed world, so that a record of a tile nobody simulates waits for that tile's pass; `Whole`
-  // otherwise). What goes goes first, deepest first, and only then does anything come, parents
-  // before children, so two records that stand in for each other are never both in the world. A
-  // held record it still admits is left as it is, edited since or not: the feed is a pass's. An id
-  // the document no longer has is ignored. Between ticks.
+  // refuses is let go, as `Removed`, and one it now admits is brought in where `scope` covers it
+  // (`Live` for a streamed world, so that a record of a tile nobody simulates waits for that tile's
+  // pass; `Whole` otherwise). What goes goes first, deepest first, and only then does anything
+  // come, parents before children, so two records that stand in for each other are never both in the
+  // world. A held record it still admits is left as it is, edited since or not: the feed is a
+  // pass's. An id the document no longer has is ignored. Between ticks.
   MaterializeReport regate(const doc::Document& document, std::span<const Id128> ids,
                            const MaterializeScope& scope = MaterializeScope::whole());
 
@@ -511,7 +512,8 @@ class Materializer {
   // counted on its own, not as a creation or an update.
   bool materialize_one(const doc::Document& document, const Candidate& candidate,
                        MaterializeReport& report, bool relink);
-  // `by_pass`: a pass over the document found them gone, rather than a caller letting go of them.
+  // `by_pass`: a pass over the document, or `regate`, found them gone, rather than a caller letting
+  // go of them.
   void dematerialize_ids(Vector<Id128>& ids, MaterializeReport& report, bool by_pass);
   // What the hooks are told of one of them. Read while `held_` still has it.
   LeaveReason leave_reason(const Id128& id, bool by_pass) const;
