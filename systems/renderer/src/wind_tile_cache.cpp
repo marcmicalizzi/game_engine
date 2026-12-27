@@ -1,5 +1,5 @@
-// A built wind tile's file (wind_tile_cache.h; roadmap W216; docs/subsystems/wind_field.md, "A built
-// tile kept and read back").
+// A built wind tile's file (wind_tile_cache.h; roadmap W216; docs/subsystems/wind_field.md, "A
+// built tile kept and read back").
 #include <core/hash/hash.h>
 #include <core/time/time.h>
 #include <systems/renderer/wind_places.h>
