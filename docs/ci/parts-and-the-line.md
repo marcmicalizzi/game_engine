@@ -144,10 +144,17 @@ wall it is drawn on. What more than one of the files needs is in `gi_cache_rig.h
 glTF writer and its meshes, the tunable set for a scope, the device, the scene with its renderer, and
 the box. What one file alone uses stays in it.
 
-**The table is not touched.** The one row, 313 s, still names `gi_cache_tests.cpp`, which now holds
-fifteen of the cases it was measured over; the two new files have none and are dealt round the parts
-after the rest. The three rows are the next merge's seconds to write, and whether each file is inside
-a part's 600 s on a night of repeats is not measured: the split was made without a card.
+**The table holds three estimates.** The one row, 313 s, had been measured over all 24 cases. It is now
+242 s for the grain file, 52 for the fill file and 25 for `gi_cache_tests.cpp`, written by hand: each is
+the sum of its cases' own seconds in one night's `msvc-debug` suite (2026-12-26), marked an estimate
+and to be measured on a card, since no device case has run there since the split. They could not wait
+for the next merge's seconds: a file with no row counts 0 s, so the deal put the grain file on a part
+already at 399 s, 641 s by these figures, and the configure cannot refuse what it cannot see. With the
+rows the ten parts are 399 to 403 s.
+
+**On a night of repeats each file fits a part.** By the kept log of the night that gave the 935 s, the
+fifteen cases took 499 s, the four 480 and the five 174, waits for the card included, so upper bounds,
+and each under a part's 600 s. That is by file: a part that holds one of them beside others can still pass it.
 
 ## The water's three long files, split (T454)
 
