@@ -202,6 +202,9 @@ function Resolve-SceneContent {
         if ($s.Length -eq 0 -or $s.Length -gt 400 -or $s -match '[\*\?"<>|]' -or $s.Contains("`n")) { continue }
         if ([System.IO.Path]::IsPathRooted($s)) { continue }
         $candidate = Join-Path $dir $s
+        # Of a name past Linux's limit Test-Path there does not say no, as on Windows, but fails, and one
+        # such string ended the walk (T484). These two only say no; $dir is whole, so the path is.
+        if (-not $IsWindows -and -not ([System.IO.File]::Exists($candidate) -or [System.IO.Directory]::Exists($candidate))) { continue }
         if (Test-Path -LiteralPath $candidate) { Add-Named $candidate }
       }
     }
