@@ -1023,7 +1023,9 @@ ceiling and decides nothing ADR-0063 leaves open.
 6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**,
    not yet run on a card nor its cost measured). Its lesser singular value is 0, so by item 1 it
    holds its texture whole. No pixel needs that: a material's sampler takes at most 16 taps along
-   the longer axis, so it reads no finer than that axis over 16.
+   the longer axis, so it reads no finer than that axis over 16. That rests on the level of detail
+   as "The measurement" above gives it; the API specification's own section has still to be read
+   against it.
    - **The density under the switch** is the larger of the lesser singular value and `D / 16`, `D`
      the root mean square of the two (`texture::LeastDensity::anisotropic`). A pixel's longer
      derivative is at least `D` times its footprint, at any turn of the triangle. UVs on a line then
