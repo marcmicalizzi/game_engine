@@ -386,11 +386,15 @@ TEST_CASE("discharge: a small stream inside a larger one's flood bed is counted 
   CHECK(both.course_m == 220.0);
   CHECK(both.courses.size() == 2);
 
-  // The index's cell is the lattice's, and the answer is not the cell's.
+  // The index's cell is the lattice's, and the answer is not the cell's: smaller than the bed, and
+  // wider than all of it.
+  for (const i64 spacing_mm : {4000, 40000}) {
+    n.spacing_mm = spacing_mm;
+    const CoursesInBeds coarse = count_courses(layer, n, flow);
+    REQUIRE(coarse.courses.size() == 1);
+    CHECK(course_in_bed_text(coarse.courses[0]) == course_in_bed_text(found.courses[0]));
+  }
   n.spacing_mm = 4000;
-  const CoursesInBeds coarse = count_courses(layer, n, flow);
-  REQUIRE(coarse.courses.size() == 1);
-  CHECK(course_in_bed_text(coarse.courses[0]) == course_in_bed_text(found.courses[0]));
 
   // The larger is the one with more water, whichever comes first.
   ChannelNetwork turned;
@@ -518,6 +522,51 @@ TEST_CASE("discharge: a course that crosses a larger stream's flood bed is count
   CHECK(both_limbs.courses[0].beds[0].along_m == 1.0);
   CHECK(both_limbs.farther_along_than_wide == 0);
   CHECK(both_limbs.crossings == 0);
+}
+
+TEST_CASE("discharge: a course is found in a bed of any width at a bounded cost") {
+  ChannelLayer layer;
+  layer.name = "region";
+  NetworkFlow flow;
+  ChannelNetwork n;
+  n.links.push_back(river());
+  give_bed(n.links[0], 250.0f, 250.0f);
+  // 40 m down to z = 240, a hundred along and 40 back: the bed's last ten metres, z = 249 to 240,
+  // whose marks are the farthest from the river's own line. 9 + 100 + 9 m, points 31 to 149.
+  n.links.push_back(brook(240, 280));
+  REQUIRE(n.links[1].line.size() == 181);
+  REQUIRE(n.links[1].line[30].at == WorldPos{30, 0, 250});
+  REQUIRE(n.links[1].line[149].at == WorldPos{130, 0, 249});
+  // On the 4 m lattice the cell is an eighth of the 250 m reach, 31.25 m, so the river's 200 m are
+  // seven blocks of line, 32 m each and the last 8, and each is under the page's 400 marks. A cell
+  // of the lattice's own 4 m would make fifty blocks of some 127 by 127 cells, 800,000 marks.
+  n.spacing_mm = 4000;
+  const u64 most_marks = 7 * 400;
+  const CoursesInBeds found = count_courses(layer, n, flow);
+  REQUIRE_MESSAGE(found.marks <= most_marks, found.marks);
+  REQUIRE(found.marks > 0);
+  CHECK(found.links == 1);
+  CHECK(found.farther_along_than_wide == 0);
+  CHECK(found.crossings == 0);
+  REQUIRE(found.courses.size() == 1);
+  const std::string said =
+      "region link 1 runs 118.0 m inside the flood bed of region link 0, 100.0 m along it where "
+      "the bed is 500.0 m wide, from (30.0, 249.0) to (130.0, 249.0)";
+  CHECK(course_in_bed_text(found.courses[0]) == said);
+  // With no lattice named, and with one coarser than that eighth.
+  for (const i64 spacing_mm : {0, 40000}) {
+    n.spacing_mm = spacing_mm;
+    const CoursesInBeds again = count_courses(layer, n, flow);
+    REQUIRE_MESSAGE(again.marks <= most_marks, again.marks);
+    REQUIRE(again.courses.size() == 1);
+    CHECK(course_in_bed_text(again.courses[0]) == said);
+  }
+  // The same on the river's other side, where z runs below zero.
+  n.links[1] = brook(-240, -280);
+  const CoursesInBeds right = count_courses(layer, n, flow);
+  REQUIRE(right.courses.size() == 1);
+  CHECK(right.course_m == 118.0);
+  CHECK(right.courses[0].from == WorldPos{30, 0, -249});
 }
 
 TEST_CASE("discharge: a course is counted in the bed of no stream that is not larger") {

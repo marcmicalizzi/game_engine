@@ -124,13 +124,17 @@ struct CoursesInBeds {
   u32 farther_along_than_wide = 0;  // of the courses, those that go farther along than wide
   u32 crossings = 0;                // of the courses, those that cross
   f64 course_m = 0;                 // the courses' lengths, summed
+  u64 marks = 0;                    // what the count cost: the cells marked, not printed
   Vector<CourseInBed> courses;      // by link, then downstream
   void add(const CoursesInBeds& other);
 };
 // `flow` is this network's. Serial, and the same answer from every toolchain: it decides by sums,
-// products, a division and a square root, and sorts by keys that are never equal. It walks the
-// lattice cells each flood bed's box touches, once a cell's length of line, and then every kept
-// point once against the lines marked in its own cell: never every point against every bed.
+// products, a division and a square root, and sorts by keys that are never equal. It marks the
+// cells each flood bed's box touches, once a cell's length of line, and then tries every kept
+// point once against the lines marked in its own cell: never every point against every bed. A cell
+// is the lattice's, a metre or an eighth of the widest reach, whichever is the largest, so a cell's
+// length of bed, or a shorter run of it, is at most 400 marks however wide the bed is, where no
+// step of the line is longer than a cell (channels.md has the figures).
 CoursesInBeds courses_in_beds(const ChannelLayer& layer, const ChannelNetwork& network,
                               const NetworkFlow& flow);
 // The printed line's `in_beds` (apps.md), and the sentence a command says of one course.

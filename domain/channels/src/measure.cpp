@@ -271,6 +271,7 @@ void CoursesInBeds::add(const CoursesInBeds& other) {
   farther_along_than_wide += other.farther_along_than_wide;
   crossings += other.crossings;
   course_m += other.course_m;
+  marks += other.marks;
   for (const CourseInBed& c : other.courses)
     courses.push_back(c);
 }
@@ -280,12 +281,23 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
   CoursesInBeds out;
   const u32 count = n.links.size();
   if (flow.links.size() != count) return out;
-  // The index's cell is the lattice's; a network made by hand may name no lattice. The size moves
-  // what the count costs and nothing it finds.
-  const f64 cell = std::max(1.0, static_cast<f64>(n.spacing_mm) / 1000.0);
+  // The index's cell is the lattice's (a network made by hand may name none), and no less than an
+  // eighth of the widest reach, so that a wide bed's box is some tens of cells and not the square
+  // of its width. A mark only nominates a stretch and `bed_holds` decides, so the size moves what
+  // the count costs and nothing it finds.
+  f64 widest = 0;
+  for (const ChannelLink& link : n.links) {
+    for (const f32 reach : link.flood_left)
+      widest = std::max(widest, wide(reach));
+    for (const f32 reach : link.flood_right)
+      widest = std::max(widest, wide(reach));
+  }
+  const f64 cell = std::max({1.0, static_cast<f64>(n.spacing_mm) / 1000.0, widest / 8});
   // Every line's distances, and the cells each flood bed's box touches. A mark is laid once a
   // cell's length of line and not once a stretch, since a line's points stand far closer together
-  // than the lattice's.
+  // than the lattice's. A block's box is a cell's length of line, a step and the widest reach on
+  // each side: 18 cells across and so 20 touched at the most, 400 marks, where no step is longer
+  // than a cell.
   Vector<Vector<f64>> s(count);
   Vector<BedMark> marks;
   for (u32 k = 0; k < count; ++k) {
@@ -326,6 +338,7 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
           marks.push_back(BedMark{cell_key(cx, cz), k, first, i});
     }
   }
+  out.marks = marks.size();
   if (marks.empty()) return out;
   std::sort(marks.begin(), marks.end(), [](const BedMark& a, const BedMark& b) {
     if (a.cell != b.cell) return a.cell < b.cell;

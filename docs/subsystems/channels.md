@@ -1624,27 +1624,33 @@ comes in at a wide angle does not. A flood bed has no reach within two of its st
 either end of its link, since its heading is read over four, and opens over two more; so at the
 default widths a straight tributary stands in a straight trunk's bed only where the two meet at
 under about 23 degrees, or 38 where the bed is widest inside a bend (arithmetic, not a measurement).
-The second count sets apart the ones that run on in a bed, with no number of its own: a straight course at 45 degrees
-or more to the larger stream is across the bed before it has gone as far along it as the bed is
-wide. It alone would miss a course of a hundred metres in a bed a hundred wide, so no course is left
-out and each prints its metres beside the width. The clipped step is for a larger stream that winds,
-where the nearest place jumps from one limb to the next. A tributary in its own trunk's bed is
-counted, and so is a dry link, whose cut is laid all the same. **Not counted**: an author's line,
+The second count sets apart the ones that run on in a bed, with no number of its own: a straight
+course at 45 degrees or more to the larger stream is across the bed before it has gone as far along
+it as the bed is wide. It alone would miss a course of a hundred metres in a bed a hundred wide, so
+no course is left out and each prints its metres beside the width. With a `flow.stage` or a runoff
+of 0 and no source no stream is larger than another, so all three counts are 0 though the beds
+overlap as they did. The clipped step is for a larger stream that winds, where the nearest place
+jumps from one limb to the next. A tributary in its own trunk's bed is counted, and so is a dry link, whose cut is laid all the same. **Not counted**: an author's line,
 which has no flood bed and is no link; two entries' links against each other; and a course inside a
 larger link's channel where that link has no flood bed. A larger stream is a link from junction to
 junction with no bed near either, so a course that runs on past a junction comes out as two, each
 held against its own link's bed.
 
-**What it costs** follows the lines' length and, for a bed wider than a cell, the square of the
-bed's width over the cell's, never every point against every bed: each
-cell's length of a line with a bed marks the lattice's cells its box touches, the marks are sorted,
-and each kept point is tried against the lines marked in its own cell. By that arithmetic a
-kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000 marks and
-fifty short tests a point inside it, where the solve takes 0.13 to 0.16 s a kilometre
-([the cook](#the-cook)). A bed 100 m wide is some 175,000 marks a kilometre and one 500 m wide
-some 4 million, 24 bytes each, and nothing bounds that. It is always counted, on one thread, and
-`in_beds.seconds` says what it took. `engine-content channels` had no discharge and now asks `network_flow` for it: one pass over
-the lines' points and one more a point source, with no ground read. On the ridged ground
+**What it costs** follows the lines' length, never every point against every bed: each cell's length
+of a line with a bed marks the cells its box touches, the marks are sorted, and each kept point is
+tried against the lines marked in its own cell. A mark only nominates a stretch and the definition
+above decides, so the cell's size is the cost's alone: it is the lattice's, a metre or an eighth of
+the plan's widest reach, whichever is the largest. **That bounds the marks**: a box is at most 18
+cells across and touches 20, so a cell's length of bed, or a shorter run of it, is at most 400 marks
+of 24 bytes however wide the bed is, where no step of the line is longer than a cell. By that
+arithmetic a kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000
+marks; the dearest there is one 64 m wide, some 77,000 and under 2 MB; past that they fall, some
+49,000 at 100 m and 10,000 at 500 m. A point inside a bed takes a short test for each point of the
+larger line within the bed's width and two cells: some fifty at 18 m and 1,100 at 500 m, where the
+solve takes 0.13 to 0.16 s a kilometre ([the cook](#the-cook)). It is always counted, on one thread,
+and `in_beds.seconds` says what it took. `engine-content channels` had no discharge and now asks
+`network_flow` for it: one pass over the lines' points and one more a point source, with no ground
+read. On the ridged ground
 [above](#one-plan), 63.6 km of line and some 127,000 points, that is about a millisecond with no
 source; and were every metre of it in a bed 18 m wide, the count would sort 570,000 marks and make
 6.6 million short tests, about a tenth of a second: together under 3 % of the 4.7 s the command
