@@ -238,6 +238,10 @@ void wear_without_clip(const std::string& source, const char* label) {
   REQUIRE(standing_body != nullptr);
   REQUIRE(rest_body != nullptr);
   CHECK(number(at(b, {"interactive", "player", "walking_ticks"})) == 0.0);
+  // Two missing texts would compare equal.
+  REQUIRE_FALSE(text(body->find("pose_hash")).empty());
+  REQUIRE_FALSE(text(at(a, {"interactive", "trajectory", "hash"})).empty());
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(body->find("pose_hash")) == text(standing_body->find("pose_hash")));
   CHECK(text(body->find("pose_hash")) == text(rest_body->find("pose_hash")));
   // The trajectory and the placements are the original's: nothing about the walk changed.

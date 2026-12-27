@@ -296,6 +296,81 @@ u32 cluster_page_bytes(const ClusterMesh& mesh, u32 cluster) noexcept {
   return fixed + desc.vertex_count * per_vertex + desc.triangle_count * 4u;
 }
 
+bool partition_cluster_pages(std::span<const ClusterLodDesc> lods,
+                             std::span<const u32> cluster_bytes, const ClusterPagesOptions& options,
+                             Vector<u32>& page_of_cluster, u32& page_count, std::string* error) {
+  page_of_cluster.clear();
+  page_count = 0;
+  if (lods.size() != cluster_bytes.size())
+    return fail(error, "partition_cluster_pages: one byte count per cluster is needed");
+  if (options.page_bytes == 0)
+    return fail(error, "partition_cluster_pages: page_bytes must be at least one byte");
+  if (lods.empty()) return true;
+  const u32 count = static_cast<u32>(lods.size());
+  u32 group_low = lods[0].group;
+  u32 group_high = lods[0].group;
+  u32 level_high = 0;
+  for (const ClusterLodDesc& lod : lods) {
+    group_low = std::min(group_low, lod.group);
+    group_high = std::max(group_high, lod.group);
+    level_high = std::max(level_high, lod.level);
+  }
+  // One entry a group that has clusters, in the builder's order (`build_cluster_pages`, "The order
+  // the pages are filled in"): the groups nothing coarser replaces first, then the rest, each
+  // coarsest level first and by index inside a level.
+  struct Group {
+    u32 index = 0;
+    u32 bucket = k_no_index;  // k_no_index: no cluster names it
+    u32 level = 0;
+    u32 bytes = 0;
+    u32 page = 0;
+  };
+  const u32 level_count = level_high + 1;
+  Vector<Group> groups(group_high - group_low + 1);
+  for (u32 i = 0; i < count; ++i) {
+    const ClusterLodDesc& lod = lods[i];
+    Group& group = groups[lod.group - group_low];
+    if (group.bucket == k_no_index) {
+      group.index = lod.group - group_low;
+      group.level = lod.level;
+      group.bucket = (lod.parent_error >= k_lod_terminal_error ? 0u : level_count) +
+                     (level_count - 1 - lod.level);
+    } else if (group.level != lod.level) {
+      return fail(error, "partition_cluster_pages: group " + std::to_string(lod.group) +
+                             " spans more than one DAG level");
+    }
+    group.bytes += cluster_bytes[i];
+  }
+  Vector<u32> order;
+  order.reserve(groups.size());
+  for (const Group& group : groups) {
+    if (group.bucket != k_no_index) order.push_back(group.index);
+  }
+  std::sort(order.begin(), order.end(), [&groups](u32 a, u32 b) {
+    if (groups[a].bucket != groups[b].bucket) return groups[a].bucket < groups[b].bucket;
+    return a < b;
+  });
+  // Greedy, a whole group at a time: a page closes when the next group would pass the target.
+  u32 page = 0;
+  u32 page_bytes = 0;
+  bool page_open = false;
+  for (const u32 g : order) {
+    Group& group = groups[g];
+    if (page_open && page_bytes + group.bytes > options.page_bytes) {
+      ++page;
+      page_bytes = 0;
+    }
+    page_open = true;
+    page_bytes += group.bytes;
+    group.page = page;
+  }
+  page_count = page + 1;
+  page_of_cluster.resize(count);
+  for (u32 i = 0; i < count; ++i)
+    page_of_cluster[i] = groups[lods[i].group - group_low].page;
+  return true;
+}
+
 void permute_cluster_array(std::span<const u32> source_of_cluster, Vector<u32>& values) {
   if (values.size() != source_of_cluster.size()) return;
   Vector<u32> moved(values.size());

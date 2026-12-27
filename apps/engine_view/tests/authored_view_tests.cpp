@@ -119,8 +119,10 @@ JsonValue summary_of(const std::string& output) {
 
 u64 field_u64(const JsonValue& object, const char* name) {
   const JsonValue* v = object.find(name);
+  // And never zero, which most cases check for.
+  REQUIRE_MESSAGE(view_test::is_number(v), "no number at " << name);
   u64 out = 0;
-  if (v != nullptr) v->get_u64(out);
+  v->get_u64(out);
   return out;
 }
 
@@ -501,7 +503,8 @@ TEST_CASE("engine-view: a sward casts into the nearest cascade at rest and is ne
     const f64 built_all = median_of("rt_all.png", "rt", "built");
     MESSAGE("the chain: " << built << " structures built a frame with the policy, " << built_all
                           << " without it");
-    if (built >= 0.0 && built_all >= 0.0) CHECK(built < built_all);
+    REQUIRE(built >= 0.0);  // -1: no such key
+    CHECK(built < built_all);
   } else {
     MESSAGE("no traced shadows on this device: " << rt.output.substr(0, 200));
   }

@@ -3290,6 +3290,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
             ok = ok && census.count_coverage(scene_data, scene, view_renderer.stats(), coverage_ids,
                                              &error);
           }
+          ok = ok && census.count_reach(scene, view_renderer, frame, &error);  // W430: if asked
           pairs_of[f] = view_renderer.stats().visible_pairs();
           if (ok && options.census_pixels) {
             pixels_of[f].assign(scene_data.parts.size(), 0u);
@@ -3307,6 +3308,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         }
         summary.census = true;
         summary.coverage = renderer::coverage_summary(census.coverage(), scene.view_count());
+        summary.reach = renderer::reach_summary(census.reach(), scene.view_count());
         for (scene::FrameRecord& record : records) {
           if (record.frame >= frames) continue;
           record.levels = levels_of[record.frame];

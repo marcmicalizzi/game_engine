@@ -382,6 +382,7 @@ TEST_CASE(
   REQUIRE(moved->is_object());
   const JsonValue* params = moved->find("params");
   REQUIRE(params != nullptr);
+  REQUIRE(view_test::is_number(moved->find("records")));
   CHECK(number(*moved, "records") >= k_frames);
 }
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
@@ -695,6 +696,9 @@ Stood stand(const test::TempDir& tmp, const std::string& name, const std::string
     const JsonValue& v = records[r];
     const u64 f = number(v, "frame");
     REQUIRE(f < frames);
+    // `count` reads a missing key, or a null, as nothing done.
+    REQUIRE(view_test::is_number(v.find("allocations")));
+    REQUIRE(view_test::is_number(v.find("buffers")));
     const JsonValue* ground = v.find("terrain");
     const JsonValue* world = v.find("world");
     out.with_ground += ground != nullptr && ground->is_object() ? 1u : 0u;

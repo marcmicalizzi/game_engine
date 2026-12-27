@@ -26,6 +26,8 @@
 #include <systems/renderer/coverage_census.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
+#include <systems/renderer/reach_census.h>
+#include <systems/renderer/reach_rays.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -332,9 +334,10 @@ class VisibleCensus {
   }
   // **The cut itself** (R206-L1): every view's drawn runs of the frame `stats` describes, each
   // entry as `instance << 32 | cluster`, sorted — what a test compares two frames' cuts by, to the
-  // pair rather than by their counts. Blocking, as `count`.
+  // pair rather than by their counts. With `casters`, the pairs kept only as shadow casters in
+  // their place. Blocking, as `count`.
   bool pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
-             std::string* error = nullptr);
+             std::string* error = nullptr, bool casters = false);
   // **What the pool passes are dispatched over** (R295; docs/experiments/deform-dispatch.md): the
   // drawn runs' entries and the casters', summed over the counted frames, by what their instance's
   // deform record runs (`k_deform_kinds`: rigid, terrain, a swaying tree, a field's blades, a skin,
@@ -364,6 +367,16 @@ class VisibleCensus {
     return coverage_counter_.instance_seen(instance);
   }
 
+  // **What the frame reached** (W430; reach_census.h): `frame`, the one `count` has just counted,
+  // its drawn runs, its casters' and its cascades', and the clusters its structures give the
+  // census's own rays (reach_rays.h) where it built any, into `reach()` and a log line a frame.
+  // With `census_reach_tunable()` off it does nothing and succeeds. On, the first call makes the
+  // scene's tables, the rays' pipeline and every buffer; the counter allocates nothing after it.
+  // Blocking.
+  bool count_reach(GpuScene& scene, SceneRenderer& renderer, const FrameDesc& frame,
+                   std::string* error = nullptr);
+  const ReachCounter& reach() const noexcept { return reach_; }
+
   // **What the frames built and posed, by mover and ring** (R413; motion_census.h), with
   // `renderer.flora.ring_census`: the drawn runs' entries and the casters', each by its instance's
   // mover and rank, with what the chain made of it and whether it has a pool block, over the
@@ -378,6 +391,7 @@ class VisibleCensus {
                    const u32* entries, const u32* slots, u64 count, u32 caster);
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
+  bool copy_cascades(const GpuScene& scene, const Stats& stats, u64& entries, std::string* error);
   bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
                     const u32* entries, u64 count, u32 caster, std::string* error);
   void count_motion(const GpuScene& scene, const u32* entries, u64 count, u32 caster);
@@ -403,6 +417,8 @@ class VisibleCensus {
   Vector<u8> coverage_kind_;
   Vector<u8> coverage_rank_;
   Vector<u32> coverage_triangles_;
+  ReachCounter reach_;  // the reach census's (W430), empty until `count_reach`
+  ReachRays reach_rays_;
 };
 
 }  // namespace engine::renderer

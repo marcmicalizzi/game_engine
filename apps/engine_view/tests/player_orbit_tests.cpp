@@ -254,6 +254,8 @@ TEST_CASE(
   REQUIRE_MESSAGE(again.exit_code == 0, again.output);
   JsonValue r;
   REQUIRE(summary_of(again, r));
+  REQUIRE_FALSE(text(at(o, {"interactive", "trajectory", "hash"})).empty());
+  REQUIRE_FALSE(text(at(o, {"animation", "hash"})).empty());
   CHECK(text(at(r, {"interactive", "trajectory", "hash"})) ==
         text(at(o, {"interactive", "trajectory", "hash"})));
   CHECK(write_json(*at(r, {"interactive", "player", "actor"})) == write_json(*o_actor));

@@ -92,6 +92,7 @@ TEST_CASE("engine-view: --report holds the summary, the machine and the frames o
   CHECK(number_at(r, {"frames", "count"}) == 7.0);
   CHECK(number_at(r, {"frames", "median_ms"}) > 0.0);
   CHECK(number_at(r, {"frames", "p99_ms"}) >= number_at(r, {"frames", "median_ms"}));
+  REQUIRE(view_test::is_number(at(r, {"frames", "p95_ms"})));
   CHECK(number_at(r, {"frames", "worst_ms"}) >= number_at(r, {"frames", "p95_ms"}) - 0.1);
   // The summary is the line the run printed, parsed: the same frames.
   CHECK(number_at(r, {"summary", "frames"}) == 8.0);
@@ -311,6 +312,7 @@ TEST_CASE("engine-view: --game ticks the fixture every tick of a walk and report
   const f64 walker = number_at(summary, {"interactive", "walk", "distance_m"});
   CHECK(walked > 1.0);
   CHECK(walked == doctest::Approx(walker).epsilon(1e-6));
+  REQUIRE(view_test::is_number(at(*game, {"state", "thirst"})));
   CHECK(number_at(*game, {"state", "thirst"}) < 100.0);
   CHECK(number_at(*game, {"state", "seconds"}) == doctest::Approx(2.0));
   CHECK(number_at(*game, {"state", "interactions"}) == 1.0);  // E, once, while walking
@@ -440,6 +442,7 @@ TEST_CASE("engine-view: a --game run that drains the meter ends through end_run"
   CHECK(number_at(*game, {"result", "distance"}) > 40.0);
   CHECK(number_at(*game, {"result", "days"}) == 0.0);
   // The session stopped at the frame the game ended it, long before the recording's end.
+  REQUIRE(view_test::is_number(summary.find("frames")));
   CHECK(number_at(summary, {"frames"}) < 600.0);
   JsonValue r;
   REQUIRE(read_json_file(report, r));

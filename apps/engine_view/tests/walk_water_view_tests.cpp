@@ -148,6 +148,7 @@ TEST_CASE("engine-view: a walk into the oasis pool wades, and stops chest deep")
   CHECK(write_json(*replay_interactive->find("trajectory")) ==
         write_json(*interactive->find("trajectory")));
   const JsonValue* replay_walk = replay_interactive->find("walk");
+  REQUIRE_FALSE(text(walk, "hash").empty());
   CHECK(text(replay_walk, "hash") == text(walk, "hash"));
   CHECK(write_json(*replay_walk->find("wading")) == write_json(*wading));
 }
