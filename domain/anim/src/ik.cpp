@@ -69,8 +69,10 @@ inline Vec3 perpendicular(Vec3 n) noexcept {
   } else if (m.y <= m.z) {
     axis = Vec3{0.0f, 1.0f, 0.0f};
   }
-  const Vec3 p = axis - n * dot(n, axis);
-  return p / std::sqrt(dot(p, p));
+  const f32 axis_along = dot(n, axis);  // one call a statement: see `arc`
+  const Vec3 p = axis - n * axis_along;
+  const f32 p2 = dot(p, p);
+  return p / std::sqrt(p2);
 }
 
 // The shortest-arc rotation taking unit `from` to unit `to`, for two directions that are not
@@ -98,12 +100,21 @@ inline Quat arc(Vec3 from, Vec3 to) noexcept {
   const Vec3 side = to - from * d;
   const f32 s2 = dot(side, side);
   const Vec3 mid = s2 > 1.0e-12f ? side / std::sqrt(s2) : perpendicular(from);
-  return arc_near(mid, to) * arc_near(from, mid);
+  // One call a statement, here and wherever this file hands one vector or quaternion to two calls:
+  // MSVC at /O2 can leave the second by-value copy unwritten when both calls are in one expression
+  // of an inlined function (docs/experiments/msvc-ob2-avx2-miscompile.md; what searches for it is
+  // docs/ci/what-to-run.md, "The miscompile scan").
+  const Quat second_half = arc_near(mid, to);
+  const Quat first_half = arc_near(from, mid);
+  return second_half * first_half;
 }
 
 // `q` or `-q`, whichever is on `like`'s side: the same rotation, written so that a caller that
 // blends or compares the solved pose against the one it passed in is on the short arc.
-inline Quat same_side(Quat q, Quat like) noexcept { return dot(q, like) < 0.0f ? -q : q; }
+inline Quat same_side(Quat q, Quat like) noexcept {
+  const f32 side = dot(q, like);  // one call a statement: see `arc`
+  return side < 0.0f ? -q : q;
+}
 
 inline TwoBoneResult refused(TwoBoneStatus status) noexcept {
   TwoBoneResult r;
@@ -180,7 +191,8 @@ TwoBoneResult solve(const Vec3* translation, Quat* rotation, const Vec3* scale,
   const Vec3 line = dist > tiny ? to_target / dist : upper_dir;
 
   // The bend side: the pole's part perpendicular to the line, or the fallback the header states.
-  Vec3 side = pole - line * dot(pole, line);
+  const f32 pole_along = dot(pole, line);  // one call a statement: see `arc`
+  Vec3 side = pole - line * pole_along;
   f32 side2 = dot(side, side);
   const f32 pole2 = dot(pole, pole);
   const f32 sine2 = k_two_bone_pole_parallel_sine * k_two_bone_pole_parallel_sine;
@@ -188,7 +200,8 @@ TwoBoneResult solve(const Vec3* translation, Quat* rotation, const Vec3* scale,
   // own, and a finite `pole2` beside an infinite `side2` would divide the side down to zero.
   if (!(side2 > sine2 * pole2 && side2 < k_inf && pole2 > k_shortest_pole2 && pole2 < k_inf)) {
     result.pole_fallback = true;
-    side = upper_dir - line * dot(upper_dir, line);
+    const f32 upper_along = dot(upper_dir, line);
+    side = upper_dir - line * upper_along;
     side2 = dot(side, side);
     if (!(side2 > sine2)) {
       side = perpendicular(line);
