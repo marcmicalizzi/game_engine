@@ -209,7 +209,7 @@ TEST_CASE("pipeline created: a run that logs no holds records nothing; a key unh
   gfx::Device first;  // as above
   if (!gfx_test::open_device(first)) return;
   const test::ScopedEnv unset(gpu_lock::k_env_log, "");
-  // A run may record its suites' requests, and a request's key is then wanted however quiet the log.
+  // A run may record its suites' requests, and a key is then wanted however quiet the log.
   const test::ScopedEnv no_record(gfx::k_pipeline_record_env, "");
   gfx::Device device;
   REQUIRE(gfx_test::open_device(device));
