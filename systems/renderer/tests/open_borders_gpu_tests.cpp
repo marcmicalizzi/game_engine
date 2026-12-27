@@ -303,6 +303,9 @@ TEST_CASE("open borders drawn: strips laid edge to edge show no floor through a 
     MESSAGE(std::string(path.name)
             << ", side by side: gap pixels by cut, held " << listed(held, &Counts::gaps)
             << "; not asked " << listed(loose, &Counts::gaps));
+    MESSAGE(std::string(path.name)
+            << ", side by side: joint pixels between two levels, held "
+            << listed(held, &Counts::uneven) << "; not asked " << listed(loose, &Counts::uneven));
     REQUIRE(total(held, &Counts::strips) > 0);
     CHECK(total(loose, &Counts::gaps) > 0);
     CHECK(total(held, &Counts::gaps) < total(loose, &Counts::gaps));
