@@ -242,7 +242,8 @@ f64 reach_at(const Vector<f32>& reach, u32 i) { return i < reach.size() ? wide(r
 
 // Whether stretch `i` of `link`'s flood bed holds (x, z), and by which place. The reading is the
 // cut's (tileset, `TerrainEdits::segment_at`): the nearest place held to the stretch's two ends,
-// the reach read between them, left the side of (-dz, dx).
+// the reach read between them, left the side of (-dz, dx). Past a stretch's end the cut blends its
+// two sides by the direction; here the point's own side alone is read.
 bool bed_holds(const ChannelLink& link, const Vector<f64>& s, u32 i, f64 x, f64 z, BedPlace& out) {
   const WorldPos& a = link.line[i].at;
   const WorldPos& b = link.line[i + 1].at;
