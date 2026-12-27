@@ -431,26 +431,29 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
         bed->width = std::max(bed->width, next.width);
         bed->discharge = std::max(bed->discharge, next.discharge);
       }
+      std::sort(beds.begin(), beds.end(), [](const BedStretch& a, const BedStretch& b) {
+        return a.discharge != b.discharge ? a.discharge > b.discharge : a.link < b.link;
+      });
       CourseInBed course;
-      u32 named = 0;
-      for (u32 b = 0; b < beds.size(); ++b) {
-        if (beds[b].discharge > beds[named].discharge ||
-            (beds[b].discharge == beds[named].discharge && beds[b].link < beds[named].link))
-          named = b;
-        course.farther_along_than_wide =
-            course.farther_along_than_wide || std::fabs(beds[b].along) > beds[b].width;
-      }
-      const BedStretch& bed = beds[named];
       course.link = name_of(k);
-      course.inside = name_of(bed.link);
       course.from = link.line[first].at;
       course.to = link.line[last].at;
       course.length_m = s[k][last] - s[k][first];
-      course.along_m = std::fabs(bed.along);
-      course.bed_width_m = bed.width;
-      course.beds = beds.size();
-      // Into the bed and out of it again, not begun or ended there.
-      course.crosses = bed.first > 0 && bed.last + 1 < m && bed.from_left != bed.to_left;
+      // Every bed is named, each with its own figures. The course is one, and counts once in each
+      // count: farther along than wide if it does in any of its beds, crossing if it crosses any.
+      for (const BedStretch& bed : beds) {
+        BedOfCourse one;
+        one.inside = name_of(bed.link);
+        one.along_m = std::fabs(bed.along);
+        one.bed_width_m = bed.width;
+        one.farther_along_than_wide = one.along_m > one.bed_width_m;
+        // Into the bed and out of it again, not begun or ended there.
+        one.crosses = bed.first > 0 && bed.last + 1 < m && bed.from_left != bed.to_left;
+        course.farther_along_than_wide =
+            course.farther_along_than_wide || one.farther_along_than_wide;
+        course.crosses = course.crosses || one.crosses;
+        course.beds.push_back(std::move(one));
+      }
       out.farther_along_than_wide += course.farther_along_than_wide ? 1u : 0u;
       out.crossings += course.crosses ? 1u : 0u;
       out.course_m += course.length_m;
@@ -472,15 +475,22 @@ JsonValue courses_in_beds_json(const CoursesInBeds& found) {
   for (const CourseInBed& c : found.courses) {
     JsonValue one = JsonValue::object();
     one["link"] = JsonValue(c.link);
-    one["inside"] = JsonValue(c.inside);
-    one["beds"] = JsonValue(c.beds);
     one["course_m"] = JsonValue(round_to(c.length_m, 1e3));
-    one["along_m"] = JsonValue(round_to(c.along_m, 1e3));
-    one["bed_width_m"] = JsonValue(round_to(c.bed_width_m, 1e3));
     one["farther_along_than_wide"] = JsonValue(c.farther_along_than_wide);
     one["crosses"] = JsonValue(c.crosses);
     one["from"] = place(c.from);
     one["to"] = place(c.to);
+    JsonValue beds = JsonValue::array();
+    for (const BedOfCourse& b : c.beds) {
+      JsonValue bed = JsonValue::object();
+      bed["inside"] = JsonValue(b.inside);
+      bed["along_m"] = JsonValue(round_to(b.along_m, 1e3));
+      bed["bed_width_m"] = JsonValue(round_to(b.bed_width_m, 1e3));
+      bed["farther_along_than_wide"] = JsonValue(b.farther_along_than_wide);
+      bed["crosses"] = JsonValue(b.crosses);
+      beds.push_back(std::move(bed));
+    }
+    one["beds"] = std::move(beds);
     list.push_back(std::move(one));
   }
   JsonValue out = JsonValue::object();
@@ -496,15 +506,20 @@ JsonValue courses_in_beds_json(const CoursesInBeds& found) {
 std::string course_in_bed_text(const CourseInBed& c) {
   char length[48];
   std::snprintf(length, sizeof(length), " runs %.1f m", c.length_m);
-  char ends[224];
-  std::snprintf(ends, sizeof(ends),
-                ", %.1f m along it where the bed is %.1f m wide%s, from (%.1f, %.1f) to (%.1f, "
-                "%.1f)",
-                c.along_m, c.bed_width_m, c.crosses ? ", and crosses it" : "", c.from.x, c.from.z,
+  char ends[160];
+  std::snprintf(ends, sizeof(ends), ", from (%.1f, %.1f) to (%.1f, %.1f)", c.from.x, c.from.z,
                 c.to.x, c.to.z);
-  std::string out = c.link + length + " inside the flood bed of " + c.inside;
-  if (c.beds > 1) out += " (the largest of " + std::to_string(c.beds) + " beds it lies in there)";
-  return out + ends;
+  // One bed is said in the sentence; of several each is named after it, the largest stream's first.
+  std::string beds;
+  for (const BedOfCourse& b : c.beds) {
+    char along[128];
+    std::snprintf(along, sizeof(along), ", %.1f m along it where the bed is %.1f m wide%s",
+                  b.along_m, b.bed_width_m, b.crosses ? ", and crosses it" : "");
+    beds += (beds.empty() ? "" : "; ") + b.inside + along;
+  }
+  if (c.beds.size() == 1) return c.link + length + " inside the flood bed of " + beds + ends;
+  return c.link + length + " inside the flood beds of " + std::to_string(c.beds.size()) +
+         " larger links" + ends + ": " + beds;
 }
 
 }  // namespace engine::channels

@@ -479,7 +479,8 @@ stream with its cause (`over_bank.short_of_flow` counts those lowered to a bank,
 **`in_beds`** (W450), on this line and on `engine-content channels`', is the planner's links that run
 inside a larger stream's flood bed: `links`, every one of their `courses`, of those the ones that go
 `farther_along_than_wide` and the `crossings`, `course_m`, the `seconds` it took and a `list` of
-`{link, inside, beds, course_m, along_m, bed_width_m, farther_along_than_wide, crosses, from, to}`
+`{link, course_m, farther_along_than_wide, crosses, from, to, beds}`, whose `beds` are every larger
+link's it lies in, `{inside, along_m, bed_width_m, farther_along_than_wide, crosses}` each
 (names as `<layer> link <index>`, ends as `[x, z]`), in the placements' order and then by link; each
 is said on the error stream too, and `channels` adds `entries_uncounted`, the entries whose `flow` the
 solve would refuse, and has the discharge's and the sentences' time in its `seconds`, where `flow

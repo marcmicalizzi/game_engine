@@ -251,10 +251,12 @@ TEST_CASE("engine-content channels and flow solve name a small stream in a large
     const JsonValue& list = *in_beds.find("list");
     REQUIRE(list.size() == 1);
     CHECK(list[0].find("link")->as_string() == "valley link 1");
-    CHECK(list[0].find("inside")->as_string() == "valley link 0");
-    CHECK(number_at(list[0], "beds") == 1.0);
-    CHECK(number_at(list[0], "bed_width_m") == 8.0);
-    CHECK(number_at(list[0], "along_m") > 8.0);
+    REQUIRE(list[0].find("beds") != nullptr);
+    const JsonValue& beds = *list[0].find("beds");
+    REQUIRE(beds.size() == 1);
+    CHECK(beds[0].find("inside")->as_string() == "valley link 0");
+    CHECK(number_at(beds[0], "bed_width_m") == 8.0);
+    CHECK(number_at(beds[0], "along_m") > 8.0);
     CHECK(text.find("placements 0: valley link 1 runs ") != std::string::npos);
     CHECK(text.find(" inside the flood bed of valley link 0, ") != std::string::npos);
   };

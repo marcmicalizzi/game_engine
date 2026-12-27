@@ -97,22 +97,27 @@ bool network_flow(const ChannelLayer& layer, const ChannelNetwork& network, Netw
 //     same side is not a crossing, nor is one that begins or ends in the bed. These are counted
 //     apart too.
 //   * Where beds overlap: stretches of one link in different beds that share a point, or follow
-//     one another with none between, are one course. Its metres are counted once, and it is named
-//     by the bed whose link has the greatest discharge beside it (of equals, the lower index),
-//     whose are its metres along, its width and its crossing. It goes farther along than wide if
-//     it does in any of its beds.
+//     one another with none between, are one course. Every bed of it is named, the one whose link
+//     has the greatest discharge beside it first (of equals, the lower index), and each has its
+//     own metres along, width and crossing. The course counts once in each of the three counts,
+//     and its metres once: it goes farther along than wide if it does in any of its beds, and it
+//     crosses if it crosses any of them.
 //
 // The count names what the plan did and changes none of it.
-struct CourseInBed {
-  std::string link;       // the course's own, "<layer> link <index>"
-  std::string inside;     // the larger link, named the same way
-  WorldPos from{}, to{};  // its first and last point inside
-  f64 length_m = 0;       // of its own line between the two
-  f64 along_m = 0;        // along the larger link
-  f64 bed_width_m = 0;    // the larger link's bed there
-  u32 beds = 1;           // the larger links whose beds it is in there
+struct BedOfCourse {
+  std::string inside;   // the larger link, named as the course's own is
+  f64 along_m = 0;      // the course's metres along it
+  f64 bed_width_m = 0;  // its bed there
   bool farther_along_than_wide = false;
   bool crosses = false;
+};
+struct CourseInBed {
+  std::string link;          // the course's own, "<layer> link <index>"
+  WorldPos from{}, to{};     // its first and last point inside
+  f64 length_m = 0;          // of its own line between the two
+  Vector<BedOfCourse> beds;  // every bed it lies in there, the greatest discharge's first
+  bool farther_along_than_wide = false;  // in any of them
+  bool crosses = false;                  // any of them
 };
 struct CoursesInBeds {
   u32 links = 0;                    // the links that hold a course

@@ -1612,9 +1612,11 @@ counted, however short: a single point inside is a course, of no length.
   comes in and leaves on the same side is not a crossing, nor is one that begins or ends in the bed.
   These are counted apart too.
 - **Where beds overlap**: stretches of one link in different beds that share a point, or follow one
-  another with none between, are one course. Its metres are counted once, and it is named by the bed
-  whose link has the greatest discharge beside it (of equals, the lower index), whose are its metres
-  along, its width and its crossing. It goes farther along than wide if it does in any of its beds.
+  another with none between, are one course. Every bed of it is named (`beds`, a row each), the one
+  whose link has the greatest discharge beside it first (of equals, the lower index), and each has
+  its own metres along, width and crossing. The course counts once in each of the three counts, and
+  its metres once: it goes farther along than wide if it does in any of its beds, and it crosses if
+  it crosses any of them.
 
 **How to read the three counts.** `courses` is every one, and not every one is a fault: a tributary
 that comes in at a small angle passes through its trunk's bed on its way to the junction. One that
