@@ -62,9 +62,11 @@ runs say so. Work that came and went inside one load is seen by neither.
 ## A mesh
 
 `engine-content town-kit` writes them, by the rule `static-kit` follows (products, sums, `floor` and
-square roots alone), so a seed is the same files from every toolchain. Mesh `i` depends on the seed
-and on `i` only, so a kit of 12 starts the kit of 4,000; the tests hold it by comparing a kit of 5 with
-the first 5 of a kit of 12, and in the town setting a kit of 3 with one of 12.
+square roots alone), so a seed is the same files from every toolchain. Twelve meshes of each setting
+are pinned: MSVC and Clang in debug and GCC in release made the same bytes on 2026-12-27, and MSVC in
+release, which the script measures with, has not been asked. Mesh `i` depends on the seed and on `i`
+only, so a kit of 12 starts the kit of 4,000; the tests hold it by comparing a kit of 5 with the first
+5 of a kit of 12, and in the town setting a kit of 3 with one of 12.
 
 Each is the closed surface of a box on a lattice of whole cells, with courses, a slow noise and
 recessed panels, dealt to two to five material parts: a body, a plinth with a straight or a stepped
