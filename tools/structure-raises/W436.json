@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W436",
+  "reason": "water_state.md and water_live.md say what a step's length holds, a slow tile, and where the card's table of tiles stands (W436, W253)",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 431,
+    "page:docs/subsystems/water_state.md": 49
+  }
+}
