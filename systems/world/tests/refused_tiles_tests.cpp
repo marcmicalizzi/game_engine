@@ -666,9 +666,10 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
   CHECK(s.host.violations == 0u);
 }
 
-// What a walker pays: every tile an observer comes to begins its wait at the outermost ring, so it
-// is handed once and whole, and the versions over the walk are one a build, which is what the
-// consumer gave before. The posts have no ring forms here, so a ring change makes no version.
+// What a walker pays: every tile this walk comes to names its rock at the outermost ring and begins
+// its wait there, so it is handed once and whole, and the versions over the walk are one a build,
+// which is what the consumer gave before. (One that first names a mesh nearer begins there, and no
+// case here has it.) The posts have no ring forms, so a ring change makes no version.
 TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed once, whole") {
   const test::TempDir tmp{"engine_world_refused_walk"};
   renderer::SceneData scene = scene_of(tmp, {k_with_rock});

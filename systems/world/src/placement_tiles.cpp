@@ -911,7 +911,8 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
     if (!block.waiting) {
       block.waiting_since = mesh_commits_;  // R223: from its first wait
       // W449: and whether that began inside the outermost ring, as after a jump or at a start. A
-      // tile an observer comes to begins at the outermost, where its far form is what to draw.
+      // tile an observer comes to begins at the outermost, where its far form is what to draw,
+      // unless its build came late or first names a mesh nearer.
       block.waits_inside = ring_ != nullptr && u32{block.ring} + 1u < ring_->params().ring_count;
     }
     block.waiting = true;
