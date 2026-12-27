@@ -90,8 +90,8 @@ class LayerSwitches {
   // then let go. Walks the document's live records once. False, with a sentence, when a switch does
   // not read or asks for a `SwitchTiming` that is not built, two switches name one layer, or a
   // state in the store does not read; nothing is then bound and every layer is shown, both sides of
-  // a place at once, so a host does not go on into the world. A switch whose layer the document does not have is kept, does
-  // nothing, and is said once in the log.
+  // a place at once, so a host does not go on into the world. A switch whose layer the document
+  // does not have is kept, does nothing, and is said once in the log.
   bool bind(const LayerSwitchesBinding& binding, std::string& error);
   // Takes the gate off the driver and forgets everything. Lets go of nothing and brings in nothing.
   void unbind();

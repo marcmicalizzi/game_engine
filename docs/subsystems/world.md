@@ -386,7 +386,7 @@ A village before a fire and after it is two layers of one document, and a game s
 
 **A replay switches at the start of the next tick**, where the door applies whatever happened between two; the event and the state carry the recorded tick and time. Two things differ from the recorded run inside that moment, and neither is in the persistent state: a hook that reads the scheduler's clock as it makes an entity reads a tick later, and a ring update between the switch and the tick has already happened, so a tile that came in just then comes in on the old side and changes.
 
-**What rests on a hidden thing falls**, as on a deleted one: its going is a removal, not a tile's going, and the load wakes. A load asleep in a tile that is not live wakes for nothing, as before.
+**What rests on a hidden thing falls**, as on a deleted one: the load wakes. The hooks are told why an entity goes ([sim](sim.md#why-an-entity-goes)), and a switch is a removal, `LeaveReason::Removed`, on every road a hidden record leaves by; a tile's going is not, and wakes nothing ([bodies](bodies.md#what-it-does-not-do-hold-a-load-whose-support-is-away)).
 
 **Memory.** Only the side that is shown has entities, bodies and whatever else hooks make. Both sides' records stay in the document, in memory, whichever is shown — about 1.5 KB each, the figure [E38](../experiments/e38-scheduled-npcs.md) measured for residents' records — and one that is hidden costs nothing a tick. A document that leaves a hidden side on the disk is the loading of chosen tiles, roadmap D9.
 

@@ -1,7 +1,9 @@
 // Bodies on a layer a game switches (docs/subsystems/world.md, "A layer a game can switch"; roadmap
 // W412), over the bodies capability assembled as a host assembles it. A switched-off thing has gone
 // for good as far as what leaned on it is concerned: what rested on it wakes and falls, where a
-// thing let go with its tile leaves its load asleep until the tile is back.
+// thing let go with its tile wakes nothing (docs/subsystems/bodies.md, "What it does not do: hold a
+// load whose support is away"). The hooks are told which it was, and this case holds a switch on
+// the removal's side.
 #include <core/ids/id128.h>
 #include <core/json/json_value.h>
 #include <core/math/world.h>
