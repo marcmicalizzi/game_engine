@@ -392,7 +392,7 @@ A village before a fire and after it is two layers of one document, and a game s
 
 **What rests on a hidden thing falls**, as on a deleted one: the load wakes. The hooks are told why an entity goes ([sim](sim.md#why-an-entity-goes)), and a switch is a removal, `LeaveReason::Removed`, on every road a hidden record leaves by; a tile's going is not, and wakes nothing ([bodies](bodies.md#what-it-does-not-do-hold-a-load-whose-support-is-away)).
 
-**Memory.** Only the side that is shown has entities, bodies and whatever else hooks make. Both sides' records stay in the document, in memory, whichever is shown — about 1.5 KB each, the figure [E38](../experiments/e38-scheduled-npcs.md) measured for residents' records — and one that is hidden costs the driver and the entity world nothing a tick (a hidden resident's routine is the exception, [Not yet](#not-yet)). A document that leaves a hidden side on the disk is the loading of chosen tiles, roadmap D9.
+**Memory.** Only the side that is shown has entities, bodies and whatever else hooks make. Both sides' records stay in the document, in memory, whichever is shown — about a kilobyte each, the figure measured for residents' records ([What a record costs in memory](doc.md#what-a-record-costs-in-memory)) — and one that is hidden costs the driver and the entity world nothing a tick (a hidden resident's routine is the exception, [Not yet](#not-yet)). A document that leaves a hidden side on the disk is the loading of chosen tiles, roadmap D9.
 
 **What it costs a switch** is a walk of the switched layers' records, live or not, with an index lookup each. `W412_SWITCH_MS`, that walk with its entities over 10⁴ and 10⁵ records, is not measured.
 
