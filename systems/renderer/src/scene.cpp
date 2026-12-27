@@ -1262,6 +1262,15 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
                     log::field("positions", part_borders.positions),
                     log::field("vertices", part_borders.vertices));
   }
+  // And the open borders the file asked to have held (G348), as the content build does.
+  geometry::OpenBorderStats held_borders;
+  assets::open_border_locks(out.data, locked, held_borders);
+  if (held_borders.parts != 0) {
+    ENGINE_LOG_INFO(log_renderer, "open borders held", log::field("path", path),
+                    log::field("parts", held_borders.parts),
+                    log::field("edges", held_borders.edges),
+                    log::field("vertices", held_borders.vertices));
+  }
   Vector<geometry::ClusterLodMesh> parts;
   Vector<u32> part_primitive;  // the primitive each built part is, for the named parts (G225)
   for (const assets::Primitive& primitive : out.data.primitives) {

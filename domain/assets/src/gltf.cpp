@@ -148,6 +148,30 @@ ProjectionRead projection_word(const cgltf_material& material) {
   return read;
 }
 
+// **What a node's `extras.hold_borders` says** (G348; gltf.h, `Primitive::hold_borders`;
+// content_build.md, "Held borders"): `true` asks, `false` or no such key asks nothing, and any
+// other value is kept in `seen` for the line that says it was ignored. A node without a mesh has
+// nothing to hold and is not read.
+struct HoldBordersRead {
+  bool asked = false;
+  std::string seen;
+};
+
+HoldBordersRead hold_borders_word(const cgltf_node& node) {
+  HoldBordersRead read;
+  if (node.mesh == nullptr || node.extras.data == nullptr) return read;
+  JsonValue extras;
+  if (!parse_json(node.extras.data, extras).ok || !extras.is_object()) return read;
+  const JsonValue* hold = extras.find("hold_borders");
+  if (hold == nullptr) return read;
+  if (hold->is_bool()) {
+    read.asked = hold->as_bool();
+  } else {
+    read.seen = write_json(*hold);
+  }
+  return read;
+}
+
 const char* result_text(cgltf_result result) noexcept {
   switch (result) {
     case cgltf_result_success: return "success";
@@ -1068,6 +1092,10 @@ bool append_node(Context& ctx, const cgltf_node& node, const Mat4& parent) {
     // A named node's primitives are its part (G225; assets.md, "Named parts"). Each visit of a
     // node is a part of its own, so two nodes instancing one mesh are two parts.
     const u32 end_primitive = ctx.mesh->primitives.size();
+    if (hold_borders_word(node).asked) {
+      for (u32 p = first_primitive; p < end_primitive; ++p)
+        ctx.mesh->primitives[p].hold_borders = true;
+    }
     if (node.name != nullptr && node.name[0] != '\0' && end_primitive > first_primitive) {
       NamedPart named;
       named.name = node.name;
@@ -1653,6 +1681,24 @@ void log_import(const cgltf_data& data, std::string_view name) {
   }
 }
 
+// The nodes whose `extras.hold_borders` the engine does not read (G348), said once a node and
+// counted for `MeshData::hold_borders_ignored`. The name is the engine's own, so a value of the
+// wrong kind is an author's slip and warns: the borders it meant to hold will move.
+u32 log_hold_borders(const cgltf_data& data, std::string_view name) {
+  u32 ignored = 0;
+  for (cgltf_size i = 0; i < data.nodes_count; ++i) {
+    const HoldBordersRead read = hold_borders_word(data.nodes[i]);
+    if (read.seen.empty()) continue;
+    ++ignored;
+    ENGINE_LOG_WARN(log_assets,
+                    "glTF node extras.hold_borders is neither true nor false; ignored",
+                    log::field("file", name),
+                    log::field("node", data.nodes[i].name != nullptr ? data.nodes[i].name : ""),
+                    log::field("index", static_cast<u32>(i)), log::field("value", read.seen));
+  }
+  return ignored;
+}
+
 // Whether a parsed document states anything the G2 reading added (the source hash's tag says so).
 bool states_g2_reading(const cgltf_data& data) noexcept {
   if (data.lights_count != 0 || data.cameras_count != 0) return true;
@@ -1894,6 +1940,7 @@ bool load_bytes(std::span<const u8> bytes, std::string_view base_dir, std::strin
     return false;
   }
   log_import(*document.data, name);
+  out.hold_borders_ignored = log_hold_borders(*document.data, name);
   log_g2_import(out, name);
   return true;
 }
@@ -2037,6 +2084,15 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
   // rebuilt; a file of one named object or of none keeps its key and its bytes.
   if (states_named_parts(*document.data))
     hash = hash_combine(hash, u64{0x4732323550415254ull});  // "G225PART"
+  // And for a file one of whose nodes asks for its open borders to be held (G348): its levels keep
+  // them now, so an entry built from the same bytes before the word was read, whose borders moved,
+  // is rebuilt. `false`, or a value the engine ignores, holds nothing and keeps the key.
+  for (cgltf_size i = 0; i < document.data->nodes_count; ++i) {
+    if (hold_borders_word(document.data->nodes[i]).asked) {
+      hash = hash_combine(hash, u64{0x47333438484f4c44ull});  // "G348HOLD"
+      break;
+    }
+  }
   out = hash;
   return true;
 }
@@ -2165,16 +2221,40 @@ bool alpha_tested(const MeshData& mesh, const Primitive& primitive) noexcept {
          mesh.materials[static_cast<u32>(primitive.material)].alpha_mode == k_alpha_mask;
 }
 
+// Whether a primitive is built with the locks: every one but an alpha-tested one that did not ask.
+bool takes_locks(const MeshData& mesh, const Primitive& primitive) noexcept {
+  return primitive.hold_borders || !alpha_tested(mesh, primitive);
+}
+
+void border_ranges(const MeshData& mesh, Vector<geometry::PartBorderRange>& parts) {
+  parts.reserve(mesh.primitives.size());
+  for (const Primitive& primitive : mesh.primitives) {
+    parts.push_back(geometry::PartBorderRange{primitive.first_index, primitive.index_count,
+                                              !takes_locks(mesh, primitive),
+                                              primitive.hold_borders});
+  }
+}
+
 }  // namespace
 
 void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats) {
   Vector<geometry::PartBorderRange> parts;
-  parts.reserve(mesh.primitives.size());
-  for (const Primitive& primitive : mesh.primitives) {
-    parts.push_back(geometry::PartBorderRange{primitive.first_index, primitive.index_count,
-                                              alpha_tested(mesh, primitive)});
-  }
+  border_ranges(mesh, parts);
   geometry::lock_part_borders(
+      std::span<const Vec3>(mesh.positions.data(), mesh.positions.size()),
+      std::span<const u32>(mesh.indices.data(), mesh.indices.size()),
+      std::span<const geometry::PartBorderRange>(parts.data(), parts.size()), locked, stats);
+}
+
+void open_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::OpenBorderStats& stats) {
+  stats = geometry::OpenBorderStats{};
+  bool asked = false;
+  for (const Primitive& primitive : mesh.primitives)
+    asked = asked || primitive.hold_borders;
+  if (!asked) return;
+  Vector<geometry::PartBorderRange> parts;
+  border_ranges(mesh, parts);
+  geometry::lock_open_borders(
       std::span<const Vec3>(mesh.positions.data(), mesh.positions.size()),
       std::span<const u32>(mesh.indices.data(), mesh.indices.size()),
       std::span<const geometry::PartBorderRange>(parts.data(), parts.size()), locked, stats);
@@ -2184,7 +2264,7 @@ geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Prim
                                                 const geometry::AttributeSource& source,
                                                 const Vector<u8>& locked) noexcept {
   geometry::AttributeSource part = source;
-  if (!locked.empty() && !alpha_tested(mesh, primitive)) {
+  if (!locked.empty() && takes_locks(mesh, primitive)) {
     part.locked = std::span<const u8>(locked.data(), locked.size());
     part.locked_by_import = true;
   }

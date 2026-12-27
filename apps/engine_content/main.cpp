@@ -98,6 +98,9 @@ const char* k_usage =
     "      --part-borders        hold the borders a material shares with another at every level,\n"
     "                            so a mesh of several materials stays closed (off by default: it\n"
     "                            can raise coarsest_triangles; part_borders says what is held)\n"
+    "      --no-hold-borders    ignore the nodes whose extras.hold_borders asks that their open\n"
+    "                            borders be held (the 'before' of a pair; the summary's\n"
+    "                            held_borders says what is held)\n"
     "      --generator-loose-islands  a measurement: build a generated mesh's decimated levels\n"
     "                            with the rule, which no generator takes yet\n"
     "      --uv-seams <rule>     what a LOD collapse may do at a UV atlas island edge:\n"
@@ -543,6 +546,16 @@ int build(const BuildCommandOptions& options_in) {
     borders.set("vertices", JsonValue(result.part_borders.vertices));
     summary.set("part_borders", std::move(borders));
   }
+  // The open borders a node of the file asked to have held, and the nodes whose word was neither
+  // true nor false (geometry.md, "A module's open borders, held when its file asks").
+  {
+    JsonValue held = JsonValue::object();
+    held.set("parts", JsonValue(result.held_borders.parts));
+    held.set("edges", JsonValue(result.held_borders.edges));
+    held.set("vertices", JsonValue(result.held_borders.vertices));
+    held.set("ignored", JsonValue(result.hold_borders_ignored));
+    summary.set("held_borders", std::move(held));
+  }
   summary.set("coarsest_triangles", JsonValue(result.coarsest_triangles));
   summary.set("vertices", JsonValue(result.vertices));
   summary.set("pages", JsonValue(result.pages));
@@ -653,6 +666,8 @@ int build_command(int argc, char** argv) {
       options.mesh.loose_islands = false;
     } else if (a == "--part-borders") {
       options.mesh.part_borders = true;
+    } else if (a == "--no-hold-borders") {
+      options.mesh.hold_borders = false;
     } else if (a == "--generator-loose-islands") {
       options.mesh.generator_loose_islands = true;
     } else if (a == "--cache") {

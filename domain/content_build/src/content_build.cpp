@@ -50,6 +50,15 @@ u64 morph_key(u64 key, const MeshOptions& options) noexcept {
   return split_mix(key ^ 0x6e6f2d6d6f727068ull);  // "no-morph"
 }
 
+// And of one built with `--no-hold-borders`. A file that asks for nothing builds the same bytes
+// under either value, so its ordinary key is left where it is and only the asked-for "without"
+// moves: a term in `geometry::cluster_cache_key` would have moved every import's key for a word
+// almost no file says.
+u64 hold_key(u64 key, const MeshOptions& options) noexcept {
+  if (options.hold_borders) return key;
+  return split_mix(key ^ 0x6e6f2d686f6c6421ull);  // "no-hold!"
+}
+
 // And of one built with `--atlas repack`: moved by the atlas step's own key, which covers every
 // option that changes its bytes and the module's version (`atlas::repack_options_key`). `keep`
 // leaves the key alone, so every container built before the flag existed is still the answer to
@@ -181,13 +190,13 @@ void attach_repository_pack(std::string_view source, std::string_view executable
     options.materials = repository_pack(executable_dir);
 }
 
-// Every key a build records: the geometry's, then the two steps outside it.
+// Every key a build records: the geometry's, then the three steps outside it.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept {
-  return atlas_key(
-      morph_key(geometry::cluster_cache_key(source_hash, import_lod_options_of(options),
-                                            options.weld, options.page_bytes),
-                options),
-      options);
+  u64 key = geometry::cluster_cache_key(source_hash, import_lod_options_of(options), options.weld,
+                                        options.page_bytes);
+  key = morph_key(key, options);
+  key = hold_key(key, options);
+  return atlas_key(key, options);
 }
 
 bool read_seam_rule(std::string_view text, geometry::SeamRule& out) {
@@ -1119,6 +1128,11 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     return false;
   }
   if (!options.morph) mesh.morph.clear();
+  if (!options.hold_borders) {
+    for (assets::Primitive& primitive : mesh.primitives)
+      primitive.hold_borders = false;
+  }
+  out.hold_borders_ignored = mesh.hold_borders_ignored;
 
   Diagnostics diagnostics;
   if (!validate_mesh(mesh, input, diagnostics)) {
@@ -1226,13 +1240,23 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   if (lod_options.loose_islands) measure_mask_covers(mesh, io::parent_path(input), mask_covers);
   // The borders two primitives share, found once here so that no primitive's build depends on
   // another's (geometry.md, "Part borders: locked where two parts meet"). The renderer's glTF path
-  // calls the same two functions at the same point, because the two write one container.
+  // calls the same functions at the same point, because the two write one container.
   Vector<u8> locked;
   if (lod_options.part_borders) assets::part_border_locks(mesh, locked, out.part_borders);
   if (out.part_borders.positions != 0) {
     ENGINE_LOG_INFO(log_content, "part borders locked", log::field("path", input),
                     log::field("positions", out.part_borders.positions),
                     log::field("vertices", out.part_borders.vertices));
+  }
+  // And the open borders the file asked to have held (G348; geometry.md, "A module's open borders,
+  // held when its file asks"), added to the same locks. Said whenever a part asked: `edges` 0 is a
+  // file whose word holds nothing, a closed mesh or one drawn from both sides.
+  assets::open_border_locks(mesh, locked, out.held_borders);
+  if (out.held_borders.parts != 0) {
+    ENGINE_LOG_INFO(log_content, "open borders held", log::field("path", input),
+                    log::field("parts", out.held_borders.parts),
+                    log::field("edges", out.held_borders.edges),
+                    log::field("vertices", out.held_borders.vertices));
   }
   Vector<PartBuild> parts;
   parts.reserve(mesh.primitives.size());

@@ -208,6 +208,9 @@ struct Primitive {
   u32 index_count = 0;
   i32 material = -1;
   i32 skin = -1;
+  // Its node's `extras.hold_borders` is `true` (G348; docs/subsystems/content_build.md, "Held
+  // borders"): the open borders of this primitive are held at every level (`open_border_locks`).
+  bool hold_borders = false;
 };
 
 // **A named part** (G225; assets.md, "Named parts"): a node of the default scene that has a name
@@ -369,6 +372,10 @@ struct MeshData {
   u32 influences_over_four = 0;
   f32 influence_dropped_max = 0.0f;
   f64 influence_dropped_sum = 0.0;
+  // Nodes with a mesh whose `extras.hold_borders` is neither `true` nor `false` (G348;
+  // content_build.md, "Held borders"): said in the log, ignored, and counted here for a build's
+  // summary.
+  u32 hold_borders_ignored = 0;
 };
 // A perch whose node says no size: a songbird's to a crow's branch, metres.
 inline constexpr f32 k_default_perch_size_m = 0.05f;
@@ -464,15 +471,24 @@ u32 weld_vertices(MeshData& mesh);
 
 // **The borders the primitives of an import share** (G346; docs/subsystems/geometry.md, "Part
 // borders: locked where two parts meet"): `geometry::lock_part_borders` over the whole mesh, one
-// part a primitive, with the alpha-tested ones left out. Both builders call it after the weld and
-// before the first primitive is built, when `ClusterLodOptions::part_borders` is set, and build
-// each primitive with `part_attribute_source`, because they share cache entries and have to
-// produce the same bytes. `locked` is empty when no two primitives share a border.
+// part a primitive, with the alpha-tested ones left out unless their node asked for held borders.
+// Both builders call it after the weld and before the first primitive is built, when
+// `ClusterLodOptions::part_borders` is set, and build each primitive with `part_attribute_source`,
+// because they share cache entries and have to produce the same bytes. `locked` is empty when no
+// two primitives share a border.
 void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats);
+
+// **The open borders a file asked to have held** (G348; docs/subsystems/geometry.md, "A module's
+// open borders, held when its file asks"): `geometry::lock_open_borders` over the same parts, for
+// the primitives with `Primitive::hold_borders`. Both builders call it right after
+// `part_border_locks`, always, and it adds to the same `locked`; a mesh in which nothing asks is
+// left after one look at each primitive.
+void open_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::OpenBorderStats& stats);
 
 // `source` (the mesh's `attribute_source`) as one primitive is built with it: with the locks, or
 // without them for an alpha-tested primitive, whose cards are coarsened as loose islands and would
-// stay whole at every level if they were held.
+// stay whole at every level if they were held — which is what one whose node asked for held
+// borders gets.
 geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Primitive& primitive,
                                                 const geometry::AttributeSource& source,
                                                 const Vector<u8>& locked) noexcept;
