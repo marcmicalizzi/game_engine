@@ -53,11 +53,10 @@ struct Made {
   ReachTables tables(bool chain = false) const {
     ReachTables out;
     std::string error;
-    REQUIRE_MESSAGE(
-        build_reach_tables(
-            lod, std::span<const geometry::ClusterMeshPart>(parts.data(), parts.size()),
-            geometry::ClusterPages{}, chain, out, &error),
-        error);
+    REQUIRE_MESSAGE(build_reach_tables(
+                        lod, std::span<const geometry::ClusterMeshPart>(parts.data(), parts.size()),
+                        geometry::ClusterPages{}, chain, out, &error),
+                    error);
     return out;
   }
 };
@@ -218,6 +217,45 @@ TEST_CASE("reach census: the walk joins its frames, and a frame leaves nothing t
   CHECK(counter.frames() == 4);
   CHECK(counter.frames_with_rays() == 1);
   CHECK(counter.kept().size() == 4);
+}
+
+TEST_CASE("reach census: the most in one frame is of every frame, not of those kept") {
+  const Made made(8);
+  ReachCounter counter;
+  counter.reset(made.tables(), 11);
+  const std::vector<u32> one = {0, 0};
+  const std::vector<u32> more = {0, 0, 0, 1, 0, 9};
+  for (u32 f = 0; f < k_reach_frames_kept; ++f) {
+    counter.begin_frame();
+    counter.add(words(one), k_reach_drawn);
+    counter.end_frame();
+  }
+  CHECK(clusters_of(counter.most(), ReachClass::drawn).count == 1);
+  // The busiest frame of the walk comes after the last one kept, and a quiet one after it.
+  counter.begin_frame();
+  counter.add(words(more), k_reach_drawn);
+  counter.end_frame();
+  counter.begin_frame();
+  counter.add(words(one), k_reach_drawn);
+  counter.end_frame();
+  REQUIRE(counter.kept().size() == k_reach_frames_kept);
+  CHECK(clusters_of(counter.most(), ReachClass::drawn).count == 3);
+  CHECK(clusters_of(counter.most(), ReachClass::drawn).bytes == 3u * 1492u);
+  CHECK(pages_of(counter.most(), ReachClass::drawn).count == 2);
+  CHECK(meshes_of(counter.most(), ReachClass::drawn).count == 2);
+  const JsonValue block = reach_summary(counter, 1);
+  const JsonValue* kept_out = block.find("frames_not_kept");
+  REQUIRE(kept_out != nullptr);
+  CHECK(kept_out->as_uint() == 2);
+  const JsonValue* most = block.find("most");
+  REQUIRE(most != nullptr);
+  const JsonValue* drawn = most->find("drawn");
+  REQUIRE(drawn != nullptr);
+  REQUIRE(drawn->find("clusters") != nullptr);
+  REQUIRE(drawn->find("clusters")->find("count") != nullptr);
+  CHECK(drawn->find("clusters")->find("count")->as_uint() == 3);
+  counter.reset(made.tables(), 11);  // the next scene's frames are its own
+  CHECK(clusters_of(counter.most(), ReachClass::drawn).count == 0);
 }
 
 TEST_CASE("reach census: the summary is null with no frame, and its ray classes with no ray") {

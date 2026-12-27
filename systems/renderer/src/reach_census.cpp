@@ -1,8 +1,7 @@
 // What a frame reaches (reach_census.h; W430): the scene's tables, the counter and the summary's
 // block. The frame's own lists and rays are read in reach_rays.cpp.
-#include <systems/renderer/reach_census.h>
-
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/reach_census.h>
 
 #include <algorithm>
 #include <utility>
@@ -27,6 +26,19 @@ void tally(ReachSum (&sums)[k_reach_classes], u32 bits, u64 bytes) noexcept {
     if (!reach_in_class(bits, static_cast<ReachClass>(c))) continue;
     ++sums[c].count;
     sums[c].bytes += bytes;
+  }
+}
+
+// Each sum of `most` raised to `one`'s where that is more.
+void raise(ReachCount& most, const ReachCount& one) noexcept {
+  const auto higher = [](ReachSum& to, const ReachSum& from) {
+    to.count = std::max(to.count, from.count);
+    to.bytes = std::max(to.bytes, from.bytes);
+  };
+  for (u32 c = 0; c < k_reach_classes; ++c) {
+    higher(most.clusters[c], one.clusters[c]);
+    higher(most.pages[c], one.pages[c]);
+    higher(most.meshes[c], one.meshes[c]);
   }
 }
 
@@ -202,6 +214,7 @@ void ReachCounter::reset(ReachTables&& tables, u32 device_clusters) {
   kept_.clear();
   kept_.reserve(k_reach_frames_kept);
   frame_ = ReachFrame{};
+  most_ = ReachCount{};
   frames_ = 0;
   frames_with_rays_ = 0;
 }
@@ -275,6 +288,7 @@ const ReachFrame& ReachCounter::end_frame() noexcept {
   }
   ++frames_;
   if (frame_.rays) ++frames_with_rays_;
+  raise(most_, frame_.reach);  // every frame's, the ones past `kept_`'s room too
   if (kept_.size() < k_reach_frames_kept) kept_.push_back(frame_);
   return frame_;
 }
@@ -291,23 +305,6 @@ ReachCount ReachCounter::walk() const noexcept {
 }
 
 namespace {
-
-// The most of each class any kept frame reached: the working set a place or a walk asks at once.
-ReachCount most_of(std::span<const ReachFrame> frames) noexcept {
-  ReachCount out;
-  const auto raise = [](ReachSum& most, const ReachSum& one) {
-    most.count = std::max(most.count, one.count);
-    most.bytes = std::max(most.bytes, one.bytes);
-  };
-  for (const ReachFrame& frame : frames) {
-    for (u32 c = 0; c < k_reach_classes; ++c) {
-      raise(out.clusters[c], frame.reach.clusters[c]);
-      raise(out.pages[c], frame.reach.pages[c]);
-      raise(out.meshes[c], frame.reach.meshes[c]);
-    }
-  }
-  return out;
-}
 
 JsonValue tables_json(const ReachTables& t) {
   u64 bytes = 0;
@@ -418,7 +415,7 @@ JsonValue reach_summary(const ReachCounter& counter, u32 views) {
   out.set("views", JsonValue(views));
   out.set("scene", tables_json(counter.tables()));
   out.set("walk", count_json(counter.walk(), rays));
-  out.set("most", count_json(most_of(counter.kept()), rays));
+  out.set("most", count_json(counter.most(), rays));
   out.set("levels", levels_json(counter, rays));
   JsonValue columns = JsonValue::array();
   for (const char* const name : {"clusters", "cluster_bytes", "pages", "page_bytes"})

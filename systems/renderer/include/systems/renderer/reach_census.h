@@ -136,6 +136,9 @@ class ReachCounter {
   // The frames' bits joined: what the walk reached of each. A cluster drawn in one frame and only a
   // caster in another is drawn.
   ReachCount walk() const noexcept;
+  // The most of each class any one frame reached, each sum's own most: what a place or a walk asks
+  // at once. Of every frame counted, not of `kept()` alone.
+  const ReachCount& most() const noexcept { return most_; }
   std::span<const u8> walk_clusters() const noexcept {
     return std::span<const u8>(walk_.data(), tables_.mesh_of_cluster.size());
   }
@@ -163,6 +166,7 @@ class ReachCounter {
   Vector<u32> touched_meshes_;
   Vector<ReachFrame> kept_;
   ReachFrame frame_;
+  ReachCount most_;
   u64 frames_ = 0;
   u64 frames_with_rays_ = 0;
 };
