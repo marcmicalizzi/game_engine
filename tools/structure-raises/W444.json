@@ -2,10 +2,10 @@
   "format": "engine.structure-raise.v1",
   "name": "W444",
   "reason": "renderer.md says what an empty instance list places and what is refused: a description of several meshes with none named, a grid's too, what a streamed world's list still gets, and what a scene file's reader names; apps.md says the reader's default is each of the file's own meshes",
-  "date": "2026-12-26",
+  "date": "2026-12-27",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 577,
+    "page:docs/subsystems/renderer.md": 594,
     "page:docs/subsystems/apps.md": 72,
     "page:docs/subsystems/texture.md": 2
   }
