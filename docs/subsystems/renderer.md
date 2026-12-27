@@ -4324,7 +4324,7 @@ divided by its own falloff, at 1.5 to 32 pixels):
   share of the sky than a window).
 
 **The measurement the tree keeps** (`gi cache: the grain on a plain wall is its cells' sampling
-noise`, `systems/renderer/tests/gi_cache_tests.cpp`): the box with one opening, a plain wall seen
+noise`, `gi_cache_grain_tests.cpp`): the box with one opening, a plain wall seen
 square from 2 m at 512 × 512 with its own cells 13 pixels wide and the trickle at one pixel in nine
 — a 4K cell's footprint and density. It measures the grain as above and holds the law that names
 the cause: four times the rays halve it (0.63 measured; the bound is the law with a third of
