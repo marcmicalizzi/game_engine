@@ -6,12 +6,12 @@
 //
 // What the cases hold: a refused tile draws its posts, in the build's order, and not its rock, and
 // so does a tile that gives its rock up to a nearer one, in the commit that takes it, and one whose
-// wait for its rock begins inside the outermost ring, where one that begins at the outermost is
-// handed once, whole; none hands a new version while nothing changes; a ring change meanwhile draws
-// the new ring's forms, built again or rewritten in place; when the room grows the tail is the one
-// a room never full holds, and no tile goes dark on the way; a room never full hands what it
-// handed; the figures and the warning say where the refused tiles are; and the far forest's
-// hand-off parks their far tiles.
+// wait for its rock begins inside the outermost ring, after a jump or because that ring puts
+// nothing on it, where one that begins at the outermost is handed once, whole; none hands a new
+// version while nothing changes; a ring change meanwhile draws the new ring's forms, built again or
+// rewritten in place; when the room grows the tail is the one a room never full holds, and no tile
+// goes dark on the way; a room never full hands what it handed; the figures and the warning say
+// where the refused tiles are; and the far forest's hand-off parks their far tiles.
 #include <core/json/json.h>
 #include <core/log/log.h>
 #include <systems/renderer/far_forest.h>
@@ -40,12 +40,14 @@ constexpr u32 k_post_outer_clusters = 1;
 constexpr u32 k_rock_slot = 7;  // where the room's mesh slots start, past the load's
 
 // ---- the tiles: `posts` placements of the load's mesh, the tile's own rock (two placements of it)
-// after the first of them when `rock`, and one representation for every ring unless `by_ring`.
+// after the first of them when `rock`, and one representation for every ring unless `by_ring`. With
+// `inner`, all of it in the innermost ring alone and nothing in any other.
 struct PostTiles {
   test::TileRocks rocks;
   u32 posts = 2;
   bool rock = true;
   bool by_ring = false;
+  bool inner = false;
 };
 
 bool posts_open(const JsonValue& params, const scene_gen::Context&, void** state, std::string*) {
@@ -57,6 +59,7 @@ bool posts_open(const JsonValue& params, const scene_gen::Context&, void** state
     p->posts = static_cast<u32>(n);
   if (const JsonValue* v = params.find("rock"); v != nullptr) (void)v->get_bool(p->rock);
   if (const JsonValue* v = params.find("by_ring"); v != nullptr) (void)v->get_bool(p->by_ring);
+  if (const JsonValue* v = params.find("inner"); v != nullptr) (void)v->get_bool(p->inner);
   *state = p;
   return true;
 }
@@ -65,13 +68,14 @@ bool posts_occupies(const void* state, scene_gen::TileCoord t) noexcept {
   return static_cast<const PostTiles*>(state)->rocks.holds(t);
 }
 u8 posts_representation(const void* state, const scene_gen::Context& context) noexcept {
-  const bool by_ring = static_cast<const PostTiles*>(state)->by_ring;
-  return by_ring && context.ring != scene_gen::k_no_ring ? context.ring : u8{0};
+  const PostTiles& p = *static_cast<const PostTiles*>(state);
+  return (p.by_ring || p.inner) && context.ring != scene_gen::k_no_ring ? context.ring : u8{0};
 }
 bool posts_tile(void* state, scene_gen::TileCoord t, const scene_gen::Context& context,
                 scene_gen::Placements& out, std::string*) {
   const PostTiles& p = *static_cast<const PostTiles*>(state);
   if (!p.rocks.holds(t)) return true;
+  if (p.inner && context.ring != scene_gen::k_no_ring && context.ring != 0) return true;
   const f64 size = static_cast<f64>(context.tile_size);
   const auto stand_rock = [&] {
     out.meshes.push_back(p.rocks.mesh(t));
@@ -675,8 +679,8 @@ TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws wha
 
 // What a walker pays: every tile this walk comes to names its rock at the outermost ring and begins
 // its wait there, so it is handed once and whole, and the versions over the walk are one a build,
-// which is what the consumer gave before. (One that first names a mesh nearer begins there, and no
-// case here has it.) The posts have no ring forms, so a ring change makes no version.
+// which is what the consumer gave before. (One the outermost ring puts nothing on begins nearer:
+// the next case.) The posts have no ring forms, so a ring change makes no version.
 TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed once, whole") {
   const test::TempDir tmp{"engine_world_refused_walk"};
   renderer::SceneData scene = scene_of(tmp, {k_with_rock});
@@ -729,6 +733,115 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
   REQUIRE(s.stats().reformed == 0u);
   REQUIRE(s.stats().tiles_built == built + came);
   CHECK(newest == s.stats().tiles_built);
+  CHECK(s.host.violations == 0u);
+}
+
+// And where he pays one more: a tile the outermost ring puts nothing on is held by nobody there, so
+// its first build that holds anything is the inner ring's, and its wait begins there on an ordinary
+// walk as after a jump. It draws its posts from the commit it comes inside and is handed again,
+// whole, when its rock is in; until W449 it was handed once, and its far form stood until then.
+TEST_CASE("refused tiles: a tile the outermost ring puts nothing on is handed twice on a walk") {
+  const test::TempDir tmp{"engine_world_refused_inner"};
+  const renderer::SceneData scene = scene_of(tmp, {R"({"posts":2,"rock":true,"inner":true})"});
+  RingParams rings = two_rings();
+  rings.radius[0] = 1.5f;  // nine tiles inside, and the outer ring's round them
+  rings.radius[1] = 3.0f;
+  Stage s(scene, rings, 64, 1);  // one rock a budgeted commit
+  s.step(at(0, 0));              // a whole first fill
+  REQUIRE(s.stats().mesh_waiting == 0u);
+
+  // The tiles in the outermost ring now. The premise, at every step: that ring puts nothing on
+  // them, so each is a tile the consumer neither draws nor waits for.
+  Vector<u64> outer;
+  const auto outermost_is_bare = [&] {
+    outer.clear();
+    for (const u64 key : s.world.ring().active_keys()) {
+      const TileCoord t = tile_of_key(key);
+      if (s.world.ring().ring_of(t) != 1u) continue;
+      INFO("tile " << t.x << " " << t.z);
+      REQUIRE_MESSAGE(s.host.block(t) == nullptr, "the outermost ring puts nothing on the tile");
+      REQUIRE_MESSAGE(s.placements.tile_instances(t).empty(),
+                      "the outermost ring puts nothing on the tile");
+      outer.push_back(key);
+    }
+    REQUIRE(outer.size() != 0u);
+  };
+  outermost_is_bare();
+
+  struct Handed {
+    u64 key = 0;
+    u64 version = 0;  // the last one it was handed at
+    u32 times = 0;    // how many it was handed at
+    bool part = false;
+    bool whole = false;
+  };
+  Vector<Handed> filled;  // the first fill's tiles
+  Vector<Handed> came;    // and the ones the walk came to
+  const auto entry_of = [](Vector<Handed>& list, u64 key) -> Handed* {
+    for (Handed& h : list)
+      if (h.key == key) return &h;
+    return nullptr;
+  };
+  for (const Host::Block& b : s.host.blocks)
+    filled.push_back(Handed{b.key, b.version, 1, false, true});
+  REQUIRE(filled.size() == 9u);
+
+  for (u32 k = 1; k <= 28; ++k) {
+    // A quarter of a tile a step, 24 of them, and then standing until the last rock is in.
+    s.step(at(0.25 * static_cast<f64>(k < 24u ? k : 24u), 0), 64);
+    u32 parts = 0;
+    for (const Host::Block& b : s.host.blocks) {
+      const TileCoord t = tile_of_key(b.key);
+      INFO("tile " << t.x << " " << t.z << " after " << k);
+      CHECK(b.ring == 0u);
+      const bool is_part = rocks_in(b) == 0u;
+      parts += is_part ? 1u : 0u;
+      CHECK(b.instances.size() == (is_part ? 2u : 2u + k_rocks_a_tile));
+      if (const Handed* h = entry_of(filled, b.key); h != nullptr) {
+        CHECK(h->version == b.version);  // nothing happened to it
+        continue;
+      }
+      Handed* h = entry_of(came, b.key);
+      if (h == nullptr) {
+        bool was_outer = false;
+        for (const u64 key : outer)
+          was_outer = was_outer || key == b.key;
+        REQUIRE_MESSAGE(was_outer, "the tile was walked to, through the outermost ring");
+        came.push_back(Handed{b.key, 0, 0, false, false});
+        h = &came.back();
+      }
+      if (h->version == b.version) continue;
+      h->version = b.version;
+      ++h->times;
+      CHECK_FALSE(h->whole);  // whole is the last it is handed
+      (is_part ? h->part : h->whole) = true;
+    }
+    // Every tile inside draws from the commit it came in, the ones that wait their posts.
+    CHECK(s.host.blocks.size() == s.world.ring().stats().per_ring[0]);
+    REQUIRE_MESSAGE(s.stats().mesh_waiting == parts, "no wait begins at the outermost ring");
+    CHECK(s.stats().ring_mesh_early[0] == parts);
+    CHECK(s.stats().ring_mesh_early[1] == 0u);
+    outermost_is_bare();
+  }
+  // Six columns of three tiles were walked to; no tile was refused and no form was rewritten.
+  REQUIRE(came.size() == 18u);
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  REQUIRE(s.stats().mesh_starved_peak == 0u);
+  REQUIRE(s.stats().reformed == 0u);
+  // One hand-over each, whole, and one more for each whose rock came after its tile: at least one a
+  // column, where two came in one commit and the allowance is one rock.
+  u32 twice = 0;
+  u32 times = 0;
+  for (const Handed& h : came) {
+    const TileCoord t = tile_of_key(h.key);
+    INFO("tile " << t.x << " " << t.z);
+    CHECK(h.whole);
+    CHECK(h.times == (h.part ? 2u : 1u));
+    twice += h.part ? 1u : 0u;
+    times += h.times;
+  }
+  REQUIRE_MESSAGE(twice >= 6u, "a wait began in the inner ring on a walk");
+  CHECK(times == 18u + twice);
   CHECK(s.host.violations == 0u);
 }
 
