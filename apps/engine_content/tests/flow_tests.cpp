@@ -78,6 +78,9 @@ TEST_CASE("engine-content flow: the fixture, solved again as an author's lines, 
   CHECK(solved.text.find("\"jumps\":1") != std::string::npos);
   CHECK(solved.text.find("\"other\":0") != std::string::npos);
   CHECK(solved.text.find("\"head\":0") != std::string::npos);
+  // No planner's link is here to run inside a larger one's flood bed (W450).
+  CHECK(solved.text.find("\"in_beds\":{") != std::string::npos);
+  CHECK(solved.text.find("inside the flood bed of") == std::string::npos);
   JsonValue out;
   REQUIRE(io::read_file(tmp.file("flow.json"), text) == io::Status::Ok);
   REQUIRE(parse_json(text, out).ok);

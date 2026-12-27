@@ -476,6 +476,12 @@ and a line most of whose stations are far shallower than their discharge asks is
 stream with its cause (`over_bank.short_of_flow` counts those lowered to a bank,
 `over_bank.open_short_of_flow` those beside an open side or held to such a one's level; W437,
 [channels](channels.md#a-bed-its-author-names)).
+**`in_beds`** (W450), on this line and on `engine-content channels`', is the planner's links that run
+inside a larger stream's flood bed: `links`, `course_m`, the `seconds` it took and a `list` of
+`{link, inside, beds, course_m, from, to}` (names as `<layer> link <index>`, ends as `[x, z]`), in
+the placements' order and then by link; each is said on the error stream too, and `channels` adds
+`entries_uncounted`, the entries whose `flow` the solve would refuse. Nothing written reads it
+([channels](channels.md#a-small-stream-inside-a-larger-ones-flood-bed)).
 `engine-content flow fixture <dir>` writes the closed-form scene the solver is held to. What is
 solved and why, the description's fields and the fixture's derivation:
 [channels](channels.md#the-waters-description).

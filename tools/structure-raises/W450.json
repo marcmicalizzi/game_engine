@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W450",
+  "reason": "the count of courses inside a larger stream's flood bed: its definition, cost and why it is only counted on channels.md, and the printed keys on apps.md",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 562,
+    "page:docs/subsystems/channels.md": 4526
+  }
+}
