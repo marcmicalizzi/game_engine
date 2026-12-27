@@ -252,11 +252,17 @@ function ConvertFrom-SmiNumber([string]$text) {
   column with no number keeps its place, so the others are read as they stand; what a clock's column
   said is kept as sm_clock_text and memory_clock_text, for the reason). A line has six columns, or
   four in a file kept from before the clocks were sampled (`clock_columns` false, both clocks $null);
-  a file's first sample says which. In a file of six a line of four or five is one cut short by the
-  sampler's stop: what it lost is its end, so its watts, share and memory are read as ever and both
-  its clocks are $null, since the last figure of a cut line may be a part of one. A line of any other
-  width is no sample. Lines that are not samples ("No devices were found", an error) are returned as
-  `Said`, the first of them, for the reason.
+  a file's first sample says which. In a file of six a line of four or five is one the sampler's stop
+  cut before its last column: what it lost is its end, so its watts, share and memory are read as ever
+  and both its clocks are $null, since the last figure of a cut line may be a part of one. A line of
+  any other width is no sample.
+  **The known limit**: a line cut inside its last column still has all six, so the cut is not seen; its
+  watts and SM clock are whole, and what is left of the last figure is read as the memory clock (1400
+  of 14001; $null where nothing is left). A line cut inside its fourth gives a part of the memory in
+  use, as the last column of a four-column file always has. The stop can cut only a file's last line,
+  and either figure is recorded and read by no verdict.
+  Lines that are not samples ("No devices were found", an error) are returned as `Said`, the first of
+  them, for the reason.
 #>
 function Read-BoardPowerSamples {
   [CmdletBinding()]

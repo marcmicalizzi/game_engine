@@ -155,6 +155,15 @@ Test-That 'the clocks are reduced over the lines that have them, their count say
   $cutb.count -eq 3 -and $cutb.watts.median -eq 410 -and $cutb.watts.count -eq 3 -and $cutb.sm_clock_mhz.median -eq 2600 -and $cutb.sm_clock_mhz.p10 -eq 2600 -and
   $cutb.sm_clock_mhz.count -eq 1 -and $cutb.memory_clock_mhz.median -eq 14001 -and $cutb.memory_clock_mhz.count -eq 1 -and $cutb.clocks_absent -eq ''
 }
+# Not wanted, only known: with all six columns there, nothing on the line says its last figure is a part
+# of one. A four-column file's last column, the memory in use, has always been read so.
+$inLast = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), (ClockLine 2250 '410' '2620' '1400'))
+$inLast4 = Read-BoardPowerSamples -Lines @((Line 2000 '400'), (Line 2250 '410' '97' '120'))
+Test-That 'known limit: a cut inside the last column is not seen and a part of the memory clock is read' {
+  $inLast.Samples.Count -eq 2 -and -not $inLast.Said -and $inLast.Samples[1].watts -eq 410 -and $inLast.Samples[1].util_pct -eq 97 -and
+  $inLast.Samples[1].memory_mib -eq 12000 -and $inLast.Samples[1].sm_clock_mhz -eq 2620 -and $inLast.Samples[1].memory_clock_mhz -eq 1400 -and
+  $inLast4.Samples.Count -eq 2 -and $inLast4.Samples[1].watts -eq 410 -and $inLast4.Samples[1].memory_mib -eq 120
+}
 $allCut = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 1000 '300' '2600' '14001'), "$(Line 2000 '400'), 26")).Samples -Windows @((Window 1000 3000))
 Test-That 'a window whose every line is cut short: the watts, and the clocks absent saying so' {
   $allCut.count -eq 1 -and $allCut.watts.median -eq 400 -and $allCut.absent -eq '' -and $null -eq $allCut.sm_clock_mhz -and $null -eq $allCut.memory_clock_mhz -and
