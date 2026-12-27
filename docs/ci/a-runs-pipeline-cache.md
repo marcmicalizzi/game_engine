@@ -300,7 +300,8 @@ device end's merge and a process end's write on a file`, which runs only when
 `ENGINE_PIPELINE_CACHE_MEASURE` names a cache file of the device's (`doctest::skip` otherwise, so
 no suite's run writes its 2.8 GB), on engine-view's own file for the forest, read and never
 written: **459 MB** (459,417,592 bytes) on 2026-12-05, where T272 and this row expected about
-119 MB; what grew it is roadmap T305. The device's log lines say the same for every end in any run
+119 MB; [what grew it](../experiments/pipeline-cache-growth.md) is roadmap T305, mostly the material
+resolve's specialisations. The device's log lines say the same for every end in any run
 (`ms` on `the published file merged before the write` and on `pipeline cache written`,
 `merge_ms` on `kept for the process's end`).
 
