@@ -172,7 +172,8 @@ returns. Three forms know it, all between the overlap and the overlap widened:
   weights already: its ambient highlight is F0 times a fitted scale plus a fitted bias (`brdf_env_fit`).
   The fit's bias falls under zero at the rough end, to −0.0024, where it is held at zero and the split is
   the overlap widened. With no scale it is the overlap; at F0 1 it is **not** the overlap widened, since
-  a white metal's sum has the bias in it as well;
+  a white metal's sum has the bias in it as well. With neither weight, at F0 0 where the bias is held at
+  zero, it is nothing over nothing: the form is **not defined** there, and nothing guards it;
 - **the overlap widened by two ramps**: the α that widens is scaled by the product of two. One is in F0, 0
   up to 0.04, 1 from 0.2, straight between. The other is 4α held to 1, so it is whole from roughness 0.5.
   With either at 0 the form is the overlap and with both at 1 the overlap widened. The second ramp is for
@@ -195,7 +196,8 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
   plus the bias, whole and over every horizon, to the rounding of its 32,768 terms (3e-11 of the white lobe
   allowed, 7e-15 found);
 - the three forms that know F0 are what they are made of at their ends, and the resolve's two weights
-  are its own reflectance;
+  are its own reflectance where the fit's bias is over zero, which is all but 10 of the 64 pairs of a
+  roughness and a view (at those only the bias is checked, held at zero as the resolve holds it);
 - the one by two ramps is a half with the mirror on the horizon as α goes to 0, and across each end of a
   ramp it moves by no more than the ramp does (0.86 of the ramp's step at the most in F0, 0.39 in α);
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
@@ -318,8 +320,8 @@ What each costs, by reading, to a pixel that has the three cosines and the lobe'
 - the overlap widened: that, with one root and three divisions more for the leaned axis and the width;
 - the width by F0: as the overlap widened, and four plain operations more. For **one** F0: a coloured
   metal's three channels take three evaluations, or one F0 to stand for them;
-- the Fresnel split: both overlaps, so six arc tangents, seven roots and thirteen divisions, whatever the
-  colour, and a few multiplications. The two weights are in the resolve already;
+- the Fresnel split: both overlaps, so six arc tangents, seven roots and fourteen divisions: five, eight, and
+  one by the sum of the two weighed parts, which each further F0 of a colour has again. The two weights are in the resolve already;
 - the two ramps: as the overlap widened, and about ten plain operations more, once for any colour.
 
 ### The form chosen
