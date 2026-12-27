@@ -1481,8 +1481,9 @@ engine-host's `--tunables` file only logs a warning, and that host goes on witho
   editor's first load too), engine-view by a `--tunables` file as well, engine-host by its
   `--tunables` file (through engine-mcp, by `--host-arg`), and a host that serves the protocol by
   `tunables.set` before the load. It is read as each scene's read and load begin, so a change is the
-  next one's. **engine-content takes none at all**: it never calls `load_scene`, and the scene
-  files it reads are read at the default. A caller that fills a `SceneDesc` itself may name a count
+  next one's. engine-content takes `--tunable` on any command (F65); it never calls `load_scene`, so
+  what the cap reaches there is the read of a scene's file
+  ([apps](apps.md#a-tunable-for-any-command)). A caller that fills a `SceneDesc` itself may name a count
   for that scene (`load_jobs`), which wins (`load_workers`, scene_ground_plan.h, is the one place
   that decides).
 - **What it reaches**: the pool a placement generator is handed while the scene file is read

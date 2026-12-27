@@ -24,6 +24,7 @@
 
 - **engine-view**, after its `--tunables <file.json>` and before anything reads a tunable ([apps](apps.md#--interactive-a-camera-somebody-flies)).
 - **engine-editor**, before it opens the document, so its first load takes them ([apps](apps.md#engine-editor-the-engines-window-on-a-document)).
+- **engine-content**, on any command and before it starts ([apps](apps.md#a-tunable-for-any-command)).
 - A program knows the tunables linked into it and no others, so a name one accepts another may refuse; a name it has and this run never reads is accepted in silence.
 - **engine-host** takes a file only, `--tunables <file.json>`, whose problems it logs as warnings and goes on; a client sets one by `tunables.set`. engine-mcp passes that file through with `--host-arg`.
 - **A bench** takes `--set=<name=value,...>`, repeatable, with the same list and its own words.

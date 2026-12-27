@@ -57,6 +57,7 @@
 #include <domain/texture/texture_file.h>
 #include <foundation/image/decode.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/override_flag.h>
 
 #include <algorithm>
 #include <cmath>
@@ -266,6 +267,13 @@ const char* k_usage =
     "                                          topology body as morph channels by canonical id\n"
     "                                          (morphs --help)\n"
     "  --version                           the commit this binary was built from, as JSON\n"
+    "\n"
+    "any command also takes:\n"
+    "  --tunable <name=value,...>          set tunables before the command starts, as engine-view's\n"
+    "                                      --tunable; repeatable, a later value for a name wins.\n"
+    "                                      renderer.load.workers=4 caps the pools of a scene's\n"
+    "                                      read (facts, ground sample, masks check, terrain-masks,\n"
+    "                                      flow solve); a command's own pool is its --jobs\n"
     "\n"
     "the build-all manifest:\n"
     "  {\"meshes\":[{\"source\":\"a.gltf\",\"output\":\"a.clusters\",\n"
@@ -1721,6 +1729,24 @@ int read_command(int argc, char** argv, const char* name, int (*run)(const std::
   return code;
 }
 
+// **`--tunable`, on any command and anywhere on its line** (F65; apps.md, "A tunable for any
+// command"): taken out here, before a command reads its own flags, so the thirty parsers behind
+// `main` need no arm each and none can read it another way. False when its value is missing.
+bool take_tunable_flags(int& argc, char** argv, std::string& overrides) {
+  int kept = 0;
+  for (int i = 0; i < argc; ++i) {
+    if (i == 0 || std::string_view(argv[i]) != "--tunable") {
+      argv[kept++] = argv[i];
+      continue;
+    }
+    std::string value;
+    if (!next_value(argc, argv, i, value)) return false;
+    tunables::add_override_flag(overrides, value);
+  }
+  argc = kept;
+  return true;
+}
+
 }  // namespace
 
 namespace engine::content {
@@ -1747,6 +1773,8 @@ JsonValue generated_textures(const geometry::ClusterFileData& data, const std::s
 
 int main(int argc, char** argv) {
   engine::platform::require_cpu_baseline();  // ADR-0031, first statement
+  std::string overrides;
+  if (!take_tunable_flags(argc, argv, overrides)) return k_exit_usage;
   if (argc < 2) return usage(nullptr);
   const std::string_view command = argv[1];
   if (command == "--help" || command == "-h" || command == "help") {
@@ -1760,6 +1788,7 @@ int main(int argc, char** argv) {
                 build_stamp::commit(), build_stamp::dirty() ? "true" : "false");
     return k_exit_ok;
   }
+  if (!tunables::apply_override_flags("engine-content", overrides, stderr)) return k_exit_usage;
   if (command == "build") return build_command(argc, argv);
   if (command == "build-all") return build_all_command(argc, argv);
   if (command == "texture") return texture_command(argc, argv);
