@@ -29,4 +29,7 @@ if(ENGINE_BUILD_TESTS)
   engine_apply_warnings(engine_schemac_tests)
   add_test(NAME schemac COMMAND engine_schemac_tests)
   set_tests_properties(schemac PROPERTIES LABELS "unit;schemac")
+  # No module's test, so no row of modules.json names its executable: said here, and
+  # `build -Affected` builds it whenever the test is selected (cmake/EngineTestReach.cmake, T279).
+  engine_test_starts(schemac engine_schemac_tests)
 endif()

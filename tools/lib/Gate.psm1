@@ -49,9 +49,10 @@ function Get-ReachAdded {
         always-run set, read from tools/lib/Affected.psm1 so the two lists are one): the lint, the
         licences, the documentation check, the structure check, the shader pool's check.
       - In msvc-debug alone, the tools' own tests (`^tools\.`) that open no device (`-LE gpu`),
-        listed there by ctest, less tools.gate_scenarios: the scripts are the same in every
-        configuration, so one preset runs them, and the scenarios are minutes of the gate's own
-        scripts that a follow-up which touches them names in its reach.
+        listed there by ctest, less tools.gate_scenarios and tools.game_sdk_refusals: the scripts
+        are the same in every configuration, so one preset runs them, and the scenarios and the SDK
+        exporter's refusals (T489) are minutes of scripts that a follow-up which touches them names
+        in its reach.
   .OUTPUTS
     Added (preset -> regex fragments, each a test name escaped for CTest), Names (preset -> test
     names), Faults (why a list could not be had).
@@ -68,7 +69,7 @@ function Get-ReachAdded {
     if ($p -eq 'msvc-debug') {
       $tools = Get-CTestList -BuildDir $Builds[$p] -Regex '^tools\.' -Extra @('-LE', 'gpu')
       if ($null -eq $tools.Count) { $faults.Add("the tools' tests in ${p}: $($tools.Why)") }
-      else { $list += @($tools.Names | Where-Object { $_ -ne 'tools.gate_scenarios' }) }
+      else { $list += @($tools.Names | Where-Object { $_ -notin 'tools.gate_scenarios', 'tools.game_sdk_refusals' }) }
     }
     $names[$p] = $list
     $added[$p] = @($list | ForEach-Object { & $escape $_ })

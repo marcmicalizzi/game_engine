@@ -180,5 +180,8 @@ function(engine_cpu_baseline_finalize)
             "-DFLAGS=${_flags_arg}" "-DHOST_TOOLS=${_host_arg}" "-DFLOOR=${_floor_arg}"
             -P "${CMAKE_SOURCE_DIR}/cmake/CheckCpuBaseline.cmake")
   set_tests_properties(build.cpu_baseline PROPERTIES LABELS "build")
+  # Handed the build tree, and reads its compile database and build.ninja: it starts nothing
+  # (engine_test_starts, cmake/EngineTestReach.cmake, roadmap T279).
+  engine_test_starts(build.cpu_baseline)
   message(STATUS "engine CPU baseline: host tools [${_host}], floor [${_floor}]")
 endfunction()

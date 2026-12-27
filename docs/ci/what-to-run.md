@@ -280,8 +280,8 @@ by them, and one that cannot be written never fails a run.
   CTest files) is the module's own or among its starts, or the same file under a phony alias Ninja
   writes for it (on Linux an app's OUTPUT name), which fails on `platform.error_mode` with the
   edge taken out, and fails a listing whose module tests carry no command rather than checking
-  none of them. It reads module tests only, not schemac, `tools.*`, `build.*`, the lint, the docs
-  and structure checks or Recast's `Tests`; T279 is where `tools.*` would come in. Behind them, **every target a selected test's command runs whose file is named after the
+  none of them. The tests that are no module's (schemac, `tools.*`, `build.*`, the lint, the docs
+  and structure checks) are read beside them against rows of their own ([below](#what-a-test-that-is-no-modules-starts), T279). Behind them, **every target a selected test's command runs whose file is named after the
   target** (roadmap T225). Those come from the CTest files the configure wrote
   (`Get-CTestCommands`, then `Get-TestHelperTargets`), which name a target's file whether it is
   built or not: every argument that is an absolute path under the build directory and whose file name is a
@@ -368,6 +368,80 @@ reported passed counts across ranges. Preserve
 the default skip policy; separately registered cases such as engine_view.frame_loop still need
 their normal run. This changes process grouping only, not assertions, the GPU lock, or its queue
 budget. Do not wrap these runs in an outer GPU lock or report a skipped range as passed.
+
+### What a test that is no module's starts
+
+A module's test has a test target, and what it starts is an `add_dependencies` on that target
+(T264, above). A test that is no module's has none: a script under `tools/`, a check in CMake's
+script mode, the schema compiler's own test executable. Until 2026-12-23 what such a test started
+was declared nowhere and the tree check did not read it (roadmap T279). Now **it says so where it
+is registered**, in one call beside its `add_test`:
+
+```cmake
+engine_test_starts(tools.game_sdk engine_engine_view engine_engine_content engine_engine_host
+                   engine_engine_cli engine_game_walk_poc engine_schemac)
+engine_test_starts(tools.affected)   # handed the build tree, and starts nothing in it
+```
+
+`cmake/EngineTestReach.cmake` writes the calls into `modules.json` as `tests`, a row a test in the
+shape a module's row has (`{"name": "tools.game_sdk", "test_reach": {"starts": [...]}}`), and makes
+`<test>.starts`, a target that builds a test's starts and nothing else: the build dependency a test
+with no target of its own can carry (`cmake --build --preset <p> --target tools.game_sdk.starts`).
+`Get-AffectedTargets -Tests` adds a row's starts to the build list whenever the selection's filter
+matches the test, so `build -Affected` builds them with it. A name that is no target of the
+configuration is left out and said once on the configure's status line (a game module with the
+hotload capability off); a call after `engine_finalize_modules()` has written the file stops the
+configure, which is why `engine_cpu_baseline_finalize()` now runs before it.
+
+**A host tool is the one built target a test may run undeclared**, as it is the one kind a
+module's row leaves out: `engine_schemac` and `engine_shader_meter` (`engine_host_tool()`;
+`modules.json`'s `host_tools`). Every target that compiles a schema or a shader is ordered behind
+them, so a build that made an app has made them, and a build for a tools test makes every app
+(`Apps`, above). A declaration that names one is true and writes nothing.
+
+`tools.affected`'s tree check reads these tests from the same CTest files and fails, by the test's
+name:
+
+- a test whose command names a built target it does not declare and that is no host tool (an
+  argument under the build directory, read through `-D<NAME>=<path>` too, whose file name is a
+  target or, by ninja's query, a target's alias);
+- **a test whose command is handed the build tree itself, or its `bin`, and has no row**: what its
+  script runs from there is on no command line, so the check asks for it to be said, with no
+  target when it starts nothing;
+- a declared start the command does not name (stale; a row of a test handed the tree is taken at
+  its word, since the check cannot look), a row for a test the tree does not have, and a row for
+  a module's test.
+
+What the check cannot see stays a reading: a script that finds a build tree without being handed
+one. An app named by its OUTPUT file is read here on Windows too, by its alias (`engine-view.exe`).
+
+The survey behind the rows, from `linux-clang-debug`'s 220 tests on 2026-12-23, 42 of them no
+module's. The widened check, before any row, failed on the first test below and on every test
+handed the tree, twelve lines:
+
+| Test | What it starts or reads of the build | What built that before | Its row |
+|---|---|---|---|
+| `schemac` | its own executable, `engine_schemac_tests` (which starts the compiler through its own `add_dependencies`) | T225's backstop, by the file's name | `engine_schemac_tests` |
+| `tools.game_sdk` | inside its script: engine-view, engine-content, engine-host, engine-cli, the `walk_poc` game module and schemac, exported and run (it skips off Windows and without the hotload capability) | the apps, by "every app when a tools test runs"; the module, only through engine-view's own dependencies | the four apps and `engine_game_walk_poc`; schemac is a host tool |
+| `tools.e10_harness` | inside its script: asks engine-content, engine-view and engine-image for their build stamps when all three are there, and skips that part otherwise | the same rule for apps | the three apps |
+| `tools.generate` | no program: reads the generated `provenance.schema.json`, and skips that part without it | nothing by name; an app's build wrote it on the way | `engine_schemas_impl`, whose build writes it |
+| `tools.shader_costs`, `tools.shader_cache` | `shader-meter`, through `-DMETER=`; the second runs slangc as well, which the configure fetches and no target builds | a host tool | none: the exception above |
+| `tools.affected`, `tools.no_driver`, `lint.licenses`, `build.test_paths`, `build.test_timeouts`, `build.chain_order`, `build.shader_pool`, `build.cpu_baseline` | handed the tree; they read what the configure wrote (`build.shader_pool` also the cost files beside what is built, counting a shader not built yet) and start nothing | nothing to build | a row with no start |
+| the other 28 (`lint.banned_patterns`, `docs_check`, `structure_check`, the two self-tests, `tools.shader_opt_preset` with slangc alone, and the tools tests over fixtures and stand-ins in their own scratch directories) | nothing of the build, by their registrations' words and a search of each script for a build tree's path | nothing to build | none |
+| `tools.package_notices` (since the survey, T458) | handed the tree; it reads the licence texts in the sources the configure fetched and starts nothing built | nothing to build | a row with no start |
+| `tools.game_sdk_refusals` (since the survey, T489) | nothing of the build and not handed the tree, though its script's other part is `tools.game_sdk` | nothing to build | a row with no start, by choice: the check does not ask for it |
+
+So the build list changes little on this tree: for a tools-only change it gains
+`engine_schemas_impl` with `tools.generate` and `engine_game_walk_poc` with `tools.game_sdk`, both
+of which an app's build already brought, and no test was found that an affected build left without
+its binary today. What the row adds is that the next one cannot arrive unseen: the edge is said
+where the test is, and a test handed the tree with nothing said fails by name. The check first ran
+on `msvc-debug` on 2026-12-26: 50 tests that are no module's, 14 of them with a row, and it
+passed. With `tools.package_notices`'s row taken out it failed by that name. The two registrations
+that exist only on Windows, `tools.gate_scenarios` and `tools.check_no_listeners`, are neither
+handed the tree nor name a target.
+Recast's `Tests`, which the row named, is never registered (`RECASTNAVIGATION_TESTS` is off,
+`cmake/EngineNav.cmake`).
 
 ### An engine-view case in the minimal preset
 
@@ -678,6 +752,7 @@ not quiet figures; CTest's own "Total Test time" in each case, builds not includ
 | The whole merge gate on gate b58 (2026-11-10; the first with three CTest jobs a Windows suite, eight in a container, the parts, and the off-configurations skipping the renderer's and `gfx`'s GPU cases; 145 tests in `msvc-debug`, 143 in a container): the Windows half (14 minutes of incremental builds, the suites side by side, the listener check, the budgets) / the three containers | 1 h 30 (64 min of suites, which is `msvc-debug`'s chain of GPU-labelled tests, 3,834 s of CTest; `msvc-release`'s app tests 31 min, `msvc-no-ecs` 27, `msvc-minimal` 9; 7 min of listener check and 6 of budgets) / 37 min ([measured](#gate-b58-measured)) |
 | The frame budgets (`tools/frame-budget.ps1`, five runs, `msvc-release`, warm cache; 2026-10-07) | 13 min, plus lock and quiet waits |
 | `engine_view.frame_loop` alone (2026-10-07) | 220 s in `msvc-debug`, 60 s in `msvc-release` |
+| `tools.game_sdk_refusals` by itself, on Windows and outside CTest, beside other work (2026-12-25; it reads no build, so no preset changes it) | 6 min |
 | A fresh worktree's first three containers (`linux-clang-debug`, `linux-gcc-release`, `linux-clang-minimal`, build only), compiler cache warm (2026-10-20) | 3 min (1 m 33 s, 0 m 48 s, 0 m 38 s; 100% hits); half an hour or more cold, which is now the first run on the machine after a toolchain or flag change ([local Linux](local-linux.md#with-the-compiler-cache-2026-10-20)) |
 | A fresh worktree's first `msvc-debug` build, no compiler cache (2026-10-20, host CPU 96–100%) | 9 min: about 4 configuring and fetching, 5 compiling and linking (1,542 compiles, 128 links). With ccache installed and warm: not yet measured, pending the install ([the Windows half](local-linux.md#the-windows-half)) |
 
@@ -1045,7 +1120,7 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
-  since T77.
+  since T77; the part of its script that needs no build is a test without it since T489 ([below](#two-gpu-chains)).
 - **End-to-end tests that can open a window keep `RESOURCE_LOCK e2e_apps`** (windows and input
   devices; the label `desktop`, which `engine_app` gives a test whose app reaches `window`), parts
   included. A headless app's end-to-end test (`engine_cli`, `engine_content`, `engine_host`,
@@ -1354,7 +1429,8 @@ landed in the same batch, holds over every module of a fixture. Each row's test 
 branch. The fixtures carry a table now, the test was rerun alone on both platforms, and the
 listener check and the budgets, which the failure had cut off, ran after it. **A stack's pre-gate
 check runs `tools/dev.ps1 test -Filter '^tools\.'`** beside the lint, the documentation check and
-the debug build (about six minutes, no GPU): rows that change the tools meet in the tools' own
+the debug build (about six minutes, and about six more since `tools.game_sdk_refusals`; no GPU but
+`tools.game_sdk`'s, whose `engine-view` waits for the lock): rows that change the tools meet in the tools' own
 tests, and a gate is a slow place to learn it.
 
 **And once in a container, when a row changed a tool or its test**:
@@ -1450,6 +1526,25 @@ a test `desktop` when its app reaches `window`, and only that label takes the lo
 starts an app with a window adds the label beside the line that names it, as `tools.game_sdk`
 does. It is what lets the release app tests, all end-to-end, run as two chains at all: on gate b66
 they were 2,384 s one after another, `engine_content` 504 s and `engine_cli` 353 s of it headless.
+
+**A script that needs the card only at its end is two tests** (T489, 2026-12-25). CTest holds a test's
+resource locks from its start to its end, whatever the test does in between. `tools.game_sdk` ran
+what the SDK's exporter refuses to write over first, with no build, no device and no window, and held a
+GPU chain and the desktop's lock through it, where the whole test had been 71 s
+on gate b86 (`cmake/test-costs.txt`). That part is now `tools.game_sdk_refusals` (`-Part refusals` of the same script), labelled
+`tools` alone, in the CPU pool of every configuration, under the 1,500 s every such test has;
+`tools.game_sdk` (`-Part build`) keeps its labels, its locks and its 600 s of work, all of them for the
+build's part. A run of the script by hand with no `-Part` still does both. Neither lock is the machine-wide
+GPU lock, which the refusals never held. **Measured** on the desktop, 2026-12-25, the new test's own command
+outside CTest, one run after another: 352, 366 and 371 s from start to exit, beside other work (the processors
+9 to 37 % busy before each), so upper bounds on what the part costs alone, and no bound on what it takes
+beside a gate's suites. About 3 s of the middle one are the script's start and the new test's own cases, so
+**a run gives back about 363 s of a chain and of the desktop's lock** (349 to 368 s over the three). A merge gate
+runs it in `msvc-debug`, `msvc-minimal` and `msvc-no-ecs`, each with locks of its own: three times that, 1,089 s of
+each lock, by multiplying and not timed in a gate. No gate had run the test with the refusals in it, which are of
+the same day: these are seconds the next gates do not hold the locks for, not a gain on an earlier gate. The three
+containers run it as well, not timed; `msvc-release`'s set does not hold it. How much sooner a
+suite ends is not measured: the part still takes a job slot for as long.
 
 **What it gives back, replayed.** A replay of gate b66's two Windows suites that have the chain
 (each test's measured seconds as its holds, one after another with its CPU work between them,

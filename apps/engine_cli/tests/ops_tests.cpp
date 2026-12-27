@@ -797,8 +797,14 @@ TEST_CASE("ops: engine.budgets names every budget, with finite numbers, the same
       CHECK(real(budgets[i], "used") > 0.0);
     }
   }
-  // Audio's two are there exactly when the host has the audio capability.
-  const bool audio = cli({"audio.devices"}).exit_code == 0;
+  // Audio's two are there exactly when the host has the audio capability, which its catalogue says.
+  // The method itself is never called: it opens every playback endpoint of the machine (T483).
+  Run methods = cli({"--compact", "engine.methods"});
+  REQUIRE(methods.exit_code == 0);
+  const JsonValue& catalogue = at(methods.result, "methods");
+  bool audio = false;
+  for (usize i = 0; i < catalogue.size(); ++i)
+    audio = audio || text(catalogue[i], "name") == "audio.devices";
   CHECK(has("audio.clips") == audio);
   CHECK(has("audio.voices") == audio);
 
