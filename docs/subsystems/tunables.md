@@ -23,6 +23,7 @@
 **On a command line** (roadmap F65, 2026-12-26). `--tunable <name=value,...>` is one flag with one reading, `foundation/tunables/override_flag.h`: `add_override_flag` joins a repeated flag's values in order, so a later value for a name wins as it does within one list, and `apply_override_flags` applies them once and, for a malformed entry, a name no tunable has or a value its tunable refuses, prints `<program>: --tunable: <the first problem>` and answers false, on which the program exits 2. It is here and not in an app because it is about the registry and nothing of any app's; until F65 only engine-view had the flag, written out in the app, and a second program would have been a second copy.
 
 - **engine-view**, after its `--tunables <file.json>` and before anything reads a tunable ([apps](apps.md#--interactive-a-camera-somebody-flies)).
+- **engine-editor**, before it opens the document, so its first load takes them ([apps](apps.md#engine-editor-the-engines-window-on-a-document)).
 - A program knows the tunables linked into it and no others, so a name one accepts another may refuse; a name it has and this run never reads is accepted in silence.
 - **engine-host** takes a file only, `--tunables <file.json>`, whose problems it logs as warnings and goes on; a client sets one by `tunables.set`. engine-mcp passes that file through with `--host-arg`.
 - **A bench** takes `--set=<name=value,...>`, repeatable, with the same list and its own words.

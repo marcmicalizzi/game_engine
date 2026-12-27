@@ -1474,15 +1474,14 @@ is two. A pool also has one efficiency worker, which a load hands nothing;
 **A value the machine or the range does not fit**: a count above the machine's performance CPUs is
 not clamped. That many threads are made and pinned round the same CPUs again, so they share cores,
 and each still holds a job's memory. A negative, or anything above 256, is refused and the value
-before it stays: engine-view exits with a usage error and `tunables.set` answers one, but
+before it stays: `--tunable` exits with a usage error and `tunables.set` answers one, but
 engine-host's `--tunables` file only logs a warning, and that host goes on without the cap.
 
-- **Who sets it**: engine-view by `--tunable renderer.load.workers=4` or a `--tunables` file,
-  engine-host by its `--tunables` file (through engine-mcp, by `--host-arg`), and a host that serves
-  the protocol by `tunables.set` before the load. It is read as each scene's read and load begin, so
-  a change is the next one's. **engine-editor takes no tunable on its command line**: its first load
-  always runs at the default, and `tunables.set` reaches a later one, which an edit that rebuilds
-  the scene makes. **engine-content takes none at all**: it never calls `load_scene`, and the scene
+- **Who sets it**: engine-view and engine-editor by `--tunable renderer.load.workers=4` (F65; the
+  editor's first load too), engine-view by a `--tunables` file as well, engine-host by its
+  `--tunables` file (through engine-mcp, by `--host-arg`), and a host that serves the protocol by
+  `tunables.set` before the load. It is read as each scene's read and load begin, so a change is the
+  next one's. **engine-content takes none at all**: it never calls `load_scene`, and the scene
   files it reads are read at the default. A caller that fills a `SceneDesc` itself may name a count
   for that scene (`load_jobs`), which wins (`load_workers`, scene_ground_plan.h, is the one place
   that decides).
