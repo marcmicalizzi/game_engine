@@ -5,8 +5,9 @@
   "date": "2026-12-27",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 2509,
+    "page:docs/subsystems/renderer.md": 3064,
     "page:docs/subsystems/gfx.md": 222,
+    "page:docs/subsystems/texture.md": -4,
     "page:docs/experiments/README.md": 671
   }
 }
