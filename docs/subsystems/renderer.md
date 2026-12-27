@@ -5882,6 +5882,8 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 
 R456 adds 456, `gfx::k_spec_scene_glossy`, read in `glossy_reflect.slang`: set beside 71 where `renderer.reflect.glossy` (off) is on ([below 0.40](#glossy-reflections-between-a-mirror-and-a-matte); drafted 2026-12-23, not compiled).
 
+W408's `gfx::k_spec_scene_wet` (408, `material.slang`) is one more on every resolve pipeline and class, the bounce's sample and the reference, only in a scene that holds [a wet surface](materials.md#a-wet-surface): a wetness or a body's band on a wall, and a material that takes it. The half and the sun pass shade no colour and are not given it.
+
 `gfx::k_spec_scene_snow` (410, `material.slang`) joins them where the scene lays [snow on things](#snow-on-things), on the pipelines 244 goes on and on the half and the sun pass: the sun pass turns a pixel away by its vertex normal, which snow replaces; the half pass, made from the same word, reads nothing of it (W410).
 
 R467's `gfx::k_spec_scene_decals` (467, `decal.slang`'s `k_scene_decals`, a number and not a switch: the bytes from the frame's lights to the decals' block) is one more on every resolve pipeline and class, the sun's pass, the bounce's sample and the reference, only in a scene that lists [a decal](#projected-decals).
