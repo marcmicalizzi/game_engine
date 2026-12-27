@@ -3,6 +3,8 @@
 // scene already owns, read where it stands, so asking costs a walk over the members and no device
 // call. Its own file so that the hub `gpu_scene.cpp` does not grow for a report.
 
+#include "mesh_mover.h"
+
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/shadow_cascades.h>
@@ -145,7 +147,11 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
   const u64 geometry_buffers =
       sum({&clusters, &quantized, &vertices, &triangles, &lods, &attributes, &meshes});
   const u64 arenas = mesh_room_.bytes + terrain_ring_bytes_;
-  out.geometry = geometry_buffers > arenas ? geometry_buffers - arenas : 0u;
+  // A room that compacts counts the scratch its moves copy through in its bytes (R222). That is a
+  // buffer of its own and none of the seven above, so it is the tiles' and is not taken from them.
+  const u64 scratch = mesh_mover_ != nullptr ? mesh_mover_->scratch.size : 0u;
+  const u64 inside = arenas - scratch;
+  out.geometry = geometry_buffers > inside ? geometry_buffers - inside : 0u;
   out.companions =
       sum({&indices8, &skin, &extra, &lod_coverage, &shadow_coverage, &flora_motion_,
            &sward_shade_, &morph_channels, &morph_directory, &morph_slices, &morph_indices,

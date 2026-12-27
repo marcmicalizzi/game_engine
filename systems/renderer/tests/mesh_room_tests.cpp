@@ -11,6 +11,7 @@
 // rock is traced like the prefix (the ray path's ids against the rasterizer's); and a room that
 // moves its meshes to make a run for one (R222) draws, rasterized and traced, the words a room that
 // moved none draws.
+#include "../src/mesh_mover.h"
 #include "../src/pending_copies.h"
 #include "test_device.h"
 
@@ -863,6 +864,7 @@ struct CompactRestore {
   ~CompactRestore() {
     (void)tunables::apply_overrides("renderer.meshes.budget_mib=256");
     (void)tunables::apply_overrides("renderer.meshes.compact_clusters=0");
+    (void)tunables::apply_overrides("renderer.meshes.slots=4096");
   }
 };
 
@@ -1072,6 +1074,37 @@ TEST_CASE("mesh room: with the compaction off nothing moves and the arena is the
   CHECK(rig.scene.mesh_moves().refused_clusters == 1);
   CHECK(rig.scene.mesh_moves().refused_run == 1);
   CHECK(rig.scene.mesh_moves().plans == 0);
+}
+
+// What a place holds, by kind (renderer.md, "What a place holds"): the scratch is in the room's
+// bytes and in none of the geometry buffers, so it counts with the tiles and is not taken from the
+// load's geometry. Few slots, so that the room's materials, which those buffers do not hold either,
+// leave the load's own bytes above zero: at zero the count is clamped and would say nothing.
+TEST_CASE("mesh room: the compaction's scratch is counted with the tiles and not the geometry") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const CompactRestore restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_compact_place"};
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=1"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.slots=16"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=64"));
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false), plain(), true), rig.error);
+  const GpuScene& s = rig.scene;
+  REQUIRE(s.mesh_mover() != nullptr);
+  const u64 scratch = s.mesh_mover()->scratch.size;
+  const u64 arenas = s.mesh_room().bytes + s.terrain_ring_bytes();
+  REQUIRE(scratch > 0);
+  REQUIRE(arenas > scratch);
+  const u64 buffers = s.clusters.size + s.quantized.size + s.vertices.size + s.triangles.size +
+                      s.lods.size + s.attributes.size + s.meshes.size;
+  REQUIRE(buffers > arenas - scratch);
+  const PlaceBytes place = s.place_bytes();
+  CHECK(place.geometry == buffers - (arenas - scratch));
+  CHECK(place.tiles >= arenas);
 }
 
 TEST_CASE("mesh room: an admitted mesh is traced like the prefix") {
