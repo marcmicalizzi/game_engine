@@ -39,8 +39,13 @@ class EdgeFilterPass {
 
   // Whether the frame last recorded was filtered: the pass ran in it and a view of it had words. A
   // debug view is drawn without frame passes and a Panini view is left alone, and a capture of
-  // either must not say it was filtered. `begin_frame` at each frame's start.
-  void begin_frame() noexcept { filtered_ = false; }
+  // either must not say it was filtered. `begin_frame` at each frame's start, which says whether the
+  // picture is one frame's: the setting is weighed at the load, and a game may switch the
+  // accumulation on after it (R496), under which the pass names no block and mixes nothing.
+  void begin_frame(bool one_frame) noexcept {
+    filtered_ = false;
+    aside_ = !one_frame;
+  }
   bool filtered() const noexcept { return filtered_; }
 
  private:
@@ -50,6 +55,7 @@ class EdgeFilterPass {
   // Per frame slot: `k_max_views` EdgeViews, host-visible, written while the slot is this frame's.
   Vector<gfx::BufferResource> blocks_;
   bool filtered_ = false;
+  bool aside_ = false;  // the frame being recorded is blended with others
 };
 
 }  // namespace engine::renderer

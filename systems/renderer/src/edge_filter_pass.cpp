@@ -52,6 +52,7 @@ bool EdgeFilterPass::record(const FramePassContext& context, std::string* error)
     if (error != nullptr) *error = "the edge filter has no block for this frame's slot or views";
     return false;
   }
+  if (aside_) return true;  // the encode is named no block, as below
   const gfx::BufferResource& block = blocks_[context.slot];
   EdgeView views[k_max_views];
   for (u32 v = 0; v < context.view_count; ++v) {
