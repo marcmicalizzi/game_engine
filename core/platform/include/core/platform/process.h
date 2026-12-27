@@ -85,8 +85,10 @@ class Process {
   // called. The caller gets the false on every platform and lives to act on it: no SIGPIPE reaches
   // it on POSIX, and the caller's own handling of that signal is untouched (roadmap T422). True
   // says the pipe took the bytes, not that the child read them, so a child that dies just after
-  // is noticed by read_line and wait. One child ends the caller here all the same: one that gave
-  // up on the GPU lock, in a tree that takes part in it (`wait`, below).
+  // is noticed by read_line and wait. One refused write ends the caller instead of returning: where
+  // this process takes part in the GPU lock and its child gave up on it, seen as the child's exit
+  // with 75 within five seconds of the refusal. That end is `wait`'s, below, with its code. A write
+  // after close_stdin() does not look, and is only false.
   bool write(std::string_view data) noexcept;
   // Signals end of input to the child.
   void close_stdin() noexcept;
