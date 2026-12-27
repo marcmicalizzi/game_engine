@@ -419,8 +419,9 @@ constexpr const char* k_plate_instance =
 
 }  // namespace
 
-// The premise of the case after it, with no device: 32 repeats a metre one way and none the other
-// is 32 over the root of 2 over 16 with the switch, and 0 without.
+// The premises of the case after it, with no device: 32 repeats a metre one way and none the other
+// is 32 over the root of 2 over 16 with the switch, and 0 without; and the plate's map is the only
+// one of the scene's of its extent, which is what `log_texture_top` tells it from the ground's by.
 TEST_CASE("water refract: a plate with its UVs on a line has a density with the hit's floor on") {
   const test::TempDir tmp("water_refract_line_density");
   const std::string scene = pool_scene(k_plate_instance, true);
@@ -436,6 +437,19 @@ TEST_CASE("water refract: a plate with its UVs on a line has a density with the 
     REQUIRE(data.sources[0].texture_least_density.size() == 1);
     CHECK(data.sources[0].texture_least_density[0] ==
           doctest::Approx(floored ? 1.4142135623730951 : 0.0).epsilon(1e-4));
+    REQUIRE(data.sources[0].textures.size() == 1);
+    u32 maps = 0;
+    u32 of_its_extent = 0;
+    for (const SourceMesh& mesh : data.sources) {
+      for (u32 i = 0; i < mesh.textures.size(); ++i) {
+        texture::TextureData built;
+        REQUIRE(refract_test::read_built_texture(mesh, i, built));
+        ++maps;
+        of_its_extent += built.width == k_stripes && built.height == k_stripes ? 1u : 0u;
+      }
+    }
+    CAPTURE(maps);
+    CHECK(of_its_extent == 1u);
   }
 }
 
@@ -444,7 +458,9 @@ TEST_CASE("water refract: a plate with its UVs on a line has a density with the 
 // hit's width, and this is the case that holds it to the floor. The plate lies on the bed 4 m down,
 // some 9 m from the eye. Whole, with the floor and without: without it every hit on the plate reads
 // level 0, black or white by the texel. Then with the bound on, which keeps the plate's map from
-// level 1 or coarser: the picture is the whole scene's to the byte.
+// level 1 or coarser: the picture is the whole scene's to the byte. The stripes are one grey from
+// level 1 on, so with level 0 gone the last check does not see a hit that asks too fine: that the
+// floor is there is the first premise's to hold, the pixels it moves in the whole scene.
 TEST_CASE("water refract: a plate with its UVs on a line is the same with the bound on") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_refract_line");
@@ -476,14 +492,18 @@ TEST_CASE("water refract: a plate with its UVs on a line is the same with the bo
   }
   device.destroy();
   const Changes floor = changes(whole[0].frame, sharp[0].frame, whole[0].water_instance);
-  REQUIRE(held[0].texture_tops.size() == 1);
+  // The scene has the ground's two maps beside the plate's, and the bound holds none of a
+  // terrain's: it holds one texture, and the record read below is the plate's.
+  REQUIRE_MESSAGE(held[0].texture_managed == 1u, "the bound holds the plate's map and no other");
+  REQUIRE_MESSAGE(held[0].log_texture_top != ~0u, "the plate's map is told from the ground's");
   MESSAGE("the plate under the water: the floor changes "
           << floor.changed << " pixels (" << floor.off_water << " off the water); held from level "
-          << held[0].texture_tops[0]);
+          << held[0].log_texture_top);
   // The premises: hits on the plate are in the picture and the floor decides what they read, and a
-  // level they would read without it is not resident.
+  // level they would read without it is not resident. A texture the bound does not hold is resident
+  // from level 0, as is one of density 0, so the second says the held one is the plate's too.
   REQUIRE(floor.changed > 100u);
-  REQUIRE(held[0].texture_tops[0] >= 1u);
+  REQUIRE(held[0].log_texture_top >= 1u);
   CHECK(floor.off_water == 0u);
   CHECK(held[0].texture_late == 0u);
   CHECK(held[0].frame.ids == whole[0].frame.ids);

@@ -14,6 +14,8 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <domain/texture/texture_build.h>
+#include <domain/texture/texture_file.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -191,9 +193,11 @@ struct Shot {
   u32 shores = 0;  // W369: the scene's shore records (`GpuScene::water_shore_count`)
   u32 live = 0;    // and its live grids
   u32 ground = 0;  // and the block's ground word (`GpuScene::water_ground_mesh`)
-  // W445: the level each texture of the scene is resident from, and the bound's late count.
-  std::vector<u32> texture_tops;
+  // W445: how many textures the bound holds by level and its late count, 0 with the bound off, and
+  // the level the `log` mesh's own texture is resident from (`log_texture_top`).
+  u32 texture_managed = 0;
   u64 texture_late = 0;
+  u32 log_texture_top = ~0u;
 };
 
 struct Restore {
@@ -264,6 +268,35 @@ inline void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& da
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
 }
 
+// W445: the file a mesh's texture was built into, found by its key.
+inline bool read_built_texture(const SourceMesh& mesh, u32 image, texture::TextureData& out) {
+  return texture::read_texture_file(
+      texture::texture_cache_path(mesh.texture_ddc, mesh.textures[image].key), out);
+}
+
+// W445: the level the one texture of the `log` mesh (mesh 0) is resident from; ~0u where that mesh
+// has none or several, or where its record cannot be told. The scene's records hold **every**
+// texture, the ground's two beside the mesh's and held by level or not, and name neither a mesh nor
+// a key: so the record is the one of the extent and the levels the file of the mesh's key has, and
+// it has to be the only one.
+inline u32 log_texture_top(const GpuScene& scene, const SceneData& data) {
+  if (data.sources.empty() || data.sources[0].textures.size() != 1) return ~0u;
+  texture::TextureData built;
+  if (!read_built_texture(data.sources[0], 0, built)) return ~0u;
+  Vector<GpuScene::TextureRecord> records;
+  scene.texture_records(records);
+  u32 found = 0;
+  u32 top = ~0u;
+  for (const GpuScene::TextureRecord& record : records) {
+    if (record.width != built.width || record.height != built.height ||
+        record.levels != built.levels.size())
+      continue;
+    ++found;
+    top = record.top;
+  }
+  return found == 1 ? top : ~0u;
+}
+
 // The renderer's half of `shoot`, in a scope of its own so the scene and the renderer are gone
 // before a live body's buffers are (`state` and `bed` 0 where the scene has none).
 inline void shoot_scene(const gfx::Device& device, const ShotDesc& d, const SceneData& data,
@@ -315,12 +348,9 @@ inline void shoot_scene(const gfx::Device& device, const ShotDesc& d, const Scen
     out[s].shores = scene.water_shore_count();
     out[s].live = scene.water_live_count();
     out[s].ground = scene.water_ground_mesh();
-    Vector<GpuScene::TextureRecord> textures;
-    scene.texture_records(textures);
-    out[s].texture_tops.clear();
-    for (const GpuScene::TextureRecord& texture : textures)
-      out[s].texture_tops.push_back(texture.top);
-    out[s].texture_late = scene.texture_bound_active() ? scene.texture_bound_use().late : 0;
+    out[s].texture_managed = scene.texture_bound_use().managed;
+    out[s].texture_late = scene.texture_bound_use().late;
+    out[s].log_texture_top = log_texture_top(scene, data);
   }
 }
 
