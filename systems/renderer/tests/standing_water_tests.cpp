@@ -546,8 +546,8 @@ TEST_CASE("standing water: a street's puddles trace the mirror rays they add, an
     }
   MESSAGE("a street from above, " << w << " x " << h << ": " << changed << " pixels changed, "
                                   << wet.rays << " mirror rays (dry: " << dry.rays << ")");
+  REQUIRE_MESSAGE(wet.rays > 0u, "the street's puddles are in the picture and are traced");
   CHECK(dry.rays == 0u);
-  CHECK(wet.rays > 0u);
   // At most one a pixel, and only where the film is most of whole: never more than what changed by
   // more than the pixels whose darkening and mirror cancel to a code, a tenth of them.
   CHECK(wet.rays * 10u <= changed * 11u);
