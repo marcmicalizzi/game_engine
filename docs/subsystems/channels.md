@@ -1616,16 +1616,22 @@ counted, however short: a single point inside is a course, of no length.
   whose link has the greatest discharge beside it (of equals, the lower index), whose are its metres
   along, its width and its crossing. It goes farther along than wide if it does in any of its beds.
 
-**How to read the three counts.** `courses` is every one, and most of a sound network's are
-ordinary: a tributary has to pass through its trunk's bed to reach the junction. The second count
-sets apart the ones that run on in a bed, with no number of its own: a straight course at 45 degrees
+**How to read the three counts.** `courses` is every one, and not every one is a fault: a tributary
+that comes in at a small angle passes through its trunk's bed on its way to the junction. One that
+comes in at a wide angle does not. A flood bed has no reach within two of its stream's widths of
+either end of its link, since its heading is read over four, and opens over two more; so at the
+default widths a straight tributary stands in a straight trunk's bed only where the two meet at
+under about 23 degrees, or 38 where the bed is widest inside a bend (arithmetic, not a measurement).
+The second count sets apart the ones that run on in a bed, with no number of its own: a straight course at 45 degrees
 or more to the larger stream is across the bed before it has gone as far along it as the bed is
 wide. It alone would miss a course of a hundred metres in a bed a hundred wide, so no course is left
 out and each prints its metres beside the width. The clipped step is for a larger stream that winds,
 where the nearest place jumps from one limb to the next. A tributary in its own trunk's bed is
 counted, and so is a dry link, whose cut is laid all the same. **Not counted**: an author's line,
-which has no flood bed and is no link, and two entries' links against each other. A bed closes to
-the channel's width at each end of its link, so a course beside a junction can come out as two.
+which has no flood bed and is no link; two entries' links against each other; and a course inside a
+larger link's channel where that link has no flood bed. A larger stream is a link from junction to
+junction with no bed near either, so a course that runs on past a junction comes out as two, each
+held against its own link's bed.
 
 **What it costs** is the beds' area and the lines' length, never every point against every bed: each
 cell's length of a line with a bed marks the lattice's cells its box touches, the marks are sorted,
