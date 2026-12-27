@@ -6837,6 +6837,30 @@ pixel at 1.3 km, and the proof of concept's ground cover alone is 115,629 grass 
 mesh whose coarsest form passes `renderer.far_forest.max_triangles` (512) takes none: **a rock's
 coarsest rung fits**, at a few dozen triangles, and is taken like a tree's when it is that tall.
 
+**A mesh its coarsest form does not stand for** (R537, 2026-12-26; ADR-0059's note). A far tile
+stores what it merges as exact, so a building whose coarsest form has its walls metres out is drawn
+so from the ring's edge on. The load holds every root to the rings' own test
+(`geometry::lod_acceptable_from`, the cull's formula, at the ring forms' thresholds, fade and
+projection), from the nearest an observer comes to an origin past the last ring (`ring_floor_m`),
+over the mesh's fit and largest streamed scale. It **counts** what fails and what is over 512
+triangles, by mesh and by instance, and logs both once (`FarForestStats`).
+`renderer.far_forest.unfit_as_ring_form`, read at the load and **off by default**, draws those
+instances as their outermost ring form instead (`FarForestData::stand_ins`): prefix instances of
+meshes the tail already has, parked and restored with their tile. **Off, nothing is mended**: an
+unfit mesh is still merged and a heavy one still missing. On, a form with the motion contract is left
+as it was (`left_merged`, or `left_undrawn` for one that draws nothing), since the prefix would pose
+every one; a larger target, a longer lens or a finer threshold after the load is not tested again; a
+tile withheld inside the ring is nearer than the test; and, until the row's second stage leaves them
+out, collision, the crowns' sounds and the overhead map read the prefix and meet a stand-in beside
+its streamed instance: a second body (its mesh's, even where that instance declares a box or none), a
+second sound where it has leaves, and a place on the map. **What it costs**: every stand-in's form is
+in the prefix's pairs for the whole run, parked or drawn, so many of them leave the tail less and
+past the cap the load is refused; and on the traced path the clusters of those drawn are built every
+frame, since only the tail's instances take a rigid form's static structure
+(`k_instance_static_rt`) and the resident cache leaves such a mesh out. That is settled before any
+frame time of the setting is quoted. **Either way** a mesh that passes but has an image with no built
+texture draws nothing past the ring, counted in `skipped_textures`.
+
 **Why a star and not a sprite.** A camera-facing quad has no shader here, and the visibility buffer's
 masked variants need geometry whose coverage every rasterizer, the ray loops and the cascades compute
 alike ([Impostors are masked clusters](#impostors-are-masked-clusters)); a quad turned to the view
@@ -6861,12 +6885,9 @@ above) and every camera ray's, its pairs culled as any pair out of view is. The 
 per-instance switch, and its slot records — the terrain levels' way of drawing nothing in a slot —
 are another stage's file; parking needs neither.
 
-**Why one world tile and not ADR-0051's squares** (the ADR has the rest). The far ground has
-coarser levels because the ground is a lattice it can filter; the forest is a finite authored set,
-and its coarsest form is already the tree's own. Its hand-off has to be by world tile because the
-ring decides and withholds by world tile, so a far tile larger than a world tile would need its mesh
-rebuilt round a hole mask whenever the ring moved. One world tile is a few clusters, so the whole
-authored set fits in the prefix: below.
+**Why one world tile and not ADR-0051's squares** (the ADR has the rest). The ring decides and
+withholds by world tile, so a larger far tile would need its mesh rebuilt round a hole mask whenever
+the ring moved; and one world tile is a few clusters, so the whole authored set fits in the prefix.
 
 **The cut thins it by measured errors.** A star's part carries a second level, the **cross**: the
 star's planes in two of its four directions a right angle apart (directions found from the planes'
@@ -6875,7 +6896,7 @@ the largest distance any vertex of a dropped plane lies from a kept plane — me
 times the fit and the instance's largest scale, the largest over the tile's trees — the error
 flora.md holds the star itself to, measured the same way (`build_cluster_lod_hierarchy`, an
 element a tree, so two or three trees share a cluster and a group's sphere is theirs). Every other
-part is one level that never coarsens: what its mesh draws from that far. The cross is drawn where
+part is one level that never coarsens: its mesh's coarsest form. The cross is drawn where
 its error projects under the threshold — a 5 m crown's cross (3.5 m) past 3.6 km at 1080p — so the
 proof of concept's 2 km region draws stars; a world larger than its ring takes the cross. No
 coarser stand-in is invented: a coverage-keeping coarser form is the flora capability's to bake (R92);
@@ -6940,33 +6961,21 @@ at any job count**.
 
 **The arithmetic.** A far tile's pairs are its clusters: a star is 16 quads, 32 triangles over 64
 vertices, so a cluster holds one tree's star (or two trees' crosses), and a tile of *n* starred
-trees is about *n* clusters at the finest and *n*/2 at the cross. On the renderer's test forest (120
-trees of 6–10 m over 160 m, 32 m tiles) it is 25 tiles, 4,860 triangles and 189 clusters — 189
-prefix pairs. **Over the proof of concept's v23 region** ([the measurement](../experiments/far-forest-2026-10-31.md)):
-of 243,808 streamed instances it takes 59,178 (184,593 are under 4 m — the understory, saplings,
-grass, litter and small deadwood — and 37 have a coarsest form past 512 triangles), from 251 meshes,
-into **1,812 far tiles of 2,761,477 triangles and 93,454 clusters**: 46.7 triangles and 1.58 pairs
-a tree (the conifers' decimated tops, before G120 gave them stars, are heavier than a star), 0.56% of the visibility id's 2^24,
-where the same trees streamed are millions of pairs. The prefix grows from 64,011 to 157,465 pairs,
-and the device memory by 110–190 MiB as measured device-wide. A frame draws what the hand-off left
-at the corners — 771 to 1,136 far tiles, 30,000 to 56,000 pairs and 1.0 to 1.6 million triangles
-before the cull, from the three cameras measured.
+trees is about *n* clusters at the finest and *n*/2 at the cross. The renderer's test forest (120
+trees of 6–10 m over 160 m, 32 m tiles) is 25 tiles, 4,860 triangles and 189 prefix pairs. **Over the proof of concept's v23 region** ([the measurement](../experiments/far-forest-2026-10-31.md)):
+of 243,808 streamed instances it takes 59,178 (most of the rest are under 4 m, and 37 have a
+coarsest form past 512 triangles) into **1,812 far tiles of 2,761,477 triangles and 93,454
+clusters**: 46.7 triangles and 1.58 pairs a tree (the conifers had no star until G120, and their
+decimated tops are heavier than one), 0.56% of the visibility id's 2^24, where the same trees streamed are millions of pairs. The device memory grew by 110–190 MiB, measured device-wide.
 
-**What it measured** (2026-10-31, RTX 5090, `msvc-release`, 1920 × 1080, the owner's flags; a shared
-machine, others at 30–100% of the CPU at every run's start or end, so differences under about 0.3 ms
-are within the runs' spread). GPU median `--far-forest off` → `on`: `ridge` 5.54 → 5.74 ms (hw/csm)
-and 6.36 → 6.74 (rt/rt), `south-lake` 9.63 → 9.79 and 7.58 → 7.26, an overview across the region
-9.31 → 9.64 and 6.44 → 6.77. Under the cascaded maps the cost is the shadow pass (0.16–0.32 ms):
-the far forest is a rigid caster and the farthest cascades reach it; the camera's raster moved 0.02
-ms. **What it draws**: `ridge` looks up a slope inside the ring and sees no far tile (the same
-visible pairs; 36 sampled pixels differ, a far tree's shadow); `south-lake` gains trees on the
-mountain's flanks past the ring; the overview gains the whole band past the ring, the far slope and
-the mountain's flank, where it drew bare ground. **The pair cap's trade**: the prefix's extra pairs
-come off what the world's consumer admits — at the overview 46 outer-ring tiles were withheld with
-the far forest against 33 without, and the 46 are drawn as far tiles where the 33 were drawn by
-nothing. **A side effect**: 1,812 more prefix instances move every tail instance's slot, and the
-masked cross-fade's dither is seeded by the slot (R91), so a fading transition keeps other pixels of
-the same trees — scattered patches in every rasterized before-and-after, none of them far tiles.
+**What it measured** (2026-10-31; [the page](../experiments/far-forest-2026-10-31.md) has the
+cameras, the table and the machine's state). At 1080p on a shared RTX 5090 it cost up to 0.4 ms of
+GPU median, under the cascaded maps nearly all in the shadow pass (0.16–0.32 ms), and drew trees
+where the band past the ring was bare ground. **The pair cap's trade**: the prefix's extra pairs
+come off what the world's consumer admits, 46 outer-ring tiles withheld where 33 were, and drawn as
+far tiles where those were drawn by nothing. **A side effect**: more prefix instances move every
+tail instance's slot, which seeds the masked cross-fade's dither (R91), so a fading transition keeps
+other pixels of the same trees.
 
 **What holds it.** `far_forest_tests.cpp`: the tile key is the world's, bit for bit; the hand-off
 draws exactly the tiles the tail does not hold with instances, parks and restores the right
@@ -6978,7 +6987,9 @@ with one load job and with six**, and a second load reads every tile back (hits,
 vertices); and on a GPU, with the ring holding the four tiles round the origin and a camera 230 m off
 the forest's edge: **937 pixels of far trees** where the scene without the far forest drew none (tree
 pixels 1,090 against 174), **no far pixel in a tile the tail holds**, none at all with every tile
-held, and more with none held (RTX 5090, `msvc-debug`, 2026-10-31).
+held, and more with none held (RTX 5090, `msvc-debug`, 2026-10-31). `far_forest_fit_tests.cpp`, no
+device: what passes is merged to the same bytes under either setting, what fails or is too heavy is
+counted under both and stands in under the one, and a tile's stand-ins move with it (R537).
 
 **What of it keys on its generator** (read for G198, which does not copy it): its coarsest form is
 the DAG's terminal clusters, which is the whole-tree star only because the flora capability bakes
