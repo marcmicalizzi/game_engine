@@ -29,10 +29,13 @@ namespace {
 
 constexpr const char* k_workers = "renderer.load.workers";
 
-// engine-editor's exit code and what it said, for a start that ends before any window.
+// engine-editor's exit code and what it said, for a start that ends before any device. Each start
+// is `--offscreen --frames 1`: should the refusal or the document's own ever let one through, it
+// draws a frame into the renderer's target and exits, 0, 1 or 3, where a plain start would open a
+// window and stay until somebody closed it.
 i32 run_editor(const std::vector<std::string_view>& args, std::string& said) {
   const std::string exe = test::app_path(ENGINE_APP_PATH);
-  std::vector<std::string_view> argv{exe};
+  std::vector<std::string_view> argv{exe, "--offscreen", "--frames", "1"};
   argv.insert(argv.end(), args.begin(), args.end());
   platform::Process p;
   std::string error;
