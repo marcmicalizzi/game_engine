@@ -171,8 +171,9 @@ engine_app(NAME engine_content OUTPUT engine-content
   # one loop to make faster. Three since gate b99b (2026-12-19): the second part, 476 s in
   # msvc-release beside the device suites on the gate before, was ended by the budget in its last
   # case, its flora cooks two and a half times slower beside two debug viewer parts. Five since
-  # T499 (2026-12-27): with W433's town cases, about 90 s, three parts took 442 to 537 s in
-  # msvc-debug beside other builds, and two of them were ended by the budget on a full machine.
+  # T499 (2026-12-27): with W433's town cases, about 90 s, three parts took 524, 442 and 490 s in
+  # one run and 537, 477 and 473 s in the next (msvc-debug on a loaded machine, no driver, four
+  # jobs), and two of them were ended by the budget on a full one.
   E2E_PARTS 5)
 
 if(TARGET engine::tissue)

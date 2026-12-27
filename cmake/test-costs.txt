@@ -57,6 +57,7 @@ wind_field * 114  # b86-msvc-debug
 engine_content tissue_tests.cpp 218  # b108-msvc-debug
 engine_content flora_tests.cpp 120  # b108-msvc-debug
 engine_content content_tests.cpp 113  # b108-msvc-debug
+engine_content town_kit_tests.cpp 90  # estimate, W433 (2026-12-27), to measure
 engine_content determinism_tests.cpp 56  # b108-msvc-debug
 engine_content terrain_tests.cpp 54  # b108-msvc-debug
 engine_content tileset_tests.cpp 39  # b108-msvc-debug
