@@ -1,0 +1,663 @@
+// Jump links: drops off ledges and jumps across gaps, found from a built tile and the solid
+// columns its build kept. The method, its grounding and its limits are in
+// docs/subsystems/nav.md, "Jump links"; the contract is in jump_links.h.
+//
+// Everything here is arithmetic on the tile's own data. There is no backend call: the polygon
+// mesh is read from the tile's bytes and the voxels from `TileHeights`, so the file includes no
+// Recast header and the function can run on any thread beside any other.
+
+#include "nav_log.h"
+#include "tile_format.h"
+
+#include <core/base/assert.h>
+#include <core/containers/vector.h>
+#include <core/math/math.h>
+#include <domain/nav/jump_links.h>
+#include <domain/nav/region_graph.h>
+
+#include <cmath>
+#include <utility>
+
+namespace engine::nav {
+namespace {
+
+using detail::TileMesh;
+
+constexpr u16 k_no_vertex = 0xffff;     // Recast's RC_MESH_NULL_IDX: the end of a polygon's list
+constexpr u16 k_no_neighbour = 0xffff;  // and, in the neighbour half, an edge with nothing past it
+constexpr f32 k_span_eps = 1.0e-3f;     // a span touching an interval's end is not inside it
+
+constexpr f32 min_f(f32 a, f32 b) noexcept { return a < b ? a : b; }
+constexpr f32 max_f(f32 a, f32 b) noexcept { return a > b ? a : b; }
+
+// The centimetre grid every position is put on before anything compares two of them. Floor of a
+// product and a division by a constant: correctly rounded on every toolchain, no library call.
+f32 round_cm(f32 v) noexcept { return std::floor(v * 100.0f + 0.5f) / 100.0f; }
+i64 to_cm(f32 v) noexcept { return static_cast<i64>(std::floor(v * 100.0f + 0.5f)); }
+
+// One tile, decoded once for the call.
+struct TileView {
+  const NavTileData* data = nullptr;
+  const TileHeights* heights = nullptr;
+  TileMesh mesh;
+  Vector<f32> box;     // per polygon: min x, min z, max x, max z, min y, max y (world)
+  Vector<u8> corners;  // per polygon: how many vertices
+  TileCoord coord{};
+};
+
+struct Ground {
+  f32 y = 0.0f;
+  u32 poly = 0;
+};
+
+struct Finder {
+  const JumpLinkParams& params;
+  Vector<TileView> views;
+  u32 start = 0;
+  Vec3 grid_origin{};
+  f32 tile_size = 0.0f;
+  f32 cs = 0.0f;
+  f32 ch = 0.0f;
+  f32 radius = 0.0f;
+  f32 height = 0.0f;
+  f32 climb = 0.0f;
+  JumpLinkStats stats;
+  bool met_unknown = false;  // the last clearance test met a column in no field
+
+  const TileView* view_at(f32 x, f32 z) const noexcept {
+    const TileCoord coord = tile_containing(Vec3(x, 0.0f, z), grid_origin, tile_size);
+    for (const TileView& view : views) {
+      if (view.coord == coord) return &view;
+    }
+    return nullptr;
+  }
+
+  Vec3 vertex(const TileView& view, u16 index) const noexcept {
+    const u16* v = &view.mesh.verts[static_cast<u32>(index) * 3];
+    const detail::TileHeader& h = view.mesh.header;
+    return Vec3(h.bmin[0] + static_cast<f32>(v[0]) * h.cs,
+                h.bmin[1] + static_cast<f32>(v[1]) * h.ch,
+                h.bmin[2] + static_cast<f32>(v[2]) * h.cs);
+  }
+
+  // The field that says what is solid in the column holding (x, z): the field of the tile whose
+  // square the point is in, else the start tile's own, whose border reaches a little past its
+  // square. Null when neither covers it, which every caller reads as solid.
+  const TileHeights* field_at(f32 x, f32 z, u32& column) const noexcept {
+    const TileView* owner = view_at(x, z);
+    const TileHeights* candidates[2] = {owner != nullptr ? owner->heights : nullptr,
+                                        views[start].heights};
+    for (const TileHeights* field : candidates) {
+      if (field == nullptr || !field->built) continue;
+      const i32 ix = floor_to_int((x - field->origin.x) / field->cell_size);
+      const i32 iz = floor_to_int((z - field->origin.z) / field->cell_size);
+      if (ix < 0 || iz < 0 || ix >= static_cast<i32>(field->width) ||
+          iz >= static_cast<i32>(field->depth))
+        continue;
+      column = static_cast<u32>(iz) * field->width + static_cast<u32>(ix);
+      return field;
+    }
+    return nullptr;
+  }
+
+  // True when the cylinder of the agent's radius about (x, z), from `lo` to `hi`, is free of
+  // every solid span. Every cell the disc reaches into is read, so a wall one cell thick cannot
+  // slip between two samples of it. An unknown column is not free.
+  bool cylinder_clear(f32 x, f32 z, f32 lo, f32 hi) noexcept {
+    const TileHeights& frame = *views[start].heights;
+    const i32 i0 = floor_to_int((x - radius - frame.origin.x) / cs);
+    const i32 i1 = floor_to_int((x + radius - frame.origin.x) / cs);
+    const i32 j0 = floor_to_int((z - radius - frame.origin.z) / cs);
+    const i32 j1 = floor_to_int((z + radius - frame.origin.z) / cs);
+    const f32 r2 = radius * radius;
+    for (i32 j = j0; j <= j1; ++j) {
+      const f32 cell_z0 = frame.origin.z + static_cast<f32>(j) * cs;
+      const f32 dz = z < cell_z0 ? cell_z0 - z : (z > cell_z0 + cs ? z - (cell_z0 + cs) : 0.0f);
+      for (i32 i = i0; i <= i1; ++i) {
+        const f32 cell_x0 = frame.origin.x + static_cast<f32>(i) * cs;
+        const f32 dx = x < cell_x0 ? cell_x0 - x : (x > cell_x0 + cs ? x - (cell_x0 + cs) : 0.0f);
+        if (!(dx * dx + dz * dz < r2)) continue;
+        u32 column = 0;
+        const TileHeights* field = field_at(cell_x0 + cs * 0.5f, cell_z0 + cs * 0.5f, column);
+        if (field == nullptr) {
+          met_unknown = true;
+          return false;
+        }
+        if (field->column_first.empty()) continue;
+        const u32 first = field->column_first[column];
+        const u32 last = field->column_first[column + 1];
+        for (u32 s = first; s < last; ++s) {
+          const f32 bottom =
+              field->origin.y + static_cast<f32>(field->spans[s * 2]) * field->cell_height;
+          const f32 top =
+              field->origin.y + static_cast<f32>(field->spans[s * 2 + 1]) * field->cell_height;
+          if (top > lo + k_span_eps && bottom < hi - k_span_eps) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // The floors in the column at (x, z) whose tops lie in [lo, hi] with the agent's height free
+  // above them, highest first: at most `capacity` of them. A floor is a span's top.
+  u32 floors_at(f32 x, f32 z, f32 lo, f32 hi, f32* out, u32 capacity) const noexcept {
+    u32 column = 0;
+    const TileHeights* field = field_at(x, z, column);
+    if (field == nullptr || field->column_first.empty()) return 0;
+    const u32 first = field->column_first[column];
+    const u32 last = field->column_first[column + 1];
+    u32 count = 0;
+    for (u32 s = last; s > first && count < capacity; --s) {
+      const u32 at = s - 1;
+      const f32 top =
+          field->origin.y + static_cast<f32>(field->spans[at * 2 + 1]) * field->cell_height;
+      if (top > hi || top < lo) continue;
+      if (at + 1 < last) {
+        const f32 above =
+            field->origin.y + static_cast<f32>(field->spans[(at + 1) * 2]) * field->cell_height;
+        if (above - top < height - k_span_eps) continue;
+      }
+      out[count++] = top;
+    }
+    return count;
+  }
+
+  bool in_polygon(const TileView& view, u32 poly, f32 x, f32 z) const noexcept {
+    const f32* b = &view.box[poly * 6];
+    if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) return false;
+    const u32 nvp = view.mesh.header.nvp;
+    const u16* p = &view.mesh.polys[poly * 2 * nvp];
+    const u32 n = view.corners[poly];
+    // Crossing number. A point exactly on an edge may fall either side; every caller that needs
+    // an end firmly on the mesh steps it a cell inside first.
+    bool inside = false;
+    for (u32 i = 0, j = n - 1; i < n; j = i++) {
+      const Vec3 a = vertex(view, p[i]);
+      const Vec3 c = vertex(view, p[j]);
+      if ((a.z > z) != (c.z > z) && x < (c.x - a.x) * (z - a.z) / (c.z - a.z) + a.x)
+        inside = !inside;
+    }
+    return inside;
+  }
+
+  // The walkable polygon of `view` under (x, z) whose own heights are within a climb of `y`.
+  bool polygon_at(const TileView& view, f32 x, f32 z, f32 y, u32& poly) const noexcept {
+    const f32 slack = climb + ch;
+    const u32 count = view.mesh.header.poly_count;
+    for (u32 i = 0; i < count; ++i) {
+      const f32* b = &view.box[i * 6];
+      if (y < b[4] - slack || y > b[5] + slack) continue;
+      if (!in_polygon(view, i, x, z)) continue;
+      poly = i;
+      return true;
+    }
+    return false;
+  }
+
+  // A drop: level from the start to above the landing, then straight down onto it. Both legs are
+  // swept at the full radius, from a climb above the feet (what the legs step over) to the head.
+  bool drop_clear(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) noexcept {
+    const f32 step = cs * 0.5f;
+    const u32 n = static_cast<u32>(std::ceil(distance / step));
+    for (u32 k = 0; k <= n; ++k) {
+      const f32 d = k == n ? distance : static_cast<f32>(k) * step;
+      if (!cylinder_clear(from.x + dx * d, from.z + dz * d, from.y + climb, from.y + height))
+        return false;
+    }
+    return cylinder_clear(to.x, to.z, to.y + climb, from.y + height);
+  }
+
+  // True when the straight line from `from` to `to` leaves the ground somewhere: a column along
+  // it with no floor within a climb of the line. Without one there is nothing to jump — the two
+  // ends are the same walk, parted only by the band the agent's radius eroded beside a step or a
+  // kerb — and a link there would be a jump onto every stair's side.
+  bool leaves_ground(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) const noexcept {
+    const f32 step = cs * 0.5f;
+    const u32 n = static_cast<u32>(std::ceil(distance / step));
+    const f32 slack = climb + k_span_eps;
+    for (u32 k = 1; k < n; ++k) {
+      const f32 f = static_cast<f32>(k) / static_cast<f32>(n);
+      const f32 d = distance * f;
+      const f32 y = from.y + (to.y - from.y) * f;
+      f32 floor_y[1];
+      if (floors_at(from.x + dx * d, from.z + dz * d, y - slack, y + slack, floor_y, 1) == 0)
+        return true;
+    }
+    return false;
+  }
+
+  // A jump: the parabola from `from` to `to` at the mover's takeoff speed, flown no faster than
+  // its run. False when the landing is too high, too far, or anything solid is in the way.
+  //
+  // The body is swept from the feet to the head. Within a radius of either end the feet are
+  // taken a climb higher, because there the legs are still on, or already on, ground whose own
+  // roughness the mesh has accepted; in the air between there is no stepping over anything, and
+  // a bar the feet would clip refuses the link.
+  bool jump_clear(Vec3 from, Vec3 to, f32 dx, f32 dz, f32 distance) noexcept {
+    const f32 v0 = params.jump_speed;
+    const f32 g = params.gravity;
+    const f32 rise = to.y - from.y;
+    const f32 under_root = v0 * v0 - 2.0f * g * rise;
+    if (!(under_root >= 0.0f)) return false;  // higher than the jump goes
+    const f32 air_time = (v0 + std::sqrt(under_root)) / g;
+    if (!(air_time > 0.0f)) return false;
+    if (distance / air_time > params.run_speed + 1.0e-4f) return false;
+    const f32 step = cs * 0.5f;
+    const u32 n = static_cast<u32>(std::ceil(distance / step));
+    for (u32 k = 0; k <= n; ++k) {
+      const f32 f = k == n ? 1.0f : static_cast<f32>(k) / static_cast<f32>(n);
+      const f32 t = air_time * f;
+      const f32 d = distance * f;
+      const f32 y = k == n ? to.y : from.y + v0 * t - 0.5f * g * t * t;
+      const f32 feet = (d <= radius || distance - d <= radius) ? climb : 0.0f;
+      if (!cylinder_clear(from.x + dx * d, from.z + dz * d, y + feet, y + height)) return false;
+    }
+    return true;
+  }
+};
+
+struct Sample {
+  JumpLink link;
+  bool found = false;
+};
+
+bool same_stretch(const JumpLink& a, const JumpLink& b, f32 climb) noexcept {
+  return a.kind == b.kind && a.bidirectional == b.bidirectional && a.end_tile == b.end_tile &&
+         std::abs(a.end.y - b.end.y) <= climb;
+}
+
+i64 distance2_cm(Vec3 a, Vec3 b) noexcept {
+  const i64 dx = to_cm(a.x) - to_cm(b.x);
+  const i64 dy = to_cm(a.y) - to_cm(b.y);
+  const i64 dz = to_cm(a.z) - to_cm(b.z);
+  return dx * dx + dy * dy + dz * dz;
+}
+
+// True when `b` is `a` again within `spacing`: the same ends, or for two both-way links the same
+// ends swapped.
+bool near_links(const JumpLink& a, const JumpLink& b, f32 spacing, bool mirrored_only) noexcept {
+  if (a.kind != b.kind) return false;
+  const i64 limit = to_cm(spacing) * to_cm(spacing);
+  if (!mirrored_only && distance2_cm(a.start, b.start) < limit &&
+      distance2_cm(a.end, b.end) < limit)
+    return true;
+  return a.bidirectional && b.bidirectional && distance2_cm(a.start, b.end) < limit &&
+         distance2_cm(a.end, b.start) < limit;
+}
+
+bool same_build(const detail::TileHeader& a, const detail::TileHeader& b) noexcept {
+  return a.cs == b.cs && a.ch == b.ch && a.walkable_height == b.walkable_height &&
+         a.walkable_radius == b.walkable_radius && a.walkable_climb == b.walkable_climb &&
+         a.grid_tile_size == b.grid_tile_size && a.grid_origin[0] == b.grid_origin[0] &&
+         a.grid_origin[1] == b.grid_origin[1] && a.grid_origin[2] == b.grid_origin[2];
+}
+
+}  // namespace
+
+const char* jump_link_kind_name(JumpLinkKind kind) noexcept {
+  switch (kind) {
+    case JumpLinkKind::Drop: return "Drop";
+    case JumpLinkKind::Jump: return "Jump";
+  }
+  return "Unknown";
+}
+
+bool validate(const JumpLinkParams& params) noexcept {
+  if (!(params.jump_speed > 0.0f) || !(params.gravity > 0.0f) || !(params.run_speed > 0.0f))
+    return false;
+  if (!(params.max_drop_height >= 0.0f) || !(params.drop_reach >= 0.0f)) return false;
+  if (!(params.sample_step > 0.0f) || !(params.link_spacing >= 0.0f)) return false;
+  // The search is bounded by the reach; a reach past a tile would read tiles two away.
+  return params.max_drop_height < 1.0e3f && params.run_speed < 1.0e3f;
+}
+
+f32 jump_reach(const JumpLinkParams& params) noexcept {
+  return params.run_speed * (2.0f * params.jump_speed / params.gravity);
+}
+
+OffMeshLink to_off_mesh_link(const JumpLink& link, f32 radius) noexcept {
+  OffMeshLink out;
+  out.start = link.start;
+  out.end = link.end;
+  out.radius = radius;
+  out.flags = k_flag_jump;
+  out.area = Area::Jump;
+  out.bidirectional = link.bidirectional;
+  return out;
+}
+
+Status find_jump_links(const JumpLinkParams& params, TileCoord start,
+                       std::span<const JumpLinkTile> tiles, Vector<JumpLink>& out,
+                       JumpLinkStats* stats) {
+  out.clear();
+  if (stats != nullptr) *stats = JumpLinkStats{};
+  if (!validate(params)) return Status::InvalidArgument;
+
+  Finder finder{params, {}, 0, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, {}, false};
+
+  // --- the tiles, in tile order, so nothing below can depend on the order they were handed in
+  const JumpLinkTile* start_tile = nullptr;
+  for (const JumpLinkTile& tile : tiles) {
+    if (tile.mesh == nullptr) return Status::InvalidArgument;
+    // A tile with no geometry has no bytes and so no coordinate of its own; its heights carry it.
+    const bool has_mesh = !tile.mesh->empty();
+    if (!has_mesh && (tile.heights == nullptr || !tile.heights->built))
+      return Status::InvalidArgument;
+    const TileCoord coord = has_mesh ? tile.mesh->coord() : tile.heights->coord;
+    if (tile.heights != nullptr && tile.heights->built && tile.heights->coord != coord)
+      return Status::InvalidArgument;
+    if (coord == start) start_tile = &tile;
+  }
+  if (start_tile == nullptr) return Status::NotFound;
+  if (start_tile->heights == nullptr || !start_tile->heights->built) return Status::InvalidArgument;
+  if (start_tile->mesh->empty() || !start_tile->mesh->walkable()) return Status::Ok;
+
+  finder.views.reserve(static_cast<u32>(tiles.size()));
+  for (const JumpLinkTile& tile : tiles) {
+    TileView view;
+    view.data = tile.mesh;
+    view.heights = tile.heights;
+    if (tile.mesh->empty()) {
+      view.coord = tile.heights->coord;
+    } else {
+      if (!detail::decode_tile(tile.mesh->bytes(), view.mesh)) return Status::InvalidArgument;
+      view.coord = tile.mesh->coord();
+    }
+    for (const TileView& other : finder.views) {
+      if (other.coord == view.coord) return Status::InvalidArgument;
+    }
+    // Insertion by tile key: nine tiles at most in any sensible call.
+    u32 at = finder.views.size();
+    finder.views.push_back(std::move(view));
+    while (at > 0 && tile_key(finder.views[at].coord) < tile_key(finder.views[at - 1].coord)) {
+      std::swap(finder.views[at], finder.views[at - 1]);
+      --at;
+    }
+  }
+  for (u32 i = 0; i < finder.views.size(); ++i) {
+    if (finder.views[i].coord == start) finder.start = i;
+  }
+
+  const detail::TileHeader& head = finder.views[finder.start].mesh.header;
+  for (TileView& view : finder.views) {
+    const detail::TileHeader& h = view.mesh.header;
+    if (!view.data->empty() && !same_build(h, head)) return Status::InvalidArgument;
+    if (view.heights != nullptr && view.heights->built &&
+        (view.heights->cell_size != head.cs || view.heights->cell_height != head.ch))
+      return Status::InvalidArgument;
+    const u32 nvp = h.nvp;
+    view.box.resize(h.poly_count * 6);
+    view.corners.resize(h.poly_count);
+    for (u32 i = 0; i < h.poly_count; ++i) {
+      const u16* p = &view.mesh.polys[i * 2 * nvp];
+      u32 n = 0;
+      f32* b = &view.box[i * 6];
+      b[0] = b[1] = b[4] = 3.4e38f;
+      b[2] = b[3] = b[5] = -3.4e38f;
+      while (n < nvp && p[n] != k_no_vertex) {
+        const Vec3 v = finder.vertex(view, p[n]);
+        b[0] = min_f(b[0], v.x);
+        b[1] = min_f(b[1], v.z);
+        b[2] = max_f(b[2], v.x);
+        b[3] = max_f(b[3], v.z);
+        b[4] = min_f(b[4], v.y);
+        b[5] = max_f(b[5], v.y);
+        ++n;
+      }
+      view.corners[i] = static_cast<u8>(n);
+    }
+  }
+
+  finder.grid_origin = Vec3(head.grid_origin[0], head.grid_origin[1], head.grid_origin[2]);
+  finder.tile_size = head.grid_tile_size;
+  finder.cs = head.cs;
+  finder.ch = head.ch;
+  finder.radius = head.walkable_radius;
+  finder.height = head.walkable_height;
+  finder.climb = head.walkable_climb;
+
+  const TileView& home = finder.views[finder.start];
+  const f32 cs = finder.cs;
+  const f32 climb = finder.climb;
+  const f32 slack = climb + finder.ch;
+
+  // How far out a landing can be: the farther of a drop's reach and a jump's at its longest,
+  // which is the one that ends `max_drop_height` lower.
+  const f32 drop_limit = 2.0f * finder.radius + params.drop_reach;
+  const f32 v0 = params.jump_speed;
+  const f32 longest_air =
+      (v0 + std::sqrt(v0 * v0 + 2.0f * params.gravity * params.max_drop_height)) / params.gravity;
+  const f32 search = max_f(drop_limit, params.run_speed * longest_air);
+  const u32 last_step = static_cast<u32>(std::floor(search / cs));
+
+  Vector<Sample> samples;
+  Vector<JumpLink> kept;
+  const u32 nvp = head.nvp;
+
+  for (u32 poly = 0; poly < head.poly_count; ++poly) {
+    const u16* p = &home.mesh.polys[poly * 2 * nvp];
+    const u32 corners = home.corners[poly];
+    if (corners < 3) continue;
+    Vec3 centre(0.0f, 0.0f, 0.0f);
+    for (u32 j = 0; j < corners; ++j)
+      centre = centre + finder.vertex(home, p[j]);
+    centre = centre / static_cast<f32>(corners);
+
+    for (u32 edge = 0; edge < corners; ++edge) {
+      if (p[nvp + edge] != k_no_neighbour) continue;  // a neighbour, or a tile border's portal
+      const Vec3 a = finder.vertex(home, p[edge]);
+      const Vec3 b = finder.vertex(home, p[(edge + 1) % corners]);
+      const f32 ex = b.x - a.x;
+      const f32 ez = b.z - a.z;
+      const f32 length = std::sqrt(ex * ex + ez * ez);
+      if (!(length > 0.0f)) continue;
+      finder.stats.open_edges += 1;
+
+      // Outward: the perpendicular that points away from the polygon's middle.
+      f32 nx = ez / length;
+      f32 nz = -ex / length;
+      const f32 mid_x = (a.x + b.x) * 0.5f;
+      const f32 mid_z = (a.z + b.z) * 0.5f;
+      if (nx * (mid_x - centre.x) + nz * (mid_z - centre.z) < 0.0f) {
+        nx = -nx;
+        nz = -nz;
+      }
+
+      const u32 count = length < params.sample_step
+                            ? 1u
+                            : static_cast<u32>(std::floor(length / params.sample_step));
+      samples.clear();
+      samples.resize(count);
+      for (u32 k = 0; k < count; ++k) {
+        finder.stats.samples += 1;
+        const f32 t = (static_cast<f32>(k) + 0.5f) / static_cast<f32>(count);
+        // One cell in from the edge, so the end stands on the polygon and not on its rim.
+        const f32 sx = a.x + ex * t - nx * cs;
+        const f32 sz = a.z + ez * t - nz * cs;
+        if (!finder.in_polygon(home, poly, sx, sz)) continue;
+        const f32* box = &home.box[poly * 6];
+        f32 floors[4];
+        if (finder.floors_at(sx, sz, box[4] - slack, box[5] + slack, floors, 1) == 0) continue;
+        const Vec3 from(sx, floors[0], sz);
+
+        for (u32 step = 2; step <= last_step && !samples[k].found; ++step) {
+          const f32 distance = static_cast<f32>(step + 1) * cs;  // from the inset start
+          const f32 lx = sx + nx * distance;
+          const f32 lz = sz + nz * distance;
+          const TileView* there = finder.view_at(lx, lz);
+          if (there == nullptr || there->mesh.header.poly_count == 0) continue;
+          u32 column = 0;
+          if (finder.field_at(lx, lz, column) == nullptr) {
+            // Ground may be there, but nobody handed over what stands on it or over it.
+            finder.stats.unknown_columns += 1;
+            continue;
+          }
+          const u32 found = finder.floors_at(lx, lz, from.y - params.max_drop_height - k_span_eps,
+                                             from.y + climb + k_span_eps, floors, 4);
+          for (u32 f = 0; f < found && !samples[k].found; ++f) {
+            u32 landing_poly = 0;
+            if (!finder.polygon_at(*there, lx, lz, floors[f], landing_poly)) continue;
+            // The start's own polygon again is the ground the ray has not left yet.
+            if (there == &home && landing_poly == poly) continue;
+            const Vec3 to(lx, floors[f], lz);
+            const f32 fall = from.y - to.y;
+            finder.stats.landings_tested += 1;
+            finder.met_unknown = false;
+
+            JumpLink link;
+            bool ok = false;
+            if (fall > climb && distance <= drop_limit + k_span_eps &&
+                finder.drop_clear(from, to, nx, nz, distance)) {
+              link.kind = JumpLinkKind::Drop;
+              link.bidirectional = false;
+              ok = true;
+            } else if (finder.leaves_ground(from, to, nx, nz, distance) &&
+                       finder.jump_clear(from, to, nx, nz, distance)) {
+              link.kind = JumpLinkKind::Jump;
+              // Both ways when the way back is a jump the mover can make: no more than a climb
+              // higher, and its own arc — a different parabola when the ends differ in height —
+              // as clear.
+              link.bidirectional = fall <= climb && finder.jump_clear(to, from, -nx, -nz, distance);
+              ok = true;
+            }
+            if (!ok) {
+              finder.stats.blocked += 1;
+              if (finder.met_unknown) finder.stats.unknown_columns += 1;
+              continue;
+            }
+            link.start = Vec3(round_cm(from.x), round_cm(from.y), round_cm(from.z));
+            link.end = Vec3(round_cm(to.x), round_cm(to.y), round_cm(to.z));
+            link.start_tile = start;
+            link.end_tile = there->coord;
+            link.poly = poly;
+            link.edge = static_cast<u8>(edge);
+            samples[k].link = link;
+            samples[k].found = true;
+          }
+        }
+      }
+
+      // --- neighbouring samples that agree are one stretch, and its middle sample is the link
+      u32 k = 0;
+      while (k < count) {
+        if (!samples[k].found) {
+          ++k;
+          continue;
+        }
+        u32 end = k + 1;
+        while (end < count && samples[end].found &&
+               same_stretch(samples[end - 1].link, samples[end].link, climb))
+          ++end;
+        finder.stats.stretches += 1;
+        const JumpLink& link = samples[k + (end - k) / 2].link;
+        bool merged = false;
+        for (const JumpLink& other : kept) {
+          if (near_links(other, link, params.link_spacing, false)) {
+            merged = true;
+            break;
+          }
+        }
+        if (merged) {
+          finder.stats.merged += 1;
+        } else {
+          kept.push_back(link);
+          if (link.kind == JumpLinkKind::Drop)
+            finder.stats.drops += 1;
+          else
+            finder.stats.jumps += 1;
+        }
+        k = end;
+      }
+    }
+  }
+
+  out = std::move(kept);
+  if (stats != nullptr) *stats = finder.stats;
+  return Status::Ok;
+}
+
+// --- JumpLinkSet --------------------------------------------------------------------------
+
+JumpLinkReport JumpLinkSet::add(NavMesh& mesh, RegionGraph* graph, std::span<const JumpLink> links,
+                                f32 radius, f32 mirror_distance) {
+  JumpLinkReport report;
+  for (usize i = 0; i < links.size(); ++i) {
+    const JumpLink& link = links[i];
+    bool mirrored = false;
+    if (link.bidirectional) {
+      for (const Entry& entry : entries_) {
+        if (near_links(entry.link, link, mirror_distance, true)) {
+          mirrored = true;
+          break;
+        }
+      }
+    }
+    if (mirrored) {
+      report.mirrored += 1;
+      continue;
+    }
+    OffMeshLinkId id;
+    const Status status = mesh.add_off_mesh_link(to_off_mesh_link(link, radius), id);
+    if (status != Status::Ok) {
+      // Full, or the mesh refused: this link and the rest of the list are dropped, in the list's
+      // order, and nothing already added moves to make room.
+      report.dropped = static_cast<u32>(links.size() - i);
+      report.cap_reached = status == Status::LimitReached;
+      ENGINE_LOG_WARN(log_nav, "jump links dropped: the mesh took no more",
+                      log::field("status", status_name(status)),
+                      log::field("added", static_cast<i64>(report.added)),
+                      log::field("dropped", static_cast<i64>(report.dropped)),
+                      log::field("cap", static_cast<i64>(mesh.options().max_off_mesh_links)));
+      break;
+    }
+    Entry entry;
+    entry.link = link;
+    entry.id = id;
+    if (graph != nullptr && link.bidirectional) {
+      graph->add_link(id.handle.to_u64(), link.start, link.end);
+      entry.in_graph = true;
+      report.in_graph += 1;
+    }
+    entries_.push_back(entry);
+    report.added += 1;
+  }
+  return report;
+}
+
+u32 JumpLinkSet::remove_tile(NavMesh& mesh, RegionGraph* graph, TileCoord coord) {
+  u32 removed = 0;
+  u32 write = 0;
+  for (u32 read = 0; read < entries_.size(); ++read) {
+    const Entry& entry = entries_[read];
+    if (entry.link.start_tile == coord || entry.link.end_tile == coord) {
+      mesh.remove_off_mesh_link(entry.id);
+      if (graph != nullptr && entry.in_graph) graph->remove_link(entry.id.handle.to_u64());
+      ++removed;
+      continue;
+    }
+    if (write != read) entries_[write] = entries_[read];
+    ++write;
+  }
+  entries_.resize(write);
+  return removed;
+}
+
+u32 JumpLinkSet::clear(NavMesh& mesh, RegionGraph* graph) {
+  const u32 removed = entries_.size();
+  for (const Entry& entry : entries_) {
+    mesh.remove_off_mesh_link(entry.id);
+    if (graph != nullptr && entry.in_graph) graph->remove_link(entry.id.handle.to_u64());
+  }
+  entries_.clear();
+  return removed;
+}
+
+u32 JumpLinkSet::count_touching(TileCoord coord) const noexcept {
+  u32 count = 0;
+  for (const Entry& entry : entries_) {
+    if (entry.link.start_tile == coord || entry.link.end_tile == coord) ++count;
+  }
+  return count;
+}
+
+}  // namespace engine::nav
