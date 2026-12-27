@@ -408,3 +408,45 @@ TEST_CASE("island bounds: a pair whose survivor has no room for three quarters i
   CHECK(made.aggregate.cut_short == 1);
   CHECK(std::abs(made.aggregate.area_lost - 1280.0) < 1e-6);
 }
+
+TEST_CASE("island bounds: the reach of a mesh made by hand is counted against its finest level") {
+  // No build leaves a vertex outside now, so the statistic is shown one here. Two finest sheets
+  // make the box, 0 to 10 m on x and on z at y = 0; neither of them alone is that long. A coarse
+  // sheet has a corner on the box's own corner, two inside, and one 3 m past it on x and 4 m past
+  // on z: one vertex outside, 5 m from the box. The coarse cluster comes first, since nothing
+  // promises an order; and a caster rung, which says level 0 and is not the source, lies 100 m out
+  // and is in neither the box nor the count.
+  ClusterLodMesh lod;
+  const auto cluster = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, u32 level, f32 parent_error) {
+    ClusterDesc desc;
+    desc.vertex_offset = lod.mesh.vertices.size();
+    desc.triangle_offset = lod.mesh.triangles.size();
+    desc.vertex_count = 4;
+    desc.triangle_count = 2;
+    for (const Vec3& p : {a, b, c, d})
+      lod.mesh.vertices.push_back(p);
+    lod.mesh.triangles.push_back(ClusterMesh::pack(0, 1, 2));
+    lod.mesh.triangles.push_back(ClusterMesh::pack(0, 2, 3));
+    lod.mesh.clusters.push_back(desc);
+    ClusterLodDesc level_of{};
+    level_of.parent_error = parent_error;
+    level_of.level = level;
+    lod.lod.push_back(level_of);
+  };
+  const auto finest = [&](f32 x, f32 z) {
+    cluster(Vec3{x, 0.0f, z}, Vec3{x, 0.0f, z + 5.0f}, Vec3{x + 5.0f, 0.0f, z + 5.0f},
+            Vec3{x + 5.0f, 0.0f, z}, 0, k_lod_terminal_error);
+  };
+  cluster(Vec3{1.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, 10.0f}, Vec3{13.0f, 0.0f, 14.0f},
+          Vec3{9.0f, 0.0f, 1.0f}, 1, k_lod_terminal_error);
+  finest(0.0f, 0.0f);
+  finest(5.0f, 5.0f);
+  REQUIRE(measure_lod_reach(lod).vertices == 1);
+  CHECK(measure_lod_reach(lod).farthest == 5.0);
+
+  cluster(Vec3{100.0f, 0.0f, 0.0f}, Vec3{100.0f, 0.0f, 5.0f}, Vec3{105.0f, 0.0f, 5.0f},
+          Vec3{105.0f, 0.0f, 0.0f}, 0, -8.0f);
+  REQUIRE(lod_caster_only(lod.lod[3]));
+  CHECK(measure_lod_reach(lod).vertices == 1);
+  CHECK(measure_lod_reach(lod).farthest == 5.0);
+}
