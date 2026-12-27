@@ -491,8 +491,18 @@ over the whole lobe: the frame's sky table read along R458's direction, or at th
 direction where it looks down, since a lobe that dips below the horizon still has its upper part just above
 it. A sky much brighter at one height than another inside a wide lobe is not resolved by one read. Both are
 scaled by what the scene let through at the normal, and an occlusion map takes the share of the lobe that
-[R458's form](highlight-occlusion.md) says a crease hides. That share and the horizon's are multiplied, as
-if the crease hid sky and ground alike; a crease that hides only the ground is taken for one that hides both.
+[R458's form](highlight-occlusion.md) says a crease hides.
+
+**Under an occlusion map the two shares are multiplied**, as if the crease hid sky and ground alike, and
+that is accepted as an approximation. Let S be the horizon's share and H the share of the lobe the crease
+hides. Where it hides only ground the light should be less by H · ground and is less by
+H · (S · sky + (1 − S) · ground): **too dark**, by H · S of the sky's light less the ground's. Where it hides
+only sky it is **too bright**, by H · (1 − S) of the same. The crease cannot hide more ground than the
+1 − S there is, nor more sky than S, so either error is at most S(1 − S), a quarter of the sky's light less
+the ground's, and that only with the lobe cut in half by the horizon. It is exact on a level floor, whose S
+is 1 and which has no ground to hide. (The step below is left out of this.) Taking the one extreme or the
+other by the side of the horizon the lobe leans to would cost a few operations, and was not done: no sum of
+the lobe under a crease and a horizon at once stands behind it yet.
 
 **The step to the cosine mean.** The light is then taken by α from that mix to R458's own read, the
 harmonics along the same direction: lerp(lerp(ground, sky, share), R458's, α), before what the scene let
