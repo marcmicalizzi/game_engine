@@ -668,7 +668,7 @@ The pack directory `engine-content matgen` writes is derived data.
 **Invariants.**
 
 - A set built from any window is the first window's bytes rotated, a spray and its outline too.
-- A default spray at its size is at least 18 % opaque (25, pine 33), its box 45 % open, no
+- A default spray at its size is at least 18 % opaque (25, pine 33) and its box 45 % open, no
   strand under four texels, its edge clear, its colour outside the outline within a fifth of inside.
 - The grid count over a bed reads the recipe's D50 and sorting; a rock's fresh share and a
   floor's covers are the recipe's (a floor's litter and leaves to within a fragment's area).

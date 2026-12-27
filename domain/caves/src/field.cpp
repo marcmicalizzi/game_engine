@@ -105,8 +105,8 @@ HallEval eval_hall(const FieldHall& h, V3 p) noexcept {
   e.f = ellipsoid(lx, r.y, lz, h.ra, h.rh, h.rb);
   const f64 ux = lx / h.ra, uz = lz / h.rb;
   const f64 rho = std::sqrt(ux * ux + uz * uz);
-  // The pile: a cone at about the angle of repose, and slabs a bed thick on it, each a hashed
-  // step, lower toward the walls (docs/experiments/cave-networks.md, "Halls").
+  // The pile: a cone of about 11 degrees, no angle of repose, and slabs a bed thick on it, each a
+  // hashed step, lower toward the walls (docs/experiments/cave-networks.md, "Halls").
   const f64 cone = h.pile * std::max(0.0, 1.0 - rho / 0.9);
   const f64 bx = std::floor(lx / 1.4), bz = std::floor(lz / 1.1);
   const f64 step = unit(hash3(h.seed, static_cast<u64>(static_cast<i64>(bx)),

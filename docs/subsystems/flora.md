@@ -1668,8 +1668,8 @@ numbers are [conifer shoots](../experiments/conifer-shoots.md)):
 - **A branch is thin and needled on its outer years.** Its base radius is Colin and Houllier's
   largest whorl branch (second-hand, not opened: 15.9 mm + 0.978 mm per cm of breast-height diameter,
   halved) times its length over the crown's reach to the 0.8: 3.2 cm at the default's crown foot. Needles
-  are on its outer `needle_years` × `shoot_growth_m` (6 years of 0.2 m: 1.2 m), so a long one is
-  bare wood inside, as a spruce's is.
+  are on its outer `needle_years` × `shoot_growth_m` (6 years of 0.2 m: 1.2 m), so a long one's
+  base is bare wood, as a spruce's is.
 - **Second-order laterals**, `laterals_per_m` a metre (10) alternating sides along the branch's outer
   two needled reaches, each as long as its age allows (`lateral_length_m`, 0.7 m, a needled reach in
   from the tip; 0.3 of it at the tip; never past 0.4 of the branch), leave at 55° in the branch's
