@@ -5,13 +5,21 @@
 // measures what the renderer does for such an asset: no generator section, no motion or structural
 // table, no impostor chain or coverage errors, no seat. The branch cards are alpha-tested and
 // two-sided as a bought tree's are, and their cut keeps the share of the card the kit says.
+//
+// And `piece-kit` (roadmap R546): that the building's placed and merged forms are the same
+// triangles in the same places, so a difference between their flights is the clusters' alone.
 #include <core/json/json.h>
 #include <core/platform/process.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
@@ -118,4 +126,232 @@ TEST_CASE("engine-content static-kit: plain glTF meshes that carry nothing a gen
   }
   CHECK(run({"static-kit"}).exit_code == 2);
   CHECK(run({"static-kit", dir, "--bogus"}).exit_code == 2);
+}
+
+namespace {
+
+// --- the building of small pieces (`piece-kit`, roadmap R546) ------------------------------------
+
+using Point = std::array<f64, 3>;
+
+// One triangle on the building's lattice of 1,024ths of a metre: each corner's three numbers in one
+// word, 16 bits each, the least corner first and the winding kept, so equal triangles are equal
+// keys in whatever order a form wrote its corners.
+using TriangleKey = std::array<u64, 3>;
+
+JsonValue read_json(const std::string& path) {
+  std::string text;
+  REQUIRE_MESSAGE(io::read_file(path, text) == io::Status::Ok, path);
+  JsonValue out;
+  REQUIRE_MESSAGE(parse_json(text, out).ok, path);
+  return out;
+}
+
+u64 whole(const JsonValue& object, const char* key) {
+  const JsonValue* value = object.find(key);
+  REQUIRE_MESSAGE(value != nullptr, key);
+  u64 out = 0;
+  REQUIRE_MESSAGE(value->get_u64(out), key);
+  return out;
+}
+
+f64 real(const JsonValue& value) {
+  f64 out = 0.0;
+  REQUIRE(value.get_f64(out));
+  return out;
+}
+
+const JsonValue& member(const JsonValue& object, const char* key) {
+  const JsonValue* value = object.find(key);
+  REQUIRE_MESSAGE(value != nullptr, key);
+  return *value;
+}
+
+// The corners of every triangle of a glTF file the kit wrote, three points a triangle, over all its
+// primitives; and how many primitives it has.
+struct KitMesh {
+  std::vector<Point> corners;
+  usize primitives = 0;
+};
+
+KitMesh read_kit_mesh(const std::string& path) {
+  const JsonValue gltf = read_json(path);
+  std::string bin;
+  const std::string bin_path = path.substr(0, path.size() - 5) + ".bin";  // ".gltf"
+  REQUIRE_MESSAGE(io::read_file(bin_path, bin) == io::Status::Ok, bin_path);
+  const JsonValue& accessors = member(gltf, "accessors");
+  const JsonValue& views = member(gltf, "bufferViews");
+  // Where an accessor's data starts, once it is known to lie inside the file.
+  const auto data_of = [&](const JsonValue& accessor, usize element) {
+    const JsonValue& view = views[static_cast<usize>(whole(accessor, "bufferView"))];
+    const usize offset = static_cast<usize>(whole(view, "byteOffset"));
+    REQUIRE(offset + static_cast<usize>(whole(accessor, "count")) * element <= bin.size());
+    return bin.data() + offset;
+  };
+  KitMesh out;
+  const JsonValue& primitives = member(member(gltf, "meshes")[0], "primitives");
+  out.primitives = primitives.size();
+  for (usize p = 0; p < primitives.size(); ++p) {
+    const JsonValue& attributes = member(primitives[p], "attributes");
+    const JsonValue& at = accessors[static_cast<usize>(whole(attributes, "POSITION"))];
+    const JsonValue& order = accessors[static_cast<usize>(whole(primitives[p], "indices"))];
+    const char* positions = data_of(at, 12);
+    const char* indices = data_of(order, 4);
+    const u64 vertices = whole(at, "count");
+    const u64 count = whole(order, "count");
+    bool in_range = true;
+    for (u64 i = 0; i < count; ++i) {
+      u32 index = 0;
+      std::memcpy(&index, indices + i * 4, 4);
+      if (index >= vertices) {
+        in_range = false;
+        break;
+      }
+      f32 v[3];
+      std::memcpy(v, positions + usize{index} * 12, 12);
+      out.corners.push_back(
+          Point{static_cast<f64>(v[0]), static_cast<f64>(v[1]), static_cast<f64>(v[2])});
+    }
+    REQUIRE(in_range);
+  }
+  return out;
+}
+
+// What one of the kit's scenes draws of the building.
+struct KitForm {
+  std::vector<TriangleKey> triangles;  // sorted
+  usize instances = 0;
+  usize meshes = 0;
+  usize primitives = 0;
+  f64 farthest_off = 0.0;  // of a corner from its lattice point, in steps
+};
+
+// Every instance's corners in the scene, by its translation and its turn about +y, then turned back
+// by the building's own `turn_deg`, and rounded to the lattice. The ground and the core, which
+// stand in every scene alike, are left out.
+KitForm read_form(const std::string& dir, const std::string& stem, f64 turn_deg) {
+  constexpr f64 k_radians = 3.14159265358979323846 / 180.0;
+  const JsonValue scene = read_json(dir + "/" + stem + ".json");
+  const JsonValue& meshes = member(scene, "meshes");
+  const JsonValue& instances = member(scene, "instances");
+  KitForm out;
+  std::vector<KitMesh> loaded(meshes.size());
+  std::vector<bool> of_building(meshes.size(), false);
+  for (usize m = 0; m < meshes.size(); ++m) {
+    const std::string path(member(meshes[m], "path").as_string());
+    if (path.rfind("setting/", 0) == 0) continue;
+    of_building[m] = true;
+    loaded[m] = read_kit_mesh(dir + "/" + path);
+    ++out.meshes;
+    out.primitives += loaded[m].primitives;
+  }
+  const f64 back_c = std::cos(turn_deg * k_radians);
+  const f64 back_s = std::sin(turn_deg * k_radians);
+  bool in_word = true;
+  for (usize i = 0; i < instances.size(); ++i) {
+    const usize m = static_cast<usize>(whole(instances[i], "mesh"));
+    REQUIRE(m < loaded.size());
+    if (!of_building[m]) continue;
+    ++out.instances;
+    const JsonValue& at = member(instances[i], "translation");
+    const Point origin{real(at[0]), real(at[1]), real(at[2])};
+    const f64 yaw = real(member(instances[i], "yaw_deg")) * k_radians;
+    const f64 c = std::cos(yaw);
+    const f64 s = std::sin(yaw);
+    const std::vector<Point>& corners = loaded[m].corners;
+    for (usize t = 0; t + 2 < corners.size(); t += 3) {
+      TriangleKey key{};
+      for (usize k = 0; k < 3; ++k) {
+        const Point& p = corners[t + k];
+        const f64 x = p[0] * c + p[2] * s + origin[0];
+        const f64 z = p[2] * c - p[0] * s + origin[2];
+        const Point q{x * back_c - z * back_s, p[1] + origin[1], z * back_c + x * back_s};
+        for (const f64 v : q) {
+          const f64 steps = v * 1024.0;
+          const f64 rounded = std::floor(steps + 0.5);
+          const f64 off = std::fabs(steps - rounded);
+          out.farthest_off = off > out.farthest_off ? off : out.farthest_off;
+          in_word = in_word && rounded > -32768.0 && rounded < 32768.0;
+          key[k] = key[k] << 16 | static_cast<u64>(static_cast<i64>(rounded) + 32768);
+        }
+      }
+      const auto least = std::min_element(key.begin(), key.end());
+      std::rotate(key.begin(), least, key.end());
+      out.triangles.push_back(key);
+    }
+  }
+  REQUIRE(in_word);
+  std::sort(out.triangles.begin(), out.triangles.end());
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("engine-content piece-kit: one building in five forms over the same triangles") {
+  // **The counts, by hand.** 4 facades of 12 storeys by 14 bays: 672 pieces. A piece whose face is
+  // n quads a side has 2 n^2 of them in front, 8 n round its four sides and 2 behind; n is 9, 11,
+  // 15, 19 with one pane and 11, 13, 17, 21 with three, so
+  //   236 + 332 + 572 + 876 + 332 + 444 + 716 + 1052 = 4,560 triangles over one material's eight
+  // kinds, 13,680 over the 24, and with each kind standing 672 / 24 = 28 times, 383,040.
+  // A merged mesh is 3 storeys of 7 bays, so 4 bands by 2 halves by 4 facades is 32 of them, with 3
+  // primitives each where a primitive is a material, 96, and 21 where it is a piece, 672.
+  constexpr usize k_triangles = 383040;
+  const test::TempDir tmp("engine_content_piece_kit");
+  const std::string dir = tmp.file("kit");
+  const Output kit = run({"piece-kit", dir});
+  REQUIRE_MESSAGE(kit.exit_code == 0, kit.text);
+  JsonValue summary;
+  REQUIRE_MESSAGE(last_json(kit.text, summary), kit.text);
+  CHECK(whole(summary, "pieces") == 672);
+  CHECK(whole(summary, "kinds") == 24);
+  const f64 turn = real(member(summary, "turn_deg"));
+  CHECK(turn == 16.11);
+
+  struct Expected {
+    const char* stem;
+    f64 turn;
+    usize meshes, instances, primitives;
+  };
+  const Expected forms[] = {{"placed", turn, 24, 672, 24},
+                            {"merged", turn, 32, 32, 96},
+                            {"split", turn, 32, 32, 672},
+                            {"placed-straight", 0.0, 24, 672, 24},
+                            {"merged-straight", 0.0, 32, 32, 96}};
+  std::vector<TriangleKey> first;
+  for (const Expected& form : forms) {
+    CAPTURE(std::string(form.stem));
+    const JsonValue& said = member(member(summary, "forms"), form.stem);
+    const KitForm read = read_form(dir, form.stem, form.turn);
+    CHECK(read.meshes == form.meshes);
+    CHECK(read.instances == form.instances);
+    CHECK(read.primitives == form.primitives);
+    CHECK(read.triangles.size() == k_triangles);
+    CHECK(whole(said, "meshes") == form.meshes);
+    CHECK(whole(said, "instances") == form.instances);
+    CHECK(whole(said, "primitives") == form.primitives);
+    CHECK(whole(said, "triangles") == k_triangles);
+    // A baked corner is a float under 32 m, off by at most half its step, 9.5e-7 m; turned back,
+    // by 1.24 of that (the turn's cosine and sine added), 1.2e-3 of a lattice step. Far from the
+    // half step where two corners could be taken for one another.
+    CHECK(read.farthest_off < 0.01);
+    // The same triangles in the same places, whoever holds them.
+    if (first.empty())
+      first = read.triangles;
+    else
+      CHECK(read.triangles == first);
+  }
+  // No two of them are one triangle twice.
+  CHECK(std::adjacent_find(first.begin(), first.end()) == first.end());
+
+  // What it writes names no place on the machine it was written on.
+  for (const char* file : {"placed.json", "merged.json", "camera-held.json", "camera-path.json",
+                           "camera-held-straight.json", "camera-path-straight.json",
+                           "merged/facade-0-0.gltf", "pieces/piece-00.gltf"}) {
+    CAPTURE(std::string(file));
+    std::string text;
+    REQUIRE(io::read_file(dir + "/" + file, text) == io::Status::Ok);
+    CHECK(text.find(dir) == std::string::npos);
+  }
+  CHECK(run({"piece-kit"}).exit_code == 2);
+  CHECK(run({"piece-kit", dir, "--bogus"}).exit_code == 2);
 }

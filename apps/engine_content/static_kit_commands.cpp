@@ -3,6 +3,8 @@
 //
 //   static-kit <directory>     writes ground, tree, bush, grass and rock as plain glTF files
 //                              (`.gltf` + `.bin`) with their PNG textures, and prints one JSON line
+//   piece-kit <directory>      writes a building of 672 small pieces, placed and merged, as scenes
+//                              over the same triangles (roadmap R546; its own comment is below)
 //
 // **Why the engine writes them.** The static-world scene (content/test-scenes/static-world/) is the
 // one a consumer who uses none of the solvers has: imported meshes placed by hand. Every flown
@@ -28,12 +30,15 @@
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/json/json.h>
+#include <domain/scene_gen/scene_text.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/camera_path.h>
 
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <schemas/scene.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -807,6 +812,495 @@ bool write_image(const std::string& dir, const char* name, const Image& picture,
   return true;
 }
 
+// --- a building of small pieces (`piece-kit`) -------------------------------------------------
+//
+// One building written several ways over the same triangles (roadmap R546; docs/subsystems/apps.md,
+// "The building of small pieces"): what its pieces cost a frame as instances of small meshes, and
+// what they cost merged into a few large ones, where the picture is one and only the clusters
+// differ. Four facades of 12 storeys by 14 bays, a piece a cell of 2 m, 672 in all.
+//
+// **Whole 1,024ths of a metre.** Every corner of a piece, and of the building it stands in before
+// the building is turned, is on that lattice, which a float holds exactly at this size and a
+// quarter turn keeps. So the forms can be compared corner by corner: a baked corner of the turned
+// building is off by half a float's step, 1e-6 m under 32 m, and turned back it is within two
+// thousandths of a lattice step of the point it came from.
+
+constexpr u32 k_facades = 4;
+constexpr u32 k_storeys = 12;
+constexpr u32 k_bays = 14;
+constexpr u32 k_piece_kinds = 24;
+constexpr u32 k_piece_materials = 3;
+constexpr f64 k_pitch = 2.0;                                              // a cell, metres
+constexpr f64 k_piece_side = 1.96875;                                     // so 1/32 m between two
+constexpr f64 k_wall = 0.5 * k_pitch * static_cast<f64>(k_bays);          // axis to facade: 14 m
+constexpr f64 k_building_height = k_pitch * static_cast<f64>(k_storeys);  // 24 m
+// A merged mesh spans half a facade's bays and three storeys: 21 pieces, 8 meshes a facade.
+constexpr u32 k_merged_storeys = 3;
+constexpr u32 k_merged_bays = 7;
+
+f64 on_lattice(f64 v) { return std::floor(v * 1024.0 + 0.5) * (1.0 / 1024.0); }
+
+// How far the building stands turned about the vertical, its cosine and sine written as constants
+// and not computed, so the baked corners are the same bytes everywhere.
+struct BuildingTurn {
+  f64 c;
+  f64 s;
+  f64 degrees;
+};
+constexpr BuildingTurn k_turned{0.960730738986695, 0.2774823366740285, 16.11};
+constexpr BuildingTurn k_straight{1.0, 0.0, 0.0};
+constexpr BuildingTurn k_quarters[k_facades] = {
+    {1.0, 0.0, 0.0}, {0.0, 1.0, 90.0}, {-1.0, 0.0, 180.0}, {0.0, -1.0, 270.0}};
+
+// About +y by the right hand, as a scene's `yaw_deg` turns an instance.
+V3 turned(V3 p, const BuildingTurn& by) {
+  return V3{p.x * by.c + p.z * by.s, p.y, p.z * by.c - p.x * by.s};
+}
+
+// The pieces' materials: factors alone, no image, opaque, so that no ray runs a mask's test.
+Material piece_material(u32 index) {
+  Material m;
+  const char* const names[k_piece_materials] = {"pale stone", "dark stone", "painted metal"};
+  const f64 grey[k_piece_materials] = {0.62, 0.34, 0.18};
+  const f64 rough[k_piece_materials] = {0.9, 0.85, 0.55};
+  m.name = names[index];
+  m.color[0] = grey[index] * 1.04;
+  m.color[1] = grey[index];
+  m.color[2] = grey[index] * 0.93;
+  m.roughness = rough[index];
+  return m;
+}
+
+// One kind of piece: a square slab with its back in the plane z = 0, centred on the origin, a
+// half-round moulding running round its face. Large flat quads beside finely divided ones, closed,
+// and one connected part: the face, the four sides and the back have vertices of their own for
+// their normals and share their corners' positions.
+//
+// The moulding takes `steps` divisions and the panel inside it `panes`, so a side of the face is
+// n = 2 (1 + steps) + panes quads and the piece 2 n^2 + 8 n + 2 triangles:
+//
+//   steps       3    4    6    8         one material's eight kinds: 4,560 triangles, 570 a piece
+//   panes 1   236  332  572  876
+//   panes 3   332  444  716 1052
+//
+// Three moulding heights, one a material, make the 24 kinds 24 shapes.
+void make_piece(Primitive& prim, u32 kind) {
+  const Circle& k = circle();
+  constexpr u32 k_steps[4] = {3, 4, 6, 8};  // divisors of 24, the half circle's entries
+  const u32 material = kind % k_piece_materials;
+  const u32 row = kind / k_piece_materials;
+  const u32 steps = k_steps[row % 4];
+  const u32 panes = row < 4 ? 1 : 3;
+  const f64 depth = row < 4 ? 0.125 : 0.1875;
+  const f64 height = 0.0625 + 0.015625 * static_cast<f64>(material);
+  const u32 n = 2 * (1 + steps) + panes;
+
+  // The grid's lines from one side, and the moulding's height at a line's number from the nearest
+  // side: 0.125 m flat, 0.25 m of moulding, then the panel.
+  std::vector<f64> line(n + 1);
+  std::vector<f64> relief(n + 1, 0.0);
+  line[0] = 0.0;
+  for (u32 i = 0; i <= steps; ++i) {
+    const u32 at = i * (24 / steps);
+    line[1 + i] = on_lattice(0.125 + 0.125 * (1.0 - k.c[at]));
+    relief[1 + i] = on_lattice(height * k.s[at]);
+  }
+  const f64 inner = k_piece_side - 2.0 * line[1 + steps];
+  for (u32 i = 1; i < panes; ++i)
+    line[1 + steps + i] =
+        on_lattice(line[1 + steps] + inner * static_cast<f64>(i) / static_cast<f64>(panes));
+  for (u32 i = 0; i <= 1 + steps; ++i)
+    line[n - i] = k_piece_side - line[i];
+
+  const auto from_side = [&](u32 i) { return i < n - i ? i : n - i; };
+  const auto face = [&](u32 i, u32 j) {
+    const u32 a = from_side(i);
+    const u32 b = from_side(j);
+    return V3{line[i] - 0.5 * k_piece_side, line[j] - 0.5 * k_piece_side,
+              depth + relief[a < b ? a : b]};
+  };
+  const u32 first = static_cast<u32>(prim.positions.size() / 3);
+  for (u32 j = 0; j <= n; ++j)
+    for (u32 i = 0; i <= n; ++i) {
+      const V3 p = face(i, j);
+      const V3 x0 = face(i > 0 ? i - 1 : i, j);
+      const V3 x1 = face(i < n ? i + 1 : i, j);
+      const V3 y0 = face(i, j > 0 ? j - 1 : j);
+      const V3 y1 = face(i, j < n ? j + 1 : j);
+      prim.vertex(p, V3{(x0.z - x1.z) / (x1.x - x0.x), (y0.z - y1.z) / (y1.y - y0.y), 1.0},
+                  0.5 * line[i], 0.5 * line[j]);
+    }
+  for (u32 j = 0; j < n; ++j)
+    for (u32 i = 0; i < n; ++i) {
+      const u32 a = first + j * (n + 1) + i;
+      prim.quad(a, a + 1, a + n + 2, a + n + 1, V3{0.0, 0.0, 1.0});
+    }
+  // The sides, from the back to the face's own corners along each edge.
+  for (u32 side = 0; side < 4; ++side) {
+    const V3 out = side == 0   ? V3{0.0, -1.0, 0.0}
+                   : side == 1 ? V3{1.0, 0.0, 0.0}
+                   : side == 2 ? V3{0.0, 1.0, 0.0}
+                               : V3{-1.0, 0.0, 0.0};
+    const u32 start = static_cast<u32>(prim.positions.size() / 3);
+    for (u32 i = 0; i <= n; ++i) {
+      const V3 p = side == 0 ? face(i, 0) : side == 1 ? face(n, i) : side == 2 ? face(i, n)
+                                                                               : face(0, i);
+      prim.vertex(V3{p.x, p.y, 0.0}, out, 0.5 * line[i], 0.0);
+      prim.vertex(p, out, 0.5 * line[i], 0.5 * p.z);
+    }
+    for (u32 i = 0; i < n; ++i) {
+      const u32 a = start + 2 * i;
+      prim.quad(a, a + 2, a + 3, a + 1, out);
+    }
+  }
+  const f64 h = 0.5 * k_piece_side;
+  const V3 back{0.0, 0.0, -1.0};
+  const u32 b0 = prim.vertex(V3{-h, -h, 0.0}, back, 0.0, 0.0);
+  const u32 b1 = prim.vertex(V3{h, -h, 0.0}, back, 1.0, 0.0);
+  const u32 b2 = prim.vertex(V3{h, h, 0.0}, back, 1.0, 1.0);
+  const u32 b3 = prim.vertex(V3{-h, h, 0.0}, back, 0.0, 1.0);
+  prim.quad(b0, b1, b2, b3, back);
+}
+
+// Which kind stands in a cell, and where, before the facade's quarter turn. 7 and 24 share no
+// factor, so 672 cells take each kind 28 times; and 7 is 1 more than a multiple of 3, so a run of
+// three bays has all three materials.
+u32 piece_kind(u32 facade, u32 storey, u32 bay) {
+  return ((facade * k_storeys + storey) * k_bays + bay) * 7 % k_piece_kinds;
+}
+V3 piece_place(u32 storey, u32 bay) {
+  return V3{(static_cast<f64>(bay) + 0.5) * k_pitch - k_wall,
+            (static_cast<f64>(storey) + 0.5) * k_pitch, k_wall};
+}
+
+// `piece` moved to its cell and turned, appended to `to` with vertices of its own: nothing is
+// welded, as a tool that joins meshes into one leaves them.
+void append_piece(Primitive& to, const Primitive& piece, V3 place, const BuildingTurn& quarter,
+                  const BuildingTurn& turn) {
+  const u32 base = static_cast<u32>(to.positions.size() / 3);
+  const u32 count = static_cast<u32>(piece.positions.size() / 3);
+  for (u32 i = 0; i < count; ++i) {
+    const V3 normal{static_cast<f64>(piece.normals[i * 3]),
+                    static_cast<f64>(piece.normals[i * 3 + 1]),
+                    static_cast<f64>(piece.normals[i * 3 + 2])};
+    to.vertex(turned(turned(piece.at(i) + place, quarter), turn),
+              turned(turned(normal, quarter), turn), static_cast<f64>(piece.uvs[i * 2]),
+              static_cast<f64>(piece.uvs[i * 2 + 1]));
+  }
+  for (const u32 i : piece.indices)
+    to.indices.push_back(base + i);
+}
+
+// The pieces of one block of a facade as one mesh: a primitive a material, or one a piece.
+void merge_block(Mesh& mesh, const std::vector<Primitive>& kinds, u32 facade, u32 block,
+                 const BuildingTurn& turn, bool primitive_a_piece) {
+  for (u32 m = 0; m < k_piece_materials; ++m)
+    mesh.materials.push_back(piece_material(m));
+  if (!primitive_a_piece) {
+    mesh.primitives.resize(k_piece_materials);
+    for (u32 m = 0; m < k_piece_materials; ++m)
+      mesh.primitives[m].material = m;
+  }
+  const u32 across = k_bays / k_merged_bays;
+  const u32 storey0 = block / across * k_merged_storeys;
+  const u32 bay0 = block % across * k_merged_bays;
+  for (u32 storey = storey0; storey < storey0 + k_merged_storeys; ++storey)
+    for (u32 bay = bay0; bay < bay0 + k_merged_bays; ++bay) {
+      const u32 kind = piece_kind(facade, storey, bay);
+      const u32 material = kind % k_piece_materials;
+      if (primitive_a_piece) {
+        mesh.primitives.emplace_back();
+        mesh.primitives.back().material = material;
+      }
+      append_piece(primitive_a_piece ? mesh.primitives.back() : mesh.primitives[material],
+                   kinds[kind], piece_place(storey, bay), k_quarters[facade], turn);
+    }
+}
+
+// What stands with the building in every form: 400 m of ground, and the walls its pieces hang on,
+// 1/8 m behind them.
+void make_piece_ground(Mesh& mesh) {
+  Material m;
+  m.name = "ground";
+  m.color[0] = m.color[1] = m.color[2] = 0.4;
+  mesh.materials = {m};
+  mesh.primitives.resize(1);
+  Primitive& prim = mesh.primitives[0];
+  const u32 n = 16;
+  const V3 up{0.0, 1.0, 0.0};
+  for (u32 j = 0; j <= n; ++j)
+    for (u32 i = 0; i <= n; ++i)
+      prim.vertex(V3{25.0 * static_cast<f64>(i) - 200.0, 0.0, 25.0 * static_cast<f64>(j) - 200.0},
+                  up, static_cast<f64>(i), static_cast<f64>(j));
+  for (u32 j = 0; j < n; ++j)
+    for (u32 i = 0; i < n; ++i) {
+      const u32 a = j * (n + 1) + i;
+      prim.quad(a, a + 1, a + n + 2, a + n + 1, up);
+    }
+}
+
+void make_piece_core(Mesh& mesh) {
+  Material m;
+  m.name = "core";
+  m.color[0] = m.color[1] = m.color[2] = 0.25;
+  mesh.materials = {m};
+  mesh.primitives.resize(1);
+  Primitive& prim = mesh.primitives[0];
+  const f64 h = k_wall - 0.125;
+  for (const BuildingTurn& quarter : k_quarters) {
+    const V3 out = turned(V3{0.0, 0.0, 1.0}, quarter);
+    const u32 a = prim.vertex(turned(V3{-h, 0.0, h}, quarter), out, 0.0, 0.0);
+    const u32 b = prim.vertex(turned(V3{h, 0.0, h}, quarter), out, 1.0, 0.0);
+    const u32 c = prim.vertex(turned(V3{h, k_building_height, h}, quarter), out, 1.0, 1.0);
+    const u32 d = prim.vertex(turned(V3{-h, k_building_height, h}, quarter), out, 0.0, 1.0);
+    prim.quad(a, b, c, d, out);
+  }
+  for (const f64 y : {0.0, k_building_height}) {
+    const V3 out{0.0, y > 0.0 ? 1.0 : -1.0, 0.0};
+    const u32 a = prim.vertex(V3{-h, y, -h}, out, 0.0, 0.0);
+    const u32 b = prim.vertex(V3{h, y, -h}, out, 1.0, 0.0);
+    const u32 c = prim.vertex(V3{h, y, h}, out, 1.0, 1.0);
+    const u32 d = prim.vertex(V3{-h, y, h}, out, 0.0, 1.0);
+    prim.quad(a, b, c, d, out);
+  }
+}
+
+// A scene of the kit as it is put together, and what it holds of the building.
+struct PieceScene {
+  JsonValue meshes = JsonValue::array();
+  JsonValue instances = JsonValue::array();
+  u64 placed = 0;
+  u64 primitives = 0;
+  u64 triangles = 0;
+
+  // The mesh's index.
+  u32 mesh(const std::string& name, const std::string& path) {
+    JsonValue m = JsonValue::object();
+    m.set("name", JsonValue(name));
+    m.set("path", JsonValue(path));
+    meshes.push_back(std::move(m));
+    return static_cast<u32>(meshes.size() - 1);
+  }
+  void instance(u32 mesh_index, const std::string& name, V3 at, f64 yaw_deg) {
+    JsonValue i = JsonValue::object();
+    i.set("mesh", JsonValue(mesh_index));
+    i.set("name", JsonValue(name));
+    i.set("translation", numbers({at.x, at.y, at.z}));
+    i.set("yaw_deg", JsonValue(yaw_deg));
+    instances.push_back(std::move(i));
+  }
+};
+
+std::string two_digits(u32 v) {
+  return std::string(1, static_cast<char>('0' + v / 10 % 10)) +
+         std::string(1, static_cast<char>('0' + v % 10));
+}
+
+// Writes `text` once the reader that will be given it has taken it.
+bool write_checked(const std::string& path, const std::string& text, bool taken,
+                   std::string& error) {
+  if (!taken) return false;
+  if (io::write_file(path, text) == io::Status::Ok) return true;
+  error = "cannot write " + path;
+  return false;
+}
+
+bool write_piece_scene(const std::string& dir, const std::string& stem, const char* description,
+                       const char* camera, PieceScene& content, std::string& error) {
+  JsonValue scene = JsonValue::object();
+  scene.set("format", JsonValue("engine.scene.v1"));
+  scene.set("name", JsonValue("piece-kit-" + stem));
+  scene.set("camera_path", JsonValue(camera));
+  scene.set("description", JsonValue(description));
+  scene.set("meshes", std::move(content.meshes));
+  scene.set("instances", std::move(content.instances));
+  const std::string text = write_json(scene) + "\n";
+  const std::string path = io::join_path(dir, stem + ".json");
+  scene::Scene read;
+  const bool taken =
+      scene_gen::read_scene_text(text, path, scene_gen::SceneTextOptions{}, read, error);
+  return write_checked(path, text, taken, error);
+}
+
+// A camera of the building's own frame: its places turn with the building, so a turned scene and
+// the straight one show the same view of it.
+struct PieceKey {
+  f64 time;
+  V3 eye;
+  V3 target;
+};
+
+bool write_piece_camera(const std::string& dir, const std::string& stem, const char* description,
+                        std::span<const PieceKey> keys, const BuildingTurn& turn,
+                        std::string& error) {
+  JsonValue out = JsonValue::object();
+  out.set("format", JsonValue("engine.camera-path.v1"));
+  out.set("name", JsonValue("piece-kit-" + stem));
+  out.set("description", JsonValue(description));
+  out.set("interpolation", JsonValue("Smooth"));
+  out.set("fps", JsonValue(u64{60}));
+  out.set("znear", JsonValue(0.1));
+  JsonValue list = JsonValue::array();
+  for (const PieceKey& key : keys) {
+    const V3 eye = turned(key.eye, turn);
+    const V3 target = turned(key.target, turn);
+    JsonValue k = JsonValue::object();
+    k.set("time", JsonValue(key.time));
+    k.set("position", numbers({eye.x, eye.y, eye.z}));
+    k.set("target", numbers({target.x, target.y, target.z}));
+    list.push_back(std::move(k));
+  }
+  out.set("keys", std::move(list));
+  const std::string text = write_json(out) + "\n";
+  const std::string path = io::join_path(dir, stem + ".json");
+  renderer::CameraPath read;
+  const bool taken = renderer::parse_camera_path(text, nullptr, read, error);
+  return write_checked(path, text, taken, error);
+}
+
+struct PieceForm {
+  const char* stem;    // the scene, and the folder of its merged meshes
+  const char* camera;  // the held view its scene names
+  const char* description;
+  const BuildingTurn& turn;
+  bool merged;
+  bool primitive_a_piece;
+};
+
+bool write_piece_form(const std::string& dir, const PieceForm& form,
+                      const std::vector<Primitive>& kinds, PieceScene& scene, std::string& error) {
+  scene.instance(scene.mesh("ground", "setting/ground.gltf"), "ground", V3{}, 0.0);
+  scene.instance(scene.mesh("core", "setting/core.gltf"), "core", V3{}, form.turn.degrees);
+  if (!form.merged) {
+    const u32 first = static_cast<u32>(scene.meshes.size());
+    for (u32 kind = 0; kind < k_piece_kinds; ++kind) {
+      const std::string name = "piece-" + two_digits(kind);
+      scene.mesh(name, "pieces/" + name + ".gltf");
+    }
+    scene.primitives = k_piece_kinds;
+    for (u32 facade = 0; facade < k_facades; ++facade)
+      for (u32 storey = 0; storey < k_storeys; ++storey)
+        for (u32 bay = 0; bay < k_bays; ++bay) {
+          const u32 kind = piece_kind(facade, storey, bay);
+          const V3 at = turned(turned(piece_place(storey, bay), k_quarters[facade]), form.turn);
+          scene.instance(first + kind,
+                         "facade " + std::to_string(facade) + " storey " + std::to_string(storey) +
+                             " bay " + std::to_string(bay),
+                         at, k_quarters[facade].degrees + form.turn.degrees);
+          ++scene.placed;
+          scene.triangles += kinds[kind].triangles();
+        }
+    return true;
+  }
+  const std::string folder = io::join_path(dir, form.stem);
+  if (io::make_directories(folder) != io::Status::Ok) {
+    error = "cannot make " + folder;
+    return false;
+  }
+  const u32 blocks = k_storeys / k_merged_storeys * (k_bays / k_merged_bays);
+  for (u32 facade = 0; facade < k_facades; ++facade)
+    for (u32 block = 0; block < blocks; ++block) {
+      Mesh mesh;
+      merge_block(mesh, kinds, facade, block, form.turn, form.primitive_a_piece);
+      const std::string name = "facade-" + std::to_string(facade) + "-" + std::to_string(block);
+      if (!write_mesh(folder, name, mesh, error)) return false;
+      scene.instance(scene.mesh(name, std::string(form.stem) + "/" + name + ".gltf"), name, V3{},
+                     0.0);
+      ++scene.placed;
+      scene.primitives += mesh.primitives.size();
+      scene.triangles += mesh.triangles();
+    }
+  return true;
+}
+
+bool write_piece_kit(const std::string& dir, JsonValue& summary, std::string& error) {
+  for (const char* folder : {"pieces", "setting"}) {
+    if (io::make_directories(io::join_path(dir, folder)) != io::Status::Ok) {
+      error = "cannot make " + io::join_path(dir, folder);
+      return false;
+    }
+  }
+  std::vector<Primitive> kinds(k_piece_kinds);
+  for (u32 kind = 0; kind < k_piece_kinds; ++kind) {
+    make_piece(kinds[kind], kind);
+    Mesh mesh;
+    mesh.materials = {piece_material(kind % k_piece_materials)};
+    mesh.primitives = {kinds[kind]};
+    if (!write_mesh(io::join_path(dir, "pieces"), "piece-" + two_digits(kind), mesh, error))
+      return false;
+  }
+  {
+    Mesh ground;
+    make_piece_ground(ground);
+    Mesh core;
+    make_piece_core(core);
+    if (!write_mesh(io::join_path(dir, "setting"), "ground", ground, error) ||
+        !write_mesh(io::join_path(dir, "setting"), "core", core, error))
+      return false;
+  }
+
+  // The held view: 15 m before one facade and to its side. The path: 96 m off down to 10, then
+  // along the facade.
+  constexpr PieceKey k_held[] = {{0.0, {9.0, 6.0, 29.0}, {-4.0, 10.0, 14.0}},
+                                 {10.0, {9.0, 6.0, 29.0}, {-4.0, 10.0, 14.0}}};
+  constexpr PieceKey k_path[] = {{0.0, {30.0, 10.0, 110.0}, {0.0, 12.0, 14.0}},
+                                 {5.0, {10.0, 4.0, 24.0}, {0.0, 9.0, 14.0}},
+                                 {10.0, {-10.0, 4.0, 24.0}, {-4.0, 9.0, 14.0}}};
+  const char* const held = "Ten seconds held still 15 m before a facade: the same frame over.";
+  const char* const path = "Ten seconds: in from 96 m to 10 m of a facade, then along it.";
+  if (!write_piece_camera(dir, "camera-held", held, k_held, k_turned, error) ||
+      !write_piece_camera(dir, "camera-path", path, k_path, k_turned, error) ||
+      !write_piece_camera(dir, "camera-held-straight", held, k_held, k_straight, error) ||
+      !write_piece_camera(dir, "camera-path-straight", path, k_path, k_straight, error))
+    return false;
+
+  const PieceForm forms[] = {
+      {"placed", "camera-held.json",
+       "672 pieces placed as instances of 24 small meshes, the building turned 16.11 degrees.",
+       k_turned, false, false},
+      {"merged", "camera-held.json",
+       "The same pieces merged into 32 meshes, a primitive a material, nothing welded, their "
+       "turned places baked in the scene's axes.",
+       k_turned, true, false},
+      {"split", "camera-held.json",
+       "The merged meshes with a primitive a piece, so that each piece is clustered alone.",
+       k_turned, true, true},
+      {"placed-straight", "camera-held-straight.json",
+       "The placed form with the building along the scene's axes.", k_straight, false, false},
+      {"merged-straight", "camera-held-straight.json",
+       "The merged form with the building along the scene's axes.", k_straight, true, false}};
+  JsonValue made = JsonValue::object();
+  for (const PieceForm& form : forms) {
+    PieceScene scene;
+    if (!write_piece_form(dir, form, kinds, scene, error)) return false;
+    JsonValue row = JsonValue::object();
+    // The two that stand in every form, the ground and the core, are in none of these.
+    row.set("meshes", JsonValue(static_cast<u64>(scene.meshes.size() - 2)));
+    row.set("instances", JsonValue(scene.placed));
+    row.set("primitives", JsonValue(scene.primitives));
+    row.set("triangles", JsonValue(scene.triangles));
+    made.set(form.stem, std::move(row));
+    if (!write_piece_scene(dir, form.stem, form.description, form.camera, scene, error))
+      return false;
+  }
+  summary.set("pieces", JsonValue(u64{k_facades * k_storeys * k_bays}));
+  summary.set("kinds", JsonValue(k_piece_kinds));
+  summary.set("turn_deg", JsonValue(k_turned.degrees));
+  summary.set("forms", std::move(made));
+  return true;
+}
+
+int piece_kit_usage(const char* why) {
+  std::fprintf(stderr,
+               "engine-content piece-kit: %s\n"
+               "usage: engine-content piece-kit <directory>\n"
+               "  writes one building of 672 small pieces as five scenes over the same triangles\n"
+               "  (placed, merged, split, placed-straight, merged-straight), their glTF meshes\n"
+               "  and four camera paths\n",
+               why);
+  return k_exit_usage;
+}
+
 int usage(const char* why) {
   std::fprintf(stderr,
                "engine-content static-kit: %s\n"
@@ -879,6 +1373,28 @@ int static_kit_command(int argc, char** argv) {
   summary.set("kit", JsonValue(dir));
   summary.set("triangles", std::move(triangles));
   summary.set("alpha_coverage", std::move(coverage));
+  JsonWriteOptions line;
+  line.pretty = false;
+  std::printf("%s\n", write_json(summary, line).c_str());
+  return k_exit_ok;
+}
+
+int piece_kit_command(int argc, char** argv) {
+  std::string dir;
+  for (int i = 2; i < argc; ++i) {
+    const std::string_view a = argv[i];
+    if (!a.empty() && a[0] == '-') return piece_kit_usage("unknown option");
+    if (!dir.empty()) return piece_kit_usage("piece-kit takes one directory");
+    dir = std::string(a);
+  }
+  if (dir.empty()) return piece_kit_usage("piece-kit takes one directory");
+  std::string error;
+  JsonValue summary = JsonValue::object();
+  summary.set("kit", JsonValue(dir));
+  if (!write_piece_kit(dir, summary, error)) {
+    std::fprintf(stderr, "engine-content piece-kit: %s\n", error.c_str());
+    return k_exit_error;
+  }
   JsonWriteOptions line;
   line.pretty = false;
   std::printf("%s\n", write_json(summary, line).c_str());

@@ -75,6 +75,9 @@ int ruins_block_kit_command(int argc, char** argv);
 // The static world's kit: plain glTF meshes and PNGs carrying nothing a generator adds
 // (static_kit_commands.cpp; content/test-scenes/static-world/). Present in every configuration.
 int static_kit_command(int argc, char** argv);
+// One building of small pieces as five scenes over the same triangles, placed and merged (the same
+// file; roadmap R546). Present in every configuration.
+int piece_kit_command(int argc, char** argv);
 
 // engine-content alpha-merge: a base colour and a separate opacity map made one RGBA PNG, for
 // bought foliage whose glTF ships its mask outside the material (alpha_merge_commands.cpp;
