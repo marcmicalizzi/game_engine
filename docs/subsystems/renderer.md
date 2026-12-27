@@ -6849,7 +6849,7 @@ far forest, never both and never neither. The tail's blocks are named by the wor
 (`far_tile_key` mirrors `world::tile_key`), so `SceneRenderer::set_dynamic_instances`, after the
 GPU scene took the tail, asks the hand-off (`FarForestHandOff`, `far_forest_handoff.h`) which far
 tiles change: a far tile is drawn unless the tail holds a block of its key **with instances in it**.
-A tile the ring does not hold, or hands nothing of (for the pair cap or the mesh room), is the far
+A tile the ring does not hold, or hands nothing of (the pair cap or meshes not in yet), is the far
 forest's. The far instances that change move through `place_instances`, which marks them pending
 for every table set, so they ride **the same flip as the tail's change** and no frame draws a tile
 twice or not at all; a refused move is logged and leaves the far tiles as they were. The hand-off
