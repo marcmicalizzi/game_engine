@@ -1361,6 +1361,23 @@ TEST_CASE("flythrough: with the inputs on, every repeat draws the same pairs") {
 // (tools/lib/BoardPower.psm1) reduces over these windows, so the load, the warm-up and the drain
 // never reach the watts a summary carries. The windows are placed by one wall reading and the
 // monotonic clock, which is why the warm-up's quarter second is a lower bound the test can hold.
+//
+// **The system clock may step during the case, and that is not the engine's fault** (T504: a run
+// failed when the clock was set back 1.8 s inside it). The case's own readings before and after the
+// call are other wall readings than the flight's one, so the steady clock is read beside each.
+// Where the two clocks agree over the call, the windows lie between the two wall readings. Where
+// they disagree by more than `k_clock_step_ms` the clock stepped, the later wall reading says
+// nothing of the windows, and they are held to the call's steady length instead, laid from where
+// the flight's one reading was taken: it lies between the reading before the call and the flight's
+// first hook call, which reads both clocks again. If the step fell in that opening, the reading is
+// not known, and only what it cancels out of is held: from the first window's start to any window's
+// end is no longer than the call. The order, the gap and that no window ends before it starts never
+// needed the wall clock and are held always. What an engine that is wrong turns red, by reading:
+//  - windows not placed on the wall clock at all (`on_wall` without its wall reading): red with no
+//    step and with one after the opening; green with one in the opening;
+//  - windows that take in the warm-up: red always, by the gap;
+//  - a wall reading per window in place of the one: green with no step, as it always was; with one,
+//    red only where the step falls so that it breaks the order, the gap or a bound.
 TEST_CASE("flythrough: every repeat's measured frames carry their wall-clock window") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1380,21 +1397,80 @@ TEST_CASE("flythrough: every repeat's measured frames carry their wall-clock win
   options.warmup = 1;
   options.warmup_seconds = 0.25;
   options.frames_in_flight = 2;
+  // The flight takes its one wall reading before its first submission, and the hook is called at
+  // the top of every submission, so the hook's first call closes the opening that reading lies in.
+  // It reads the two clocks on that call, returns true on every call and touches nothing else, so
+  // what the flight draws and how its windows are placed are what they are without it.
+  struct Opening {
+    i64 wall_ms = 0;
+    i64 mono_ns = 0;
+    bool read = false;
+    static bool turn(void* context, const FlightStep&, std::string*) {
+      Opening& self = *static_cast<Opening*>(context);
+      if (self.read) return true;
+      self.wall_ms = time::wall_unix_ms();
+      self.mono_ns = time::monotonic_ns();
+      self.read = true;
+      return true;
+    }
+  };
+  Opening opening;
+  options.before_frame = &Opening::turn;
+  options.before_frame_context = &opening;
   Flight flight;
   std::string error;
+  // The steady clock is read outside the wall clock at both ends, so a thread put aside between the
+  // two readings of a pair can only make the wall seem to fall behind: it may take the stepped arm
+  // for no step, which fails nothing, and it can never hide a step back.
+  const i64 before_ns = time::monotonic_ns();
   const i64 before = time::wall_unix_ms();
   REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
   const i64 after = time::wall_unix_ms();
+  const i64 after_ns = time::monotonic_ns();
+  REQUIRE(opening.read);
   REQUIRE(flight.windows.size() == 3);
+  // Twenty milliseconds of disagreement is a step. The clocks' ordinary disagreement over this call
+  // of about a second is their readings' rounding and a slewed clock's drift, some 2 ms together;
+  // the step that failed the case was 1,800. No larger, because a step back smaller than this is
+  // still judged by the wall readings.
+  constexpr i64 k_clock_step_ms = 20;
+  const i64 span_ms = (after_ns - before_ns) / 1'000'000;
+  const i64 moved_ms = (after - before) - span_ms;
+  const i64 opening_moved_ms =
+      (opening.wall_ms - before) - (opening.mono_ns - before_ns) / 1'000'000;
+  const bool stepped = std::abs(moved_ms) > k_clock_step_ms;
+  const bool opening_stepped = std::abs(opening_moved_ms) > k_clock_step_ms;
+  if (stepped && opening_stepped) {
+    MESSAGE("the system clock moved " << moved_ms << " ms against the steady clock in the flight, "
+                                      << opening_moved_ms << " ms of it before the first frame: "
+                                      << "the windows' order, gaps and total length are still "
+                                      << "checked, their place on the wall clock is not");
+  } else if (stepped) {
+    MESSAGE("the system clock moved " << moved_ms << " ms against the steady clock in the flight, "
+                                      << "after its first frame began: the windows are checked "
+                                      << "against the flight's steady length from its start, not "
+                                      << "against the wall clock read after it");
+  }
   for (u32 r = 0; r < 3; ++r) {
     const scene::MeasuredWindow& w = flight.windows[r];
     CHECK(w.repeat == r);
     CHECK(w.start_unix_ms <= w.end_unix_ms);
-    // The one wall reading is taken inside the call, so a window cannot start a millisecond (the
-    // wall clock's own rounding) before the call began or end after it returned.
-    CHECK(w.start_unix_ms >= before - 1);
-    CHECK(w.end_unix_ms <= after + 1);
     if (r > 0) CHECK(w.start_unix_ms - flight.windows[r - 1].end_unix_ms >= 249);
+    if (!stepped) {
+      // The one wall reading is taken inside the call, so a window cannot start a millisecond (the
+      // wall clock's own rounding) before the call began or end after it returned.
+      CHECK(w.start_unix_ms >= before - 1);
+      CHECK(w.end_unix_ms <= after + 1);
+      continue;
+    }
+    // One reading placed both ends, so it cancels: the two divisions' rounding is the millisecond.
+    CHECK(w.end_unix_ms - flight.windows[0].start_unix_ms <= span_ms + 1);
+    if (opening_stepped) continue;
+    // An opening whose clocks agree within `k_clock_step_ms` may still hold a step that small, on
+    // either side of the flight's reading: a small step there and a large one later must not fail.
+    // So the reading is known to that figure and the readings' rounding, and both bounds allow it.
+    CHECK(w.start_unix_ms >= before - k_clock_step_ms - 1);
+    CHECK(w.end_unix_ms <= opening.wall_ms + span_ms + k_clock_step_ms + 1);
   }
 }
 
