@@ -854,6 +854,9 @@ TEST_CASE("refused tiles: a tile the outermost ring puts nothing on is handed tw
   }
   REQUIRE_MESSAGE(twice >= 6u, "a wait began in the inner ring on a walk");
   CHECK(times == 18u + twice);
+  MESSAGE("a walk of six tiles, bare at the outermost ring: " << came.size() << " tiles came, "
+                                                              << twice << " handed twice, " << times
+                                                              << " hand-overs");
   CHECK(s.host.violations == 0u);
 }
 
