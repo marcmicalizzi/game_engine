@@ -199,7 +199,11 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
   are its own reflectance where the fit's bias is over zero, which is all but 10 of the 64 pairs of a
   roughness and a view (at those only the bias is checked, held at zero as the resolve holds it);
 - the one by two ramps is a half with the mirror on the horizon as α goes to 0, and across each end of a
-  ramp it moves by no more than the ramp does (0.86 of the ramp's step at the most in F0, 0.39 in α);
+  ramp it moves, **at the points walked**, by no more than the ramp does (0.86 of the ramp's step at the
+  most in F0, 0.39 in α). Those are slopes on this grid and no bound: with up to the side of a grazing view,
+  which the grid has not, it is 2.0 of the ramp's in F0 at n·v 0.1, 3.7 at 0.05 and 6.0 at 0.005, at
+  roughness 1 (arithmetic, apart from the case). The change still shrinks with the step taken across the
+  end, so the form has a kink there and never a step;
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
   an allowance across the azimuths of one over their number for each grid, which is argued in the case and
   not proved;
@@ -402,12 +406,18 @@ What it costs:
 - **A rough surface between a dielectric and a metal**, where the widened form is the nearer: over roughness
   0.8 and 1 the mean error is 0.069 at F0 0.08, where the widened form has 0.054 and the plain overlap
   0.085, and 0.056 at F0 0.12, where they have 0.047 and 0.094. If pictures show that band wrong, the lever
-  is the lower end of the ramp in F0, and it is moved only with pictures.
+  is the lower end of the ramp in F0, and it is moved only with pictures. Lowering it widens F0 0.04 as well,
+  where the plain overlap is the nearer in every mean printed; and the width by F0 starts at the same
+  constant, so the ramp needs one of its own first.
 - **The horizon's edge on a rough metal is too bright** under a sky brighter than the ground: at the table's
   view by 0.057 of the way from ground to sky at roughness 0.4, and by 0.100 at 0.5, where the form is the
   widened one. The plain overlap is too dark there, by 0.052, 0.088 and 0.125 at roughness 0.3, 0.4 and 0.5.
-- **At F0 0.2 the edge is too bright already at roughness 0.3**, by 0.0595, over the 0.03 that the second
-  part allows at F0 1; the plain overlap is 0.021 too dark there.
+- **At F0 0.2 the edge is worse, and the plain overlap is the nearer there at all five roughnesses.** The
+  form is too bright by 0.0595 at roughness 0.3, over the 0.03 that the second part allows at F0 1, by
+  0.0985 at 0.4 and by 0.1432 at 0.5, its largest error in the edge's table; the plain overlap is too dark
+  by 0.0208, 0.0466 and 0.0808. The second part asks at F0 1 alone, where the form is the nearer at all
+  five. **So the choice rests on the means**, where the form is nearer than the plain overlap or level with
+  it to the third decimal in 24 places of 24, and not on the edge.
 - Two constants chosen by hand, the ramps' ends, and the ten or so operations they take; the plain overlap
   has neither.
 
@@ -418,7 +428,10 @@ has drawn it, stage 1b is not started, and the tables that choose it are MSVC's 
 GCC or Clang. A traced hit and a clear coat follow it. A ray
 carried further for metals is R71's glossy stage. Stage 1b owes the form in single precision beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
-arguments are differences of nearly equal numbers.
+arguments are differences of nearly equal numbers. **The reference's closed form is not to be copied into
+single precision as it stands**: with every step rounded, at n·v 0.999, it is out by 0.045 near a level
+ceiling (roughness 0.5, tilt 179.9, azimuth 120) and by 0.11 near a level floor (roughness 0.8, tilt 0.3,
+azimuth 0; arithmetic, apart from the case, whose tilts go by 15 degrees and cannot see it).
 
 ## Not found
 
