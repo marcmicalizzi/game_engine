@@ -21,8 +21,9 @@
 // Writes `{"water_channels": [...], "dry": [...]}` — the blocks for the scene's `water_channels`,
 // and every link that carries no water with its reason — and prints one JSON line: links wet and
 // dry, stations and stations a kilometre, falls, jumps, stations over a bank (the count, the
-// worst, where), rises of the level by kind, and the cook's seconds a kilometre. `--scene-out`
-// also writes the scene with its `water_channels` replaced.
+// worst, where), the planner's courses inside a larger stream's flood bed (W450, each named on
+// stderr too), rises of the level by kind, and the cook's seconds a kilometre. `--scene-out` also
+// writes the scene with its `water_channels` replaced.
 #include "content_commands.h"
 
 #include <cstdio>
@@ -493,7 +494,8 @@ int flow_solve_command(int argc, char** argv) {
   f64 wet_m = 0, dry_m = 0, largest = 0, smallest_wet = 0;
   u32 lake_outlets = 0;  // W122: outlets of the plan's lakes that lose water, and what they lose
   f64 lake_loss = 0;
-  f64 flow_seconds = 0, solve_seconds = 0;
+  channels::CoursesInBeds in_beds;  // W450: every entry's, in the placements' order
+  f64 flow_seconds = 0, in_beds_seconds = 0, solve_seconds = 0;
   Vector<std::string> writers;  // what the blocks this cook writes declare (`derived_from`)
   const auto seconds_since = [](std::chrono::steady_clock::time_point from) {
     return std::chrono::duration<f64>(std::chrono::steady_clock::now() - from).count();
@@ -562,6 +564,15 @@ int flow_solve_command(int argc, char** argv) {
       if (!channels::network_flow(layer, plan.network, flow, error))
         return solve_fail(where + ": " + error);
       flow_seconds += seconds_since(began);
+      // W450: the courses inside a larger stream's flood bed, counted and named; nothing below
+      // reads them.
+      began = std::chrono::steady_clock::now();
+      const channels::CoursesInBeds inside = channels::courses_in_beds(layer, plan.network, flow);
+      in_beds_seconds += seconds_since(began);
+      for (const channels::CourseInBed& course : inside.courses)
+        std::fprintf(stderr, "flow solve: %s: %s\n", where.c_str(),
+                     channels::course_in_bed_text(course).c_str());
+      in_beds.add(inside);
       began = std::chrono::steady_clock::now();
       Vector<channels::SolvedLink> solved;
       if (!channels::solve_network(layer, plan.network, flow, ground, options, job_system.get(),
@@ -1033,6 +1044,9 @@ int flow_solve_command(int argc, char** argv) {
     over["line"] = JsonValue(totals.over_bank_line);
   }
   line["over_bank"] = std::move(over);
+  JsonValue courses = channels::courses_in_beds_json(in_beds);
+  courses["seconds"] = JsonValue(round3(in_beds_seconds));
+  line["in_beds"] = std::move(courses);
   JsonValue buried = JsonValue::object();
   buried["stations"] = JsonValue(totals.under_ground);
   buried["share"] =
