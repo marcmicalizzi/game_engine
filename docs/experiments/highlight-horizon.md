@@ -477,7 +477,7 @@ a test that a squared sine is at or under 1e-14, **with the squared lengths of t
 other side**. The second needs both lengths. A lobe of alpha 4e-8 seen along the surface has a Q as short as
 its alpha, and with |Q|² left out planes a right angle apart pass for one and the answer is 1 for 0. Past the
 guards the answer is 1 or 0 by the side the axis is on: all sky with the two normals one way, none with them
-opposed. So a level floor's share is all sky and a level ceiling's all ground, exactly.
+opposed. So a level floor is all sky and a level ceiling all ground, exactly.
 
 **What holds it.** `highlight_horizon_twin_tests.cpp`, with no device, against the double: 28 points with
 their figures, the table's grid at six F0s with n·v 0.999 beside it, tilts to 0.003 degrees from level, up
@@ -500,9 +500,9 @@ H · (S · sky + (1 − S) · ground): **too dark**, by H · S of the sky's ligh
 only sky it is **too bright**, by H · (1 − S) of the same. The crease cannot hide more ground than the
 1 − S there is, nor more sky than S, so either error is at most S(1 − S), a quarter of the sky's light less
 the ground's, and that only with the lobe cut in half by the horizon. It is exact on a level floor, whose S
-is 1 and which has no ground to hide. Taking the one extreme or the
-other by the side of the horizon the lobe leans to would cost a few operations, and was not done: no sum of
-the lobe under a crease and a horizon at once stands behind it yet.
+is 1 and which has no ground to hide. Taking the one extreme or the other by the side of the horizon the
+lobe leans to would cost a few operations, and was not done: no sum of the lobe under a crease and a horizon
+at once stands behind it yet.
 
 **The two ramps are the whole answer to roughness.** The design ended with one step more, a blend by α of
 this light towards R458's own read along the lobe. Stage 1a had weighed that [blend](#derived-here) against
