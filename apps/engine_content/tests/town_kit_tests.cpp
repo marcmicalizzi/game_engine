@@ -286,7 +286,7 @@ TEST_CASE(
   REQUIRE(classes != nullptr);
   constexpr std::pair<const char*, u32> k_premise[] = {{"house", 9}, {"small", 2}, {"landmark", 1}};
   for (const auto& [name, meshes] : k_premise) {
-    CAPTURE(name);
+    CAPTURE(std::string(name));  // a pointer is printed as an address
     const JsonValue* c = classes->find(name);
     REQUIRE(c != nullptr);
     REQUIRE(number(*c, "meshes") == meshes);
@@ -418,7 +418,7 @@ TEST_CASE(
   }
   CHECK(times[0] == 1);
   for (const ExpectedTown& e : k_expected_town) {
-    CAPTURE(e.spread.name);
+    CAPTURE(std::string(e.spread.name));
     const std::vector<u32>& members = of_class[e.spread.name];
     REQUIRE(members.size() == e.spread.share);
     for (const u32 i : members) {
