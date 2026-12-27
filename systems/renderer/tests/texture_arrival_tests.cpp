@@ -679,8 +679,34 @@ u32 level_asked(V2 dx, V2 dy, u32 width, u32 height) {
   return lambda <= 0.0 ? 0u : static_cast<u32>(std::floor(lambda));
 }
 
-enum class Kind : u32 { healthy, sliver, line, point };
-constexpr u32 k_kinds = 4;
+// `hit_density_floor` (hit_shade.slang) in f64: the least length in UV of a hit's derivatives, a
+// unit of footprint, for a triangle's edges `a` and `b` and its UV edges as sampled. `share` is
+// that file's `k_hit_density_share`. The edges are in whole steps of the grid, so a triangle it
+// closes has no area here. In the shader the area is a rounding there, over 0 or not, and no
+// rounding takes the floor under the edges' stretch: this is the finest it can ask for.
+f64 floor_per_unit(V3 a, V3 b, V2 h1, V2 h2, f64 share) {
+  const auto stretch2 = [](V3 edge, V2 h) {
+    const f64 length2 = dot3(edge, edge);
+    return length2 > 0.0 ? (h.u * h.u + h.v * h.v) / length2 : 0.0;
+  };
+  const V3 normal = cross3(a, b);
+  const f64 area2 = dot3(normal, normal);
+  const V3 u = b * h1.u - a * h2.u;
+  const V3 v = b * h1.v - a * h2.v;
+  f64 mean2 = area2 > 0.0 ? (dot3(u, u) + dot3(v, v)) / area2 : 0.0;
+  mean2 = std::max(mean2, stretch2(a, h1));
+  mean2 = std::max(mean2, stretch2(b, h2));
+  mean2 = std::max(mean2, stretch2(b - a, V2{h2.u - h1.u, h2.v - h1.v}));
+  return std::sqrt(mean2 * share);
+}
+
+// The share the density takes: a sixteenth, squared, of the mean of two squares.
+constexpr f64 k_density_share =
+    1.0 / (2.0 * texture::k_sampler_max_anisotropy * texture::k_sampler_max_anisotropy);
+
+// The grid closes the last two: `pair` has two corners on one place of it, `row` three on a line.
+enum class Kind : u32 { healthy, sliver, line, point, pair, row };
+constexpr u32 k_kinds = 6;
 
 }  // namespace
 
@@ -689,11 +715,15 @@ constexpr u32 k_kinds = 4;
 // millimetre), placed by a random turn and three scales, seen through a random pixel of a 320 x 200
 // view. The pixel's derivatives are exact, those of the plane through the grid's corners. The hit
 // is hit_shade.slang's width in f64, with `hit_density_floor`, along a path at least as long as the
-// eye is far. Not held here: the shader's own f32 arithmetic (the device's reflected quad is), and
-// a texture transform of two unequal scales at a hit, where the width without the floor already
-// disagrees with the density (texture.md, item 6).
+// eye is far. A third of the trials are triangles the grid closes, which a ray alone meets: their
+// hit is given no width of its own, so what it asks for is the floor's alone, the finest a rounding
+// can leave it. Where the floor decides it is held to the density itself, both ways. Not held here:
+// the shader's own f32 arithmetic (the device's reflected quad is), a texture transform of two
+// unequal scales at a hit, where the width without the floor already disagrees with the density
+// (texture.md, item 6), and a pixel of a closed triangle under traced primaries (the same item's
+// limits).
 TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than the density keeps") {
-  constexpr u32 k_trials = 20'000;
+  constexpr u32 k_trials = 30'000;
   constexpr f64 k_focal = 192.1;  // 200 rows over 55 degrees
   constexpr f64 k_half_w = 160.0;
   constexpr f64 k_half_h = 100.0;
@@ -708,11 +738,12 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
   Dice dice{0x445};
   u32 finer_seen = 0;
   u32 finer_met = 0;
-  u32 closed = 0;                      // the grid left it no area: no pixel, and in no density
+  u32 apart = 0;  // the density is not the floor where the floor decides, or is under it anywhere
   u32 trials[k_kinds] = {};
-  u32 coarse[k_kinds] = {};            // kept past level 0
-  u32 unbounded[k_kinds] = {};         // a density of 0
-  u32 minor_unbounded[k_kinds] = {};   // and by the rule the bound has without the switch
+  u32 closed[k_kinds] = {};           // the grid left it no area: a ray alone meets it
+  u32 coarse[k_kinds] = {};           // kept past level 0
+  u32 unbounded[k_kinds] = {};        // a density of 0
+  u32 minor_unbounded[k_kinds] = {};  // and by the rule the bound has without the switch
   u32 finer_without_floor[k_kinds] = {};
   for (u32 trial = 0; trial < k_trials; ++trial) {
     const Kind kind = static_cast<Kind>(trial % k_kinds);
@@ -731,14 +762,33 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
       const f64 aside_m = dice.over(1e-4, 1e-2);
       second = first * along_first + second * (aside_m / size);
     }
-    const V3 corners[3] = {origin, origin + first, origin + second};
+    V3 corners[3] = {origin, origin + first, origin + second};
+    const bool to_close = kind == Kind::pair || kind == Kind::row;
+    if (to_close) {
+      // Whole steps of the grid along one line, and each corner under a third of a step off its
+      // place, so that the float triangle has an area and the grid's has none.
+      const auto whole = [&](f64 lo, f64 hi) { return std::floor(dice.between(lo, hi + 1.0)); };
+      const V3 from{whole(2e4, 4e4), whole(2e4, 4e4), whole(2e4, 4e4)};
+      const V3 stride{whole(1.0, 40.0), whole(-40.0, 40.0), whole(-40.0, 40.0)};
+      const f64 nearer = whole(1.0, 20.0);
+      const f64 last = nearer + whole(1.0, 20.0);
+      // A pair is the first two corners or the last two.
+      const f64 middle = kind == Kind::row ? nearer : dice.unit() < 0.5 ? 0.0 : last;
+      const f64 places[3] = {0.0, middle, last};
+      for (u32 k = 0; k < 3; ++k) {
+        const V3 off{dice.between(-0.3, 0.3), dice.between(-0.3, 0.3), dice.between(-0.3, 0.3)};
+        corners[k] = (from + stride * places[k] + off) * (16.0 / 65'535.0);
+      }
+    }
     const auto eighths = [&](u32 most) {
       return std::floor(dice.between(0.0, static_cast<f64>(most) + 1.0)) / 8.0;
     };
     V2 uvs[3];
     const V2 along{eighths(7), eighths(7) + 0.125};
+    // Half of the closed triangles have their UVs on a line too, as a built mesh's often do.
+    const bool on_a_line = kind == Kind::line || (to_close && dice.unit() < 0.5);
     for (u32 k = 0; k < 3; ++k) {
-      if (kind == Kind::line) {
+      if (on_a_line) {
         uvs[k] = along * (static_cast<f64>(k) + std::floor(dice.between(0.0, 2.0)) * 2.0);
       } else if (kind == Kind::point) {
         uvs[k] = along;
@@ -752,9 +802,9 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
     const Vec2 wide_uv[3] = {Vec2{0.0f, 0.0f}, Vec2{32768.0f, 0.0f}, Vec2{0.0f, 32768.0f}};
     for (u32 v = 0; v < 6; ++v) {
       const V3 c = corners[v % 3];
-      lod.mesh.vertices.push_back(v < 3 ? wide[v]
-                                        : Vec3{static_cast<f32>(c.x), static_cast<f32>(c.y),
-                                               static_cast<f32>(c.z)});
+      lod.mesh.vertices.push_back(
+          v < 3 ? wide[v]
+                : Vec3{static_cast<f32>(c.x), static_cast<f32>(c.y), static_cast<f32>(c.z)});
       geometry::VertexAttributes attributes;
       attributes.uv_half2 = geometry::encode_half2(
           v < 3 ? wide_uv[v]
@@ -819,9 +869,8 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
     };
     const auto on_grid = [&](u32 vertex) {
       const auto axis = [&](u32 k, f32 from) {
-        return static_cast<f64>(from) +
-               static_cast<f64>(lod.mesh.quantized[vertex * 3 + k]) *
-                   static_cast<f64>(lod.mesh.quant_scale);
+        return static_cast<f64>(from) + static_cast<f64>(lod.mesh.quantized[vertex * 3 + k]) *
+                                            static_cast<f64>(lod.mesh.quant_scale);
       };
       return V3{axis(0, lod.mesh.quant_origin.x), axis(1, lod.mesh.quant_origin.y),
                 axis(2, lod.mesh.quant_origin.z)};
@@ -854,10 +903,8 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
                 static_cast<f64>(to[1]) - static_cast<f64>(from[1]),
                 static_cast<f64>(to[2]) - static_cast<f64>(from[2])};
     };
-    if (!(length3(cross3(steps(4), steps(5))) > 0.0)) {
-      ++closed;
-      continue;
-    }
+    const bool shut = !(length3(cross3(steps(4), steps(5))) > 0.0);
+    closed[slot] += shut ? 1u : 0u;
     const V3 a = turned(steps(4) * static_cast<f64>(lod.mesh.quant_scale));
     const V3 b = turned(steps(5) * static_cast<f64>(lod.mesh.quant_scale));
     const V3 normal = cross3(a, b);
@@ -887,7 +934,7 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
     const V3 at = world(seen_local);
     const V3 through = at * (1.0 / at.z);
     const f64 facing = dot3(normal, through);
-    if (facing != 0.0) {
+    if (!shut && facing != 0.0) {
       const auto moved = [&](V3 step) {
         const V3 dp = (step - through * (dot3(normal, step) / facing)) * at.z;
         const f64 alpha = dot3(cross3(dp, b), normal) / (area_m * area_m);
@@ -899,20 +946,28 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
       finer_seen += asked < kept ? 1u : 0u;
     }
 
-    // The hit: shade_hit's width, then the floor.
+    // The hit: shade_hit's width, then the floor, on the mesh's own edges over the instance's
+    // largest axis scale.
     const f64 path = length3(at) * dice.between(1.0, 3.0);
     const f64 footprint_m = path / k_focal;
     const f64 area_uv = std::fabs(e1.u * e2.v - e1.v * e2.u);
-    const f64 spread = footprint_m * std::sqrt(area_uv / area_m);
+    const f64 spread = shut ? 0.0 : footprint_m * std::sqrt(area_uv / area_m);
     V2 dx = sampled(V2{spread, 0.0});
     V2 dy = sampled(V2{0.0, spread});
     finer_without_floor[slot] += level_asked(dx, dy, width, height) < kept ? 1u : 0u;
     if (h1.u != 0.0 || h1.v != 0.0 || h2.u != 0.0 || h2.v != 0.0) {
-      const V3 along_u = b * h1.u - a * h2.u;
-      const V3 along_v = b * h1.v - a * h2.v;
-      const f64 floor_uv =
-          footprint_m * std::sqrt((dot3(along_u, along_u) + dot3(along_v, along_v)) / 512.0) /
-          area_m;
+      const f64 per_m = floor_per_unit(steps(4), steps(5), h1, h2, k_density_share) /
+                        static_cast<f64>(lod.mesh.quant_scale);
+      // The mesh's other triangle, 32,768 repeats over 16 m and over 16 times the root of 2: what
+      // the mesh has where the trial's is denser still.
+      const f64 wide_per_m = 32'768.0 / std::sqrt(2.0) * static_cast<f64>(uv_scale) /
+                             (65'535.0 * static_cast<f64>(lod.mesh.quant_scale));
+      const bool decides = kind == Kind::line || shut;  // the lesser singular value is 0
+      apart += density < std::min(per_m, wide_per_m) * (1.0 - 1e-9) ||
+                       (decides && density > per_m * (1.0 + 1e-9))
+                   ? 1u
+                   : 0u;
+      const f64 floor_uv = footprint_m * per_m / std::exp2(reach.log2_scale);
       const V2 one_u = sampled(V2{1.0, 0.0}) * (1.0 / static_cast<f64>(uv_scale));
       const V2 one_v = sampled(V2{0.0, 1.0}) * (1.0 / static_cast<f64>(uv_scale));
       if (std::hypot(dx.u, dx.v) < floor_uv) dx = one_u * floor_uv;
@@ -924,26 +979,38 @@ TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than th
   const u32 sliver = static_cast<u32>(Kind::sliver);
   const u32 line = static_cast<u32>(Kind::line);
   const u32 point = static_cast<u32>(Kind::point);
-  MESSAGE("kept past level 0: healthy " << coarse[healthy] << " of " << trials[healthy]
-                                        << ", slivers " << coarse[sliver] << " of "
-                                        << trials[sliver] << ", UVs on a line " << coarse[line]
-                                        << " of " << trials[line] << "; closed by the grid "
-                                        << closed << "; without the floor a hit asks finer at "
-                                        << finer_without_floor[line] << " on a line and "
-                                        << finer_without_floor[sliver] << " slivers");
-  // What the case is about came up: triangles of three kinds the bound holds past level 0; UVs on a
-  // line that the rule without the switch holds whole; and hits on them that, with no floor, ask
-  // for a level the bound does not keep.
+  const u32 pair = static_cast<u32>(Kind::pair);
+  const u32 row = static_cast<u32>(Kind::row);
+  const std::string names[k_kinds] = {
+      "healthy", "slivers", "UVs on a line", "UVs on a point", "a pair on one place", "a row"};
+  for (u32 k = 0; k < k_kinds; ++k) {
+    MESSAGE(names[k] << ": " << trials[k] << " trials, " << closed[k] << " closed by the grid, "
+                     << coarse[k] << " kept past level 0, " << finer_without_floor[k]
+                     << " asked finer by a hit without the floor");
+  }
+  // What the case is about came up: triangles of five kinds the bound holds past level 0, the last
+  // two closed by the grid every time; UVs on a line that the rule without the switch holds whole;
+  // and hits on them, and on the closed ones, that with no floor ask for a level the bound does not
+  // keep.
   REQUIRE(coarse[healthy] > 0);
   REQUIRE(coarse[sliver] > 0);
   REQUIRE(coarse[line] > 0);
-  REQUIRE(minor_unbounded[line] >= trials[line]);
+  REQUIRE(minor_unbounded[line] == trials[line]);
   REQUIRE(trials[point] > 0);
   REQUIRE(finer_without_floor[line] > 0);
+  for (const u32 k : {pair, row}) {
+    CAPTURE(names[k]);
+    REQUIRE(closed[k] == trials[k]);
+    REQUIRE(coarse[k] > 0);
+    REQUIRE(finer_without_floor[k] > 0);
+  }
   // And the rule.
   CHECK(finer_seen == 0);
   CHECK(finer_met == 0);
+  CHECK(apart == 0);
   CHECK(unbounded[line] == 0);
+  CHECK(unbounded[pair] == 0);
+  CHECK(unbounded[row] == 0);
   CHECK(unbounded[point] == trials[point]);
   CHECK(coarse[point] == 0);
 }
@@ -991,7 +1058,8 @@ TEST_CASE("texture hit floor: the simplified rocks leave level 0 with the switch
       for (const PlacementTexture& texture : built.textures) {
         const f64 density = built.source.texture_least_density[texture.image];
         MESSAGE("rock " << x << " " << z << " image " << texture.image << " with the switch "
-                        << (on ? "on: " : "off: ") << density << " repeats a metre at the least");
+                        << std::string(on ? "on: " : "off: ") << density
+                        << " repeats a metre at the least");
         if (on) {
           CHECK(density > 1.0 / 147.0);
         } else {

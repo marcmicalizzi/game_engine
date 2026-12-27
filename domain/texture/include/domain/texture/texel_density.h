@@ -85,8 +85,10 @@ void measure_cluster_density(const geometry::ClusterLodMesh& lod,
 // square of its two singular values, on the 16-bit grid where the mesh has one (the positions a
 // pixel and a hit are shaded from). A sampler of at most `k_sampler_max_anisotropy` taps reads no
 // finer than its longer axis over that, and the longer axis is at least D, so a triangle whose UVs
-// lie on a line has a density over 0; one whose UVs are one point keeps 0. It is right only for a
-// reader that samples so: a ray's hit does with `gfx::k_spec_hit_density_floor` and not without
+// lie on a line has a density over 0; one whose UVs are one point keeps 0. One the grid leaves no
+// area, which a ray still meets, counts at its edges' greatest stretch in place of `D` over the
+// root of 2, and not at all with its three corners on one place. It is right only for a reader that
+// samples so: a ray's hit does with `gfx::k_spec_hit_density_floor` and not without
 // (texture.md, "Stage 1: the bound, built", item 6).
 enum class LeastDensity : u8 { minor, anisotropic };
 

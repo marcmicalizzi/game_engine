@@ -175,11 +175,17 @@ geometry::ClusterLodMesh triangles_of(std::span<const Corner> corners, bool grid
   return lod;
 }
 
-f64 least_of(const geometry::ClusterLodMesh& lod, LeastDensity rule) {
+// `uv_scale` is the material's texture transform's.
+f64 least_of(const geometry::ClusterLodMesh& lod, LeastDensity rule,
+             Vec2 uv_scale = Vec2{1.0f, 1.0f}) {
   geometry::ClusterFileMaterial material;
   material.base_color_image = 0;
+  geometry::TextureSlotSampling slots[geometry::k_material_slots];
+  slots[geometry::k_slot_base_color].transform.scale = uv_scale;
+  const geometry::ClusterFileMaterialSampling sampling =
+      geometry::encode_material_sampling(slots, 1.0f);
   Vector<f64> least;
-  least_cluster_density(lod, {}, {&material, 1}, {}, 1, least, rule);
+  least_cluster_density(lod, {}, {&material, 1}, {&sampling, 1}, 1, least, rule);
   REQUIRE(least.size() == 1);
   return least[0];
 }
@@ -214,13 +220,13 @@ TEST_CASE("texel density: UVs on a line have a sixteenth of the mean stretch and
 // The positions a pixel is shaded from are the grid's. The first triangle spans 65,535 steps of
 // 1/64 m, so every position on the grid is exact in a float; its UVs are dense enough that it never
 // decides against the second, which is a few steps wide.
-TEST_CASE("texel density: the anisotropic rule measures the grid and leaves out what it closes") {
+TEST_CASE("texel density: the anisotropic rule takes the grid and by its edges what it closes") {
   const Corner wide[3] = {{Vec3{0.0f, 0.0f, 0.0f}, Vec2{0.0f, 0.0f}},
                           {Vec3{1023.984375f, 0.0f, 0.0f}, Vec2{32768.0f, 0.0f}},
                           {Vec3{0.0f, 0.0f, 512.0f}, Vec2{0.0f, 32768.0f}}};
   const f64 alone = least_of(triangles_of(wide, true), LeastDensity::anisotropic);
   REQUIRE(alone > 31.0);
-  const auto beside_wide = [&](const Corner (&small_one)[3], bool grid) {
+  const auto beside_wide = [&](const Corner(&small_one)[3], bool grid) {
     const Corner both[6] = {wide[0], wide[1], wide[2], small_one[0], small_one[1], small_one[2]};
     return triangles_of(both, grid);
   };
@@ -242,21 +248,54 @@ TEST_CASE("texel density: the anisotropic rule measures the grid and leaves out 
   CHECK(measured == doctest::Approx(64.0 / 3.0).epsilon(1e-12));
   CHECK(measured == least_of(beside_wide(snapped, false), LeastDensity::anisotropic));
 
-  // A millimetre across is one place on the grid. No pixel covers it, and a ray that meets it reads
-  // the coarsest level, but for UVs on a point, where it reads level 0.
+  // The second triangle's corners in whole steps from its first, along x and along z.
+  const auto steps_of = [](const geometry::ClusterLodMesh& lod, u32 corner, u32 axis) {
+    return i32{lod.mesh.quantized[(3 + corner) * 3 + axis]} - i32{lod.mesh.quantized[9 + axis]};
+  };
+
+  // A millimetre across is one place on the grid. A ray that meets it reads a whole repeat, a level
+  // always held, but for UVs on a point, where it reads level 0; and a transform that scales the
+  // one direction its UVs have by 0 makes a point of them.
   Corner closed[3] = {{Vec3{10.0f, 0.0f, 10.0f}, Vec2{0.0f, 0.0f}},
                       {Vec3{10.001f, 0.0f, 10.0f}, Vec2{1.0f, 0.0f}},
                       {Vec3{10.0f, 0.0f, 10.001f}, Vec2{2.0f, 0.0f}}};
   const geometry::ClusterLodMesh gone = beside_wide(closed, true);
   for (u32 k = 1; k < 3; ++k) {
     for (u32 axis = 0; axis < 3; ++axis)
-      REQUIRE(gone.mesh.quantized[(3 + k) * 3 + axis] == gone.mesh.quantized[9 + axis]);
+      REQUIRE(steps_of(gone, k, axis) == 0);
   }
   CHECK(least_of(gone, LeastDensity::minor) == 0.0);
   CHECK(least_of(gone, LeastDensity::anisotropic) == alone);
+  CHECK(least_of(gone, LeastDensity::anisotropic, Vec2{0.0f, 1.0f}) == 0.0);
   for (Corner& corner : closed)
     corner.uv = Vec2{0.5f, 0.5f};
   CHECK(least_of(beside_wide(closed, true), LeastDensity::anisotropic) == 0.0);
+
+  // Two corners on one place, one repeat apart, and the third a metre off with the first's UV. The
+  // hit's area there is a rounding, so it can ask for as fine as the edges say: the metre from the
+  // second corner to the third holds one repeat, 1 over the root of 512 a metre.
+  const Corner pair[3] = {{Vec3{10.0f, 0.0f, 10.0f}, Vec2{0.0f, 0.0f}},
+                          {Vec3{10.001f, 0.0f, 10.0f}, Vec2{1.0f, 0.0f}},
+                          {Vec3{10.0f, 0.0f, 11.0f}, Vec2{0.0f, 0.0f}}};
+  const geometry::ClusterLodMesh paired = beside_wide(pair, true);
+  REQUIRE(steps_of(paired, 1, 0) == 0);
+  REQUIRE(steps_of(paired, 1, 2) == 0);
+  REQUIRE(steps_of(paired, 2, 2) == 64);
+  CHECK(least_of(paired, LeastDensity::anisotropic) ==
+        doctest::Approx(0.044194173824159220).epsilon(1e-12));
+  CHECK(least_of(paired, LeastDensity::anisotropic, Vec2{0.0f, 1.0f}) == 0.0);
+
+  // Three places on a line, a half metre apart, a repeat between the first two and half a one
+  // between the others: the greatest of 2, 1.5 and 1 repeats a metre, over the root of 512.
+  const Corner row[3] = {{Vec3{10.0f, 0.0f, 10.0f}, Vec2{0.0f, 0.0f}},
+                         {Vec3{10.5f, 0.0f, 10.0f}, Vec2{1.0f, 0.0f}},
+                         {Vec3{11.0f, 0.0f, 10.001f}, Vec2{1.5f, 0.0f}}};
+  const geometry::ClusterLodMesh in_a_row = beside_wide(row, true);
+  REQUIRE(steps_of(in_a_row, 1, 0) == 32);
+  REQUIRE(steps_of(in_a_row, 2, 0) == 64);
+  REQUIRE(steps_of(in_a_row, 2, 2) == 0);
+  CHECK(least_of(in_a_row, LeastDensity::anisotropic) ==
+        doctest::Approx(0.088388347648318440).epsilon(1e-12));
 }
 
 TEST_CASE("texel density: needed_side rounds up to a power of two and gives up past the largest") {

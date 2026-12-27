@@ -204,33 +204,53 @@ F3 grid_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
             static_cast<f64>(q[2]) - static_cast<f64>(p[2])};
 }
 
+// The squared stretch of one edge, its UV length over its length: 0 for one of no length.
+f64 edge_stretch2(const F3& edge, f64 u, f64 v) noexcept {
+  const f64 length2 = squared_length(edge);
+  return length2 > 0.0 ? (u * u + v * v) / length2 : 0.0;
+}
+
 // The density of one triangle for one slot, per unit of its edges a and b, `area2` the squared
-// length of their cross product (over 0): max(lesser singular value, D / 16), D the root mean
-// square of the two. `add_triangle`'s terms, but each taken as the squares it is made of, so none
-// cancels: B is |h1.x b - h2.x a|^2 + |h1.y b - h2.y a|^2 for the scaled UV edges h1, h2, and over
-// `area2` is the sum of the squared singular values. The hit's floor (hit_shade.slang,
-// `hit_density_floor`) is the same expression.
-f64 anisotropic_density(const F3& a, const F3& b, f64 area2, Vec2 e1, Vec2 e2, f64 scale_u,
-                        f64 scale_v) noexcept {
-  const f64 u1 = static_cast<f64>(e1.x) * scale_u, v1 = static_cast<f64>(e1.y) * scale_v;
-  const f64 u2 = static_cast<f64>(e2.x) * scale_u, v2 = static_cast<f64>(e2.y) * scale_v;
+// length of their cross product, (u1, v1) and (u2, v2) their scaled UV edges: max(lesser singular
+// value, D / 16), D the root mean square of the two. `add_triangle`'s terms, but each taken as the
+// squares it is made of, so none cancels: B is |u1 b - u2 a|^2 + |v1 b - v2 a|^2, and over `area2`
+// is the sum of the squared singular values, `mean2`.
+//
+// **That sum is no less than any edge's own stretch squared**, since no direction is stretched by
+// more than the larger singular value. For a triangle with an area the three edges add nothing;
+// for one the grid closes they are all there is. They are in the expression because the hit's
+// floor needs them: in 32 bits a closed triangle's area is a rounding, over 0 or not as it falls,
+// and only the edges bound what the quotient above says of it. **The floor is this expression, term
+// for term** (hit_shade.slang, `hit_density_floor`), less the lesser singular value, which a hit's
+// own width is never under.
+f64 anisotropic_density(const F3& a, const F3& b, f64 area2, f64 u1, f64 v1, f64 u2,
+                        f64 v2) noexcept {
   const F3 along_u{u1 * b.x - u2 * a.x, u1 * b.y - u2 * a.y, u1 * b.z - u2 * a.z};
   const F3 along_v{v1 * b.x - v2 * a.x, v1 * b.y - v2 * a.y, v1 * b.z - v2 * a.z};
   const f64 sum = squared_length(along_u) + squared_length(along_v);
-  const f64 uv_area = u1 * v2 - v1 * u2;
-  const f64 uv_area2 = uv_area * uv_area;
-  f64 disc = sum * sum - 4.0 * area2 * uv_area2;
-  disc = disc > 0.0 ? disc : 0.0;
-  const f64 denominator = sum + std::sqrt(disc);
-  const f64 lesser = denominator > 0.0 ? 2.0 * uv_area2 / denominator : 0.0;
-  const f64 share = sum / (2.0 * k_sampler_max_anisotropy * k_sampler_max_anisotropy * area2);
+  f64 mean2 = area2 > 0.0 ? sum / area2 : 0.0;
+  mean2 = std::max(mean2, edge_stretch2(a, u1, v1));
+  mean2 = std::max(mean2, edge_stretch2(b, u2, v2));
+  mean2 = std::max(mean2, edge_stretch2(F3{b.x - a.x, b.y - a.y, b.z - a.z}, u2 - u1, v2 - v1));
+  const f64 share = mean2 / (2.0 * k_sampler_max_anisotropy * k_sampler_max_anisotropy);
+  f64 lesser = 0.0;
+  if (area2 > 0.0) {
+    const f64 uv_area = u1 * v2 - v1 * u2;
+    const f64 uv_area2 = uv_area * uv_area;
+    f64 disc = sum * sum - 4.0 * area2 * uv_area2;
+    disc = disc > 0.0 ? disc : 0.0;
+    const f64 denominator = sum + std::sqrt(disc);
+    lesser = denominator > 0.0 ? 2.0 * uv_area2 / denominator : 0.0;
+  }
   return std::sqrt(share > lesser ? share : lesser);
 }
 
 // **On the 16-bit grid** where the mesh has one, which is where a pixel and a ray's hit read a
 // triangle's corners. A triangle with no area there is drawn by no pixel, but a ray meets the float
-// one: with its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it reads
-// the coarsest level (`hit_density_floor`), so it is left out.
+// one. With its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it counts
+// at its edges' stretch, the finest its hit can ask for; and with all three corners on one place it
+// has no edge, its hit reads a whole repeat of the texture (`hit_density_floor`), a level the bound
+// always keeps, and it is left out.
 void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32> cluster_material,
                        std::span<const MaterialSlots> materials, Vector<f64>& out) {
   Vector<u8> sampled;
@@ -261,20 +281,23 @@ void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32>
       const F3 a = on_grid ? grid_edge(mesh, v[0], v[1]) : float_edge(mesh, v[0], v[1]);
       const F3 b = on_grid ? grid_edge(mesh, v[0], v[2]) : float_edge(mesh, v[0], v[2]);
       const f64 area2 = squared_length(cross_of(a, b));
-      if (!(area2 > 0.0)) {
-        const bool point = e1.x == 0.0f && e1.y == 0.0f && e2.x == 0.0f && e2.y == 0.0f;
-        if (!on_grid || !point) continue;
-        const F3 met = cross_of(float_edge(mesh, v[0], v[1]), float_edge(mesh, v[0], v[2]));
-        if (!(squared_length(met) > 0.0)) continue;
-      }
+      const bool closed = !(area2 > 0.0);
+      if (closed && !on_grid) continue;  // no area at all: nothing draws it or meets it
+      const bool one_place = closed && !(squared_length(a) > 0.0) && !(squared_length(b) > 0.0);
+      const bool met = !closed || squared_length(cross_of(float_edge(mesh, v[0], v[1]),
+                                                          float_edge(mesh, v[0], v[2]))) > 0.0;
       for (u32 s = 0; s < geometry::k_material_slots; ++s) {
         const i32 image = slots.image[s];
         if (image < 0 || static_cast<u32>(image) >= out.size()) continue;
         const u32 i = static_cast<u32>(image);
-        const f64 density = area2 > 0.0 ? anisotropic_density(a, b, area2, e1, e2,
-                                                              slots.scale_u[s], slots.scale_v[s]) /
-                                              step
-                                        : 0.0;
+        // The UV edges as the slot scales them: a scale of 0 makes a point of any of them.
+        const f64 u1 = static_cast<f64>(e1.x) * slots.scale_u[s];
+        const f64 v1 = static_cast<f64>(e1.y) * slots.scale_v[s];
+        const f64 u2 = static_cast<f64>(e2.x) * slots.scale_u[s];
+        const f64 v2 = static_cast<f64>(e2.y) * slots.scale_v[s];
+        const bool point = u1 == 0.0 && v1 == 0.0 && u2 == 0.0 && v2 == 0.0;
+        if (point ? !met : one_place) continue;
+        const f64 density = anisotropic_density(a, b, area2, u1, v1, u2, v2) / step;
         if (sampled[i] == 0 || density < out[i]) out[i] = density;
         sampled[i] = 1;
       }

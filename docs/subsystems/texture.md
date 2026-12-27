@@ -1039,9 +1039,16 @@ ceiling and decides nothing ADR-0063 leaves open.
      triangles alone: they read coarser, where they shimmered. The bounce's hit reads the resident
      top, as before.
    - **It is measured on the 16-bit grid**, since a sliver's edges on the grid can differ from the
-     float ones by more than the margin covers. A triangle the grid gives no area is drawn by no
-     pixel; a ray that meets it reads the coarsest level, always held, so it is left out, unless its
-     UVs are a point.
+     float ones by more than the margin covers. **A triangle the grid closes** is still met by a
+     ray, and in the shader's 32 bits its area is a rounding, over 0 or not as it falls. So both
+     sides hold `D² · 2` to no less than any edge's own stretch, its UV length over its length,
+     squared: true of every triangle with an area, where it changes nothing, and all a closed one
+     has. The density counts it at that, and the floor, the same expression term for term on the
+     mesh's own corners, is never under it. With its three corners on one place it has no edge: its
+     hit reads a whole repeat, a level always held, and it is left out, unless its UVs are a point.
+     Counting closed triangles lowers the density of 188 of that world's textures, 64 of them by
+     more than the margin: that is the rule becoming right, since a hit there could read finer than
+     the level kept. The textures given a density are the same ones.
    - **Off, nothing of it is there**: the density is the function it was, no pipeline is given the
      constant, and the driver drops the test. **Set it before the load**: the density is measured
      then and the pipelines are made with it, so a change between the two draws hits finer than the
@@ -1063,12 +1070,11 @@ ceiling and decides nothing ADR-0063 leaves open.
      wind-posed meshes share is whole while one of them is posed.
    - **Held by** `texel_density_tests.cpp` (the rule by hand, and the grid) and, with no device,
      `texture_arrival_tests.cpp`: "no pixel and no hit asks for a finer level than the density
-     keeps", over random triangles, whose hit is the shader's formula written again in f64; the
-     sampler's taps; the simplified rocks. On a device `texture_tests.cpp`, a stretched quad seen
-     directly and in a mirror, which holds that the shader has the floor and not its size (the hit
-     asks for level 5 where level 1 is kept), and `mesh_texture_tests.cpp`, the simplified rocks
-     from 40 km.
-
+     keeps", over random triangles, a third of them closed by the grid, whose hit is the shader's
+     formula written again in f64; the sampler's taps; the simplified rocks. On a device
+     `texture_tests.cpp`, a stretched quad seen directly and in a mirror, which holds that the
+     shader has the floor and not its size (the hit asks for level 5 where level 1 is kept), and
+     `mesh_texture_tests.cpp`, the simplified rocks from 40 km.
 **The readers that name level 0**, as above: the alpha-tested base colours are not held by level
 at all; the bounce's hit colour (`gi_update.slang`'s `sample_material`) reads the resident top of
 the others, a mean of what it read before; the reference path tracer settles every texture whole
