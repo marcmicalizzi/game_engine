@@ -587,7 +587,8 @@ TEST_CASE("renderer: the sun pass asks for a normal a detail map tilted, byte fo
       const u32 moved = differing(own, passed.shot(above(1.0), k_shaded));
       MESSAGE("lit but for their own ground: " << leaked << " of " << k_width * k_height
                                                << "; moved by the sun pass: " << moved);
-      CHECK(leaked > k_width * k_height / 10u);
+      REQUIRE_MESSAGE(leaked > k_width * k_height / 10u,
+                      "the detail's slopes face a sun that the ground itself hides");
       CHECK(moved == 0u);
     }
   }
