@@ -1613,7 +1613,9 @@ The width is the bound because it is the bed's own number and no new one: a stra
 degrees or more to the larger stream is across the bed before it has gone that far along it. The
 clipped step is for a larger stream that winds, where the nearest place jumps from one limb to the
 next. A tributary that runs a long way in its own trunk's bed before they join is counted, for that
-is the same fault; so is a dry link, whose cut is laid all the same. **Not counted**: an author's
+is the same fault; so is a dry link, whose cut is laid all the same. **Not counted**: a course that
+leaves the bed or ends in it before it has gone as far as the bed is wide, however near the larger
+stream it runs (100 m of course is none in a bed of 100 m, a stream 33 m wide); an author's
 line, which has no flood bed and is no link; two entries' links against each other; and, since a bed
 closes to the channel's width at each end of its link, a course beside a junction can come out as
 two, or a piece of it too short to count be left out.
