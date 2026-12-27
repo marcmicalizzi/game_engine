@@ -44,7 +44,8 @@ struct Point {
   double azimuth = 0.0;  // degrees, from the view's side
 };
 
-// What the twin is asked, from doubles rounded once each. The reference's frame has the tangent at +x.
+// What the twin is asked, from doubles rounded once each. In the reference's frame the tangent
+// is +x.
 gfx::HighlightHorizonFrame frame_of(const Point& at) {
   const ref::Dvec3 up = horizon::up_at(at.tilt, at.azimuth);
   gfx::HighlightHorizonFrame frame;
