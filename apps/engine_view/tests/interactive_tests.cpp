@@ -774,6 +774,7 @@ TEST_CASE("engine-view: a live session fed through its window replays to its own
   const JsonValue* replay_trajectory = trajectory_of(replay_summary);
   REQUIRE(replay_trajectory != nullptr);
   CHECK(write_json(*replay_trajectory) == write_json(*live_trajectory));
+  REQUIRE_FALSE(text_of(live_trajectory, "hash").empty());
   CHECK(text_of(live_trajectory, "hash") == text_of(replay_trajectory, "hash"));
   const JsonValue* markers = live_trajectory->find("markers");
   REQUIRE(markers != nullptr);
@@ -838,6 +839,7 @@ TEST_CASE("engine-view: a replay flown in the window measures its presentation")
   }
   JsonValue expected;
   REQUIRE(parse_json(committed, expected).ok);
+  REQUIRE_FALSE(text_of(&expected, "hash").empty());
   const std::string jsonl = tmp.file("windowed.jsonl");
   const Run run =
       run_view({"--replay-input", log, "--windowed", "--benchmark", jsonl, "--pace", "display",
@@ -953,6 +955,7 @@ TEST_CASE("engine-view: an offscreen time-lapse and sun's day carry both summary
   const JsonValue* still_sun = still_summary.find("sun");
   REQUIRE(still_sun != nullptr);
   CHECK(number_of(still_sun, "time_s") == 0.0);
+  REQUIRE(still_sun->find("start_elevation_deg") != nullptr);
   CHECK(number_of(still_sun, "elevation_deg") ==
         doctest::Approx(number_of(still_sun, "start_elevation_deg")).epsilon(1e-5));
   // Without --time-rate, offscreen, nothing moves the sand and there is no time-lapse.

@@ -118,6 +118,8 @@ TEST_CASE("engine-view: a scene's outflow-only edge takes nothing in where an op
     CHECK(std::string((*edges)[0].find("edge")->as_string()) == "north");
     CHECK(number((*edges)[0], "out_m3") == out);
     CHECK(out >= -bound);
+    REQUIRE(block->find("volume_m3") != nullptr);  // a missing key reads as -1, under any bound
+    REQUIRE(block->find("account_drift_m3") != nullptr);
     CHECK(number(*block, "volume_m3") <= start + bound);
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= bound);
     MESSAGE("outflow-only: tick 0 " << start << " held " << number(*block, "volume_m3") << " out "
@@ -139,6 +141,7 @@ TEST_CASE("engine-view: a scene's outflow-only edge takes nothing in where an op
     CHECK(number(*block2, "volume_m3_tick0") == start);
     CHECK(out2 < -100.0 * bound2);
     CHECK(number(*block2, "volume_m3") > start + 100.0 * bound2);
+    REQUIRE(block2->find("account_drift_m3") != nullptr);
     CHECK(std::fabs(number(*block2, "account_drift_m3")) <= bound2);
     MESSAGE("open: tick 0 " << start << " held " << number(*block2, "volume_m3") << " out " << out2
                             << " bound " << bound2);

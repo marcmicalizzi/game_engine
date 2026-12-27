@@ -245,6 +245,7 @@ TEST_CASE(
   CHECK(number_at(a, {"interactive", "game", "state", "chirp_voice"}) == 2.0);
   CHECK(text_at(b, {"interactive", "game", "state"}) == state);
   CHECK(text_at(c, {"interactive", "game", "state"}) == state);
+  REQUIRE(at(a, {"interactive", "walk", "hash"}) != nullptr);
   CHECK(text_at(b, {"interactive", "walk", "hash"}) == text_at(a, {"interactive", "walk", "hash"}));
 
   // The WAV: every frame of the session, stereo float, silent but for the two chirps.

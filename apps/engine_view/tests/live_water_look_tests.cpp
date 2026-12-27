@@ -223,6 +223,7 @@ TEST_CASE("engine-view: the look switch steps a mixed area's tiles and draws eac
     CHECK(number(*look, "ticks") == 60.0);
     CHECK(number(*look, "wakes") == 2.0);
     // The area's account closes within its rounding (W253's relation; tiles.h).
+    REQUIRE(look->find("account_drift_m3") != nullptr);
     const f64 drift = number(*look, "account_drift_m3");
     CHECK(number(*look, "woken_m3") > 0.0);
     CHECK(std::fabs(drift) <= number(*look, "account_bound_m3"));

@@ -235,6 +235,8 @@ TEST_CASE(
   const JsonValue* again = at(b, {"interactive", "player", "actor"});
   REQUIRE(again != nullptr);
   CHECK(write_json(*again) == write_json(*actor));
+  REQUIRE_FALSE(text(at(a, {"interactive", "trajectory", "hash"})).empty());
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"interactive", "trajectory", "hash"})) ==
         text(at(a, {"interactive", "trajectory", "hash"})));
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
@@ -314,6 +316,8 @@ TEST_CASE(
   CHECK(text(at(b, {"interactive", "trajectory", "hash"})) ==
         text(at(a, {"interactive", "trajectory", "hash"})));
   CHECK(text(at(b, {"interactive", "player", "actor", "clip"})).empty());
+  REQUIRE_FALSE(text(at(a, {"interactive", "trajectory", "hash"})).empty());
+  REQUIRE_FALSE(text(at(c, {"animation", "hash"})).empty());
   // No clip advanced: the walking body's animation hash is a standing body's.
   CHECK(number(at(c, {"interactive", "player", "walking_ticks"})) == 0.0);
   CHECK(text(at(b, {"animation", "hash"})) == text(at(c, {"animation", "hash"})));
@@ -402,6 +406,7 @@ TEST_CASE(
   REQUIRE(summary_of(whole, w));
   CHECK_FALSE(at(w, {"interactive", "player", "collapse_head"})->as_bool());
   // The collapse is in the matrices the renderer is handed, not the pose: the hashes are the same.
+  REQUIRE_FALSE(text(at(s, {"animation", "hash"})).empty());
   CHECK(text(at(w, {"animation", "hash"})) == text(at(s, {"animation", "hash"})));
 }
 
@@ -615,6 +620,7 @@ TEST_CASE("engine-view: --player's body stays in a streamed world and walks with
   REQUIRE(actor != nullptr);
   const JsonValue* eye = at(a, {"interactive", "trajectory", "last", "position"});
   const JsonValue* position = actor->find("position");
+  REQUIRE(eye != nullptr);  // two missing ones would compare equal
   CHECK(std::fabs(element(position, 0) - element(eye, 0)) < 1e-3);
   CHECK(std::fabs(element(position, 2) - element(eye, 2)) < 1e-3);
   // The world streamed the scatter, and the body was not among what it streamed.
@@ -761,6 +767,7 @@ TEST_CASE(
   JsonValue f;
   REQUIRE(summary_of(first, f));
   CHECK(text(at(f, {"interactive", "trajectory", "hash"})) == hash);
+  REQUIRE_FALSE(text(at(s, {"animation", "hash"})).empty());
   CHECK(text(at(f, {"animation", "hash"})) == text(at(s, {"animation", "hash"})));
   CHECK(text(at(f, {"interactive", "player", "camera"})) == "first");
   CHECK(number(at(f, {"interactive", "player", "camera_toggles"})) == 0.0);

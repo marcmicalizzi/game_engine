@@ -223,6 +223,7 @@ TEST_CASE(
   // (c) The hashes: the share is a layer on the copied matrices.
   CHECK_FALSE(text(at(ss, {"animation", "hash"})).empty());
   CHECK(text(at(ss, {"animation", "hash"})) == text(at(sp, {"animation", "hash"})));
+  CHECK_FALSE(text(at(ss, {"interactive", "trajectory", "hash"})).empty());
   CHECK(text(at(ss, {"interactive", "trajectory", "hash"})) ==
         text(at(sp, {"interactive", "trajectory", "hash"})));
 
@@ -300,6 +301,8 @@ TEST_CASE(
   const JsonValue* near_t = at(sw, {"interactive", "trajectory", "markers"});
   REQUIRE(near_t != nullptr);
   REQUIRE(near_t->size() == 2);
+  REQUIRE((*near_t)[0].find("position") != nullptr);  // two missing ones would compare equal
+  REQUIRE(near_a.find("eye_m") != nullptr);
   for (u32 axis = 0; axis < 3; ++axis) {
     const f64 a = element((*near_t)[0].find("position"), axis);
     const f64 b = element((*near_t)[1].find("position"), axis);

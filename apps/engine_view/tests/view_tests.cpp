@@ -388,6 +388,7 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
     const JsonValue& record = lines[i];
     CHECK(number_of(record, "frame") < 6);
     CHECK(number_of(record, "repeat") < 2);
+    REQUIRE(record.find("visible_pairs") != nullptr);
     CHECK(number_of(record, "visible_pairs") > 0);
     REQUIRE(record.find("gpu_ms") != nullptr);
     REQUIRE(record.find("levels") != nullptr);
@@ -408,6 +409,8 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
   for (usize r = 0; r < 2; ++r) {
     const JsonValue& window = (*measured)[r];
     CHECK(number_of(window, "repeat") == r);
+    REQUIRE(window.find("start_unix_ms") != nullptr);
+    REQUIRE(window.find("end_unix_ms") != nullptr);
     CHECK(number_of(window, "start_unix_ms") > 1'700'000'000'000ull);
     CHECK(number_of(window, "start_unix_ms") <= number_of(window, "end_unix_ms"));
   }
@@ -550,7 +553,9 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   REQUIRE_FALSE(on->is_null());
   CHECK(number_of(*on, "frames") == 6);  // half a second at 10 fps, both ends
   CHECK(number_of(*on, "pixels") == 6u * 160u * 90u);
+  REQUIRE(on->find("pixels_covered") != nullptr);  // a missing key reads as ~0 (T503)
   CHECK(number_of(*on, "pixels_covered") > 0);
+  CHECK(number_of(*on, "pixels_covered") <= number_of(*on, "pixels"));
   const JsonValue* reach_off = summaries[0].find("reach");
   const bool reach_absent = reach_off == nullptr || reach_off->is_null();
   CHECK(reach_absent);
@@ -633,6 +638,8 @@ TEST_CASE("engine-view: --deform fills the vertex pool without changing the cut"
   CHECK(rigid_summary.find("deform")->as_string() == "none");
   CHECK(identity_summary.find("deform")->as_string() == "identity");
   CHECK(number(rigid_summary, "deform_pool_bytes") == 0);
+  REQUIRE(identity_summary.find("deform_pool_bytes") != nullptr);
+  REQUIRE(identity_summary.find("visible_pairs_last") != nullptr);
   CHECK(number(identity_summary, "deform_pool_bytes") > 0);
   // The same camera and the same threshold select the same clusters whether they deform or not.
   CHECK(number(identity_summary, "visible_pairs_last") ==

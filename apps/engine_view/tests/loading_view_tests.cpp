@@ -97,6 +97,7 @@ TEST_CASE("engine-view: a window's slow load keeps pumping, and the next run is 
   // And loading frames presented meanwhile, at about 30 Hz.
   CHECK(number(*loading, "frames") >= 20.0);
   CHECK(number(*loading, "overlay_ms_per_frame") > 0.0);
+  CHECK(number(*loading, "loading_from_main_ms") > 0.0);
   CHECK(number(*loading, "ready_from_main_ms") >= number(*loading, "loading_from_main_ms"));
   CHECK(text(*loading, "ready_milestone") == "player_controllable");
 

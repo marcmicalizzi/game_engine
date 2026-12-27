@@ -625,6 +625,7 @@ TEST_CASE("engine-view: renders a glTF mesh with one cluster DAG per material") 
   CHECK(scene_summary.number("meshes") == 1);
   CHECK(scene_summary.number("instances") == 2);
   CHECK(scene_summary.number("pairs") == number("clusters") * 2);
+  REQUIRE(scene_summary.value.find("visible_pairs_last") != nullptr);
   CHECK(scene_summary.number("visible_pairs_last") > 0);
   // A scene file that is not one, and a scene plus a mesh, are refused.
   const std::string broken_scene = slashes(dir / "broken.json");
@@ -771,6 +772,8 @@ TEST_CASE("engine-view: --animate plays a skinned glTF, deterministically") {
   CHECK(summary.number("skinned_instances") == 1);
   CHECK(summary.number("joints") == 2);
   CHECK(summary.text("clip") == "bar/bend");
+  REQUIRE(summary.value.find("deform_pool_bytes") != nullptr);
+  REQUIRE(summary.value.find("visible_pairs_last") != nullptr);
   CHECK(summary.number("deform_pool_bytes") > 0);
   CHECK(summary.number("visible_pairs_last") > 0);
 
@@ -1005,6 +1008,7 @@ TEST_CASE(
   REQUIRE_MESSAGE(again.exit_code == 0, again.output);
   Summary s_again;
   REQUIRE(parse_summary(again, s_again));
+  REQUIRE_FALSE(block_text(anim, "hash").empty());
   CHECK(block_text(animation_block(s_again), "hash") == block_text(anim, "hash"));
   const Run early = run(posed, "5", "");
   REQUIRE_MESSAGE(early.exit_code == 0, early.output);
@@ -1131,6 +1135,7 @@ TEST_CASE("engine-view: an offscreen replay animates exactly as the window it wa
   REQUIRE(replay_list != nullptr);
   CHECK(live_list->size() == 1);
   CHECK(write_json(*replay_list) == write_json(*live_list));
+  REQUIRE_FALSE(block_text(live_anim, "hash").empty());
   CHECK(block_text(replay_anim, "hash") == block_text(live_anim, "hash"));
   MESSAGE("window and replay: " << block_text(live_anim, "hash") << " "
                                 << block_text(replay_anim, "hash"));

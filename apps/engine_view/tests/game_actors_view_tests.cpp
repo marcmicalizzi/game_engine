@@ -233,6 +233,7 @@ TEST_CASE(
   REQUIRE(summary_of(second, b));
   REQUIRE(bar_of(b) != nullptr);
   CHECK(write_json(*bar_of(b)) == write_json(*bar));
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
 
   // The picture: the plain fixture leaves the bar where the scene stands it, so the two captures
@@ -303,6 +304,7 @@ TEST_CASE(
   REQUIRE(summary_of(second, b));
   REQUIRE(bar_of(b) != nullptr);
   CHECK(write_json(*bar_of(b)) == write_json(*bar));
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
 
   // The picture: the plain fixture places the same can and leaves the bar where the scene stands
@@ -578,6 +580,7 @@ TEST_CASE(
   // the older ABI changed nothing about where the actor stood or which pose it drew.
   REQUIRE(bar_of(summaries[1]) != nullptr);
   CHECK(write_json(*bar) == write_json(*bar_of(summaries[1])));
+  REQUIRE_FALSE(text(at(old_run, {"animation", "hash"})).empty());
   CHECK(text(at(old_run, {"animation", "hash"})) == text(at(summaries[1], {"animation", "hash"})));
 }
 #endif  // the ABI 8 builds
@@ -917,6 +920,7 @@ TEST_CASE(
   // The same actor, to the bit: its place, clip, playhead, pose hash and path — and the same world.
   REQUIRE(bar_of(whole) != nullptr);
   CHECK(write_json(*bar) == write_json(*bar_of(whole)));
+  REQUIRE_FALSE(text(at(whole, {"animation", "hash"})).empty());
   CHECK(text(at(streamed, {"animation", "hash"})) == text(at(whole, {"animation", "hash"})));
   MESSAGE("the streamed bar: " << write_json(*bar).substr(0, 600));
 }
@@ -979,6 +983,7 @@ TEST_CASE("engine-view: a cold restore from --game-state stands the actor where 
   const JsonValue* bar = bar_of(b);
   REQUIRE(bar != nullptr);
   CHECK(write_json(*bar->find("position")) == write_json(*saved_at));
+  REQUIRE(entry.find("yaw") != nullptr);
   CHECK(number(bar->find("yaw")) == number(entry.find("yaw")));
   CHECK(text(bar->find("clip")) == "bar/bend");
   CHECK(number(bar->find("speed")) == 2.0);

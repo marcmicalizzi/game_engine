@@ -270,7 +270,8 @@ TEST_CASE("engine-view: a streamed world's hand-over reads only the tiles it cha
     auto field = [&](const char* name) {
       u64 v = 0;
       const JsonValue* x = p->find(name);
-      if (x != nullptr) (void)x->get_u64(v);
+      REQUIRE_MESSAGE(x != nullptr, "no key " << name);
+      (void)x->get_u64(v);
       return v;
     };
     if (field("handed") == 0) continue;
@@ -379,7 +380,8 @@ TEST_CASE(
     auto num = [](const JsonValue* o, const char* name) {
       f64 v = 0.0;
       const JsonValue* x = o->find(name);
-      if (x != nullptr) (void)x->get_f64(v);
+      REQUIRE_MESSAGE(x != nullptr, "no key " << name);
+      (void)x->get_f64(v);
       return v;
     };
     const f64 total = num(w, "total_ms");

@@ -319,6 +319,7 @@ TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and
   CHECK(text(behind.waits, "source") == "log");
   CHECK(number(behind.waits, "frames") == 0.0);
   CHECK(behind.run.output.find(k_waited_line) == std::string::npos);
+  REQUIRE_FALSE(text(waited.walk, "hash").empty());
   CHECK(text(behind.walk, "hash") == text(waited.walk, "hash"));
   CHECK(write_json(*behind.trajectory) == write_json(*waited.trajectory));
   CHECK(text(flagged.walk, "hash") == text(waited.walk, "hash"));

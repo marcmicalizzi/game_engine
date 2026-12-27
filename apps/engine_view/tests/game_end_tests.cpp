@@ -404,6 +404,7 @@ TEST_CASE("engine-view: a live --game window stays on the result panel until Ent
                                           << number_at(summary, {"frames"}) << " frames");
   CHECK(walked_s >= 200.0 / 240.0);
   CHECK(walked_s < 400.0 / 240.0);
+  REQUIRE(at(*game, {"last_tick"}) != nullptr);
   CHECK(number_at(*game, {"last_tick"}) < 100.0);
   CHECK(run.output.find("the run is over; Enter or Esc quits") != std::string::npos);
   CHECK(text_at(r, {"exit", "reason"}) == "end_run");
