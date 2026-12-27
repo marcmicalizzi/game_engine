@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R222",
+  "reason": "The room slides resident meshes together to make a run for one its free clusters would hold: the mover is three files of its own, and what stays in the hubs is its include, its members and accessors, the calls where the scene writes slots, stages, hands a frame over and goes, and the two pages' paragraphs on what it moves, what it holds and the order a tile asks in",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "renderer.gpu_scene_h.lines": 7,
+    "page:docs/subsystems/renderer.md": 4664,
+    "page:docs/subsystems/world.md": 1413
+  }
+}
