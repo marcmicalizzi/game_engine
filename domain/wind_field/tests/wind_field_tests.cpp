@@ -210,13 +210,13 @@ TEST_CASE("wind_field: calibration: a passage between two buildings is no nozzle
 }
 
 // **The held-out case**: the modulus was not chosen on it. Blocken, Moonen, Stathopoulos and
-// Carmeliet 2008 (J. Eng. Mech. 134(12); its abstract and the search's excerpts, the paper itself
-// not read): through a converging passage between two perpendicular buildings the flow rate stays
-// below the free field's at every passage width they tried. Here two long narrow slabs, 60 by 10
-// by 20 m, at right angles to each other and each at 45 degrees to the wind, open upwind and
-// leaving a gap of about 20 m (one height) at their downwind ends. The source's own dimensions
-// and widths were not read, so the configuration is the kind theirs is, not theirs; the domain
-// confines the flow as the passage's does (about 25 % frontal blockage).
+// Carmeliet 2008 (J. Eng. Mech. 134(12); the authors' preprint, read whole 2026-12-24): through a
+// converging passage between two perpendicular buildings the flow rate stays below the free
+// field's at every passage width they tried. Here two long narrow slabs, 60 by 10 by 20 m, at
+// right angles to each other and each at 45 degrees to the wind, open upwind and leaving a gap of
+// about 20 m (one height) at their downwind ends. The configuration is the kind theirs is, not
+// theirs, and was set before their dimensions were read (docs/subsystems/wind_field.md has them);
+// the domain confines the flow as the passage's does (about 25 % frontal blockage).
 // **The row's open promise** (W214): the model gives 1.21 of the free field's flow (1.58 with
 // URock's moduli) where the source finds under 1, so the tuned modulus cuts the excess from 0.58
 // to 0.21 and does not remove it. Committed failing, `may_fail`, and never mended by retuning the

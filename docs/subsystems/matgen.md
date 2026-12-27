@@ -479,7 +479,7 @@ on a floor. The sets are **not** stochastic: three offset copies blended would c
 
 What it does not draw: a bond (headers, through-stones), quoins at a corner (a set knows no
 corner), random rubble brought to courses every 30 to 35 cm, wear along a path, a slab's bedding
-planes. The ranges and their sources (a conservation guide's snippet for flags, a builder's
+planes. The ranges and their sources (a conservation guide for flags, a builder's
 textbook for rubble) are on [the structures' grounding page](../experiments/vernacular-shell.md#laid-work).
 
 Rock sets are `stochastic` (R131: a rock set is laid over cliffs many times its repeat, as
@@ -668,8 +668,8 @@ The pack directory `engine-content matgen` writes is derived data.
 **Invariants.**
 
 - A set built from any window is the first window's bytes rotated, a spray and its outline too.
-- A default spray is 45 to 62 % opaque at its own size, no strand of it under four texels wide,
-  its edge texels clear, and its colour outside the outline within a fifth of the colour inside.
+- A default spray at its size is at least 18 % opaque (25, pine 33), its box 45 % open, no
+  strand under four texels, its edge clear, its colour outside the outline within a fifth of inside.
 - The grid count over a bed reads the recipe's D50 and sorting; a rock's fresh share and a
   floor's covers are the recipe's (a floor's litter and leaves to within a fragment's area).
 - A ground set's contrast at 5 cm and 25 cm and its relief stand over the floors "A floor at

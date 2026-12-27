@@ -37,7 +37,7 @@ No number on this page is taken from any source's code: every number below was c
 | C. Kulla, A. Conty, "Revisiting Physically Based Shading at Imageworks", SIGGRAPH 2017 course | **secondary** (through glTF's and Filament's accounts; the slides are a PDF) | — | The compensation lobe (1 − E(μ_o))(1 − E(μ_i)) / (π (1 − E_avg)), scaled for Fresnel by F_avg² E_avg / (1 − F_avg (1 − E_avg)) (the form written here from those accounts and checked by its white-furnace identity below) |
 | E. Turquin, "Practical multiple scattering compensation for microfacet models", 2019 | **secondary** (Filament, OpenPBR) | — | The scaling form above |
 | C. Kelemen, L. Szirmay-Kalos, "A microfacet based coupled specular-matte BRDF model with importance sampling", Eurographics 2001 | **not read**; known only as OpenPBR's reciprocal alternative | — | nothing beyond that form |
-| B. Karis, "Physically Based Shading on Mobile", 2014 (the source of `brdf_env_fit`) | **not read today** (the page refused the fetch); the tree cites it already | — | nothing new; its fit is measured below against this model |
+| B. Karis, "Physically Based Shading on Mobile", 2014 (the source of `brdf_env_fit`) | **could not be opened**: the page refused the fetch (403) and was not asked again; on 2026-12-24 the author's own blog held no copy and a search found no other host that publishes it in its own right | — | nothing new; the fit's ten coefficients and its exponent, as the tree has them, have been checked against no opened source. The fit is measured below against this model |
 
 ## How the numbers were made
 
@@ -268,4 +268,4 @@ moves attributed in a sentence, the registers and a forest pair.
   formulas.
 - Foliage's lobes and the water's own shading are not integrated here.
 - Karis 2014, Kelemen 2001, Kulla and Conty 2017, Turquin 2019 and Fdez-Agüera 2019 were not read
-  at first hand (above).
+  at first hand (above); Karis 2014 was tried again on 2026-12-24 and could not be opened.

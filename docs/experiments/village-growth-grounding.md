@@ -40,8 +40,10 @@ page that would not open.
 | NW | Keys to the Past, West Whelpington (N9556) | whole |
 | DU | University of Hull, *Beresford's Lost Villages*, Durham | whole |
 | GR | Historic England, *Heritage Calling* (2024), "The history of England's village greens" | whole |
-| LE | Historic England list entries for Cottam (1017068), Uckerby, Coxhoe (1019918), East Tanfield (1016260), Kirby (1418356); RCHME Northamptonshire vol. 3, Catesby | **snippets only** |
-| WK | Wikipedia: Haufendorf, Angerdorf, Rundling, Hollow way, Village green, Longhouse, Nucleated village | whole, **as leads** (their primaries were not opened) |
+| LE | Historic England list entries for Cottam (1017068), Uckerby, Coxhoe (1019918), East Tanfield (1016260), Kirby (1418356); RCHME Northamptonshire vol. 3, Catesby | **snippets only**: the list's host refused again on 2026-12-24 (403, asked for Cottam alone), and a county record's page for Coxhoe (Keys to the Past, D3261) opened and gives no measure |
+| WK | Wikipedia: Haufendorf, Angerdorf, Rundling, Hollow way, Village green, Longhouse, Nucleated village | whole, **as leads**: their primaries were not opened (tried again 2026-12-23 for the two German forms: a geographical lexicon's host refused, 403, and a regional survey's did not answer in two tries), so what rests on WK alone pins nothing new. The greens' count no longer rests on it (OP) |
+| OP | Open Spaces Society, "Village greens" (oss.org.uk, 2018, modified 2025-05-22; no notice in what was read) | read 2026-12-23 |
+| AD | ADAS for Defra (April 2006), *Town and Village Greens Project*, market research report (its notice: copyright, not to be copied or disclosed without ADAS's written consent) | the PDF's executive summary, 3.1, read as text 2026-12-23 |
 | EM | A. Emilien, A. Bernhardt, A. Peytavie, M.-P. Cani, E. Galin (2012), "Procedural generation of villages on arbitrary terrains", *The Visual Computer* 28, 809-818 | **abstract and digests only** |
 | GL | E. Galin, A. Peytavie, N. Maréchal, E. Guérin (2010), "Procedural generation of roads", *Computer Graphics Forum* 29(2), 429-438; and Galin, Peytavie, Guérin, Beneš (2011), "Authoring hierarchical road networks" | **abstracts and digests only** |
 
@@ -94,7 +96,8 @@ page that would not open.
 - **Hollow ways** are 0.5 to 2.5 m deep and 4.5 to 9 m wide (MC 2 m deep, 4.5 m wide; WW 1 to 2 m
   deep over 160 m; Catesby to 2.5 m down a hillside, Kirby 9 m wide, snippets). The planner does not
   cut a way hollow (the tread is benched level across, as before); the street's default 6.1 m
-  stands within the measured widths.
+  stands within these hollow ways' widths, and under the 11 to 44 m commonest between the fronts of
+  regular villages ([the row plan's page](village-plan-grounding.md#numbers), source S).
 - **A way widens where ways meet**: no opened source gives a funnel's or a widening's measure. The
   street's edge on each side wanders by up to a quarter of the street's width at `irregularity` 1
   (a choice), and opens into the green below.
@@ -102,7 +105,9 @@ page that would not open.
 ## The green
 
 - **Greens are many, their sizes wide**: about 3,650 registered greens cover 3,298 ha in England, a
-  mean of about 0.9 ha (WK, modern registrations; the mean is this page's division); Car Colston's
+  mean of about 0.9 ha (OP, modern registrations, which gives the area as 8,150 acres; the mean is
+  this page's division). AD differs on the count, about 4,300 registered in England before 1993, and
+  adds the spread: three quarters under 1 ha, from under 0.1 ha to over 10 ha. Car Colston's
   two are 12 ha, Duncan Down 21 ha (GR). Many began unplanned on the edge of common grazing; some
   were laid out (GR). An *Angerdorf*'s green is lens-shaped, with its pond on it and the church,
   the school and the smithy built on it later (WK).
@@ -120,7 +125,7 @@ page that would not open.
 | What | The planner | From | Standing |
 |---|---|---|---|
 | A founding tenement's frontage | the row plan's 2 to 4 perches, then stretched or shrunk by up to a quarter at `irregularity` 1 | LE: Cottam just over 20 m, Coxhoe 6 to 10 m, Uckerby up to 40 m (snippets); the row plan's sources | the range sits inside the measured ones |
-| Its depth | the entry's `depth_perches`, varied by up to 30 % | LE: Cottam 35 m, Uckerby 60 m (snippets); WP: the villein rows regular in size | the variance is a choice |
+| Its depth | the entry's `depth_perches`, varied by up to 30 % | LE: Cottam 35 m, Uckerby 60 m (snippets); WP: the villein rows regular in size; [the row plan's page](village-plan-grounding.md#numbers), source S: 54 of 84 rows in regular villages 61 to 122 m deep, croft included | the variance is a choice; the default 40 m is at the shallow end |
 | A gap between two tenements | up to two perches, drawn small more often than large, at `irregularity` 1; none at 0 | none | **a choice**: a grown row is not back to back, and the gaps are where cottages come later |
 | A cottage's plot | 1 to 1.5 perches by half the depth, one storey | WP: the cottars' row smaller and less regular; HF: a cottar's house one room of about 5 by 3.5 m; ML: families split plots to house the young | sizes a choice within those |
 | A plot's turn off square to its way | up to 20° at `irregularity` 1: toward the contour, toward a long axis running east and west, and a seeded part | FX: Wythemail's longhouse first across the slope, then along it; HT: a longhouse nearly always on a slope, its byre the lower half; WK: Dartmoor longhouses east-west with their openings south (weak) | the 20° and the weights are choices; the planner takes the contour (it keeps a pad low) |

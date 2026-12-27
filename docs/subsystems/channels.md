@@ -1853,8 +1853,8 @@ a new tile set (on the forest, 54 GB cooked again); the solve alone cannot move 
   from the thalweg on one side (a bench whose downhill bank is missing) had its lower crest at the
   thalweg, so its level was written down to its own bed, a 5 mm film the draw leaves out. Water
   held at such an edge stands over it by no more than its critical depth — the depth at the brink
-  of a free overfall is about 0.7 of it (Rouse 1936, the end-depth ratio of 0.715; from memory and
-  the textbooks that quote it, not re-read tonight) — so the station is written at its solved
+  of a free overfall is about 0.7 of it (Rouse 1936, the end-depth ratio of 0.715, read through
+  Chanson's account, not opened itself) — so the station is written at its solved
   level up to the edge plus its critical depth, flagged over its bank (the draw lays it with no
   margin past its wet edge) and counted (`open_bank`). On a steep bed the flow is shooting, below
   critical depth, and that bound never acts; in a pit on such a bench it does, and the pit's water

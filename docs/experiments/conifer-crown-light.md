@@ -18,7 +18,7 @@ number.
 |---|---|---|
 | A shoot's mutual shading, and what escapes it | Smolander and Stenberg 2003, *Remote Sensing of Environment* 88:363-373, sections 2.3, 2.4 and 3.3 (read, the authors' copy) | STAR, a shoot's spherically averaged silhouette over its total needle area, would be 1/4 for needles that shade each other not at all (Cauchy's theorem); **4 STAR is the shoot shading factor** (Stenberg et al. 1994; Stenberg 1996) and also **the mean probability that a photon leaving a needle's surface escapes the shoot without meeting another needle**; the shoot's scattering is the needle's times (1 - p) / (1 - p w), with p close to 1 - 4 STAR (their Fig. 6, nine Scots pine shoots); the shoot's phase function has a **peak in the backscattering direction** (the within-shoot hot spot) |
 | A spruce shoot's STAR | Palmroth et al. 2002, *Tree Physiology* 22:1185 (read there: [conifer crowns](conifer-crown-coverage.md)) | 0.103 to 0.209 over 305 shoots, canopy openness 0.02 to 0.96 |
-| Sun shoots and shade shoots, and the light down a spruce crown | Stenberg, Kangas, Smolander and Linder 1999, *Plant, Cell and Environment* 22:1133-1142 (abstract read) | canopy openness at the shoots **0.23 to 0.90** in control trees; needle width and thickness rise with openness; **STAR falls with openness**, so "shoot silhouette area per unit needle mass was up to three times larger in shade shoots than in sun shoots": the sun shoots at the crown's outside are bushy and shade themselves, the shade shoots inside are flat |
+| Sun shoots and shade shoots, and the light down a spruce crown | Stenberg, Kangas, Smolander and Linder 1999, *Plant, Cell and Environment* 22:1133-1142 (abstract read; the text refused by the publisher and by the Finnish institute's repository on 2026-12-24). Palmroth et al. 2002, the row above, continue it on the same trees and were read: STAR, needle area per mass and their product all fall as openness rises | canopy openness at the shoots **0.23 to 0.90** in control trees; needle width and thickness rise with openness; **STAR falls with openness**, so "shoot silhouette area per unit needle mass was up to three times larger in shade shoots than in sun shoots": the sun shoots at the crown's outside are bushy and shade themselves, the shade shoots inside are flat |
 | A needle's colour by age | Hovi, Lukeš, Homolová, Juola and Rautiainen 2022, *Silva Fennica* 56(2) 10683, supplement S1 table S1.5 (read; top-of-canopy Norway spruce, every campaign's mean) | reflectance at 490, 560 and 665 nm: current-year needles **0.069, 0.165, 0.027**, one-year-old **0.062, 0.139, 0.026**; transmittance at 560 nm 0.085 and 0.059. The main text (read): "the c0 needles had higher albedo compared to c1 needles"; its bottom-of-canopy samples are not reported |
 | Older needles darker still | Lhotáková et al. 2021, *Remote Sensing* 13(3):391, section 3.3 and Fig. 5 (read; sun-exposed branches of 123 trees, needles of the current year, the year before and four years and older) | reflectance and transmittance "decreased with needle age in the green part of the visible (VIS) spectrum"; no number in the text |
 | A shoot scatters backward | Rautiainen et al. 2018, *Remote Sensing* 10:207 (read there: [conifer crowns](conifer-crown-coverage.md)) | Scots pine shoots "scatter most strongly in the backward directions with very little forward scattering in blue and red" |
@@ -55,8 +55,9 @@ recipe takes **the one-year-old needle, 0.078, 0.122, 0.039**, the mean of the t
 year's growth is drawn paler on top of it, **1.17 times**, the two needles' luminance ratio (it was
 1.15, chosen). Older needles darken further (Lhotáková et al. 2021) by an amount no text read
 gives, so nothing darker is drawn. The pine's colour, 0.052, 0.092, 0.056, has no measured needle
-behind it on any page; it keeps its grey-green hue and moves to the spruce's level, **0.065,
-0.115, 0.070**. Brighter needles are a quarter brighter everywhere and do not by themselves make a
+behind it on any page (looked for again on 2026-12-24: Hovi et al. 2017 and 2022 measured Scots pine
+and print its visible spectrum in figures only, and the 2022 supplement's band table is the spruce's
+alone); it keeps its grey-green hue and moves to the spruce's level, **0.065, 0.115, 0.070**. Brighter needles are a quarter brighter everywhere and do not by themselves make a
 crown less even; the measurement below is why.
 
 ## How even the engine's crowns are
@@ -199,5 +200,5 @@ again (`engine-content matgen --out <dir>`), and every generated mesh keyed agai
   the current year's. A second needle material with the current-year colour carries it, any asset
   can state the same with two materials, and the impostor chain's spray ranges have to be split
   for it, which is why it was not done here.
-- **Sun and shade shoots**: shade shoots are flat and sun shoots bushy (Stenberg et al. 1999), which
-  the cards' lift already follows; a shade needle's own optics were not found in text.
+- **Sun and shade shoots**: shade shoots are flat and sun shoots bushy (Stenberg et al. 1999, the
+  abstract; Palmroth et al. 2002, read), which the cards' lift already follows; a shade needle's own optics were not found in text.

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452-R8e",
+  "reason": "T451 and T452: how each source was read, its terms and the corrected citations on the three grass pages",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/grass-kinds.md": 257,
+    "page:docs/experiments/grass-sward.md": 707,
+    "page:docs/experiments/grass-shadows-g249.md": 104
+  }
+}

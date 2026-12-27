@@ -28,7 +28,7 @@ the default comes from instead.
 | Lindsay & Creed (2005), "Removal of artifact depressions from digital elevation models: towards a minimum impact approach", *Hydrological Processes* 19, 3113-3126 | Four ways compared: filling, breaching, breaching constrained to two cells with filling after, and an impact reduction approach that takes the lesser change a depression. Filling changes terrain attributes most; large depressions sit on flat landscapes | The abstract, through a search summary |
 | Jenson & Domingue (1988); Planchon & Darboux (2001); Wang & Liu (2006) | The fill's lineage. Nothing is pinned from them | Not opened |
 | Mason, Guzkowska, Rapley & Street-Perrott (1994), "The response of lake levels and areas to climatic change", *Climatic Change* 27, 161-197 | Nothing pinned. A closed lake is a low-pass filter of its climate with an equilibrium response time of 1.5 to 350 years | Not read (behind a login); the response times from a search snippet. The balance below is conservation of mass and is stated as that |
-| Lake evaporation: NOAA's 1981-2010 Great Lakes climatology; a Minnesota open-water study (1964-2005); USGS SIR 2024-5040 (Lake Okeechobee, 2013-16); an Okanagan Lake study | **Evaporation from open water**, millimetres a year: 504 (Michigan-Huron) to 896 (Erie); 580 to 747 over six Minnesota sites; 725 and 835 at Okanagan; about 1,825 at Okeechobee | Secondary, search snippets |
+| Lake evaporation: NOAA's 1981-2010 Great Lakes climatology; a Minnesota open-water study (1964-2005); USGS SIR 2024-5040 (Lake Okeechobee, 2013-16); an Okanagan Lake study | **Evaporation from open water**, millimetres a year: 504 (Michigan-Huron) to 896 (Erie); 580 to 747 over six Minnesota sites; 725 and 835 at Okanagan; about 1,825 at Okeechobee | Minnesota **read** 2026-12-24 (Dadaser-Celik and Stefan 2008, St. Anthony Falls Laboratory report 506, abstract and table 4): 580 to 747 is the open-water season's, a year with the ice ignored 79 to 140 more. The others secondary, search snippets (the Great Lakes page refused, HTTP 403) |
 | *Hydrological Atlas of Switzerland*, plate 4.1, "Mean annual actual evaporation 1973-1992" (the plate's text; the text names no author, and its model is the TRAIN model of Menzel 1997, its reference 1) | **Evaporation by surface in a humid mountain climate**, from the TRAIN model on a 1 km grid with daily data over twenty years: **open water 901 mm a year**, forest 616, farmland and mountain pasture 436, rock 234, ice and firn 156, the whole country 484; land evaporation is about 560 mm up to 700 m and falls steadily to about 230 mm at 3,000 m | The plate's text in full (four pages, 2026-11-14); the map and its figures not seen |
 | Rosenberry, Lewandowski, Meinikmann & Nützmann (2015), "Groundwater - the disregarded component in lake water and nutrient budgets. Part 1: effects of groundwater on hydrology", *Hydrological Processes* 29, 2895-2921 | **What a lake's bed passes**: over the lakes of the review, the median loss of lake water to the ground is **0.60 cm a day** (2,190 mm a year) and the median gain from it 0.74 cm a day; reported rates "span more than five orders of magnitude"; the ground takes a median 35 % of a lake's losses and gives a median 25 % of its inputs, and matters less as lakes pass 100 ha | The abstract, on the survey's publication page (2026-11-14; the publisher's page refused). The table behind the medians not seen, so which settings sit at which end is not known here |
 | A water balance of a proglacial lake in the French Alps (*Annals of Glaciology*) | **What a moraine passes**: a lake with no open outlet that takes all the melt of a 250 ha glacial catchment and loses about 5 x 10^6 m3 a year by seepage, 0.16 m3/s | A search snippet |
@@ -147,7 +147,7 @@ give a level floor their soil, and nothing names a fen), the stream's sinuosity 
 (2026-11-14. A body the plan writes was a `WaterBody` at its defaults.)
 
 - **The wind over a small lake.** Hondzo & Stefan 1993 (*J. Hydraul. Eng.* 119): **not opened**
-  (the publisher and the university's copy both refused). The formula as quoted in Stepanenko et
+  (the publisher and the university's copy both refused, the second again on 2026-12-24). The formula as quoted in Stepanenko et
   al. 2013 (*Geosci. Model Dev.* 6, the supplement; the passage read): a wind sheltering
   coefficient `Wstr = 1.0 - exp(-0.3 As)`, a function of the lake's surface area, calibrated on
   Minnesota lakes; `As` in km2 is from a lake-modelling package's code, read as a summary.
@@ -163,7 +163,8 @@ give a level floor their soil, and nothing names a fen), the stream's sinuosity 
   2013, a GSA abstract, read whole, which cites Fetter 1994: about 1.5 cm in fine gravel, 15 cm
   in that sand, a metre in very fine sand); lecture-note ranges after Silin-Bekchurin 1958 give
   2 to 5 cm in coarse sand and 12 to 35 cm in sand. Run-up: Hunt's `R / H = tan(beta) /
-  sqrt(H / L0)` and Stockdon et al. 2006, both from secondary pages (the paper's copy refused);
+  sqrt(H / L0)` and Stockdon et al. 2006, both from secondary pages (neither paper opened, tried
+  again 2026-12-24: [how far each was read](shore-mechanics.md#sources));
   for a wave 0.1 m high on a shore of one in ten they give 4 to 6 cm, and on any shore gentler
   than one in five no more than the wave's height. A lake's level: House 1985 (USGS and the
   Wisconsin survey, Information Circular 49; the abstract, the classification and the summary

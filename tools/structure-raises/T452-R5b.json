@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452-R5b",
+  "reason": "T451 and T452 say beside each figure on the live water page how its source was read, and what the source does not give",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/live-water-surface-grounding.md": 1320
+  }
+}

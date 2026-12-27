@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T452-R3",
+  "reason": "T452: the sound page says what its sources give as read on 2026-12-24, and where the constants differ from them",
+  "date": "2026-12-25",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -75,
+    "page:docs/subsystems/apps.md": -5,
+    "page:docs/subsystems/world_sound.md": 729
+  }
+}

@@ -16,7 +16,7 @@ table with the source it was checked against, and the numbers that are choices s
 | S3 | USDA Forest Service MTDC, *Locating Your Trail Bridge for Longevity* (1023-2808, 2010), pages 2 to 5, 12 and 13 (page 12 reproduces FSH 7709.56b ch. 7, the trail bridge design criteria) | full text of the pages |
 | S4 | USDA Forest Service, *Trail Bridge Catalog* (MTDC 0823-2W01): deck girder, single span, rail systems, abutments | full text of the pages |
 | S5 | USDA Forest Service, *Forest Trail Handbook*, section X, Bridges, §55 and table 5 (undated; a search dated it 1935, not confirmed) | the page, its table garbled in the fetch |
-| S6 | The Conservation Volunteers (formerly BTCV), *Footpaths* handbook, online edition: types of bridge, footbridges, abutments and end seats, design of superstructure, stone slab paths | full text; the superstructure page's log table read 2026-12-24 (a summary until then) |
+| S6 | The Conservation Volunteers (formerly BTCV), *Footpaths* handbook, online edition: types of bridge, footbridges, abutments and end seats, design of superstructure, stone slab paths | full text; the superstructure page's log table read 2026-12-24 (a summary until then); the site carries a copyright notice, facts only |
 | S7 | Historic England list entries: Tarr Steps 1247822 (via the Exmoor HER), Postbridge clapper bridge 1105432 | full text; 1002508 (Postbridge's scheduling) a search summary only |
 | S8 | Murray et al.'s gait values (step length on level ground), from a university gait page | a secondary page |
 | S9 | USDA Forest Service, low-volume roads best practices, chapter 10, Bridges | full text of the extracted chapter; a road guide |
