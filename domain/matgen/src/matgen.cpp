@@ -904,8 +904,8 @@ Set thatch_old() {
 // image for the conifers' whole-shoot cards, drawn for the card flora lays it on: 0.45 m long
 // (the card on a branch's own axis), 0.2 m of the branch wide (the default conifer's cards stand
 // that far apart: a needled reach of 1.2 m over six) and leaning 55 degrees forward from it, at
-// 1,024 texels. The schema's defaults are the Norway spruce's: needles 10 to 18 mm all round
-// twigs that leave their branchlet to one side and then the other, 30 mm apart.
+// 1,024 texels. The schema's defaults are the Norway spruce's: needles 10 to 17 mm all round
+// twigs that leave their branchlet to one side and then the other, 46 mm apart.
 Set spray_of(const char* role, u64 seed) {
   Set s = base(role, Kind::spray, seed, 450);
   s.cavity_permille = 200;

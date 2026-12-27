@@ -108,7 +108,7 @@ again before packing from it. This tree's `package-game.ps1` in such a folder re
   first sentence.
 - Whether a text is the right one beyond its licence family; `tools/license-check.ps1` holds the
   licence files at the top of each component's sources to the record
-  ([what to run](what-to-run.md#licences)).
+  ([licences](licences.md#dependencies)).
 - Which licence was chosen. Every text found goes in, so a component that offers a choice, or holds a
   part that does, brings the text of each alternative, one ADR-0014 would refuse included; the
   record's License cell says what the component is used under.

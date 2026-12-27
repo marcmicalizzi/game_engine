@@ -135,6 +135,7 @@ bool field_rests_at(uint64_t field, InstanceDesc instance) {
 
 // lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
 // domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 uint field_hash(uint x) {  // lowbias32, as flora_motion.cpp's hash32
   x ^= x >> 16;
   x *= 0x7feb352du;

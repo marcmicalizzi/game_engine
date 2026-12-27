@@ -87,10 +87,11 @@ constexpr f64 k_crown_area_m2 = 100.0;
 constexpr f64 k_crown_ref_m = 10.0;
 constexpr f64 k_crown_wind_m_s = 5.0;
 constexpr f64 k_crown_min_m = 2.0;  // nearer than this a crown is all round the listener
-// The needles' Aeolian tone: f = St U / d with St 0.2 (Raichel, through "Aeolian sound" [F]), a
-// band whose Q stands for a crown's spread of needle widths and speeds (a choice), carrying half a
-// needle crown's power ("conifers put more energy at particular frequencies" [S]; the share a
-// choice).
+// The needles' Aeolian tone: f = St U / d with St about 0.2 (Prinja, Jordan and Margnat 2024, arXiv
+// 2404.11434 [F]: 0.182 computed at a Reynolds number of 150 and 0.19 measured at 13,300, either
+// side of a needle's few hundred; 0.2 is those rounded), a band whose Q stands for a crown's spread
+// of needle widths and speeds (a choice), carrying half a needle crown's power ("conifers put more
+// energy at particular frequencies" [S]; the share a choice).
 constexpr f64 k_strouhal = 0.2;
 constexpr f32 k_needle_q = 3.0f;
 constexpr f64 k_needle_share = 0.5;
