@@ -132,8 +132,8 @@ inline Vector<PlacedBox> crossed_beams(u32 count, u32 seed) {
 
 // Thin beams along x, along y and along z woven through one another, a third of each: each kind
 // stands on a square grid a metre apart, and the three grids are half a metre off one another, so
-// that a beam goes through the gaps of both other kinds and meets none. Whichever axis is cut, the
-// kind that lies along it reaches over the cut, and only the axes after it part what is matched.
+// that a beam goes through the gaps of both other kinds and meets none. The kind that lies along an
+// axis reaches over the first cut along it, and only the axes after it part what is matched.
 inline Vector<PlacedBox> woven_beams(u32 count, u32 seed) {
   u32 side = 1;
   while (3u * static_cast<u64>(side) * side < count)
@@ -154,6 +154,38 @@ inline Vector<PlacedBox> woven_beams(u32 count, u32 seed) {
       boxes.push_back(block(n, at, Vec3(0.1f, length, 0.1f), k_may_float));
     } else {
       const WorldPos at{on_whole, on_half, middle + slid};
+      boxes.push_back(block(n, at, Vec3(0.1f, 0.1f, length), k_may_float));
+    }
+  }
+  return boxes;
+}
+
+// The same weave with its three grids on the same whole metres, so that the beams meet: one along x
+// and one along y where they share z, and so for the other two pairs of kinds. No two of one kind
+// do. Of 3 side^2 beams that is side^2 pairs in each of side planes for each of the three pairs of
+// kinds, 3 side^3 in all: every beam reaches past both ends of the weave wherever it is slid to.
+inline Vector<PlacedBox> meeting_beams(u32 count, u32 seed) {
+  u32 side = 1;
+  while (3u * static_cast<u64>(side) * side < count)
+    ++side;
+  const f32 length = static_cast<f32>(side) + 1.0f;
+  const f64 middle = 0.5 * static_cast<f64>(side);
+  Vector<PlacedBox> boxes;
+  boxes.reserve(count);
+  for (u32 n = 0; n < count; ++n) {
+    const f64 row = static_cast<f64>(n / 3u / side);
+    const f64 place = static_cast<f64>(n / 3u % side);
+    const f64 slid = jitter(seed + n);
+    if (n % 3u == 0u) {
+      const WorldPos at{middle + slid, row, place};
+      boxes.push_back(block(n, at, Vec3(length, 0.1f, 0.1f), k_may_float));
+    } else if (n % 3u == 1u) {
+      // A box stands on its position, so this one begins there: half a metre down, or one slid up
+      // would begin past the plane at 0.
+      const WorldPos at{place, slid - 0.5, row};
+      boxes.push_back(block(n, at, Vec3(0.1f, length, 0.1f), k_may_float));
+    } else {
+      const WorldPos at{row, place, middle + slid};
       boxes.push_back(block(n, at, Vec3(0.1f, 0.1f, length), k_may_float));
     }
   }

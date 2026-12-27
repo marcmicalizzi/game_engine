@@ -32,6 +32,7 @@ const Shape all_shapes[] = {
     {"crowd", &scenes::crowd, false},
     {"crossed_beams", &scenes::crossed_beams, false},
     {"woven_beams", &scenes::woven_beams, false},
+    {"meeting_beams", &scenes::meeting_beams, true},
     {"heap", &scenes::heap, true},
     {"on_whole_metres", &scenes::on_whole_metres, true},
     {"misscaled", &scenes::misscaled, true},
@@ -101,6 +102,30 @@ TEST_CASE("placement_check: the search finds the pairs the sort along one axis f
         CHECK(now.swept >= now.met);
       }
     }
+  }
+}
+
+TEST_CASE("placement_check: long beams that cross are met, every pair of them") {
+  // Three kinds of 16 x 16 beams. Two kinds share one axis neither lies along: 16 planes of it,
+  // each with 16 beams of the one across 16 of the other. For three pairs of kinds, 3 x 16^3.
+  constexpr u32 side = 16;
+  constexpr u32 count = 3u * side * side;
+  constexpr u64 crossings = 3u * side * side * side;
+  static_assert(count == 768u && crossings == 12288u);
+  for (const f64 float_m : {0.0, 0.05}) {
+    CAPTURE(float_m);
+    const Vector<UprightBounds> bounds =
+        scenes::upright_bounds(scenes::meeting_beams(count, 1), float_m);
+    Found ruled, sorted, searched;
+    each_with_each(bounds, ruled);
+    sort_along_one_axis(bounds, sorted);
+    const NeighbourCost cost = search(bounds, searched);
+    CHECK(ruled.pairs.size() == crossings);
+    CHECK(sorted.pairs.size() == crossings);
+    CHECK(searched.pairs.size() == crossings);
+    CHECK(cost.met == crossings);
+    CHECK(same_pairs(ruled, sorted));
+    CHECK(same_pairs(ruled, searched));
   }
 }
 
