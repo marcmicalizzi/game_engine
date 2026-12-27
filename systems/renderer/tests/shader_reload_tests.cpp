@@ -111,7 +111,8 @@ TEST_CASE("shader reload: a runner with a job in flight keeps the library's modu
 // reloaded under the job and is not lost, and the poll returns with the job still held (one that
 // waited for the runner would never return here). The same runner is handed over alone in the
 // accumulation switch's place and in the queue's as well. The reverts: as above, and
-// `poll_shader_changes` handing on a null in any one place, the queue's, the swap's or the switch's.
+// `poll_shader_changes` handing on a null in any one place: the queue's, the swap's or the
+// switch's.
 TEST_CASE("shader reload: a source saved during a settings change's compile is reloaded after it") {
   const std::string build_manifest =
       test::data_path(ENGINE_SHADER_MANIFEST, "shaders/manifest.json");
