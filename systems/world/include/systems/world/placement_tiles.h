@@ -421,6 +421,10 @@ class PlacementTiles {
   // on the sand where it now is, and the tail is handed on. Returns how many were built.
   u32 restand(f64 surface_time_s, u32 budget);
   f64 stand_time() const noexcept { return stand_time_; }
+  // The surface at that time: null until a `restand` moves off the scene's own time. It lives until
+  // the `restand` that replaces it or, when a job in flight stands its tiles on it, until that job
+  // is collected (W453).
+  const renderer::TerrainSampler* stand_sampler() const noexcept;
 
   // **The build budget** (W82; world.md, "The consumers"): with `budget` above zero, a tile that
   // activates — or moves to a ring that draws it differently — is not built in the event: it is
