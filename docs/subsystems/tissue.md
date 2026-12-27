@@ -669,8 +669,8 @@ them yet — and is never emitted; a file that requires it fails the gate.
 exits 1 when an **error** row fails (or, in the fixture mode below, when the outcome is not the
 declared one), 3, with no rows at all, when the file fails the capability gate
 ([Capabilities](#capabilities-and-the-requirements-rule)), and 4 when no error row failed and the
-thickness of a region a field names was not checked: too far from the origin, over a curved
-reference surface, or under a law this build does not evaluate
+thickness of a region a field names was not checked: too far from the origin, over a
+reference surface that is curved or all rim, or under a law this build does not evaluate
 ([what is not checked](#the-realized-thickness-and-a-contacts-sign)); a row skipped for any
 other reason leaves it at 0. Rows with a threshold the plan states but calls a quality gate are **warnings**; rows
 the reviews ask to see and never gate are **info**. On a ten-node cage each row that walks cells
@@ -741,7 +741,7 @@ never gate; the one *not-implemented* row is never emitted.
 | `surface.embedding` | error; evaluated, **chordal** | at every state no two chords that share no node cross, no chord without area, no two sharing an edge folded onto each other (normals' dot above −0.99) | a positive det J does not prove the surface does not pass through itself |
 | `fat.thickness_positive` | error; evaluated (skipped for an unknown law) | a `Volume` region and a surface of it; `uniform-v1`'s mean above 0; `cosine-modulation-v1`'s h_mean (1 − \|d\|) above 0 with \|d\| < 1 and L, W above 0 | thickness is a positive material-coordinate field, not softness |
 | `fat.field_jacobian` | error; evaluated | every cell of the field's region proven positive at the construction (Bernstein, depth 4) | a positive thickness proves nothing about the realized offset, which can fold |
-| `fat.thickness_ripple` | error; evaluated, **chordal** (skipped and named *not checked* for an unknown law, where the reference surface is not flat, and for a region with a coordinate 0.5 m or more from the origin; skipped where that surface is all rim) | at the construction, the realized thickness at every node of the field's reference surface off its rim — from the node along the inward normal to the region's far boundary — inside the law's own range within 0.1 µm and the chord deviation of the far face met there: `uniform-v1`'s h_mean; `cosine-modulation-v1`'s h_mean (1 − \|d\|) to h_mean (1 + \|d\|); the realized least, greatest and peak to peak reported | a ripple of the far surface moves volume and adds none, so the ledger holds through it, and a positive law says nothing about the cells ([below](#the-realized-thickness-and-a-contacts-sign)) |
+| `fat.thickness_ripple` | error; evaluated, **chordal** (skipped and named *not checked* for an unknown law, where the reference surface is not flat or is all rim, and for a region with a coordinate 0.5 m or more from the origin) | at the construction, the realized thickness at every node of the field's reference surface off its rim — from the node along the inward normal to the region's far boundary — inside the law's own range within 0.1 µm and the chord deviation of the far face met there: `uniform-v1`'s h_mean; `cosine-modulation-v1`'s h_mean (1 − \|d\|) to h_mean (1 + \|d\|); the realized least, greatest and peak to peak reported | a ripple of the far surface moves volume and adds none, so the ledger holds through it, and a positive law says nothing about the cells ([below](#the-realized-thickness-and-a-contacts-sign)) |
 | `fat.depot_partition` | error; evaluated | a field no other partition names; depots named once, each a share in [0, 1] of every cell; in every cell the shares sum to one within 1e-6 | a share that leaves a cell short or over is volume lost or added |
 | `fat.mass_ledger` | error; evaluated | the region's reference volume and mass (exact cells, density × reference volume) within 1e-6 of the field's declared ledger; each partition's depots summing to them within 1e-9 and each within 1e-6 of what it declares; h_mean × the reference surface's area reported beside it, never substituted | a depot never adds volume; mass is stored density times reference volume |
 | `skin.material_binding` | error; evaluated | a material surface; its zero-offset coincidence declared; sampled ids strictly ascending, each a valid point of the surface (barycentrics in [0, 1] summing to one within 1e-6); with an observation, each id one of its vertices and the surface there within 0.1 µm of it at the region's reference | the mechanical skin is the boundary itself; the observation's identity where there is one (D3's, to float32, since a P2 evaluation is arithmetic and not a copy) |
@@ -854,9 +854,10 @@ neither a pass nor a failure whatever its thickness. Rounding tilts chords too: 
 surface at a slant whose chords are under about 2.3 mm across can turn past the 1e-9 and be
 skipped as curved, never passed. Measuring a body wherever it stands is roadmap C84.
 
-**A thickness that was not checked is not a pass.** Where a field's row is skipped for one of
-three reasons, `engine-content tissue validate` exits **4** if no error row failed, and 1 if one
-did: `position error` (the distance above), `curved reference surface` and `law not evaluated`.
+**A thickness that was not checked is not a pass.** Where a field named a region and its
+thickness was not measured, `engine-content tissue validate` exits **4** if no error row failed, and
+1 if one did. The reasons: `position error` (the distance above), `curved reference surface`,
+`no node off the rim` (a surface of one face, say) and `law not evaluated`.
 What was not checked, and how much, is in the JSON line it prints on stdout, as `not_checked`:
 `regions` of `regions_total` (the regions whose thickness was to be measured), `nodes` of
 `nodes_total` (all of an unchecked region's nodes, even where the flat part of a curved surface was
@@ -873,10 +874,9 @@ judges nothing and exits 0, with the same `not_checked` in its line. A file whos
 row was skipped, so that is exit 1; so is an unknown law in a file that requires
 `fat.thickness_positive`, which skips with it. A region past 0.5 m that no thickness field names
 exits 0, because nothing asked for a check there. A row skipped for any other reason is not in
-`not_checked`, and `validate` still exits 0 on it when no error row fails: a reference surface that
-is all rim, a rest driver's law or a surface evaluation this build does not evaluate, a region
-without a shell stitch, and a cage without its source. The row's own `verdict` and its `note` or
-`witness` say those.
+`not_checked`, and `validate` still exits 0 on it when no error row fails: a rest driver's law
+or a surface evaluation this build does not evaluate, a region without a shell stitch, and a cage
+without its source. The row's own `verdict` and its `note` or `witness` say those.
 
 **A unilateral contact's reaction has a sign.** The equilibrium gap removes the normal component of
 the gradient at a node a unilateral attachment holds within 0.1 mm of its target, as it does for a
@@ -1338,7 +1338,7 @@ declarations, the separated tie's one declaration each; a held node moved a micr
 essential attachment, and a version-1 attachment reading as a spring; a file with none of the
 records getting none of the rows; all three round-tripping through the interchange and the
 container to the same report; a required row the data never reaches failing
-`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same ripple still named beside a cell curved by 0.1 mm, the same body clean under a law declaring a 1% modulation, a lower surface out of flat, one all rim and an unknown law skipped, one with no far side failing, a body just inside 0.5 m checked and one just past it named as not checked, each of the three reasons in the report's share of the body, a region with two fields counted once); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
+`definition.requirements`; and the realized thickness — the box's 105 nodes off the lower surface's rim at 15 mm, one upper corner node raised or lowered 0.02 mm failing `fat.thickness_ripple` alone with the node, the thickness and the excess in its witness while the ledger passes, the same ripple still named beside a cell curved by 0.1 mm, the same body clean under a law declaring a 1% modulation, a lower surface out of flat, one all rim and an unknown law skipped, one with no far side failing, a body just inside 0.5 m checked and one just past it named as not checked, each of the four reasons in the report's share of the body, a surface with one node off its rim measured there, a region with two fields counted once); `capabilities_tests.cpp` (the table's records, fields, blocks, rows and
 laws, `Attachment` at version 3 with its interface enumeration; every emitted row in the table with
 its status, info-only rows at info severity; requirements met, unmet, of an unknown kind or
 unreadable; an older build refusing a new file from the container and the interchange while both
@@ -1373,8 +1373,9 @@ validated clean, the tied slab with its two gap rows; a file requiring a row thi
 not implement refused by `import` and `validate` with exit 3 and by `--expect` whatever it declares,
 and a declaration naming such a row refused against a sound file; the layered slab moved to end 2 mm
 inside 0.5 m (exit 0) and 1.9 mm past it (exit 4, the region and its share of the nodes in the line,
-with `--expect` too, and 1 once the file requires the row), and over a lower surface bent 0.02 mm and
-under an unknown law (exit 4 with the reason; bent 50 nm and under the law it has, exit 0); and **the native supine
+with `--expect` too, and 1 once the file requires the row), and over a lower surface bent 0.02 mm,
+over one face of it and under an unknown law (exit 4 with the reason; bent 50 nm, over two faces
+that share an edge and under the law it has, exit 0); and **the native supine
 fixtures**, found by `ENGINE_TISSUE_SUPINE_NATIVE` or the owner's handoff path and skipped where
 absent: each `reference-native.tissue` checked against its pinned SHA-256 before it is read, copied
 with its `EXPECTED-FAILURES.predeclared.json` to the test's scratch directory, and validated in the

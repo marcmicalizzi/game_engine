@@ -1462,6 +1462,7 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
            " nodes off its rim: a curved surface's normal and its far face are not the chords', "
            "and the curved evaluation is not built");
     } else if (realized.empty()) {
+      reach("no node off the rim", 0);
       skip("the reference surface has no node off its rim: nothing is measured");
     }
   }

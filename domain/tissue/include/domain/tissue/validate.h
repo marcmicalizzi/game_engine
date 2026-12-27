@@ -16,11 +16,11 @@
 // fails.
 //
 // **A thickness that was not checked is not a pass.** A region a thickness field names is not
-// checked when it is too far from the origin, its reference surface is curved, or its law is not
-// one this build evaluates. Its row is skipped, and the report keeps which regions were, why, and
-// how much of the body they are (`reach`): `validate` exits 4 when there is one and no error row
-// failed. A row skipped for any other reason is not in `reach` as unchecked and leaves the exit as
-// it was.
+// checked when it is too far from the origin, its reference surface is curved or has no node off
+// its rim, or its law is not one this build evaluates. Its row is skipped, and the report
+// keeps which regions were, why, and how much of the body they are (`reach`): `validate` exits 4
+// when there is one and no error row failed. A row skipped for any other reason is not in `reach`
+// as unchecked and leaves the exit as it was.
 //
 // **The report is the numbers the rows stand on**, grouped by region, frame, binding and state, in
 // millimetres and millilitres, because that is how the reviews state them: `engine-content tissue
@@ -71,8 +71,9 @@ struct ValidateOptions {
 
 // A region whose thickness was to be measured (`fat.thickness_ripple`), and why it was not checked:
 // "position error" (a node at or past the distance from the origin the measure's tolerance holds
-// to), "curved reference surface" or "law not evaluated", and empty where it was. One such node,
-// one turn of the surface, or one of several fields is enough for the whole region.
+// to), "curved reference surface", "no node off the rim" or "law not evaluated", and empty where it
+// was. One such node, one turn of the surface, or one of several fields is enough for the whole
+// region.
 struct RegionReach {
   std::string region;
   u32 nodes = 0;

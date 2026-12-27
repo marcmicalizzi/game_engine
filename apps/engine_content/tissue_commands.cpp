@@ -37,12 +37,13 @@
 // matches it against a declared failure: a missing capability is not an expected physical failure.
 //
 // **Exit 4 is "not checked"**: no error row failed, or with --expect none that is not declared, and
-// the thickness of a region a field names was not checked: too far from the origin, over a curved
-// reference surface, or under a law this build does not evaluate (validate.h, RegionReach). The
-// body is neither passed nor failed. What was not checked, why and how much is in the line's
-// `not_checked` and in a sentence on stderr. A failed error row nobody declared is exit 1 whatever
-// else was not checked, and nothing accepts such a region: no flag, and no declaration of the
-// fixture mode. A row skipped for any other reason is not counted and is no exit 4.
+// the thickness of a region a field names was not checked: too far from the origin, over a
+// reference surface that is curved or all rim, or under a law this build does not evaluate
+// (validate.h, RegionReach). The body is neither passed nor failed. What was not checked,
+// why and how much is in the line's `not_checked` and in a sentence on stderr. A failed error row
+// nobody declared is exit 1 whatever else was not checked, and nothing accepts such a region: no
+// flag, and no declaration of the fixture mode. A row skipped for any other reason is not counted
+// and is no exit 4.
 #include "content_commands.h"
 
 #include <core/base/types.h>
@@ -134,9 +135,9 @@ const char* k_tissue_usage =
     "declaration names a row it does not implement; never a validation result.\n"
     "exit 4 is not checked: no error row failed, or with --expect none that is not declared, and\n"
     "the thickness of a region a field names was not checked: too far from the origin, over a\n"
-    "curved reference surface, or under a law this build does not evaluate. The line's\n"
-    "\"not_checked\" names it, the reason and how much of the body. A row skipped for any other\n"
-    "reason is not counted there.\n";
+    "reference surface that is curved or all rim, or under a law this build does not evaluate.\n"
+    "The line's \"not_checked\" names it, the reason and how much of the body. A row\n"
+    "skipped for any other reason is not counted there.\n";
 
 int usage(const char* message) {
   if (message != nullptr) std::fprintf(stderr, "engine-content tissue: %s\n", message);

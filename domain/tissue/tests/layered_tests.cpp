@@ -691,11 +691,42 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     fixture::replace(slab, "surface.lower", Vector<u32>{lower[0], lower[1]}, 2);
     const TissueReport report = validated(slab);
     const ValidationRow* r = row_of(report);
+    REQUIRE(number_of(*r, "rim_nodes") == 6.0);
+    REQUIRE(number_of(*r, "nodes_measured") == 0.0);
+    REQUIRE(number_of(*r, "nodes_where_the_surface_turns") == 0.0);
     CHECK(r->verdict == Verdict::skipped);
     CHECK(r->note == "the reference surface has no node off its rim: nothing is measured");
-    CHECK(number_of(*r, "rim_nodes") == 6.0);
-    CHECK(number_of(*r, "nodes_measured") == 0.0);
     CHECK(r->value.find("realized_min_mm") == nullptr);
+    not_checked_for(report, "no node off the rim", fixture::read<Vec3>(slab, "fat.nodes").size());
+  }
+
+  SUBCASE("a reference surface with one node off its rim is measured there") {
+    // Two faces that share an edge: the node at its middle is the one off the rim.
+    TissueFile slab = make_layered_slab();
+    const Vector<u32> lower = fixture::read<u32>(slab, "surface.lower");
+    const Vector<u32> cells = fixture::read<u32>(slab, "fat.cells");
+    const auto corner = [&](u32 face, u32 k) {
+      return cells[10 * lower[2 * face] + p2::k_face_nodes[lower[2 * face + 1]][k]];
+    };
+    u32 partner = 0;
+    for (u32 face = 1; 2 * face + 1 < lower.size() && partner == 0; ++face) {
+      u32 shared = 0;
+      for (u32 a = 0; a < 3; ++a)
+        for (u32 b = 0; b < 3; ++b)
+          shared += corner(0, a) == corner(face, b) ? 1u : 0u;
+      if (shared == 2) partner = face;
+    }
+    REQUIRE(partner != 0);
+    fixture::replace(
+        slab, "surface.lower",
+        Vector<u32>{lower[0], lower[1], lower[2 * partner], lower[2 * partner + 1]}, 2);
+    const TissueReport report = validated(slab);
+    const ValidationRow* r = row_of(report);
+    REQUIRE(number_of(*r, "rim_nodes") == 8.0);
+    REQUIRE(number_of(*r, "nodes_measured") == 1.0);
+    CHECK(r->verdict == Verdict::pass);
+    CHECK(regions_not_checked(report) == 0);
+    CHECK(not_checked_text(report).empty());
   }
 
   SUBCASE("a reference surface with nothing across from it fails") {

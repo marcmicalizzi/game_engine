@@ -3,10 +3,10 @@
 // and reported, one JSON line each; a broken block or a broken contract refused with exit 1; the
 // capability line; the layered model's fixtures, and a capability failure as exit 3 that the
 // fixture mode never matches; a body whose thickness was not checked (too far from the origin, over
-// a curved reference surface, or under a law not evaluated), as exit 4 with what was not checked
-// named; a runtime cage derived from a ten-node body and measured against it; and the authoring
-// side's native supine fixtures, where the machine has them, reading row for row as they always
-// have and each giving the runtime cage the experiment page records.
+// a reference surface that is curved or all rim, or under a law not evaluated), as exit 4 with what
+// was not checked named; a runtime cage derived from a ten-node body and measured against it;
+// and the authoring side's native supine fixtures, where the machine has them, reading row for row
+// as they always have and each giving the runtime cage the experiment page records.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <domain/tissue/sha256.h>
@@ -456,6 +456,52 @@ void bend_lower_surface(tissue::TissueFile& slab, f32 by) {
       tissue::sha256_hex(slab.find("state.reference")->bytes);
 }
 
+// Leaves a layered slab's lower surface its first face alone, or that face and the first one that
+// shares an edge with it. A lower face's corners are its cell's three at z = 0.
+void keep_lower_faces(tissue::TissueFile& slab, u32 keep) {
+  REQUIRE(keep >= 1);
+  REQUIRE(keep <= 2);
+  const tissue::TissueBlock* nodes = slab.find("fat.nodes");
+  const tissue::TissueBlock* cells = slab.find("fat.cells");
+  tissue::TissueBlock* lower = nullptr;
+  for (tissue::TissueBlock& one : slab.blocks)
+    if (one.name == "surface.lower") lower = &one;
+  REQUIRE(nodes != nullptr);
+  REQUIRE(cells != nullptr);
+  REQUIRE(lower != nullptr);
+  constexpr usize k_face_bytes = 2 * sizeof(u32);  // the cell and its local face
+  REQUIRE(lower->bytes.size() == lower->count * k_face_bytes);
+  REQUIRE(lower->count > 2);
+  const auto corners = [&](usize face) {
+    u32 cell = 0;
+    std::memcpy(&cell, lower->bytes.data() + face * k_face_bytes, sizeof(u32));
+    std::vector<u32> out;
+    for (usize k = 0; k < 4; ++k) {
+      u32 node = 0;
+      std::memcpy(&node, cells->bytes.data() + (10 * usize{cell} + k) * sizeof(u32), sizeof(u32));
+      Vec3 p;
+      std::memcpy(&p, nodes->bytes.data() + node * sizeof(Vec3), sizeof(Vec3));
+      if (std::fabs(p.z) < 1.0e-6f) out.push_back(node);
+    }
+    REQUIRE(out.size() == 3);
+    return out;
+  };
+  const std::vector<u32> first = corners(0);
+  usize partner = 0;
+  for (usize face = 1; face < lower->count && partner == 0; ++face) {
+    u32 shared = 0;
+    for (const u32 v : corners(face))
+      shared += std::count(first.begin(), first.end(), v) > 0 ? 1u : 0u;
+    if (shared == 2) partner = face;
+  }
+  REQUIRE(partner != 0);
+  std::memmove(lower->bytes.data() + k_face_bytes, lower->bytes.data() + partner * k_face_bytes,
+               k_face_bytes);
+  lower->count = keep;
+  lower->bytes.resize(static_cast<u32>(keep * k_face_bytes));
+  tissue::seal_block(slab, *lower);
+}
+
 // The one reason a line's `not_checked` gives; empty when it gives none, or more than one.
 std::string reason_of(const JsonValue& share) {
   const JsonValue* reasons = share.find("reasons");
@@ -548,7 +594,7 @@ TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line 
   }
 }
 
-TEST_CASE("tissue: a field over a curved surface or under an unknown law is exit 4, and why") {
+TEST_CASE("tissue: a field whose thickness was not measured is exit 4, and why") {
   engine::test::TempDir tmp("content_tissue_not_evaluated");
   const std::string dir = tmp.file("example");
   REQUIRE(content({"tissue", "example", dir}).exit_code == 0);
@@ -572,20 +618,26 @@ TEST_CASE("tissue: a field over a curved surface or under an unknown law is exit
 
   // Each skip beside its nearest neighbour that is checked. An edge node `bend` out of the plane, a
   // centimetre from the nodes its chords run to, turns them by `bend` over that centimetre or more,
-  // and by no more than four times it; the row calls a surface flat to 1e-9 of a cosine.
+  // and by no more than four times it; the row calls a surface flat to 1e-9 of a cosine. `faces` of
+  // the reference surface are kept, all of them at 0: one face is all rim, and two that share an
+  // edge have the node at its middle off theirs.
   struct Body {
     const char* name;
     f32 bend;
+    u32 faces;
     const char* law;
     const char* reason;
   };
   constexpr f64 k_flat = 1.0e-9;
   constexpr f64 k_chord_m = 0.01;
-  for (const Body& body : {Body{"nearly-flat", 5.0e-8f, "uniform-v1", ""},
-                           Body{"curved", 2.0e-5f, "uniform-v1", "curved reference surface"},
-                           Body{"known-law", 0.0f, "uniform-v1", ""},
-                           Body{"unknown-law", 0.0f, "sampled-v1", "law not evaluated"}}) {
-    INFO("the layered slab " << body.name << ", bent by " << body.bend << " m, law " << body.law);
+  for (const Body& body : {Body{"nearly-flat", 5.0e-8f, 0, "uniform-v1", ""},
+                           Body{"curved", 2.0e-5f, 0, "uniform-v1", "curved reference surface"},
+                           Body{"one-node-off-the-rim", 0.0f, 2, "uniform-v1", ""},
+                           Body{"all-rim", 0.0f, 1, "uniform-v1", "no node off the rim"},
+                           Body{"known-law", 0.0f, 0, "uniform-v1", ""},
+                           Body{"unknown-law", 0.0f, 0, "sampled-v1", "law not evaluated"}}) {
+    INFO("the layered slab " << body.name << ", bent by " << body.bend << " m, faces kept "
+                             << body.faces << " (0 is all), law " << body.law);
     const std::string reason = body.reason;
     const bool skipped = !reason.empty();
     const f64 slope = static_cast<f64>(body.bend) / k_chord_m;
@@ -596,6 +648,7 @@ TEST_CASE("tissue: a field over a curved surface or under an unknown law is exit
     }
     tissue::TissueFile slab = built;
     if (body.bend > 0.0f) bend_lower_surface(slab, body.bend);
+    if (body.faces > 0) keep_lower_faces(slab, body.faces);
     slab.definition.thickness_fields[0].law = body.law;
     const std::string file = tmp.file(std::string(body.name) + ".tissue");
     REQUIRE_MESSAGE(tissue::write_tissue_file(file, slab, &error), error);
@@ -603,6 +656,16 @@ TEST_CASE("tissue: a field over a curved surface or under an unknown law is exit
     const u64 unchecked = skipped ? 1 : 0;
     Run run = content({"tissue", "validate", file, "--no-modes"});
     INFO(run.output);
+    if (body.faces > 0) {
+      // The premise, as the row itself counts it: the surface's nodes on its rim and off it.
+      const JsonValue* ripple = row_of(run.result, "fat.thickness_ripple");
+      REQUIRE(ripple != nullptr);
+      const JsonValue* value = ripple->find("value");
+      REQUIRE(value != nullptr);
+      REQUIRE(value->find("nodes_measured") != nullptr);
+      REQUIRE(count(*value, "rim_nodes") == (body.faces == 1 ? 6u : 8u));
+      REQUIRE(count(*value, "nodes_measured") == (body.faces == 1 ? 0u : 1u));
+    }
     CHECK(run.exit_code == (skipped ? k_exit_not_checked : 0));
     CHECK(count(run.result, "errors") == 0);
     CHECK(verdict_of(run.result, "fat.thickness_ripple") == (skipped ? "skipped" : "pass"));
