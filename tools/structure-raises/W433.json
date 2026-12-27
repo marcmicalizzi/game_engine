@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W433",
+  "reason": "the town kit's second setting, its script and its row: a command's flags on the apps page, a line in the tools list and one in the experiments index",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 924,
+    "page:AGENTS.md": 234,
+    "page:docs/experiments/README.md": 260
+  }
+}
