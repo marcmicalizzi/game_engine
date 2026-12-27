@@ -818,7 +818,7 @@ TEST_CASE("refused tiles: a tile the outermost ring puts nothing on is handed tw
     }
     // Every tile inside draws from the commit it came in, the ones that wait their posts.
     CHECK(s.host.blocks.size() == s.world.ring().stats().per_ring[0]);
-    REQUIRE_MESSAGE(s.stats().mesh_waiting == parts, "no wait begins at the outermost ring");
+    REQUIRE_MESSAGE(s.stats().mesh_waiting == parts, "every tile that waits is one drawn in part");
     CHECK(s.stats().ring_mesh_early[0] == parts);
     CHECK(s.stats().ring_mesh_early[1] == 0u);
     outermost_is_bare();
