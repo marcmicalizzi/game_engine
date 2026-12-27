@@ -1316,6 +1316,10 @@ TEST_CASE("far forest: past an omitted instance a hand-off takes its far instanc
     for (u32 w = 0; w < open.frame.ids.size(); ++w)
       differing += back.frame.ids[w] != open.frame.ids[w] ? 1u : 0u;
     CHECK(differing == 0u);
+    // Said last, so a log that holds it is of a case that ran whole and did not leave early.
+    MESSAGE("a hand-off past " << omitted << " left out: " << open.drawn << " pairs drawn, "
+                               << one.drawn << " with one tile held, " << both.drawn
+                               << " with both, " << back.drawn << " given back");
     renderer.destroy();
     scene.destroy();
   }
@@ -1473,6 +1477,7 @@ TEST_CASE("far forest: past an omitted instance a storm leans each far tile's ow
     blow(storm_strength());
     CHECK(scene.flora_stats().far_tiles == k_leaning_tiles);
     CHECK(scene.flora_stats().far_writes == k_leaning_tiles);
+    f32 most_lean = 0.0f;  // of the leans read back, for the log
     for (u32 i = 0; i < rest.size(); ++i) {
       CAPTURE(i);
       const gfx::InstanceDesc& was = rest[i];
@@ -1486,6 +1491,7 @@ TEST_CASE("far forest: past an omitted instance a storm leans each far tile's ow
       const f32 x = (now.rows[0].y - was.rows[0].y) / up;
       const f32 z = (now.rows[2].y - was.rows[2].y) / up;
       const f32 want = lean_wanted(data, tile, storm_strength());
+      most_lean = std::max(most_lean, std::sqrt(x * x + z * z));
       CHECK(std::sqrt(x * x + z * z) == doctest::Approx(want).epsilon(1e-3));
       // About its own foot: the origin moves back by the lean of the foot's height.
       CHECK(now.rows[0].w - was.rows[0].w == doctest::Approx(-x * up * tile.foot_y).epsilon(1e-3));
@@ -1498,6 +1504,9 @@ TEST_CASE("far forest: past an omitted instance a storm leans each far tile's ow
       CHECK(std::memcmp(now.rows, rest[i].rows, sizeof(now.rows)) == 0);
     }
     CHECK_MESSAGE(scene.validate_tables(&error), error);
+    // Said last, as the hand-off's case says its counts.
+    MESSAGE("a storm past " << omitted << " left out: the most a far tile's record leaned is "
+                            << most_lean << " m a metre");
     scene.destroy();
   }
 }
