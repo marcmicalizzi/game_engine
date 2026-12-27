@@ -62,6 +62,7 @@ const char* skip_reason_name(SkipReason reason) noexcept {
     case SkipReason::MissingComponent: return "missing component";
     case SkipReason::NoEntityStore: return "no entity store";
     case SkipReason::NoHook: return "no hook";
+    case SkipReason::SwitchedOff: return "switched off";
   }
   return "?";
 }
@@ -347,11 +348,14 @@ bool Materializer::check_mapping(MappingState& state, SkipReason& reason) {
         break;
       }
     }
+    // Whether a gate is set is folded in here, once a mapping a pass, so that the walk of a world
+    // with none takes the one branch per record it always took (`classify`).
+    state.clear = state.usable && gate_.admits == nullptr;
   }
   if (!state.usable) {
     reason = target_.name == nullptr ? SkipReason::NoEntityStore : SkipReason::MissingComponent;
   }
-  return state.usable;
+  return state.clear;
 }
 
 // ---- the report ---------------------------------------------------------------------------------
@@ -511,8 +515,15 @@ Materializer::Verdict Materializer::classify(const doc::Document& document, cons
   MappingState& state = mapping_state(*mapping);
   SkipReason reason = SkipReason::NoHook;
   if (!check_mapping(state, reason)) {
-    skip(report, id, type, true, reason, state.missing);
-    return Verdict::Skipped;
+    if (!state.usable) {
+      skip(report, id, type, true, reason, state.missing);
+      return Verdict::Skipped;
+    }
+    if (switched_off(document, id)) {
+      skip(report, id, type, true, SkipReason::SwitchedOff,
+           gate_.name != nullptr ? gate_.name : "");
+      return Verdict::Skipped;
+    }
   }
   out.mapping = mapping;
   out.depth = depth_of(document, id);
@@ -608,6 +619,8 @@ bool Materializer::materialize_one(const doc::Document& document, const Candidat
 LeaveReason Materializer::leave_reason(const Id128& id, bool by_pass) const {
   if (document_ == nullptr) return LeaveReason::Unloaded;
   if (!document_->exists(id)) return LeaveReason::Removed;
+  // One its gate refuses is not where it was, as far as the world goes: whatever rested on it falls.
+  if (switched_off(*document_, id)) return LeaveReason::Removed;
   // A caller's let-go of a record the document has: it is where it was, and nobody simulates it.
   if (!by_pass) return LeaveReason::Unloaded;
   // A pass lets go of a live record for what the document says of it now. At the revision the
@@ -1062,6 +1075,60 @@ MaterializeReport Materializer::materialize_arrivals(const doc::Document& docume
   for (const Candidate& candidate : candidates_)
     materialize_one(document, candidate, report, false);
   relink_orphans(document, report);
+  report.revision = document.revision();
+  report.live = held_.size();
+  report.orphans = orphans_.size();
+  report.ms = static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e6;
+  return report;
+}
+
+MaterializeReport Materializer::regate(const doc::Document& document, std::span<const Id128> ids,
+                                       const MaterializeScope& scope) {
+  const i64 start_ns = time::monotonic_ns();
+  MaterializeReport report;
+  report.full = false;
+  if (ids.empty()) return report;
+  ++pass_;
+  if (document_ != &document) {
+    synced_ = false;
+    live_synced_ = false;
+  }
+  document_ = &document;
+  if (!depth_cache_.empty()) depth_cache_.clear();
+  order_.clear();
+  candidates_.clear();
+  gone_.clear();
+  scratch_ids_.clear();
+  for (const Id128& id : ids)
+    scratch_ids_.push_back(id);
+  std::sort(scratch_ids_.begin(), scratch_ids_.end());
+  scratch_ids_.erase(std::unique(scratch_ids_.begin(), scratch_ids_.end()), scratch_ids_.end());
+  for (const Id128& id : scratch_ids_) {
+    // One the document no longer has is a deletion, which the feed tells the next pass.
+    if (!document.exists(id)) continue;
+    if (held_.contains(id)) {
+      if (switched_off(document, id)) gone_.push_back(id);
+      continue;
+    }
+    Candidate where;
+    filing_of(document, id, where);
+    if (!in_scope(scope, where.tiled, where.tile)) continue;
+    Candidate candidate;
+    if (classify(document, id, report, candidate) == Verdict::Candidate)
+      candidates_.push_back(candidate);
+  }
+  std::sort(candidates_.begin(), candidates_.end(), [](const Candidate& a, const Candidate& b) {
+    if (a.depth != b.depth) return a.depth < b.depth;
+    return a.id < b.id;
+  });
+  // The other way round from a pass: what is switched off leaves before what replaces it comes, so
+  // the two sides of one place are never in the world together.
+  dematerialize_ids(gone_, report, true);
+  for (const Candidate& candidate : candidates_)
+    materialize_one(document, candidate, report, false);
+  relink_orphans(document, report);
+  // `revision_` and `live_revision_` stand: the feed was not read, so the next pass still hears of
+  // every edit since the last one, and finds a record this call brought in already in sync.
   report.revision = document.revision();
   report.live = held_.size();
   report.orphans = orphans_.size();

@@ -108,6 +108,7 @@ enum class SkipReason : u8 {
   MissingComponent,  // a component the mapping names is not registered in this world
   NoEntityStore,     // the world has no target that makes entities (a build without the ECS)
   NoHook,            // every hook ran and none gave it a runtime existence
+  SwitchedOff,       // the gate refuses it for now (`MaterializeGate`)
 };
 const char* skip_reason_name(SkipReason reason) noexcept;
 
@@ -243,6 +244,22 @@ struct WriteBackSource {
   void (*collect)(void* context, Vector<WriteBackChange>& out) = nullptr;
   void (*settled)(void* context, bool committed) = nullptr;
   void (*look)(void* context, const doc::Document& document) = nullptr;
+};
+
+// **Which records the world may hold at all, for now** (docs/subsystems/sim.md, "A gate"). A record
+// the document has and the world is not to show — a thing of a layer a game has switched off
+// (docs/subsystems/world.md, "A layer a game can switch"; roadmap W412) — is live in the document
+// and has no entity. The driver is the only caller that turns records into entities, so the
+// question is asked here: `admits` says whether record `id` may have one now, as a function of the
+// document and of the owner's own state. A refused record is skipped as `SwitchedOff`, and one the
+// driver holds when a pass meets it is let go.
+//
+// It is asked of a record a pass looks at and of nothing else, so an owner whose answer changes
+// says which records it changed for (`Materializer::regate`). It must not call the driver.
+struct MaterializeGate {
+  void* context = nullptr;
+  const char* name = nullptr;  // what a skip's detail says
+  bool (*admits)(void* context, const doc::Document& document, const Id128& id) = nullptr;
 };
 
 struct MaterializeConfig {
@@ -398,6 +415,20 @@ class Materializer {
   // consumer calls it when it settles (docs/subsystems/world.md, "Records that move").
   MaterializeReport materialize_arrivals(const doc::Document& document);
 
+  // **A gate** (`MaterializeGate` above). One; an empty one takes it off. Setting it asks nothing:
+  // what the driver already holds is asked again by `regate`, or by the next full pass that meets
+  // it. A driver with no gate runs exactly the branches it ran before gates existed.
+  void set_gate(const MaterializeGate& gate) noexcept { gate_ = gate; }
+  // Asks the gate again about `ids`, the records its owner's answer changed for: a held one it now
+  // refuses is let go, and one it now admits is brought in where `scope` covers it (`Live` for a
+  // streamed world, so that a record of a tile nobody simulates waits for that tile's pass; `Whole`
+  // otherwise). What goes goes first, deepest first, and only then does anything come, parents
+  // before children, so two records that stand in for each other are never both in the world. A
+  // held record it still admits is left as it is, edited since or not: the feed is a pass's. An id
+  // the document no longer has is ignored. Between ticks.
+  MaterializeReport regate(const doc::Document& document, std::span<const Id128> ids,
+                           const MaterializeScope& scope = MaterializeScope::whole());
+
   // One write-back flush: collects the changed writable fields and commits them through the sink
   // as one transaction. The Persist system calls it at the cadence; a host calls it when a run ends
   // so the document says where the world stopped. Returns the fields written.
@@ -446,15 +477,22 @@ class Materializer {
   struct MappingState {
     const schema::MaterializeInfo* info = nullptr;
     Vector<JsonValue> defaults;  // the record type's default per row
-    u64 checked_pass = 0;        // the pass `usable`/`missing` were computed in
+    u64 checked_pass = 0;        // the pass `usable`/`clear`/`missing` were computed in
     bool usable = false;
+    bool clear = false;  // usable, and no gate is set: nothing more to ask of a record of the type
     std::string missing;
   };
 
   static void writeback_tick(SystemContext& context, Batch batch);
 
   MappingState& mapping_state(const schema::MaterializeInfo& info);
+  // True when a record of the mapping needs no more looking at: the world can hold it and no gate is
+  // set. False otherwise, `state.usable` telling the two apart.
   bool check_mapping(MappingState& state, SkipReason& reason);
+  // Whether the gate refuses the record now. The one place the gate is asked.
+  bool switched_off(const doc::Document& document, const Id128& id) const {
+    return gate_.admits != nullptr && !gate_.admits(gate_.context, document, id);
+  }
   // Classifies one live record of the call's scope — the caller found it there, from the document's
   // tile index or its live list — as skipped (counted with its reason) or a candidate for the
   // hooks, filed where `filing_of` says.
@@ -499,6 +537,7 @@ class Materializer {
   MaterializeConfig config_;
   MaterializeTarget target_;
   WriteBackSink sink_;
+  MaterializeGate gate_;
   const doc::Document* document_ = nullptr;
   u64 revision_ = 0;
   bool synced_ =
