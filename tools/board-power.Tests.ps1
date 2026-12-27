@@ -220,7 +220,7 @@ $smi = Join-Path $scratch "smi-stub-$tag.ps1"
 @(
   '# The clock columns are written only where they are asked for, last (T275), as the real one does.'
   '$asked = "$args"'
-  '$clocks = if ($asked -match ''memory\.used,clocks\.sm,clocks\.mem(,|$)'') { '', 2670, 14001'' } else { '''' }'
+  '$clocks = if ($asked -match ''memory\.used,clocks\.sm,clocks\.mem( |$)'') { '', 2670, 14001'' } else { '''' }'
   '$i = 0'
   '# Bounded, so a sampler that nothing stops (the job object broken) still ends by itself.'
   'while ($i -lt 1200) {'
