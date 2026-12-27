@@ -774,10 +774,10 @@ whose parts share a border, a mesh of a single part among them, where no node of
 its open borders either (below).
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
-it moves no import's or generated mesh's key or bytes, no cached import is built again for it, and
-`k_cluster_cache_version` stays 16. An import built with it has a key of its own: one with a
-shared border has other coarse levels, and one with none is the container it was but for section 15,
-which records the key. Both builders, `engine-content build` and the renderer's glTF path, call
+it moves no key or bytes, no cached import is built again for it, and `k_cluster_cache_version`
+stays 16; a terrain's key and a generated mesh's never take it. An import built with it has a key of
+its own: one with a shared border has other coarse levels, and one with none is the container it was
+but for section 15, the key. `engine-content build` and the renderer's glTF path both call
 `assets::part_border_locks` and `part_attribute_source` at the same point, because they share cache
 entries.
 

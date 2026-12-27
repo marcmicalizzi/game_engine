@@ -850,9 +850,12 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
   out.source_hash = hash;
   // The grid is a heightfield over the ground plane, so its levels are built never to fold over it
   // (geometry.md, "Heightfield levels never fold"); `up` is part of the cache key, so an entry
-  // built before the guard is never read for it.
+  // built before the guard is never read for it. `part_borders` is an import's question, which no
+  // builder of a grid reads: the same bytes, so the same key (G346), as
+  // `assets::generated_mesh_build_key` leaves it out of a generated mesh's.
   geometry::ClusterLodOptions lod_options = desc.lod;
   lod_options.up = Vec3{0.0f, 1.0f, 0.0f};
+  lod_options.part_borders = false;
   std::string cache_path;
   u64 key = 0;
   if (desc.cache) {

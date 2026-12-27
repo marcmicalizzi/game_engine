@@ -78,6 +78,40 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
   }
 }
 
+// A terrain is built from its own grid and never as an import, so the question an import is asked
+// does not move its key (`load_terrain`), as it does not move a generated mesh's (domain/assets'
+// "a generated mesh's key does not move for the borders an import holds"): the second load reads
+// the first one's entry.
+TEST_CASE("part borders at load: a terrain's entry does not move for the borders an import holds") {
+  const test::TempDir tmp("renderer_part_borders_terrain");
+  REQUIRE(tmp.ok());
+  geometry::ClusterLodOptions held;
+  held.part_borders = true;
+  // The cache's key itself moves for it: what the load has to leave out.
+  REQUIRE(geometry::cluster_cache_key(1, held, false, 0) !=
+          geometry::cluster_cache_key(1, geometry::ClusterLodOptions{}, false, 0));
+  std::string entry;
+  for (const bool asked : {false, true}) {
+    CAPTURE(asked);
+    SceneDesc desc;
+    desc.terrain.enabled = true;
+    desc.terrain.size = 17;
+    desc.terrain.extent = 16.0f;
+    desc.terrain.dune_height = 0.0f;
+    desc.ddc = tmp.file("ddc");
+    desc.cache = true;
+    desc.lod.part_borders = asked;
+    desc.meshes.push_back("");
+    SceneData scene;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, scene, error), error);
+    REQUIRE(scene.sources.size() == 1);
+    CHECK(std::string(scene.sources[0].cache) == (asked ? "hit" : "miss"));
+    if (!asked) entry = scene.sources[0].container;
+    CHECK(scene.sources[0].container == entry);
+  }
+}
+
 // The same for the open borders a glTF asks to have held (geometry.md, "A module's open borders,
 // held when its file asks"; roadmap G348): the load reads the node's word as the build does.
 TEST_CASE("open borders at load: a miss writes the container the content build writes") {
