@@ -99,13 +99,16 @@ class RegionGraph {
   // A* over the regions, accumulating distance from portal to portal. False when the two points
   // are in no region, or in regions with no path between them — which is the answer a caller
   // wanted in the first place, since "unreachable" is the expensive thing to discover with
-  // Detour.
+  // Detour. The answer is a function of the tiles and links the graph holds and not of the order
+  // they arrived in: ties are settled by place (docs/subsystems/nav.md, "The region graph").
   bool estimate_distance(Vec3 from, Vec3 to, f32& out) const;
   bool connected(Vec3 from, Vec3 to) const;
 
   RegionGraphStats stats() const noexcept;
 
  private:
+  friend struct RegionGraphTestPeek;  // reads the last search in tests/region_order_tests.cpp
+
   // A portal edge: the neighbour node and the world point a traveller crosses at. The cost is
   // not stored because it depends on where the traveller entered the region — which is the
   // difference between a corridor estimate and a centroid-to-centroid one.
@@ -134,6 +137,7 @@ class RegionGraph {
   void link_tile_to_neighbours(TileCoord coord);
   void link_border(TileCoord a, u8 side);
   void connect(u32 a, u32 b, Vec3 point);
+  void connect_border(u32 a, u32 b, Vec3 point);
   void disconnect(u32 a, u32 b);
   // Derives the edge between two live regions again from what joins them now, or leaves none.
   void refresh_pair(u32 a, u32 b);
@@ -158,7 +162,8 @@ class RegionGraph {
   mutable Vector<Vec3> entry_point_;
   mutable Vector<u64> visit_stamp_;
   mutable Vector<u64> closed_stamp_;
-  mutable Vector<u64> heap_;  // (f32 bits << 32 | node), so a plain integer heap sorts it
+  mutable Vector<u64> heap_;  // (f32 bits << 32 | node), least f first
+  mutable Vector<u64> tied_;  // entries of the least f, where several tie: least place first
   mutable u64 visit_epoch_ = 0;
 };
 

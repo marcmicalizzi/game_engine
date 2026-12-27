@@ -7,6 +7,9 @@
 // rectangle. Rebuild cost is quadratic in the tile's side at a fixed cell size, so the three tile
 // sizes are the measurement that decides the nav rebuild budget.
 
+#include "../src/tile_format.h"
+
+#include <core/base/assert.h>
 #include <core/containers/vector.h>
 #include <core/jobs/job_system.h>
 #include <core/math/math.h>
@@ -206,4 +209,148 @@ ENGINE_BENCH_ARGS(nav_queue_tiles, "nav.queue.tiles", 1, 4, 8) {
   state.set_items(k_tiles);
   bench::keep(mesh.tile_count());
   bench::keep(graph.node_count());
+}
+
+namespace {
+
+// Hands `graph` one tile written by hand: the caller's regions and portals under a header.
+void set_hand_tile(RegionGraph& graph, TileCoord coord, f32 tile_size, detail::TileMesh& mesh) {
+  mesh.header.tile_x = coord.x;
+  mesh.header.tile_y = coord.y;
+  mesh.header.grid_tile_size = tile_size;
+  mesh.header.walkable_climb = 0.4f;
+  mesh.header.nvp = 6;
+  mesh.header.region_count = mesh.regions.size();
+  mesh.header.portal_count = mesh.portals.size();
+  Vector<u8> bytes;
+  detail::encode_tile(mesh, bytes);
+  graph.set_tile_bytes(std::span<const u8>(bytes.data(), bytes.size()));
+}
+
+// A coarse world of `side` x `side` tiles of 64 m, two regions a tile: a region is joined to its
+// neighbours on both sides across x, to the next tile's region across z and to its own tile's other
+// region by a link, so four neighbours each away from the world's edge, which is a town's streets
+// rather than one open field. The tiles are written by hand, because what is measured is the walk
+// over the graph and a voxelized world this size takes minutes to build. Doorways on a `lattice`
+// make routes tie; off it, almost none do to the bit.
+void make_graph(RegionGraph& graph, u32 side, bool lattice) {
+  constexpr f32 k_tile = 64.0f;
+  // A doorway's place along the border between two tiles, the same whichever tile asks.
+  const auto along = [lattice](u32 x, u32 y, u32 which) {
+    const f32 middle = which == 0 ? 16.0f : 48.0f;
+    if (lattice) return middle;
+    const u32 h = mix(x * 73856093u ^ y * 19349663u ^ which * 83492791u);
+    return middle + static_cast<f32>(h % 4096u) * (24.0f / 4096.0f) - 12.0f;
+  };
+  for (u32 x = 0; x < side; ++x) {
+    for (u32 y = 0; y < side; ++y) {
+      const Vec3 corner(static_cast<f32>(x) * k_tile, 0.0f, static_cast<f32>(y) * k_tile);
+      detail::TileMesh mesh;
+      for (u32 r = 0; r < 2; ++r) {
+        TileRegionInfo info;
+        info.bounds.expand(corner + Vec3(0.0f, -1.0f, 32.0f * static_cast<f32>(r)));
+        info.bounds.expand(corner + Vec3(k_tile, 1.0f, 32.0f * static_cast<f32>(r + 1)));
+        info.centroid = corner + Vec3(32.0f, 0.0f, 16.0f + 32.0f * static_cast<f32>(r));
+        info.area = 2048.0f;
+        mesh.regions.push_back(info);
+      }
+      const auto door = [&mesh](u8 door_side, u32 region, f32 centre, f32 axis) {
+        TilePortal portal;
+        portal.lo = centre - 2.0f;
+        portal.hi = centre + 2.0f;
+        portal.axis = axis;
+        portal.region = static_cast<u16>(region);
+        portal.side = door_side;
+        mesh.portals.push_back(portal);
+      };
+      for (u32 r = 0; r < 2; ++r) {
+        door(0, r, corner.z + along(x, y, r), corner.x);
+        door(2, r, corner.z + along(x + 1, y, r), corner.x + k_tile);
+      }
+      door(1, 1, corner.x + along(y + 1, x, 0), corner.z + k_tile);
+      door(3, 0, corner.x + along(y, x, 0), corner.z);
+      set_hand_tile(graph, TileCoord{static_cast<i32>(x), static_cast<i32>(y)}, k_tile, mesh);
+    }
+  }
+  // A tile's two regions share no border portal, so a link joins them. After every tile, because
+  // each tile handed over walks the list of links.
+  for (u32 x = 0; x < side; ++x) {
+    for (u32 y = 0; y < side; ++y) {
+      const Vec3 corner(static_cast<f32>(x) * k_tile, 0.0f, static_cast<f32>(y) * k_tile);
+      graph.add_link(static_cast<u64>(x) * side + y + 1, corner + Vec3(32.0f, 0.0f, 16.0f),
+                     corner + Vec3(32.0f, 0.0f, 48.0f));
+    }
+  }
+}
+
+// Sixty-four trips between region centres scattered over the world, one estimate an item.
+void run_estimates(bench::State& state, bool lattice) {
+  constexpr u32 k_trips = 64;
+  const u32 side = static_cast<u32>(state.arg());
+  RegionGraph graph;
+  make_graph(graph, side, lattice);
+  Vector<Vec3> ends;
+  for (u32 i = 0; i < k_trips * 2; ++i)
+    ends.push_back(graph.nodes()[mix(i + 1) % graph.node_count()].centroid);
+  // A trip with no way floods what it can reach and returns false: another cost, not an estimate's.
+  for (u32 i = 0; i < k_trips; ++i)
+    ENGINE_VERIFY(graph.connected(ends[i * 2], ends[i * 2 + 1]), "nav bench: a trip has no way");
+
+  while (state.keep_running()) {
+    f32 total = 0.0f;
+    for (u32 i = 0; i < k_trips; ++i) {
+      f32 estimate = 0.0f;
+      graph.estimate_distance(ends[i * 2], ends[i * 2 + 1], estimate);
+      total += estimate;
+    }
+    bench::keep(total);
+  }
+  state.set_items(k_trips);
+}
+
+// One estimate where the whole queue ties: a row of tiles, the first linked to every other, asked
+// from it to the last. Each link's crossing lies on the straight line between the two, so every
+// region costs the same to the bit, and the goal, the last by place, is taken after all of them.
+// No world is like this; it is here to show settling ties at its dearest.
+void run_all_tied(bench::State& state) {
+  constexpr f32 k_tile = 64.0f;
+  const u32 tiles = static_cast<u32>(state.arg());
+  const auto centre = [](u32 x) {
+    return Vec3((static_cast<f32>(x) + 0.5f) * k_tile, 0.0f, k_tile * 0.5f);
+  };
+  RegionGraph graph;
+  for (u32 x = 0; x < tiles; ++x) {
+    detail::TileMesh mesh;
+    TileRegionInfo info;
+    info.bounds.expand(centre(x) - Vec3(k_tile * 0.5f, 1.0f, k_tile * 0.5f));
+    info.bounds.expand(centre(x) + Vec3(k_tile * 0.5f, 1.0f, k_tile * 0.5f));
+    info.centroid = centre(x);
+    info.area = k_tile * k_tile;
+    mesh.regions.push_back(info);
+    set_hand_tile(graph, TileCoord{static_cast<i32>(x), 0}, k_tile, mesh);
+  }
+  for (u32 x = 1; x < tiles; ++x)
+    graph.add_link(x, centre(0), centre(x));
+  ENGINE_VERIFY(graph.connected(centre(0), centre(tiles - 1)), "nav bench: a trip has no way");
+
+  while (state.keep_running()) {
+    f32 estimate = 0.0f;
+    graph.estimate_distance(centre(0), centre(tiles - 1), estimate);
+    bench::keep(estimate);
+  }
+  state.set_items(1);
+}
+
+}  // namespace
+
+// What one coarse estimate costs, by the world's side in tiles: the ordinary world, where next to
+// nothing ties, and the lattice, where one region in 30 leaves the queue sharing its cost with
+// another at 16 tiles a side and one in 145 at 64.
+ENGINE_BENCH_ARGS(nav_graph_estimate, "nav.graph.estimate", 16, 64) { run_estimates(state, false); }
+ENGINE_BENCH_ARGS(nav_graph_estimate_tied, "nav.graph.estimate_tied", 16, 64) {
+  run_estimates(state, true);
+}
+// The same where everything ties, by the number of regions in the row.
+ENGINE_BENCH_ARGS(nav_graph_estimate_all_tied, "nav.graph.estimate_all_tied", 64, 1024) {
+  run_all_tied(state);
 }
