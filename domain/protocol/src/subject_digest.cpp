@@ -6,6 +6,7 @@
 #include <core/schema/json_reflect.h>
 #include <domain/doc/blob_store.h>
 #include <domain/doc/document.h>
+#include <domain/protocol/record_paths.h>
 #include <foundation/io/roots.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
@@ -18,8 +19,8 @@ namespace engine::protocol {
 namespace {
 
 constexpr std::string_view k_stream_version = "engine.protocol.subject-digest 1\n";
-// How deep a property's value is searched for blob references and file names.
-constexpr u32 k_value_depth_max = 32;
+// The longest spelling of a file a subject names: a listed entry's rule (ledger.cpp), held for a
+// record's path too, so every spelling an item records is within it.
 constexpr usize k_file_name_max = 1024;
 constexpr u64 k_read_chunk = 1u << 20;
 
@@ -55,51 +56,13 @@ void add_line(Sha256& h, const JsonValue& line) {
   h.update(std::string_view("\n"));
 }
 
-bool ascii_alnum(char c) noexcept {
-  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-// A string a record holds is taken for a file it names when its last component ends in an
-// extension of one to eight letters or digits (`props/crate.glb`, `content://rock.png`): nothing
-// in the schema marks a field as a path (`MeshPlacement.mesh` is a string), so the rule is one any
-// record's value is measured by, never a list of types. A string that passes and names nothing
-// digests as missing, which is a constant for that string and so harmless.
-bool names_a_file(std::string_view s) noexcept {
-  if (s.empty() || s.size() > k_file_name_max) return false;
-  for (const char c : s) {
-    const auto u = static_cast<unsigned char>(c);
-    if (u < 0x20 || u == 0x7f) return false;
-  }
-  const usize slash = s.find_last_of("/\\");
-  const std::string_view last = slash == std::string_view::npos ? s : s.substr(slash + 1);
-  const usize dot = last.rfind('.');
-  if (dot == std::string_view::npos || dot == 0) return false;
-  const std::string_view extension = last.substr(dot + 1);
-  if (extension.empty() || extension.size() > 8) return false;
-  for (const char c : extension) {
-    if (!ascii_alnum(c)) return false;
-  }
-  return true;
-}
-
-void file_names(const JsonValue& value, Vector<std::string>& out, u32 depth) {
-  if (depth > k_value_depth_max) return;
-  if (value.is_string()) {
-    if (names_a_file(value.as_string())) out.push_back(std::string(value.as_string()));
-  } else if (value.is_array()) {
-    for (const JsonValue& element : value.as_array())
-      file_names(element, out, depth + 1);
-  } else if (value.is_object()) {
-    for (auto [key, element] : value.as_object()) {
-      (void)key;
-      file_names(element, out, depth + 1);
-    }
-  }
-}
-
-void names_in(const JsonValue& value, HashSet<std::string>& blobs, Vector<std::string>& files) {
-  doc::BlobStore::references(value, blobs);
-  file_names(value, files, 0);
+// The files a record names are the strings its type's `@path` fields hold (schemas/README.md,
+// "`@path`"; roadmap T206), read by the function the write's check reads them by
+// (`stored_paths`, record_paths.h): what a record says is a file is one thing on every host, and
+// never a guess from how a string looks.
+void add_paths(const Vector<StoredPath>& paths, Vector<std::string>& files) {
+  for (const StoredPath& p : paths)
+    files.push_back(p.path);
 }
 
 template <class T>
@@ -127,8 +90,10 @@ constexpr const char* k_not_readable = "not readable";
 constexpr const char* k_too_large = "too large";
 constexpr const char* k_over_bound = "over the subject's bound";
 constexpr const char* k_outside = "outside this host's roots";
-// What a string a record holds says when no host could admit it as a file, or its admitted place
-// holds a folder: the same on every host.
+// What a record's path says when its admitted place holds a folder: no file is there to hash, and
+// a folder's contents are a reader's to say (roadmap A68). The words are the stream's since
+// before a schema marked paths (T206), when the line also stood for a string no host admitted;
+// they are kept, so a subject digested then digests the same now.
 constexpr const char* k_no_file = "names no file a root admits";
 
 // Opens a regular file for the digest and holds it to the bounds by the size it has now: never a
@@ -140,10 +105,10 @@ bool open_file(SubjectPlan::File& f, const DigestBounds& bounds, u64& total, Sub
   // Held to the admitted path after the open: a component swapped for a link since the admission
   // leads elsewhere, and the file is not read (`not readable`).
   if (const io::Status s = file.open_regular_unmoved(f.native); s != io::Status::Ok) {
-    // Not there is honest, and compares. A folder where a record's string leads was never a file:
-    // the string's constant line, the same on a host that does not admit it. Anything else is a
-    // file this host could not read.
-    if (s == io::Status::IsDirectory && f.guessed) {
+    // Not there is honest, and compares. A folder where a record's path leads holds no file to
+    // hash: one constant line, and the raise stands. Anything else is a file this host could not
+    // read.
+    if (s == io::Status::IsDirectory && f.by_record) {
       f.line = k_no_file;
       return false;
     }
@@ -322,7 +287,7 @@ DigestBounds DigestBounds::now() noexcept {
 }
 
 void compose_subject(const Context& ctx, const Session& session, const ReviewSubject& subject,
-                     const RaisedFiles& raised, const DigestBounds& bounds, SubjectPlan& plan) {
+                     const DigestBounds& bounds, SubjectPlan& plan) {
   plan = SubjectPlan{};
   const doc::Document& d = session.document();
   plan.session = &session;
@@ -374,17 +339,21 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
   std::sort(ids.begin(), ids.end());
   HashSet<std::string> blobs;
   Vector<std::string> files;
+  Vector<StoredPath> paths;
   std::string line_text;
   for (const Id128 id : ids) {
     line_text.clear();
     doc::append_composed_record(d, id, line_text);
     h.update(line_text);
     doc::ResolvedObject resolved;
-    if (d.resolve(id, resolved) && !resolved.deleted) {
+    const bool live = d.resolve(id, resolved) && !resolved.deleted;
+    if (live) {
       for (auto [name, value] : resolved.properties) {
         (void)name;
-        names_in(*value, blobs, files);
+        doc::BlobStore::references(*value, blobs);
       }
+      stored_paths(resolved, paths);
+      add_paths(paths, files);
     }
     if (judged >= 0) {
       JsonValue line = JsonValue::array();
@@ -392,12 +361,14 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
       line.push_back(hex_of(id));
       const doc::ObjectRecord* own = d.layer(static_cast<u32>(judged)).find(id);
       if (own != nullptr) {
-        // Its properties are searched for names, never its type (`engine.world.Node` passes the
-        // file rule with the extension `Node`).
+        // Its own properties, which a stronger layer may hide from the composed record, read by
+        // its type's fields (the composed type's, for an override that names none).
         for (const auto& [name, value] : own->properties) {
           (void)name;
-          names_in(value, blobs, files);
+          doc::BlobStore::references(value, blobs);
         }
+        stored_paths(*own, resolved.type, paths);
+        add_paths(paths, files);
         line.push_back(schema::to_json(*own));
       } else {
         line.push_back(JsonValue::null());
@@ -450,35 +421,24 @@ void compose_subject(const Context& ctx, const Session& session, const ReviewSub
     f.spelled = files[i];
     const bool listed =
         std::find(subject.assets.begin(), subject.assets.end(), f.spelled) != subject.assets.end();
-    f.guessed = !listed;
+    f.by_record = !listed;
     io::Admitted admitted;
     io::Refusal why = io::Refusal::none;
     // Admitted as a stored path is (T174): never an absolute one, then through the roots from the
-    // document's directory.
-    if (ctx.roots != nullptr &&
+    // document's directory. A record's path past the length a listed entry may have is read by no
+    // host, so it is not admitted either, and no item records it.
+    if (ctx.roots != nullptr && f.spelled.size() <= k_file_name_max &&
         io::admit_stored_path(*ctx.roots, f.spelled, session.dir(), admitted, why)) {
       f.native = std::move(admitted.native);
       continue;
     }
-    // Not admitted. Outside — never opened, a line of its own, never taken for a change of the
-    // file — when the raiser listed it (an entry of `subject.assets` is held strictly), when this
-    // host has no roots, or when the raise read it as a file: its stored spelling is in the list
-    // the item records, whatever names this host's roots have, since a name is portable and its
-    // place is not; and when the item records no list (raised before digests), since then nothing
-    // says it was not. Otherwise, and at the raise itself, it is a string the raise did not read
-    // as a file (a URL, text with a colon, a root nobody had, a climb out of every root, or a
-    // reference set on a record after the raise): one constant line, and the digest stays
-    // comparable.
-    const bool read_at_raise =
-        !raised.raising &&
-        (!raised.recorded || std::find(raised.spellings.begin(), raised.spellings.end(),
-                                       f.spelled) != raised.spellings.end());
-    if (listed || ctx.roots == nullptr || read_at_raise) {
-      f.outside = true;
-      f.line = k_outside;
-    } else {
-      f.line = k_no_file;
-    }
+    // Not admitted: outside — never opened, a line of its own, never taken for a change of the
+    // file. The subject listed it, or a field of a record's type says it is a path, so it is a
+    // file on every host, whichever raised the item and whenever the record came to hold it: a
+    // raise over it is refused, and a detail here does not compare (protocol.md, "Which strings
+    // are files").
+    f.outside = true;
+    f.line = k_outside;
   }
   for (std::string& m : malformed) {
     SubjectPlan::File& f = plan.files.emplace_back();
@@ -633,8 +593,7 @@ void bounds_not_compared(const SubjectPlan& plan, Vector<DigestOver>& out) {
 void raised_spellings(const SubjectPlan& plan, Vector<std::string>& out) {
   out.clear();
   for (const SubjectPlan::File& f : plan.files) {
-    // A record's string whose place holds a folder was not read as a file: a host that does not
-    // admit it answers the same constant line, never `outside`.
+    // A record's path whose place holds a folder was not read as a file.
     if (f.named_by.empty() && !f.native.empty() && f.line != k_no_file) out.push_back(f.spelled);
   }
 }

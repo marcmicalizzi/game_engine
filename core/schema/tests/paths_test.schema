@@ -1,0 +1,56 @@
+// Types whose fields name files (`@path`; schemas/README.md, "`@path`"). Consumed by
+// core/schema's tests only: every shape the marking can sit on, a struct reached through each
+// container, a renamed field, and a type that names itself.
+namespace engine.schema_test.paths
+
+/// One image set: two of its three strings are files.
+struct Layer @version(1) {
+  name: string
+  color: string @path
+  normal: string @path
+}
+
+struct Materials @version(1) {
+  layers: Layer[]
+}
+
+/// A tree of parts, each naming a file: a type reached through itself.
+struct Part @version(1) {
+  file: string @path
+  parts: Part[]
+}
+
+/// Every shape `@path` sits on, beside fields that look like files and are not.
+struct Prop @version(1) @kind(record) {
+  /// Not a path, whatever it holds.
+  name: string
+  mesh: string @path
+  thumbnail: string? @path
+  decals: string[] @path
+  faces: string[2] @path
+  by_slot: map<string, string> @path
+  by_index: map<u32, string> @path
+  materials: Materials?
+  layer_by_name: map<string, Layer>
+  root: Part
+  /// Was `texture`.
+  image: string @path @alias("texture")
+  /// Schema-free: nothing says what its strings are.
+  extra: json
+  note: string[]
+  weight: f32 = 1
+}
+
+/// A record whose only paths are in a struct it holds.
+struct Nested @version(1) @kind(record) {
+  name: string
+  inner: Layer[4]?
+  count: u32 = 0
+}
+
+/// No path of its own, and none in what it holds.
+struct Pathless @version(1) @kind(record) {
+  name: string
+  tags: string[]
+  at: vec3
+}

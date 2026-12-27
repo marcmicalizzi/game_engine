@@ -70,6 +70,7 @@ std::string emit_docs(const Model& model, const SchemaFile& file) {
       std::string flags;
       if (f.transient) flags += "transient ";
       if (f.deprecated) flags += "deprecated ";
+      if (f.path) flags += "path ";
       if (!f.unit.empty()) flags += "unit " + f.unit + " ";
       for (const std::string& a : f.aliases)
         flags += "formerly `" + a + "` ";

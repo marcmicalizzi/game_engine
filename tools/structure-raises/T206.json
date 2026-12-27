@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T206",
+  "reason": "which of a record's strings are files is the schema's path marking: the page states the rule, what it replaced, and what existing digests see",
+  "date": "2026-12-22",
+  "by": "Claude",
+  "deltas": {
+    "page:docs/subsystems/protocol.md": 4421
+  }
+}

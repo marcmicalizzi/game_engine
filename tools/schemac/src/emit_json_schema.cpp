@@ -121,12 +121,13 @@ std::string emit_json_schema(const Model& model, const SchemaFile& file) {
       first_field = false;
       out << "        \"" << f.name << "\": ";
       std::string schema = type_schema(f.type, file);
-      if (!f.doc.empty() || f.deprecated || f.since > 1) {
+      if (!f.doc.empty() || f.deprecated || f.path || f.since > 1) {
         // Wrap to attach annotations.
         schema.pop_back();  // remove closing brace
         if (schema.size() > 1) schema += ", ";
         if (!f.doc.empty()) schema += "\"description\": \"" + escape_json_string(f.doc) + "\", ";
         if (f.deprecated) schema += "\"deprecated\": true, ";
+        if (f.path) schema += "\"x-path\": true, ";
         if (f.since > 1) schema += "\"x-since-version\": " + std::to_string(f.since) + ", ";
         schema.erase(schema.size() - 2);
         schema += "}";

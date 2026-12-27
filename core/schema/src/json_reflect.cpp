@@ -786,6 +786,142 @@ bool rename_former_fields(const TypeRef& type, JsonValue& value, ReadContext& ct
   return rename_value(type, value, ctx, renamed);
 }
 
+// --- paths ------------------------------------------------------------------------------------
+
+namespace {
+
+// How deep a type's structs are followed: a schema's types may name themselves through an array
+// (a tree of nodes), and the JSON walked is bounded by its own reader's depth, so this only stops
+// `has_path_fields`, which walks types and no value.
+constexpr u32 k_path_type_depth = 32;
+
+void visit_struct_paths(const TypeInfo& type, const JsonValue& object, std::string& where,
+                        PathVisitor visitor);
+
+void visit_value_paths(const TypeRef& type, bool marked, const JsonValue& value, std::string& where,
+                       PathVisitor visitor) {
+  switch (type.kind) {
+    case Kind::String:
+      if (marked && value.is_string() && !value.as_string().empty())
+        visitor.visit(visitor.context, where, value.as_string());
+      return;
+    case Kind::Struct:
+      // A struct's own fields say which of them are paths: the marking stops here.
+      if (value.is_object()) visit_struct_paths(*type.type, value, where, visitor);
+      return;
+    case Kind::Optional:
+      if (!value.is_null()) visit_value_paths(*type.element, marked, value, where, visitor);
+      return;
+    case Kind::Array:
+    case Kind::FixedArray: {
+      if (!value.is_array()) return;
+      const usize base = where.size();
+      for (usize i = 0; i < value.size(); ++i) {
+        where += '[';
+        where += std::to_string(i);
+        where += ']';
+        visit_value_paths(*type.element, marked, value[i], where, visitor);
+        where.resize(base);
+      }
+      return;
+    }
+    case Kind::Map: {
+      const usize base = where.size();
+      if (value.is_object()) {
+        const JsonValue::Object& members = value.as_object();
+        for (u32 i = 0; i < members.size(); ++i) {
+          where += '[';
+          where += members.key_at(i);
+          where += ']';
+          visit_value_paths(*type.element, marked, members.value_at(i), where, visitor);
+          where.resize(base);
+        }
+      } else if (value.is_array()) {  // a map with non-string keys: [[key, value], ...]
+        for (usize i = 0; i < value.size(); ++i) {
+          const JsonValue& pair = value[i];
+          if (!pair.is_array() || pair.size() != 2) continue;
+          where += '[';
+          where += std::to_string(i);
+          where += ']';
+          visit_value_paths(*type.element, marked, pair[1], where, visitor);
+          where.resize(base);
+        }
+      }
+      return;
+    }
+    default: return;  // a number, an id, a vector, an enum, a `json`: no string a schema marks
+  }
+}
+
+void visit_field_paths(const FieldInfo& field, const JsonValue& value, std::string& where,
+                       PathVisitor visitor) {
+  const usize base = where.size();
+  if (!where.empty()) where += '.';
+  where += field.name;
+  visit_value_paths(field.type, (field.flags & FieldFlag::path) != 0, value, where, visitor);
+  where.resize(base);
+}
+
+// Whether a value of `type` can hold a path at all, so a member that cannot is never looked up.
+bool may_hold_paths(const TypeRef& type, bool marked, u32 depth) noexcept;
+
+bool struct_may_hold_paths(const TypeInfo& type, u32 depth) noexcept {
+  if (type.kind != Kind::Struct || depth > k_path_type_depth) return false;
+  for (const FieldInfo& f : type.fields) {
+    if (may_hold_paths(f.type, (f.flags & FieldFlag::path) != 0, depth)) return true;
+  }
+  return false;
+}
+
+bool may_hold_paths(const TypeRef& type, bool marked, u32 depth) noexcept {
+  switch (type.kind) {
+    case Kind::String: return marked;
+    case Kind::Struct: return struct_may_hold_paths(*type.type, depth + 1);
+    case Kind::Optional:
+    case Kind::Array:
+    case Kind::FixedArray:
+    case Kind::Map: return may_hold_paths(*type.element, marked, depth);
+    default: return false;
+  }
+}
+
+void visit_struct_paths(const TypeInfo& type, const JsonValue& object, std::string& where,
+                        PathVisitor visitor) {
+  if (type.kind != Kind::Struct) return;
+  for (const FieldInfo& f : type.fields) {
+    const bool marked = (f.flags & FieldFlag::path) != 0;
+    // Most fields are numbers: only one that is marked, or leads to a struct, is looked up.
+    if (!marked && !may_hold_paths(f.type, false, 0)) continue;
+    const JsonValue* value = object.find(f.name);
+    if (value == nullptr) {
+      for (const FieldAlias& a : type.field_aliases) {
+        if (&type.fields[a.field] == &f && (value = object.find(a.former_name)) != nullptr) break;
+      }
+    }
+    if (value != nullptr) visit_field_paths(f, *value, where, visitor);
+  }
+}
+
+}  // namespace
+
+void visit_path_fields(const TypeInfo& type, const JsonValue& object, PathVisitor visitor) {
+  if (visitor.visit == nullptr || !object.is_object()) return;
+  std::string where;
+  visit_struct_paths(type, object, where, visitor);
+}
+
+void visit_path_field(const TypeInfo& type, std::string_view field, const JsonValue& value,
+                      PathVisitor visitor) {
+  if (visitor.visit == nullptr || type.kind != Kind::Struct) return;
+  const FieldInfo* f = type.find_field(field);
+  if (f == nullptr) f = type.find_field_alias(field);
+  if (f == nullptr) return;
+  std::string where;
+  visit_field_paths(*f, value, where, visitor);
+}
+
+bool has_path_fields(const TypeInfo& type) noexcept { return struct_may_hold_paths(type, 0); }
+
 // --- migrations -------------------------------------------------------------------------------
 
 MigrationRegistry& MigrationRegistry::global() {
