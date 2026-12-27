@@ -12,10 +12,10 @@
 // The second-order low-pass with no resonance is two integrators in a loop,
 //     v1' = w (x - k v1 - v2),   v2' = w v1,   k = sqrt 2,
 // whose output v2 answers a tone at u times the corner w with 1 / sqrt(1 + u^4). Each integrator is
-// taken by the trapezoidal rule: its output moves by half its input now plus half its input a
-// frame ago, times g. What a frame leaves for the next is one number an integrator, its output plus
-// the half step it already owes, s = v + g (its input). Solving the two equations of a frame for
-// v1 gives
+// taken by the trapezoidal rule: its output moves by its input now plus its input a frame ago,
+// times g, which is half the corner's step a frame. What a frame leaves for the next is one number
+// an integrator, its output plus the half step it already owes, s = v + g (its input). Solving the
+// two equations of a frame for v1 gives
 //     v1 = a (s1 + g (x - s2)),   v2 = s2 + g v1,   s1 <- 2 v1 - s1,   s2 <- 2 v2 - s2,
 //     a = 1 / (1 + g (g + k)).
 // The rule bends the frequency axis, so g is tan(pi corner / rate), which puts the corner where it
