@@ -468,8 +468,8 @@ so the rule reads a quad's diagonal for its length, which is within the quad's o
 **The fault** (G351, found on a streamed town, 2026-12-26). A house of separate walls, beams and
 boards is loose islands, and nothing bounded their growth: its coarsest levels reached metres
 outside the house. A cut chosen by distance never shows it, the level's error being metres too; a
-far tile, which takes the coarsest form, draws it. And the error was too small: a level's is the
-larger of the last one's and its own step, while an island's steps go one way and add up (by
+far forest tile, which takes the coarsest form, draws it. And the error was too small: a level's is
+the larger of the last one's and its own step, while an island's steps go one way and add up (by
 arithmetic, equal boards four times as long as wide pass the stored error at the fourth doubling,
 and by a fifth at the sixth).
 
@@ -479,8 +479,9 @@ library, `SceneDesc::lod` for the renderer's own import, and one constant for al
 `k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
 would build every import again to do it; it comes on by default only on the owner's word, after
 pictures. Not asked for, a build is the one before the rule: the same bytes under the same key, the
-source never asked which of its parts are closed, so it costs nothing; the rule's counts are then
-left out of the build's summary. It bounds the loose-island rule and does nothing without it. The
+source never asked which of its parts are closed. Beyond a branch it pays one thing, by reading: the
+record of how an island grows (`Growth`), one an island of a group while the group is coarsened or
+given its area back, is 192 bytes where it was 64, the box being in it. The rule bounds the loose-island rule and does nothing without it. The
 part borders (below) are asked for apart from it, and the two may be asked for together.
 
 **What it does, by the kind of part**, read from the triangles alone:
@@ -501,9 +502,8 @@ part borders (below) are asked for apart from it, and the two may be asked for t
   under three quarters of the pair's area is not grown and its pair stays, both drawn. A group whose
   pairs are all left goes on to the sloppy simplifier where the regular one is stuck, and that one
   can return nothing for parts already at their fewest triangles (G353), an ending the bound makes
-  likelier than it is by default. A level's
-  group lies in the box of the level below it, so **a mesh whose parts are all closed never leaves
-  its own box, at any level**.
+  likelier than it is by default. A level's group lies in the box of the level below it, so **a mesh
+  whose parts are all closed never leaves its own box, at any level**.
 - **Its moves are added up** (`VertexPool::moved`), each measured between the two float positions,
   the move back into the box included, and a level that grew it admits to at least the largest
   sum. A later level's error is never under an earlier one's, so every level's error is at least
@@ -544,16 +544,18 @@ still grows, and so does an unlocked piece of a box cut between two materials, e
 read alone; a sheet whose two faces are cut along different diagonals reads as closed. One mesh
 holding several buildings is held to each group's box, which may span the gap between two. A closed
 part beside grown open ones is held to a box those have widened. A removed part is still scored by
-what it covered and not by how far away the rest is. A far tile still stores an error of 0 for the
-form it takes. **Left for a later stage of the row: a bound on the growth of open parts**, which is
+what it covered and not by how far away the rest is. A far forest tile still stores an error of 0 for
+the form it takes. **Left for a later stage of the row: a bound on the growth of open parts**, which is
 what the measured buildings need, and the sum for open islands, whose errors have the same fault and
 would move every bought tree; `open_short`, below, counts the groups it would touch.
 With it go the measured cost in triangles of a real building and a pile, and pictures of both.
 
-The summary of a build that was asked (`loose_islands`) counts `closed_parts` and `open_parts` of the
-source, `closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in every
-group the rule was tried on, and `open_short`, the groups whose error is under the sum of the moves
-of an open part's corner. A build that was not asked adds up no moves and has none of the five.
+A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
+`coarsest_triangles`, whatever was asked. Five counts inside `loose_islands` come only with
+`--bound-closed-parts`: `closed_parts` and `open_parts` of the source, `closed_grown` of
+`islands_grown`, `closed_left`, the pairs left for want of room in every group the rule was tried
+on, and `open_short`, the groups whose error is under the sum of the moves of an open part's corner.
+A build that was not asked adds up no moves.
 
 ### Coverage errors for an imported alpha-tested part
 
