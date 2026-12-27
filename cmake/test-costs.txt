@@ -281,6 +281,7 @@ renderer dynamic_instances_tests.cpp 39  # b108-msvc-debug
 renderer alpha_mask_tests.cpp 38  # b108-msvc-debug
 renderer texture_tests.cpp 38  # b108-msvc-debug
 renderer sky_scene_tests.cpp 37  # b108-msvc-debug
+renderer glossy_reflect_tests.cpp 33  # estimate, R456 (2026-12-27), to measure
 renderer far_forest_tests.cpp 31  # b108-msvc-debug
 renderer tile_layout_tests.cpp 31  # b108-msvc-debug
 renderer handoff_tests.cpp 30  # b108-msvc-debug
@@ -288,7 +289,6 @@ renderer mesh_texture_tests.cpp 29  # b108-msvc-debug
 renderer surface_transmit_tests.cpp 28  # b108-msvc-debug
 renderer shadow_caster_tests.cpp 27  # b108-msvc-debug
 renderer shadow_map_tests.cpp 27  # b108-msvc-debug
-renderer glossy_reflect_tests.cpp 25  # estimate, R456 (2026-12-27), to measure
 renderer ground_detail_rings_tests.cpp 25  # b108-msvc-debug
 renderer untraced_tests.cpp 24  # b108-msvc-debug
 renderer caster_volume_tests.cpp 23  # b108-msvc-debug
