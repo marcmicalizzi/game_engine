@@ -854,10 +854,9 @@ neither a pass nor a failure whatever its thickness. Rounding tilts chords too: 
 surface at a slant whose chords are under about 2.3 mm across can turn past the 1e-9 and be
 skipped as curved, never passed. Measuring a body wherever it stands is roadmap C84.
 
-**A thickness that was not checked is not a pass.** Where the row is skipped for a region a
-thickness field names, `engine-content tissue validate` exits **4** if no error row failed, and 1 if
-one did. The reasons are three: `position error` (the distance above), `curved reference surface`,
-and `law not evaluated`.
+**A thickness that was not checked is not a pass.** Where a field's row is skipped for one of
+three reasons, `engine-content tissue validate` exits **4** if no error row failed, and 1 if one
+did: `position error` (the distance above), `curved reference surface` and `law not evaluated`.
 What was not checked, and how much, is in the JSON line it prints on stdout, as `not_checked`:
 `regions` of `regions_total` (the regions whose thickness was to be measured), `nodes` of
 `nodes_total` (all of an unchecked region's nodes, even where the flat part of a curved surface was
