@@ -222,7 +222,7 @@ Reach reach_of(const LooseParts& parts, const ClusterLodMesh& lod, bool closed, 
 }
 
 void report(const char* name, const LooseParts& parts, const ClusterLodMesh& lod) {
-  char line[320];
+  char line[400];
   const AggregateStats& a = lod.aggregate;
   std::snprintf(line, sizeof line,
                 "%s: %u closed and %u open parts, %u triangles; %u groups, %u by islands, %u "
