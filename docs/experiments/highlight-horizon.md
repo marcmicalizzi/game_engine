@@ -1,10 +1,11 @@
 # A rough metal in shade: the horizon in its highlight
 
-Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; the overlap widened by two ramps
-chosen, and nothing drawn.** A sum of the engine's own lobe and three closed forms, with three treatments of
-the rough end and three forms that know the surface's F0, are in `domain/gfx/tests`. Their case prints how
-far each form is from the sum, and [the form the resolve will draw](#the-form-chosen) is taken from those
-tables. No shader has changed.
+Roadmap R539, stages 1a and 1b (2026-12-27). **Read, derived and summed; the overlap widened by two ramps
+chosen; written into the resolve behind a setting that is off, and neither built nor drawn yet.** A sum of
+the engine's own lobe and three closed forms, with three treatments of the rough end and three forms that
+know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is from the sum, and
+[the form the resolve draws](#the-form-chosen) is taken from those tables. How the shader has it is
+[the form in single precision](#the-form-in-single-precision).
 
 ## The question
 
@@ -430,11 +431,11 @@ What it costs:
   has neither.
 
 **What it decides.** The form goes into the resolve as value 2 of the constant 458
-(`renderer.ambient.highlight` becoming a choice of three), behind that setting and **off by default**, at
+(`renderer.ambient.highlight` at `horizon`), behind that setting and **off by default**, at
 the primary surface alone, with the sky read along the lobe. Pictures decide whether it is ever on: no card
-has drawn it, stage 1b is not started, and the tables that choose it are MSVC's alone, not yet printed by
-GCC or Clang. A traced hit and a clear coat follow it. A ray
-carried further for metals is R71's glossy stage. Stage 1b owes the form in single precision beside this
+has drawn it, stage 1b is written and not built, and the tables that choose it are MSVC's alone, not yet
+printed by GCC or Clang. A traced hit and a clear coat follow it. A ray
+carried further for metals is R71's glossy stage. In single precision the form needs care beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
 arguments are differences of nearly equal numbers. **The reference's closed form is not to be copied into
 single precision as it stands**: with every step rounded, at n·v 0.999 and F0 0.2 or over, it is out by
@@ -449,6 +450,52 @@ degrees and cannot see it:
   six divisions with the frame it is asked in;
 - a single-precision twin is held to the double within 2e-6 at roughness 0.2 and over and 1e-5 below, and
   not nearer level than 0.003 degrees, where the double reference is itself out by up to 2.8e-5 (n·v 0.9999).
+
+### The form in single precision
+
+Stage 1b, written 2026-12-27; not compiled and not run, so every number here is arithmetic or a bar set in
+a case. The shader is `domain/gfx/shaders/highlight_horizon.slang` and its twin on the CPU
+`domain/gfx/include/domain/gfx/highlight_horizon.h`, the same operations in the same order.
+
+**What it is asked in.** Five numbers of the surface (`HighlightHorizonFrame`): n·v; the length of the view
+along the surface; and the world's up by its height over the surface, along the tangent towards the eye,
+and across. The tangent is the view less its part along the normal, **taken off twice**, and its length is
+measured: with the eye close to the normal, what one pass leaves along the normal can be as large as the
+tangent itself, and the root of 1 less n·v squared is mostly rounding. With the eye on the normal to the bit
+any direction along the surface serves, and the one under up is taken.
+
+**The two planes as vectors.** With the lobe's axis tilted from the mirror by the ramps, and its stretch
+undone, the world's horizon and the surface's own plane have the normals P = (px, py, pz) and
+Q = (qx, 0, qz), the axis their z. The part of a cosine lobe above both is three arcs, each times the height
+of its plane's normal: the rim's arc, the world's by pz / |P| and the surface's by qz / |Q|, over π times
+(1 + qz / |Q|), the lobe's share above the surface alone. The arcs are arc tangents of two arguments in the
+components of P and Q. What goes to nothing as the planes meet is one expression, pz·qx − qz·px, and it is
+made once and used by both arcs that need it, so the two keep the same error and it leaves their sum.
+
+**The guards are weighed.** Two places have no arc to take: P along the lobe's axis, and P along Q. Each is
+a test that a squared sine is at or under 1e-14, **with the squared lengths of the vectors in it on the
+other side**. The second needs both lengths. A lobe of alpha 4e-8 seen along the surface has a Q as short as
+its alpha, and with |Q|² left out planes a right angle apart pass for one and the answer is 1 for 0. Past the
+guards the answer is 1 or 0 by the side the axis is on: all sky with the two normals one way, none with them
+opposed. So a level floor is all sky and a level ceiling all ground, exactly.
+
+**What holds it.** `highlight_horizon_twin_tests.cpp`, with no device, against the double: 28 points with
+their figures, the table's grid at six F0s with n·v 0.999 beside it, tilts to 0.003 degrees from level, up
+along the mirror, both ends of both ramps, both ends of alpha, level both ways, and the frame made from a
+normal, a view and up. The bars are the ones above. `highlight_horizon_resolve_tests.cpp`, for a card: the
+resolve to 2 of 255 of the reference on a wall that reflects the horizon and on a floor that must not, and
+its bytes at 0 the ones of a pipeline that names no constant.
+
+**The light it mixes.** The ground is the frame's one radiance for the lower half, and the sky one radiance
+over the whole lobe: the frame's sky table read along R458's direction, or at the horizon under that
+direction where it looks down, since a lobe that dips below the horizon still has its upper part just above
+it. A sky much brighter at one height than another inside a wide lobe is not resolved by one read. Both are
+scaled by what the scene let through at the normal, and an occlusion map takes the share of the lobe that
+[R458's form](highlight-occlusion.md) says a crease hides. That share and the horizon's are multiplied, as
+if the crease hid sky and ground alike; a crease that hides only the ground is taken for one that hides both.
+
+**What is owed**: the build on three compilers; the twin's case seen red with |Q|² out of its guard; the
+sizes of the resolve's modules before and after; the card case; the cost; and the pictures.
 
 ## Not found
 

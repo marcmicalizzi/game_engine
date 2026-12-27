@@ -3068,8 +3068,8 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   measurement). Neither takes the film's mirror from the light the coat already returned. It can be
   reached only with the switch on, by a coated material on an unlayered terrain, a world tile or
   under ground detail, beside water. A film lies over a coat, and ordering the two layers in both
-  readers is the row's next stage. With `renderer.ambient.highlight` on, the resolve too takes out only
-  what the coat left of the highlight (R540, [below](#the-indirect-highlights-own-occlusion)).
+  readers is the row's next stage. With `renderer.ambient.highlight` not off, the resolve too takes only
+  what the coat left of the highlight out (R540, [below](#the-indirect-highlights-own-occlusion)).
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
 by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default
@@ -3485,8 +3485,9 @@ zero inside a triangle.
 
 ### The indirect highlight's own occlusion
 
-Roadmap R458, first stage (2026-12-24; its cases pass, the two on a card since 2026-12-27); off. With
-`renderer.ambient.highlight` on, the highlight's share of the indirect term stops following the
+Roadmap R458, first stage (2026-12-24; its cases pass, the two on a card since 2026-12-27); off.
+`renderer.ambient.highlight` is `off`, `along_lobe` or, since R539, `horizon` (below); it was a Bool, and
+`true` is refused now. At `along_lobe` the highlight's share of the indirect term stops following the
 diffuse's: it reads the ambient along its lobe's own direction, between the reflected view and the
 normal by roughness, and an occlusion map takes from it the part of that lobe the crease hides. The
 forms, their sources and what they are worth against the lobe summed are on
@@ -3505,8 +3506,8 @@ applies no occlusion map.
 
 **Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
 occlusion's line is the same product it was: the picture should be the same bytes, which a
-capture from each side is still to show. **On**, every resolve pipeline is another compile and a
-pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
+capture from each side is still to show. **Not off**, every resolve pipeline is another compile; at
+`along_lobe` a pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
 of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
 before the renderer is made.
 
@@ -3521,19 +3522,26 @@ occlusion map or a coat left less of it and a ray may have brought another: that
 `wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
 to move, on a card, and first with no device that what it would move could be seen.
 
-**The horizon in a rough highlight** (roadmap R539, stage 1a, 2026-12-27; no shader changed). The light
-along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a horizon far
-too soft. The answer is the share of the lobe above the world's horizon in closed form. The form that is to
-go in, as a third value of this switch and off by default, is the overlap widened by two ramps, from what
-`highlight_horizon_tests.cpp` prints of each form against the lobe summed
-([the page](../experiments/highlight-horizon.md#the-form-chosen)).
+**The horizon in a rough highlight** (roadmap R539, stage 1b, 2026-12-27; written, not built, not drawn).
+The light along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a
+horizon far too soft. At `horizon`, constant 458 at 2, `highlight_horizon_ambient` stands where
+`highlight_ambient` does: the ground's radiance and the sky's, mixed by the share of the lobe above the
+world's horizon, the overlap widened by two ramps, from what `highlight_horizon_tests.cpp` prints of each
+form against the lobe summed ([the form](../experiments/highlight-horizon.md#the-form-chosen),
+[as the shader has it](../experiments/highlight-horizon.md#the-form-in-single-precision)). The sky is one
+read of the frame's table along the lobe, at the horizon where the lobe looks down. The opening's share, the
+exchange, the film's line and what is left alone are `along_lobe`'s, and so is the light a ray's fade ends
+in. A pixel pays one read of the ambient, one of the sky, three arc tangents and four roots; no texture, no
+pass and no parameter more.
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
 `brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either
 side of the end of R71's fade under a map, on a card with ray queries), and the pipelines' words in
-`scene_pipeline_list_tests.cpp`. **Not here yet**: the open direction of a material's relief, the
-generator's darkening of hollows turned off, and the sun missing a deep crease.
+`scene_pipeline_list_tests.cpp`; for the horizon `highlight_horizon_twin_tests.cpp` (the f32 form against
+the double) and, on a card, `highlight_horizon_resolve_tests.cpp`, neither run yet. **Not here yet**: the
+open direction of a material's relief, the generator's darkening of hollows turned off, and the sun
+missing a deep crease.
 
 ## Indirect light: the world-space cache
 
@@ -5650,7 +5658,7 @@ R469's `gfx::k_spec_scene_coat` (469) is one more on the pipelines 270 goes on, 
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 | 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above) |
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
-| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (off), 1 on every resolve pipeline and class while it is on (R458, 2026-12-24, not yet drawn on a card; [above](#the-indirect-highlights-own-occlusion)) |
+| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (`off`), 1 on every resolve pipeline and class at `along_lobe` (R458, 2026-12-24) and 2 at `horizon` (R539, not built yet; [above](#the-indirect-highlights-own-occlusion)) |
 | 461 | `gfx::k_spec_scene_lamp_maps` | `lamp_shadow_map.slang` | a spot lamp's own map, `renderer.shadow.lamp_maps` (0, off), on the untraced modules and every class of theirs (R461, not yet drawn on a card) |
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
