@@ -1,9 +1,9 @@
 # A rough metal in shade: the horizon in its highlight
 
-Roadmap R539, stage 1a (2026-12-27). **Read, derived and written, nothing compiled, run or drawn.** A
-sum of the engine's own lobe and three closed forms, with two treatments of the rough end, are in
+Roadmap R539, stage 1a (2026-12-27). **Read, derived and summed; nothing drawn, and no form chosen.** A
+sum of the engine's own lobe and three closed forms, with three treatments of the rough end, are in
 `domain/gfx/tests`. Their case prints how far each form is from the sum, and the form the resolve will
-draw is chosen from that table. No shader has changed.
+draw is chosen from [that table](#the-table). No shader has changed.
 
 ## The question
 
@@ -90,9 +90,10 @@ is a soft bound tuned by eye (16, an opinion from production). The bounce's rati
 which R458 and this row scale the sky along the lobe, is that treatment. A satin sphere beside a wall is
 to be looked at before any default is discussed.
 
-## Derived here, and untested
+## Derived here
 
-Everything in this section was derived for this row and has met no run. α is the roughness squared, N
+Everything in this section was derived for this row, and what the forms are worth against the engine's
+lobe is in [the table](#the-table); no picture has been drawn with one. α is the roughness squared, N
 the normal, V the view, R its mirror, U up; v = N·V, a = N·U, y = R·U, s = √(1 − v²).
 
 **The lobe near its mirror.** Lean the half vector by small slopes, dx in the view's plane and dy across
@@ -115,7 +116,8 @@ at roughness 0.3 and 0.81 at 0.6, at n·v 0.5, and 0.74 and 0.57 at n·v 0.1. Tw
   the place of up: of the part under the surface, the share over the horizon is taken to be a cosine
   lobe's about −N. Exact for a surface facing up or down. In between it can be far out and even leave its
   range: at roughness 0.6, n·v 0.1, a wall and up 120 degrees round from the eye it is 1.37 before it is
-  held, where the next form says 0.99 (arithmetic from the two formulas, no measurement);
+  held (arithmetic), where the lobe summed is 0.75 and the next form says 0.99. The clamp hides that, so
+  the guess is **refused**, and stays in the table to show it;
 - **the overlap**, the stretched cosine lobe over both planes at once, exactly. Undo the stretch and it is
   a plain cosine lobe over the wedge two planes cut from a half sphere: Lambert's rule over three great
   circles. Three arc tangents, two square roots for the planes' normals and one for a determinant. Where
@@ -126,14 +128,19 @@ Sn is itself first order. At a view along the normal it is 1, where GGX's slopes
 half vectors past the plane: 11 % at roughness 0.6.
 
 **The rough end.** At α = 1 the lobe has no direction ([R458's page](highlight-occlusion.md#the-forms)),
-and what is asked is the matte half of one plus a. Two ways there:
+and what is asked is the matte half of one plus a. Three ways there:
 
 - **a blend by α** from the narrow form to R458's, a cosine lobe about D = normalize(lerp(R, N, α)). It
   works for all three narrow forms, and brings in α of R458's softness on the way;
 - **one form widened**: S about D in place of R, with a half width of 2α / (1 + α) in place of 2α. It
   comes out as ½ (1 + a) only when the view's cosine too is replaced, by N·D: with that left, the lobe
   stays squeezed across the view at every n·v under 1. It has no plane of the surface's, so a level floor
-  is short of 1 between the ends.
+  is short of 1 between the ends;
+- **the overlap widened** the same way: the overlap about D, with N·D and D·U for v and y and the same
+  half width. At α = 1 the surface's plane is the lobe's own and cuts nothing off, which leaves ½ (1 + a);
+  on a level floor D·U is N·D, the two horizons are one plane, and the share is 1 at every α. So it is
+  exact at both ends of the roughness and on a floor and a ceiling, and between them it is no more derived
+  than the form before it.
 
 ## What the sum is, and what the case holds
 
@@ -154,9 +161,35 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 ## The table
 
-Owed: the case prints it, each form less the sum, largest and mean, over the grid and over roughness 0.2
-to 0.6, for a metal and for F0 0.04, with today's form and R458's beside them. It is not filled from
-anything but that run.
+What the case printed on 2026-12-27 (msvc-debug; the case takes about 2 s): each form less the sum, over
+2,944 points, for a metal of F0 1 but in the last two columns. A place is roughness, n·v, tilt and
+azimuth in degrees. The mean is of the error's size.
+
+| Form | Largest | Where | Mean | Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n·v | Largest, F0 0.04 | Mean, F0 0.04 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| the normal's cosine lobe (today) | -0.898 | 0.20, 0.20, 150, 180 | 0.185 | -0.898 | 0.20, 0.20, 150, 180 | 0.233 | 1.000 | everywhere | +0.925 | 0.231 |
+| R458's direction | +0.454 | 0.20, 0.05, 180, 0 | 0.113 | +0.454 | 0.20, 0.05, 180, 0 | 0.141 | 0.546 | 0.20, 0.05 | +0.454 | 0.131 |
+| S | +0.549 | 0.50, 0.05, 165, 180 | 0.112 | +0.549 | 0.50, 0.05, 165, 180 | 0.073 | 0.513 | 1.00, 0.05 | -0.487 | 0.071 |
+| refused: S, the surface's horizon guessed | +0.602 | 1.00, 0.20, 105, 180 | 0.083 | -0.497 | 0.60, 0.05, 60, 60 | 0.054 | 1.000 | everywhere | -0.431 | 0.038 |
+| the overlap | +0.496 | 1.00, 0.05, 90, 180 | 0.065 | +0.345 | 0.40, 0.05, 165, 180 | 0.045 | 1.000 | everywhere | +0.306 | 0.027 |
+| S to R458 by alpha | +0.502 | 0.40, 0.05, 165, 120 | 0.064 | +0.502 | 0.40, 0.05, 165, 120 | 0.065 | 0.582 | 0.50, 0.05 | -0.418 | 0.045 |
+| refused: S guessed, to R458 by alpha | +0.353 | 0.50, 0.05, 135, 120 | 0.049 | +0.353 | 0.50, 0.05, 135, 120 | 0.047 | 0.914 | 0.60, 0.05 | +0.401 | 0.028 |
+| the overlap to R458 by alpha | +0.329 | 0.40, 0.05, 165, 180 | 0.043 | +0.329 | 0.40, 0.05, 165, 180 | 0.042 | 0.914 | 0.60, 0.05 | +0.401 | 0.031 |
+| S widened about R458's direction | -0.290 | 0.40, 0.05, 30, 0 | 0.038 | -0.290 | 0.40, 0.05, 30, 0 | 0.039 | 0.829 | 0.40, 0.05 | +0.401 | 0.040 |
+| the overlap widened about R458's direction | -0.262 | 0.40, 0.05, 30, 0 | 0.034 | -0.262 | 0.40, 0.05, 30, 0 | 0.033 | 1.000 | everywhere | +0.401 | 0.042 |
+
+The sum itself moved by at most 0.0043 of the share between 256 by 128 and 512 by 256, where the bound at
+its largest is 0.030, so the last digit of an error is not to be read. S and the overlap are within 0.0022
+of the stretched cosine lobe they are derived for, summed: what the table shows is that lobe's distance
+from GGX and nothing of their algebra's.
+
+- For a metal the overlap widened has the least error in every column, and a level floor's 1. Eight
+  of the ten forms are furthest out at n·v 0.05, a view three degrees off the surface.
+- For F0 0.04 the order is another: the overlap alone is the nearest (0.027 in the mean) and the widened
+  forms are no nearer than 0.040. Schlick's rise weighs the lobe to its grazing side, which none of the
+  forms knows.
+- Today's form is out by 0.90 at the worst and 0.23 in the mean over roughness 0.2 to 0.6, and R458's
+  direction by 0.45 and 0.14.
 
 **What it decides.** The form goes into the resolve as a third value of the constant 458
 (`renderer.ambient.highlight` becoming a choice of three, off still the default), at the primary surface
