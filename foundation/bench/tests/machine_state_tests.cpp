@@ -275,6 +275,81 @@ TEST_CASE("machine state: a run's end sample discounts its own GPU tail") {
                       bench::QuietThresholds{}));
 }
 
+namespace {
+
+// `s` with the SM clock read at `mhz` of a 3,090 MHz ceiling.
+bench::MachineState clocked(bench::MachineState s, u32 mhz) {
+  s.gpu_clock_valid = true;
+  s.gpu_sm_clock_mhz = mhz;
+  s.gpu_sm_clock_max_mhz = 3090;
+  return s;
+}
+
+}  // namespace
+
+// T275: the clock at a flight's end is the clock it was flown at only while the second look, which
+// may find the card idling down, never replaces it, and an end with no clock says null and never the
+// other end's figure.
+TEST_CASE("machine state: a run's end sample carries the clock it read first") {
+  FakeSampler idling({clocked(gpu_at(97.0), 2670), clocked(gpu_at(2.0), 210)});
+  const bench::MachineState end =
+      bench::sample_after_own_gpu_work(idling, bench::k_sample_window_ms, 0, {});
+  CHECK(idling.calls == 2);
+  CHECK(end.gpu_settled);
+  CHECK(end.gpu_util_pct == doctest::Approx(2.0));
+  JsonValue o = bench::machine_state_json(end);
+  u64 clock = 0;
+  REQUIRE(o["gpu_sm_clock_mhz"].get_u64(clock));
+  CHECK(clock == 2670);
+  REQUIRE(o["gpu_sm_clock_max_mhz"].get_u64(clock));
+  CHECK(clock == 3090);
+
+  // No clock at the first look: null at the end, never the idling card's from the second.
+  FakeSampler silent({gpu_at(97.0), clocked(gpu_at(2.0), 210)});
+  const bench::MachineState no_clock =
+      bench::sample_after_own_gpu_work(silent, bench::k_sample_window_ms, 0, {});
+  CHECK(no_clock.gpu_settled);
+  CHECK_FALSE(no_clock.gpu_clock_valid);
+  o = bench::machine_state_json(no_clock);
+  REQUIRE(o.contains("gpu_sm_clock_mhz"));
+  CHECK(o["gpu_sm_clock_mhz"].is_null());
+  REQUIRE(o.contains("gpu_sm_clock_max_mhz"));
+  CHECK(o["gpu_sm_clock_max_mhz"].is_null());
+
+  // The fold of a flight's two ends is the slower clock whichever end had it, and an end with no
+  // clock leaves the other's.
+  const bench::MachineState start = clocked(gpu_at(3.0), 2685);
+  CHECK(bench::worst_of(start, end).gpu_sm_clock_mhz == 2670);
+  CHECK(bench::worst_of(end, start).gpu_sm_clock_mhz == 2670);
+  const bench::MachineState one_end = bench::worst_of(start, no_clock);
+  CHECK(one_end.gpu_clock_valid);
+  CHECK(one_end.gpu_sm_clock_mhz == 2685);
+  CHECK_FALSE(bench::worst_of(no_clock, no_clock).gpu_clock_valid);
+}
+
+TEST_CASE("bench: the header carries the SM clock at each end and null where one has none") {
+  test::TempDir dir("bench_machine_clocks");
+  const std::string path = dir.file("clocks.jsonl");
+  FakeSampler sampler({clocked(quiet_state(), 2685), quiet_state()});
+  bench::Options o = quick("test.bench.noop", &sampler);
+  o.json_path = path;
+  REQUIRE(bench::run(o, nullptr) == 0);
+
+  std::ifstream in(path);
+  std::string first_line;
+  REQUIRE(std::getline(in, first_line));
+  in.close();
+  JsonValue header;
+  REQUIRE(parse_json(first_line, header).ok);
+  JsonValue& machine = header["machine_state"];
+  REQUIRE(machine.is_object());
+  u64 clock = 0;
+  REQUIRE(machine["start"]["gpu_sm_clock_mhz"].get_u64(clock));
+  CHECK(clock == 2685);
+  REQUIRE(machine["end"].contains("gpu_sm_clock_mhz"));
+  CHECK(machine["end"]["gpu_sm_clock_mhz"].is_null());
+}
+
 TEST_CASE("bench: --require-quiet refuses a busy machine and measures a quiet one") {
   FakeSampler busy({busy_cpu(55.0)});
   bench::Options o = quick("test.bench.noop", &busy);
