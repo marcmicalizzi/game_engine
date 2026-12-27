@@ -2,6 +2,7 @@
 // (shaders/water_step.slang's WaterStepParams, WaterPartial, WaterLedger and CarriedParams).
 #include <core/base/size_table.h>
 #include <systems/water_live/device_fall.h>
+#include <systems/water_live/device_tiles.h>
 #include <systems/water_live/water_live.h>
 
 using namespace engine;
@@ -25,3 +26,10 @@ ENGINE_EXPECT_SIZE(104, 8, water_live::FallParams);
 // W377: the toe's pass, shaders/water_fall_toe.slang's WaterFallToeParams: five addresses, three
 // counts and a pad, eight floats.
 ENGINE_EXPECT_SIZE(88, 8, water_live::FallToeParams);
+// W253: the tiles on the card, shaders/water_tiles.slang's TileEntry (one a tile of the area),
+// TileChange (one a tile that wakes or retires at a tick), TileReading (one a tile a check reads)
+// and WaterTilesParams: four addresses, three counts and a pad, four floats.
+ENGINE_EXPECT_SIZE(32, 8, water_live::TileEntry);
+ENGINE_EXPECT_SIZE(32, 8, water_live::TileChange);
+ENGINE_EXPECT_SIZE(32, 4, water_live::TileReading);
+ENGINE_EXPECT_SIZE(64, 8, water_live::TilesParams);

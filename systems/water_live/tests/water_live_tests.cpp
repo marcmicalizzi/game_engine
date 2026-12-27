@@ -1,6 +1,7 @@
 // The water_live cases that open no device (docs/subsystems/water_live.md, "Invariants"); the
 // reference's cases on the card are tests/water_live_device_tests.cpp.
 #include <systems/water_live/device_fall.h>
+#include <systems/water_live/device_tiles.h>
 #include <systems/water_live/water_live.h>
 
 #include <doctest/doctest.h>
@@ -12,6 +13,7 @@
 #include <shaders/water_fall_toe.spv.h>
 #include <shaders/water_step.spv.h>
 #include <shaders/water_step_wet.spv.h>
+#include <shaders/water_tiles.spv.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +79,12 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::FallToeParams, gravity) == 56u);
   CHECK(offsetof(water_live::FallToeParams, per_lip) == 68u);
   CHECK(offsetof(water_live::FallToeParams, direction_x) == 76u);
+  // shaders/water_tiles.slang's (W253; its three records' are static_asserts in tile_table.cpp).
+  CHECK(offsetof(water_live::TilesParams, list) == 16u);
+  CHECK(offsetof(water_live::TilesParams, margin) == 32u);
+  CHECK(offsetof(water_live::TilesParams, tick_hi) == 40u);
+  CHECK(offsetof(water_live::TilesParams, gravity) == 48u);
+  CHECK(offsetof(water_live::TilesParams, settle_floor_m) == 60u);
 }
 
 TEST_CASE("water_live: a step that was never created refuses every call") {
@@ -173,4 +181,10 @@ TEST_CASE("water_live: the fall ring's SPIR-V forbids contraction as the step's 
   // And the toe's push is the same bits on every device for the same reason (W377).
   check_no_contraction(shaders::k_water_fall_toe_spirv, shaders::k_water_fall_toe_spirv_size,
                        "water_fall_toe.spv");
+}
+
+TEST_CASE("water_live: the tiles' SPIR-V forbids contraction as the step's does") {
+  // A check's record is the same bits on every device, and read_tile's on the CPU (W253).
+  check_no_contraction(shaders::k_water_tiles_spirv, shaders::k_water_tiles_spirv_size,
+                       "water_tiles.spv");
 }
