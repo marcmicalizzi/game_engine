@@ -257,8 +257,9 @@ struct WriteBackSource {
 // It is asked of every record a pass looks at, and of every record let go that the document still
 // has, whoever lets it go — a pass, or a caller's tile, ids or everything — since a refused one
 // goes as `LeaveReason::Removed`. So `context` has to be alive at any let-go, not at a pass alone,
-// until the gate is taken off. Nothing else asks it: an owner whose answer changes says which
-// records it changed for (`Materializer::regate`). It must not call the driver.
+// until the gate is taken off. No pass goes looking for a changed answer: an owner whose answer
+// changes says which records it changed for (`Materializer::regate`, which asks it of those). It
+// must not call the driver.
 struct MaterializeGate {
   void* context = nullptr;
   const char* name = nullptr;  // what a skip's detail says
