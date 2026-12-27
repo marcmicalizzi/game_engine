@@ -393,7 +393,8 @@ What is given up, and what is taken:
   and the right half at the smooth end.
 - **On a metal the plain overlap's horizon has too little sky at its edge**, so it is too dark there under a
   sky brighter than the ground: at the table's view by 0.05 of the way from ground to sky at roughness 0.3,
-  0.09 at 0.4 and 0.12 at 0.5. By two ramps the edge is too bright instead, from roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
+  0.09 at 0.4 and 0.12 at 0.5. By two ramps the edge is too bright instead, from
+  roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
 - At F0 0.2 the two ramps are 0.06 too bright there already at roughness 0.3, which the criterion, set for
   F0 1, did not ask.
 
