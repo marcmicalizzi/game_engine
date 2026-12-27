@@ -11,8 +11,10 @@ enum SwitchTiming : u8 {
   /// next comes in.
   AtOnce = 0
   /// Not in a place a player is in: there, once they have gone and come back. **Not built**: a
-  /// document with a switch that asks for it is refused by this name where its switches are read,
-  /// so a world never runs with one.
+  /// switch that asks for it is refused by this name where a document's switches are read, so none
+  /// that is bound to a world has it. The refusal does not stop the world: a host treats a `bind`
+  /// that fails as a load that failed, and a running world whose document is edited to ask for it
+  /// goes on with the switches it had. No host binds switches yet.
   OnceLeft = 1
 }
 
