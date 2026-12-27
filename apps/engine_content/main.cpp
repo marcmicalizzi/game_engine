@@ -98,6 +98,9 @@ const char* k_usage =
     "      --part-borders        hold the borders a material shares with another at every level,\n"
     "                            so a mesh of several materials stays closed (off by default: it\n"
     "                            can raise coarsest_triangles; part_borders says what is held)\n"
+    "      --bound-closed-parts  hold each closed loose part (a box, a stone) inside its group's\n"
+    "                            box where the loose-island rule grows it (off by default; no\n"
+    "                            effect on open parts; loose_islands then counts closed_parts)\n"
     "      --no-hold-borders    ignore the nodes whose extras.hold_borders asks that their open\n"
     "                            borders be held (the 'before' of a pair; the summary's\n"
     "                            held_borders says what is held)\n"
@@ -536,11 +539,15 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
-    loose.set("closed_parts", JsonValue(a.closed_parts));
-    loose.set("open_parts", JsonValue(a.open_parts));
-    loose.set("closed_grown", JsonValue(a.closed_grown));
-    loose.set("closed_left", JsonValue(a.closed_left));
     loose.set("open_short", JsonValue(a.open_short));
+    // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
+    // or the other, and a build that was not asked has not looked.
+    if (a.closed_parts + a.open_parts != 0) {
+      loose.set("closed_parts", JsonValue(a.closed_parts));
+      loose.set("open_parts", JsonValue(a.open_parts));
+      loose.set("closed_grown", JsonValue(a.closed_grown));
+      loose.set("closed_left", JsonValue(a.closed_left));
+    }
     summary.set("loose_islands", std::move(loose));
   }
   // The borders its parts share, where they are held, and the triangles no cut goes under, which
@@ -671,6 +678,8 @@ int build_command(int argc, char** argv) {
       options.mesh.loose_islands = false;
     } else if (a == "--part-borders") {
       options.mesh.part_borders = true;
+    } else if (a == "--bound-closed-parts") {
+      options.mesh.bound_closed_parts = true;
     } else if (a == "--no-hold-borders") {
       options.mesh.hold_borders = false;
     } else if (a == "--generator-loose-islands") {

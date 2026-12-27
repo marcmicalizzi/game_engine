@@ -272,7 +272,7 @@ f64 silhouette(const CutMeasure& cut, const CutMeasure& finest) {
 
 // `loose_islands` false is the builder before the rule, byte for byte: the defect's own build.
 bool build(const Islands& islands, ClusterLodMesh& lod, bool loose_islands = true,
-           f32 mask_cover = 0.0f) {
+           f32 mask_cover = 0.0f, bool bound_closed_parts = false) {
   AttributeSource attributes;
   attributes.uvs = std::span<const Vec2>(islands.uvs.data(), islands.uvs.size());
   std::string error;
@@ -280,6 +280,7 @@ bool build(const Islands& islands, ClusterLodMesh& lod, bool loose_islands = tru
   options.normal_cones = false;  // two-sided cards
   options.loose_islands = loose_islands;
   options.mask_cover = mask_cover;
+  options.bound_closed_parts = bound_closed_parts;
   const bool ok =
       build_cluster_lod(islands.positions, islands.indices, options, lod, &error, attributes);
   if (!ok) MESSAGE(error);
@@ -627,8 +628,9 @@ TEST_CASE("aggregate lod: an alpha-tested part carries coverage errors that coun
 }
 
 TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
-  // A closed part is held to its group's box (G351; closed_parts_tests.cpp); an open one, which a
-  // card and a needle are, is not, and nothing a build makes of open parts alone has moved.
+  // A closed part can be held to its group's box (G351; closed_parts_tests.cpp); an open one, which
+  // a card and a needle are, never is, so a mesh of open parts alone is the same bytes whether the
+  // build was asked to or not.
   const auto bytes_of = [](const ClusterLodMesh& lod) {
     const auto add = [](u64 seed, const auto& v) {
       return hash_bytes(v.data(), v.size() * sizeof(v[0]), seed);
@@ -647,12 +649,17 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
   make_crown(2400, 1.5, 7, crown);
   make_needles(3000, 1.5, 0.2, 0.002, 13, needles);
   char line[128];
-  for (const bool is_crown : {true, false}) {
+  for (const u32 of : {0u, 1u, 2u, 3u}) {
+    const bool is_crown = of < 2;
+    const bool bounded = of % 2 == 1;
+    CAPTURE(is_crown);
+    CAPTURE(bounded);
     ClusterLodMesh lod;
-    REQUIRE(build(is_crown ? crown : needles, lod));
-    // The premise: no part is closed, and the island rule made levels of this mesh.
+    REQUIRE(build(is_crown ? crown : needles, lod, true, 0.0f, bounded));
+    // The premise: no part is closed, and the island rule made levels of this mesh. A build that
+    // was not asked has not looked.
     REQUIRE(lod.aggregate.closed_parts == 0);
-    REQUIRE(lod.aggregate.open_parts == (is_crown ? 2400u : 3000u));
+    REQUIRE(lod.aggregate.open_parts == (!bounded ? 0u : is_crown ? 2400u : 3000u));
     REQUIRE(lod.aggregate.by_islands > 0);
     REQUIRE(lod.aggregate.islands_grown > 0);
     CHECK(lod.aggregate.closed_grown == 0);

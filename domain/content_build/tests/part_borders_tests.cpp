@@ -21,9 +21,10 @@ struct Import {
 };
 
 void import_wall(const std::string& input, const std::string& output, bool part_borders,
-                 u32 workers, Import& out) {
+                 u32 workers, Import& out, bool bound_closed_parts = false) {
   content_build::MeshOptions options;
   options.part_borders = part_borders;
+  options.bound_closed_parts = bound_closed_parts;
   std::string message;
   u64 source_hash = 0;
   REQUIRE_MESSAGE(content_build::source_hash_of(input, source_hash, &message), message);
@@ -141,4 +142,51 @@ TEST_CASE("content_build: an alpha-tested part gives no border and takes no lock
   import_wall(path, tmp.file("before.clusters"), false, 1, before);
   CHECK(held.result.part_borders.positions == 0);
   CHECK(same_but_for_the_key(held.data, before.data));
+}
+
+// The two things an import can be asked for, alone and together (G346 and G351; geometry.md, "A
+// closed part stays inside its group's box"): neither takes anything from the other.
+TEST_CASE(
+    "content_build: an import holds its borders and bounds its closed parts, as it is asked") {
+  const test::TempDir tmp("part_borders_and_boards");
+  REQUIRE(tmp.ok());
+  test::PartBorderWallOptions options;
+  options.split = true;
+  test::PartBorderWall wall = test::make_part_border_wall(options);
+  test::add_closed_boards(wall);
+  const u32 parts = wall.parts.size();
+  const u32 boards = parts - 1;
+  const std::string path = test::write_part_border_gltf(wall, tmp.path(), "wall");
+  REQUIRE(!path.empty());
+
+  Vector<u64> keys;
+  for (const u32 asked : {0u, 1u, 2u, 3u}) {
+    const bool borders = (asked & 1u) != 0;
+    const bool bounded = (asked & 2u) != 0;
+    CAPTURE(borders);
+    CAPTURE(bounded);
+    Import built;
+    import_wall(path, tmp.file("wall.clusters"), borders, 1, built, bounded);
+    const f64 outside =
+        test::outside_its_box(wall, boards, built.data.mesh.mesh, built.data.cluster_material);
+    const test::PartBorderReport report =
+        test::check_part_borders(built.data.mesh, built.data.cluster_material, parts);
+    MESSAGE("borders " << borders << ", bounded " << bounded << ": " << report.cuts_short << " of "
+                       << report.cuts << " cuts short, the boards " << outside
+                       << " outside their box");
+    REQUIRE(report.edges > 0);
+    REQUIRE(built.result.loose_islands.by_islands > 0);
+    CHECK((built.result.part_borders.positions > 0) == borders);
+    CHECK((report.cuts_short == 0) == borders);
+    CHECK(built.result.loose_islands.closed_parts == (bounded ? test::k_wall_boards : 0u));
+    CHECK((built.result.loose_islands.closed_grown > 0) == bounded);
+    CHECK((outside == 0.0) == bounded);
+    for (const u64 key : keys)
+      CHECK(key != built.data.build_key);
+    keys.push_back(built.data.build_key);
+    if (asked != 3) continue;
+    Import again;
+    import_wall(path, tmp.file("again.clusters"), borders, 8, again, bounded);
+    CHECK(again.result.hash == built.result.hash);
+  }
 }

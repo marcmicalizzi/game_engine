@@ -1051,10 +1051,10 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 // (2026-12-25, G348: nor did holding the open borders a file asks for. Such a file takes a tag in
 //    `assets::source_mesh_hash`, "G348HOLD", so its entry from before is rebuilt; every other
 //    file keeps its key and its bytes.)
-// (2026-12-26, G351: a closed part held to its group's box moved no version either. The constant
-//    the loose-island rule has in the key names the new rule, so an import's entry from before is
-//    never read again; a mesh with no closed part is built again into the same bytes but for
-//    section 15. A mesh built without the rule keeps its key.)
+// (2026-12-27, G351: a closed part held to its group's box moved no version either.
+//    `ClusterLodOptions::bound_closed_parts` is in the key when it is on, beside the loose-island
+//    rule it bounds, and it is off unless it is asked for, so an import that does not ask keeps its
+//    key, its entry and its bytes.)
 inline constexpr u32 k_cluster_cache_version = 16;
 
 // The cache key: the source's content hash (`assets::source_mesh_hash`) mixed with the build

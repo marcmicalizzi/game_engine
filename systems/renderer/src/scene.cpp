@@ -1112,8 +1112,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   std::string cache_path;
   u64 source_hash = 0;  // what a cache entry written below records it was built from (T78)
   u64 cache_key = 0;
-  // An import's levels: the loose-island rule always, the borders its parts share held (G346) where
-  // `desc.lod` asks, one level where the placement asks (W226).
+  // An import's levels: the loose-island rule always, the borders its parts share held (G346) and
+  // its closed parts bounded (G351) where `desc.lod` asks, one level where the placement asks
+  // (W226).
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
@@ -1432,9 +1433,9 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
       info.finest_only = mesh.finest_only;
       info.handoff = mesh.handoff;
       out.mesh_info.push_back(std::move(info));
-      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only,
-                              mesh.handoff},
-                      found});
+      seen.push_back(
+          {MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only, mesh.handoff},
+           found});
     }
     index.push_back(found);
   }

@@ -81,6 +81,12 @@ struct MeshOptions {
   // (`geometry::k_import_part_borders`), and in the key only when it is on; a manifest cannot ask
   // for it. A generated mesh does not read it: a generator hands its own locks over.
   bool part_borders = geometry::k_import_part_borders;
+  // `build --bound-closed-parts`: the import with its closed parts held to their groups' boxes
+  // where the loose-island rule grows them (G351; geometry.md, "A closed part stays inside its
+  // group's box"). Off by default, as every import is (`geometry::k_import_bound_closed_parts`),
+  // and in the key only when it is on and `loose_islands` is; a manifest cannot ask for it. A
+  // generated mesh does not read it.
+  bool bound_closed_parts = geometry::k_import_bound_closed_parts;
   // `build --no-hold-borders`: build a glTF whose nodes ask for held borders (G348;
   // content_build.md, "Held borders") as if none did, so what holding them costs an asset is a
   // pair of builds. On by default, which changes nothing for a file that does not ask; off moves
@@ -135,10 +141,11 @@ void attach_repository_pack(std::string_view source, std::string_view executable
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept;
 geometry::ClusterLodOptions lod_options_of(const MeshOptions& options);
 // The same for an **imported** mesh: with the loose-island rule as `options.loose_islands` has it
-// (on unless `--no-loose-islands`) and the borders its parts share held as `options.part_borders`
-// has it (off unless `--part-borders`). `lod_options_of` leaves both off, which is what a generated
-// mesh is built and keyed with on every route (geometry.md, "Generators: what each would gain");
-// `build_key_of` and the import's build use this one.
+// (on unless `--no-loose-islands`), the borders its parts share held as `options.part_borders` has
+// it (off unless `--part-borders`) and its closed parts bounded as `options.bound_closed_parts` has
+// it (off unless `--bound-closed-parts`). `lod_options_of` leaves all three off, which is what a
+// generated mesh is built and keyed with on every route (geometry.md, "Generators: what each would
+// gain"); `build_key_of` and the import's build use this one.
 geometry::ClusterLodOptions import_lod_options_of(const MeshOptions& options);
 // **The share each alpha-tested primitive's mask keeps** (`ClusterLodOptions::mask_cover`;
 // geometry.md, "Coverage errors for an imported alpha-tested part"): one entry a primitive of

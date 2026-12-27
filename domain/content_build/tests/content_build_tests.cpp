@@ -171,6 +171,20 @@ TEST_CASE("content_build: the build key moves with --no-morph and --atlas repack
   borders.part_borders = true;
   CHECK(content_build::import_lod_options_of(borders).part_borders);
   CHECK(content_build::build_key_of(source, borders) != key);
+  // Nor are its closed parts bounded (G351) unless `--bound-closed-parts` asks; and without the
+  // loose-island rule, which it bounds, asking is the build that did not ask.
+  CHECK(!content_build::import_lod_options_of(plain).bound_closed_parts);
+  content_build::MeshOptions bound = plain;
+  bound.bound_closed_parts = true;
+  CHECK(content_build::import_lod_options_of(bound).bound_closed_parts);
+  CHECK(!content_build::lod_options_of(bound).bound_closed_parts);
+  CHECK(content_build::build_key_of(source, bound) != key);
+  CHECK(content_build::build_key_of(source, bound) != content_build::build_key_of(source, borders));
+  content_build::MeshOptions no_loose = plain;
+  no_loose.loose_islands = false;
+  bound.loose_islands = false;
+  CHECK(content_build::build_key_of(source, bound) ==
+        content_build::build_key_of(source, no_loose));
   content_build::MeshOptions no_morph = plain;
   no_morph.morph = false;
   content_build::MeshOptions repack = plain;

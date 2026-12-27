@@ -1691,6 +1691,23 @@ TEST_CASE("cluster file: the cache key answers to everything that went into the 
   CHECK(imported_held.part_borders);
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, imported_held, true, k_page_bytes) !=
         cluster_cache_key(0x1234'5678'9abc'def0ull, imported, true, k_page_bytes));
+  // So is holding an import's closed parts to their groups' boxes (G351), off until the caller
+  // asks, alone and beside the borders; and with no loose-island rule there is nothing for it to
+  // bound, so the key does not take it.
+  other = options;
+  other.bound_closed_parts = true;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) == key);
+  CHECK(!imported.bound_closed_parts);
+  const ClusterLodOptions imported_bound = imported_lod_options(other);
+  CHECK(imported_bound.bound_closed_parts);
+  const u64 bound = cluster_cache_key(0x1234'5678'9abc'def0ull, imported_bound, true, k_page_bytes);
+  CHECK(bound != cluster_cache_key(0x1234'5678'9abc'def0ull, imported, true, k_page_bytes));
+  CHECK(bound != cluster_cache_key(0x1234'5678'9abc'def0ull, imported_held, true, k_page_bytes));
+  other.part_borders = true;
+  const u64 both =
+      cluster_cache_key(0x1234'5678'9abc'def0ull, imported_lod_options(other), true, k_page_bytes);
+  CHECK(both != bound);
+  CHECK(both != cluster_cache_key(0x1234'5678'9abc'def0ull, imported_held, true, k_page_bytes));
   // And the page target, because paging renumbers the clusters: two page sizes are two
   // containers, and "no pages" is a third.
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, options, true, k_page_bytes / 2) != key);

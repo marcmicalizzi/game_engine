@@ -25,18 +25,24 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
   options.materials = 3;
   options.stepped = true;
   options.split = true;
-  const test::PartBorderWall wall = test::make_part_border_wall(options);
+  test::PartBorderWall wall = test::make_part_border_wall(options);
+  test::add_closed_boards(wall);
   const std::string path = test::write_part_border_gltf(wall, tmp.path(), "wall", 2);
   REQUIRE(!path.empty());
 
-  // As both hosts build it when nobody says, and with the borders held in both. One cache for the
-  // two: the second load misses because its key is another.
-  for (const bool held : {false, true}) {
+  // As both hosts build it when nobody says, with the borders held in both, with the closed parts
+  // bounded in both (G351), and with the two together. One cache for them all: each load misses
+  // because its key is another.
+  for (const u32 asked : {0u, 1u, 2u, 3u}) {
+    const bool held = (asked & 1u) != 0;
+    const bool bounded = (asked & 2u) != 0;
     CAPTURE(held);
+    CAPTURE(bounded);
     SceneDesc desc;
     desc.ddc = tmp.file("ddc");
     desc.cache = true;
     if (held) desc.lod.part_borders = true;
+    if (bounded) desc.lod.bound_closed_parts = true;
     desc.meshes.push_back(path);
     desc.instances.push_back(SceneInstance{0, Transform3::identity()});
     SceneData scene;
@@ -49,6 +55,7 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
 
     content_build::MeshOptions mesh_options;
     if (held) mesh_options.part_borders = true;
+    if (bounded) mesh_options.bound_closed_parts = true;
     u64 source_hash = 0;
     REQUIRE_MESSAGE(content_build::source_hash_of(path, source_hash, &error), error);
     const u64 key = content_build::mesh_build_key(path, source_hash, mesh_options);
@@ -61,6 +68,7 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
     REQUIRE_MESSAGE(ok, diagnostic.message);
     // The two opaque parts', the third being masked, and none that was not asked for.
     CHECK((result.part_borders.positions > 0) == held);
+    CHECK(result.loose_islands.closed_parts == (bounded ? test::k_wall_boards : 0u));
     geometry::ClusterFileData built;
     REQUIRE_MESSAGE(geometry::read_cluster_file(output, built, &error), error);
 
@@ -77,9 +85,8 @@ TEST_CASE("open borders at load: a miss writes the container the content build w
   REQUIRE(tmp.ok());
   test::OpenBorderModuleOptions options;
   options.split = true;
-  const std::string path =
-      test::write_part_border_gltf(test::make_open_border_module(options), tmp.path(), "module",
-                                   ~0u, "{\"hold_borders\":true}");
+  const std::string path = test::write_part_border_gltf(
+      test::make_open_border_module(options), tmp.path(), "module", ~0u, "{\"hold_borders\":true}");
   REQUIRE(!path.empty());
 
   SceneDesc desc;

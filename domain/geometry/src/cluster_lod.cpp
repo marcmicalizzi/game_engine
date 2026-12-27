@@ -354,7 +354,8 @@ struct Island {
   bool free = true;
   bool alive = false;  // scratch: a result still draws a triangle of it
   bool open = false;   // an edge of it belongs to one triangle only: a card, a tube without caps
-  // A corner of it stands for a vertex of a closed part of the **source** (`find_closed_parts`).
+  // A corner of it stands for a vertex of a closed part of the **source** (`find_closed_parts`);
+  // false for every island of a build that was not asked to bound them.
   // `open` is what the island is at this level and `closed` what it was modelled as: a level can
   // flatten a box into a sheet, and it is held as the box it stands for all the same.
   bool closed = false;
@@ -612,15 +613,17 @@ struct VertexPool {
 // **Which parts of the source are closed** (G351; geometry.md, "A closed part stays inside its
 // group's box"), asked once a build, of the source's own triangles. A part is a run of triangles
 // joined through shared positions, as an island is, over the whole mesh and not one group. It is
-// **closed** when every edge of it joins two triangles whose third corners differ: a box, a
-// stone, a capped twig, whether or not a seam splits its vertices. One edge of one triangle
-// anywhere makes the whole part open, and so does a sheet modelled with both its faces, whose
-// edges each join a triangle to the same triangle turned over.
+// **closed** when every edge of it joins at least two triangles whose third corners are not all one
+// point: a box, a stone, a capped twig, whether or not a seam splits its vertices. One edge of one
+// triangle anywhere makes the whole part open, and so does a sheet modelled with both its faces,
+// whose edges each join a triangle to the same triangle turned over.
 //
 // It is the source that is asked, and never a level: a level flattens a box into a sheet of two
-// faces, and the sloppy simplifier keeps one of two triangles that name the same three corners, so
-// a box would turn open on the way up and grow without a bound from there. A vertex names its
-// source's at every level (`VertexPool::origin`), so the answer is carried by the vertex.
+// faces, each edge of which joins a triangle to itself turned over, and the sloppy simplifier keeps
+// one of two triangles that name the same three corners the same way round, which leaves one face
+// of a part whose two are wound alike; so a box would turn open on the way up and grow without a
+// bound from there. A vertex names its source's at every level (`VertexPool::origin`), so the
+// answer is carried by the vertex.
 struct ClosedParts {
   std::vector<unsigned char> of_vertex;  // one a source vertex: it is a closed part's
   u32 closed = 0;                        // parts of the source
@@ -1447,6 +1450,9 @@ struct LooseBuild {
   // The square root of the share of the part its mask keeps (`ClusterLodOptions::mask_cover`); 1
   // for a part that is not alpha-tested, whose coverage errors nobody reads.
   f64 mask_root = 1.0;
+  // The closed parts are bounded (`ClusterLodOptions::bound_closed_parts`, with the rule on).
+  // False: the source is not asked, `parts` stays empty and every island is built as an open one.
+  bool bound_closed = false;
   ClosedParts parts;  // of the source, read before the first level
   VertexPool pool;
   AggregateStats stats;
@@ -1466,9 +1472,9 @@ struct LooseBuild {
 //    quadric error, which for a lone triangle is a fraction of its edge. Neither says that the
 //    island is no longer drawn.
 //
-// An island that stands for a closed part of the source is held to the group's box and its moves
-// are added up (`coarsen_by_islands`); a mesh with no such part is built as if the source had not
-// been asked.
+// With `LooseBuild::bound_closed` an island that stands for a closed part of the source is held to
+// the group's box and its moves are added up (`coarsen_by_islands`); a mesh with no such part is
+// built as if the source had not been asked.
 //
 // `cover` is the level's **coverage error** for an alpha-tested part: the same error, with each
 // island removed whole counted for the part of its covered size the mask keeps
@@ -1569,8 +1575,8 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // pass as a group whose simplification was refused is output, terminal and unsimplified, so the
 // loop ends after one pass with the source's clusters alone.
 //
-// `hold_terminal` (G346; geometry.md, "Part borders: locked where two parts meet") is the one thing
-// here upstream does not do. A group that could not be simplified is drawn at every cut from its
+// `hold_terminal` (G346; geometry.md, "Part borders: locked where two parts meet") is another
+// thing upstream does not do. A group that could not be simplified is drawn at every cut from its
 // own error on and leaves `pending`, and `lockBoundary` reads the pending groups alone, so from the
 // next depth on its neighbours may move the border they share with it: a crack inside the part.
 // With this set the vertices of such a group stay locked at every later depth, by position. It is
@@ -1604,7 +1610,7 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
     }
   }
 
-  if (guard == nullptr && loose.enabled && !finest_only) {
+  if (guard == nullptr && loose.bound_closed && !finest_only) {
     loose.parts = find_closed_parts(mesh.indices, mesh.index_count, remap);
     loose.stats.closed_parts = loose.parts.closed;
     loose.stats.open_parts = loose.parts.open;
@@ -2378,6 +2384,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
 
   LooseBuild loose;
   loose.enabled = options.loose_islands;
+  loose.bound_closed = options.loose_islands && options.bound_closed_parts;
   BuildContext ctx;
   ctx.mesh = &mesh;
   ctx.origin = &loose.pool.origin;

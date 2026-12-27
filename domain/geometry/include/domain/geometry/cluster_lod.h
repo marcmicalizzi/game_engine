@@ -146,11 +146,6 @@ struct ClusterLodOptions {
   // surface is built exactly as before, and so is every heightfield (`up`). False is the build
   // before the rule, byte for byte.
   //
-  // A part of the source that is **closed**, a wall, a beam, a stone, grows only inside the box of
-  // its group, and the level's error is at least the sum of the moves its corners have made
-  // (G351; geometry.md, "A closed part stays inside its group's box"). An open part, which a leaf
-  // card is, has neither.
-  //
   // **Off by default, and on for every imported mesh** (`imported_lod_options`, which the content
   // build and the renderer's import both go through). A generator that calls this builder was
   // shaped against the old behaviour and has to be measured before it takes the rule (geometry.md
@@ -183,6 +178,14 @@ struct ClusterLodOptions {
   // the answer is another mesh from the same source, so `cluster_cache_key` takes it. False is the
   // build before the rule, byte for byte.
   bool part_borders = false;
+
+  // **A closed part grows inside its group's box** (G351; geometry.md, "A closed part stays inside
+  // its group's box"): a part of the source that is closed, a wall, a beam, a stone, is grown by
+  // the loose-island rule only inside the box of its group, and the level's error is at least the
+  // sum of the moves its corners have made. An open part, which a leaf card is, has neither. Read
+  // only with `loose_islands`; `cluster_cache_key` takes it when both are set. False is the build
+  // before the rule, byte for byte: the source is not asked which of its parts are closed.
+  bool bound_closed_parts = false;
 };
 
 // **Whether an import holds the borders its parts share when nobody says** (G346). The one place:
@@ -191,13 +194,19 @@ struct ClusterLodOptions {
 // it would no longer be drawn at all (geometry.md, "Part borders: locked where two parts meet").
 inline constexpr bool k_import_part_borders = false;
 
+// **Whether an import's closed parts are held to their groups' boxes when nobody says** (G351), the
+// one place in the same way. Off, because it changes what a mesh with closed parts draws and would
+// build every import again for it (geometry.md, "A closed part stays inside its group's box").
+inline constexpr bool k_import_bound_closed_parts = false;
+
 // The options an imported mesh's levels are built with: the caller's, with the loose-island rule
-// on, and the borders its parts share held where the caller asks or the default above does. One
-// function, so that every host that imports a mesh builds the same container under the same cache
-// key.
+// on, and the borders its parts share held and its closed parts bounded where the caller asks or
+// the defaults above do. One function, so that every host that imports a mesh builds the same
+// container under the same cache key.
 inline ClusterLodOptions imported_lod_options(ClusterLodOptions options) noexcept {
   options.loose_islands = true;
   options.part_borders = options.part_borders || k_import_part_borders;
+  options.bound_closed_parts = options.bound_closed_parts || k_import_bound_closed_parts;
   return options;
 }
 
@@ -215,16 +224,19 @@ struct AggregateStats {
   u32 vertices_added = 0;    // the grown islands' corners: positions no source vertex has
   u32 errors_raised =
       0;  // regular or sloppy results raised to the extent of an island they removed
-  // The source's own parts, counted once a build and not a level: closed when every edge joins two
-  // triangles whose third corners differ, open for one edge that does not.
+  // The source's own parts, counted once a build and not a level: closed when every edge joins at
+  // least two triangles whose third corners are not all one point, open for one edge that does not.
+  // These two and the next two are 0 unless the build was asked to bound its closed parts
+  // (`bound_closed_parts`).
   u32 closed_parts = 0;
   u32 open_parts = 0;
   u32 closed_grown = 0;  // of `islands_grown`: held to its group's box, its moves added up
   // Pairs left as they were, the closed survivor having no room to grow, in every group the island
   // rule was tried on, one that then left all its pairs among them.
   u32 closed_left = 0;
-  // Groups whose error is under the sum of the moves of an **open** island's corner: the error a
-  // cut goes by says less than that corner has moved. Counted, and nothing done about it.
+  // Groups whose error is under the sum of the moves of a corner of an island that is **not
+  // bounded** (an open one, or any where the build was not asked): the error a cut goes by says
+  // less than that corner has moved. Counted in every build, and nothing done about it.
   u32 open_short = 0;
 };
 

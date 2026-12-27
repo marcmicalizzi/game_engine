@@ -27,8 +27,8 @@
 namespace engine::test {
 
 struct PartBorderWallOptions {
-  u32 cells = 96;       // a side; a multiple of 16
-  u32 materials = 2;    // 1 to 3
+  u32 cells = 96;        // a side; a multiple of 16
+  u32 materials = 2;     // 1 to 3
   bool stepped = false;  // the first two meet along steps, not along a straight line
   bool split = false;    // each part has vertices of its own, with UVs of its own, at the border
   bool boxes = false;    // one part more: 64 open-backed boxes
@@ -84,8 +84,8 @@ inline PartBorderWall make_part_border_wall(const PartBorderWallOptions& options
         slot = wall.positions.size();
         wall.positions.push_back(
             Vec3{static_cast<f32>(x), static_cast<f32>(y), wall_relief(options.cells, x, y)});
-        wall.uvs.push_back(Vec2{static_cast<f32>(x) / 128.0f + offset,
-                                static_cast<f32>(y) / 128.0f});
+        wall.uvs.push_back(
+            Vec2{static_cast<f32>(x) / 128.0f + offset, static_cast<f32>(y) / 128.0f});
       }
       return slot;
     };
@@ -119,10 +119,9 @@ inline PartBorderWall make_part_border_wall(const PartBorderWallOptions& options
     const u32 first = wall.positions.size();
     for (u32 ring = 0; ring < 3; ++ring) {
       const f32 inset = ring == 2 ? 0.25f : 0.0f;
-      const Vec3 corners[4] = {Vec3{x0 + inset, y0 + inset, depths[ring]},
-                               Vec3{x1 - inset, y0 + inset, depths[ring]},
-                               Vec3{x1 - inset, y1 - inset, depths[ring]},
-                               Vec3{x0 + inset, y1 - inset, depths[ring]}};
+      const Vec3 corners[4] = {
+          Vec3{x0 + inset, y0 + inset, depths[ring]}, Vec3{x1 - inset, y0 + inset, depths[ring]},
+          Vec3{x1 - inset, y1 - inset, depths[ring]}, Vec3{x0 + inset, y1 - inset, depths[ring]}};
       for (const Vec3& corner : corners) {
         wall.positions.push_back(corner);
         wall.uvs.push_back(Vec2{corner.x / 128.0f, corner.y / 128.0f});
@@ -140,6 +139,64 @@ inline PartBorderWall make_part_border_wall(const PartBorderWallOptions& options
   range.index_count = wall.indices.size() - range.first_index;
   wall.parts.push_back(range);
   return wall;
+}
+
+inline constexpr u32 k_wall_boards = 256;
+
+// One part more, for what an import does with **closed** parts (roadmap G351): equal boards four
+// units by one by a quarter, closed boxes a quarter apart in sixteen rows, standing off the wall
+// and sharing no corner with it or with each other.
+inline void add_closed_boards(PartBorderWall& wall) {
+  PartBorderWallPart range;
+  range.first_index = wall.indices.size();
+  for (u32 board = 0; board < k_wall_boards; ++board) {
+    const f32 x = static_cast<f32>(board % 16) * 4.25f;
+    const f32 y = static_cast<f32>(board / 16) * 1.25f;
+    const u32 first = wall.positions.size();
+    for (u32 corner = 0; corner < 8; ++corner) {
+      const Vec3 p{(corner & 1u) != 0 ? x + 4.0f : x, (corner & 2u) != 0 ? y + 1.0f : y,
+                   (corner & 4u) != 0 ? 4.25f : 4.0f};
+      wall.positions.push_back(p);
+      wall.uvs.push_back(Vec2{p.x / 128.0f, p.y / 128.0f});
+    }
+    const u32 faces[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4},
+                             {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
+    for (const auto& f : faces)
+      add_wall_quad(wall, first + f[0], first + f[1], first + f[2], first + f[3]);
+  }
+  range.index_count = wall.indices.size() - range.first_index;
+  wall.parts.push_back(range);
+}
+
+// The farthest a vertex that any level draws of one part stands outside the box of that part's own
+// source, in a mesh whose `part_of_cluster` names the part.
+inline f64 outside_its_box(const PartBorderWall& wall, u32 part, const geometry::ClusterMesh& mesh,
+                           const Vector<u32>& part_of_cluster) {
+  const auto coordinate = [](Vec3 p, u32 axis) {
+    return static_cast<f64>(axis == 0 ? p.x : (axis == 1 ? p.y : p.z));
+  };
+  f64 low[3] = {1e300, 1e300, 1e300};
+  f64 high[3] = {-1e300, -1e300, -1e300};
+  const PartBorderWallPart& range = wall.parts[part];
+  for (u32 i = range.first_index; i < range.first_index + range.index_count; ++i) {
+    for (u32 axis = 0; axis < 3; ++axis) {
+      const f64 at = coordinate(wall.positions[wall.indices[i]], axis);
+      low[axis] = std::min(low[axis], at);
+      high[axis] = std::max(high[axis], at);
+    }
+  }
+  f64 outside = 0.0;
+  for (u32 c = 0; c < mesh.clusters.size(); ++c) {
+    if (part_of_cluster[c] != part) continue;
+    const geometry::ClusterDesc& cluster = mesh.clusters[c];
+    for (u32 v = cluster.vertex_offset; v < cluster.vertex_offset + cluster.vertex_count; ++v) {
+      for (u32 axis = 0; axis < 3; ++axis) {
+        const f64 at = coordinate(mesh.vertices[v], axis);
+        outside = std::max(outside, std::max(low[axis] - at, at - high[axis]));
+      }
+    }
+  }
+  return outside;
 }
 
 // Writes `<dir>/<stem>.gltf` and its `.bin` and returns the glTF's path, empty when a file could
@@ -181,10 +238,11 @@ inline std::string write_part_border_gltf(const PartBorderWall& wall, const std:
       "}";
   for (u32 p = 0; p < wall.parts.size(); ++p) {
     const std::string comma = p == 0 ? "" : ",";
-    primitives += comma + "{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":1},\"indices\":" +
-                  num(p + 2) + ",\"material\":" + num(p) + "}";
-    materials += comma + "{\"name\":\"m" + num(p) + "\"" +
-                 (p == masked ? ",\"alphaMode\":\"MASK\"}" : "}");
+    primitives += comma +
+                  "{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":1},\"indices\":" + num(p + 2) +
+                  ",\"material\":" + num(p) + "}";
+    materials +=
+        comma + "{\"name\":\"m" + num(p) + "\"" + (p == masked ? ",\"alphaMode\":\"MASK\"}" : "}");
     accessors += ",{\"bufferView\":2,\"componentType\":5125,\"type\":\"SCALAR\",\"byteOffset\":" +
                  num(wall.parts[p].first_index * 4) +
                  ",\"count\":" + num(wall.parts[p].index_count) + "}";
@@ -299,8 +357,7 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
       const GridEdge twin{edge.to, edge.from};
       bool shared = false;
       for (u32 q = 0; q < part_count; ++q) {
-        shared = shared ||
-                 (q != p && std::binary_search(finest[q].begin(), finest[q].end(), twin));
+        shared = shared || (q != p && std::binary_search(finest[q].begin(), finest[q].end(), twin));
       }
       if (shared) border.push_back(edge);
     }
@@ -338,14 +395,12 @@ inline PartBorderReport check_part_borders(const geometry::ClusterLodMesh& lod,
     for (const u32 c : clusters_of[p]) {
       const geometry::ClusterLodDesc& d = lod.lod[c];
       if (d.parent_error != geometry::k_lod_terminal_error) {
-        members.push_back(Member{d.level,
-                                 {d.parent.x, d.parent.y, d.parent.z, d.parent.w, d.parent_error},
-                                 c,
-                                 false});
+        members.push_back(Member{
+            d.level, {d.parent.x, d.parent.y, d.parent.z, d.parent.w, d.parent_error}, c, false});
       }
       if (d.level != 0) {
-        members.push_back(Member{
-            d.level - 1, {d.own.x, d.own.y, d.own.z, d.own.w, d.own_error}, c, true});
+        members.push_back(
+            Member{d.level - 1, {d.own.x, d.own.y, d.own.z, d.own.w, d.own_error}, c, true});
       }
     }
     const auto less = [](const Member& a, const Member& b) {

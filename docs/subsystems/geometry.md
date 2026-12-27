@@ -32,7 +32,7 @@ paged with vertices, and validated for stride/count on full read. Unknown reader
 
 **Not yet.** Quantized positions for the acceleration structure builders (`gfx/acceleration.h`, `gfx/cluster_acceleration.h` and engine-view's `--raster rt` still read the float `vertices`, which is why both streams are kept; the builders take a vertex format, so this is a format change, not a shader change), per-cluster grids finer than the mesh-wide one, tangents, the per-level BVH clusterlod can build over groups (the flat cut is one thread per cluster, which is fine until scenes reach millions of clusters), the GPU half of streaming (pages are built and stored — see "Pages and streaming" below — but the feedback buffer and the GPU residency manager are not), and precomputed cluster-AS inputs.
 
-**Public API.** `domain/geometry/cluster.h`: `ClusterDesc`, `k_cone_none`, `k_cone_margin`, `k_cone_margin_cos`, `k_cone_margin_sin`, `NormalCone`, `encode_cone`, `decode_cone`, `cluster_backfacing`, `VertexAttributes`, `SkinBinding`, `k_max_skin_joints`, `make_skin_binding`, `MorphChannel`, `MorphSlice`, `MorphChannelSource`, `VertexIdSource`, `k_no_vertex_id`, `vertex_id_source_name`, `position_weld_ids`, `AttributeSource` (with `vertex_ids`, `vertex_id_source` and `locked`), `ClusterBuildOptions`, `ClusterMesh`, `weld_vertices`, `morph_vertex_keys`, `build_clusters`, `fill_cluster_attributes`, `fill_cluster_morph`, `pad_morph_streams`, `append_cluster_morph`, `morph_delta_at`, `validate_morph_stream`, `morph_bounds_padding`, `compute_vertex_normals`, `encode_normal_oct`, `decode_normal_oct`, `encode_half2`, `decode_half2`, `f32_to_f16`, `f16_to_f32`, `quantize_positions`, `dequantize_position`, `validate_clusters`. `domain/geometry/limit_surface.h`: `CsrMatrix` (`rows`, `nonzeros`, `max_row_width`, `bytes`), `apply`, `k_loop_max_level`, `LoopParentKind`, `LoopParent`, `LoopSurfaceOptions`, `LoopLimitSurface`, `build_loop_limit_surface`, `limit_normals`. `domain/geometry/surface_binding.h`: `SurfaceBinding` (10 bytes, pinned by the size table), `k_surface_binding_max_triangles`, `surface_binding_can_represent`, `binding_weight`, `binding_barycentrics`, `binding_normal_offset`, `SurfaceBindOptions`, `SurfaceBindReport`, `bind_to_surface`, `validate_surface_bindings`, `surface_displacement`, `apply_binding`. `domain/geometry/cluster_lod.h`: `ClusterLodDesc`, `SeamRule`, `ClusterLodOptions` (including `id_seams`, `up`, `refuse_folds`, `loose_islands` and `part_borders`), `imported_lod_options`, `FoldGuardStats`, `AggregateStats`, `ClusterLodMesh` (including `fold_guard` and `aggregate`), `k_lod_cover_bitmap`, `LodCutCover`, `measure_lod_cover`, `build_cluster_lod`, `ClusterLodLevel`, `build_cluster_lod_levels`, `authored_lod_sphere`, `widen_lod_spheres`, `ClusterLodHierarchyLevel`, `build_cluster_lod_hierarchy`, `k_lod_no_coverage`, `k_default_foliage_px`, `pack_lod_coverage`, `lod_coverage_own`, `lod_coverage_parent`, `lod_fade_split`, `merge_cluster_lod`, `ClusterMeshPart` (including `vertex_id_source`), `merge_cluster_meshes`, `LodView` (with `foliage_px` and `fade`), `projected_error`, `lod_selects` (with or without a coverage word), `select_lod` (likewise), `select_lod_raw`, `validate_cluster_lod`, `k_fold_facing`, `LodFoldLevel`, `count_lod_folds`, `AttributeErrorOptions`, `AttributeError`, `measure_lod_attribute_error`. `domain/geometry/stress_mesh.h`: `ShreddedAtlasOptions`, `ShreddedAtlasMesh`, `build_shredded_atlas_torus`, `build_atlas_probe_texture`, `MorphFixtureOptions`, `MorphFixtureMesh`, `build_morph_sphere`, `morph_fixture_position`, `morph_fixture_normal`. `domain/geometry/uv_repair.h`: `k_uv_degenerate_texels`, `UvRepairRange`, `UvRepairOptions`, `UvRepairReport`, `repair_uv_degenerate_triangles`, `uv_area_texels`, `stored_uv_area_texels`. `domain/geometry/zero_area_repair.h`: `ZeroAreaRepairRange`, `ZeroAreaRepairReport`, `spans_zero_area`, `repair_zero_area_triangles`. `domain/geometry/part_borders.h`: `PartBorderRange`, `PartBorderStats`, `lock_part_borders`, `OpenBorderStats`, `lock_open_borders`. `domain/geometry/cluster_file.h`: `k_cluster_file_version`, `k_cluster_file_alignment`, `ClusterSection`, `cluster_section_name`, `ClusterFileHeader`, `ClusterFileSection`, `ClusterFileScalars`, `ClusterFileMaterial`, `encode_alpha_word`, `alpha_word_mode`, `alpha_word_double_sided`, `alpha_word_cutoff`, `encode_optional_image`, `decode_optional_image`, `ClusterFileImage`, `ClusterFileTexture`, `k_motion_no_parent`, `ClusterFileMotionPart`, `ClusterFileMotionVertex`, `k_structural_load_bearing`, `k_structural_straight`, `ClusterFileStructuralPart`, `ClusterImage`, `ClusterFileData` (with `textures`, `material_sampling`, the generator section's `generator`, `generator_kind`, `generator_params`, the motion contract's `motion_parts` and `motion_vertices`, the structural table's `structural_parts`, the chain's `impostors` and section 39's `lod_coverage`, section 40's `cover_mask` (a cover companion's per-vertex mask, written only by the cover generator: [cover](cover.md))), `cluster_material_sampling`, `write_cluster_file`, `read_cluster_file`, `read_cluster_file_memory`, `read_cluster_file_identity`, `cluster_file_hash`, `ClusterImageSummary`, `summarize_cluster_images`, `k_cluster_section_kinds`, `ClusterFileReader` (`open`, `close`, `valid`, `file`, `path`, `header_hash`, `element_count`, `range`). `domain/geometry/material_sampling.h` ("How a material samples its images" below): `k_slot_base_color`, `k_slot_metallic_roughness`, `k_slot_normal`, `k_slot_occlusion`, `k_slot_emissive`, `k_material_slots`, `TextureWrap`, `TextureFilter`, `TextureSampler`, `TextureTransform`, `TextureSlotSampling`, `pack_texture_sampler`, `unpack_texture_sampler`, `texture_wrap_name`, `ClusterFileSlotSampling`, `ClusterFileMaterialSampling`, `encode_material_sampling`, `decode_material_sampling`.
+**Public API.** `domain/geometry/cluster.h`: `ClusterDesc`, `k_cone_none`, `k_cone_margin`, `k_cone_margin_cos`, `k_cone_margin_sin`, `NormalCone`, `encode_cone`, `decode_cone`, `cluster_backfacing`, `VertexAttributes`, `SkinBinding`, `k_max_skin_joints`, `make_skin_binding`, `MorphChannel`, `MorphSlice`, `MorphChannelSource`, `VertexIdSource`, `k_no_vertex_id`, `vertex_id_source_name`, `position_weld_ids`, `AttributeSource` (with `vertex_ids`, `vertex_id_source` and `locked`), `ClusterBuildOptions`, `ClusterMesh`, `weld_vertices`, `morph_vertex_keys`, `build_clusters`, `fill_cluster_attributes`, `fill_cluster_morph`, `pad_morph_streams`, `append_cluster_morph`, `morph_delta_at`, `validate_morph_stream`, `morph_bounds_padding`, `compute_vertex_normals`, `encode_normal_oct`, `decode_normal_oct`, `encode_half2`, `decode_half2`, `f32_to_f16`, `f16_to_f32`, `quantize_positions`, `dequantize_position`, `validate_clusters`. `domain/geometry/limit_surface.h`: `CsrMatrix` (`rows`, `nonzeros`, `max_row_width`, `bytes`), `apply`, `k_loop_max_level`, `LoopParentKind`, `LoopParent`, `LoopSurfaceOptions`, `LoopLimitSurface`, `build_loop_limit_surface`, `limit_normals`. `domain/geometry/surface_binding.h`: `SurfaceBinding` (10 bytes, pinned by the size table), `k_surface_binding_max_triangles`, `surface_binding_can_represent`, `binding_weight`, `binding_barycentrics`, `binding_normal_offset`, `SurfaceBindOptions`, `SurfaceBindReport`, `bind_to_surface`, `validate_surface_bindings`, `surface_displacement`, `apply_binding`. `domain/geometry/cluster_lod.h`: `ClusterLodDesc`, `SeamRule`, `ClusterLodOptions` (including `id_seams`, `up`, `refuse_folds`, `loose_islands`, `part_borders` and `bound_closed_parts`), `imported_lod_options`, `FoldGuardStats`, `AggregateStats`, `ClusterLodMesh` (including `fold_guard` and `aggregate`), `k_lod_cover_bitmap`, `LodCutCover`, `measure_lod_cover`, `build_cluster_lod`, `ClusterLodLevel`, `build_cluster_lod_levels`, `authored_lod_sphere`, `widen_lod_spheres`, `ClusterLodHierarchyLevel`, `build_cluster_lod_hierarchy`, `k_lod_no_coverage`, `k_default_foliage_px`, `pack_lod_coverage`, `lod_coverage_own`, `lod_coverage_parent`, `lod_fade_split`, `merge_cluster_lod`, `ClusterMeshPart` (including `vertex_id_source`), `merge_cluster_meshes`, `LodView` (with `foliage_px` and `fade`), `projected_error`, `lod_selects` (with or without a coverage word), `select_lod` (likewise), `select_lod_raw`, `validate_cluster_lod`, `k_fold_facing`, `LodFoldLevel`, `count_lod_folds`, `AttributeErrorOptions`, `AttributeError`, `measure_lod_attribute_error`. `domain/geometry/stress_mesh.h`: `ShreddedAtlasOptions`, `ShreddedAtlasMesh`, `build_shredded_atlas_torus`, `build_atlas_probe_texture`, `MorphFixtureOptions`, `MorphFixtureMesh`, `build_morph_sphere`, `morph_fixture_position`, `morph_fixture_normal`. `domain/geometry/uv_repair.h`: `k_uv_degenerate_texels`, `UvRepairRange`, `UvRepairOptions`, `UvRepairReport`, `repair_uv_degenerate_triangles`, `uv_area_texels`, `stored_uv_area_texels`. `domain/geometry/zero_area_repair.h`: `ZeroAreaRepairRange`, `ZeroAreaRepairReport`, `spans_zero_area`, `repair_zero_area_triangles`. `domain/geometry/part_borders.h`: `PartBorderRange`, `PartBorderStats`, `lock_part_borders`, `OpenBorderStats`, `lock_open_borders`. `domain/geometry/cluster_file.h`: `k_cluster_file_version`, `k_cluster_file_alignment`, `ClusterSection`, `cluster_section_name`, `ClusterFileHeader`, `ClusterFileSection`, `ClusterFileScalars`, `ClusterFileMaterial`, `encode_alpha_word`, `alpha_word_mode`, `alpha_word_double_sided`, `alpha_word_cutoff`, `encode_optional_image`, `decode_optional_image`, `ClusterFileImage`, `ClusterFileTexture`, `k_motion_no_parent`, `ClusterFileMotionPart`, `ClusterFileMotionVertex`, `k_structural_load_bearing`, `k_structural_straight`, `ClusterFileStructuralPart`, `ClusterImage`, `ClusterFileData` (with `textures`, `material_sampling`, the generator section's `generator`, `generator_kind`, `generator_params`, the motion contract's `motion_parts` and `motion_vertices`, the structural table's `structural_parts`, the chain's `impostors` and section 39's `lod_coverage`, section 40's `cover_mask` (a cover companion's per-vertex mask, written only by the cover generator: [cover](cover.md))), `cluster_material_sampling`, `write_cluster_file`, `read_cluster_file`, `read_cluster_file_memory`, `read_cluster_file_identity`, `cluster_file_hash`, `ClusterImageSummary`, `summarize_cluster_images`, `k_cluster_section_kinds`, `ClusterFileReader` (`open`, `close`, `valid`, `file`, `path`, `header_hash`, `element_count`, `range`). `domain/geometry/material_sampling.h` ("How a material samples its images" below): `k_slot_base_color`, `k_slot_metallic_roughness`, `k_slot_normal`, `k_slot_occlusion`, `k_slot_emissive`, `k_material_slots`, `TextureWrap`, `TextureFilter`, `TextureSampler`, `TextureTransform`, `TextureSlotSampling`, `pack_texture_sampler`, `unpack_texture_sampler`, `texture_wrap_name`, `ClusterFileSlotSampling`, `ClusterFileMaterialSampling`, `encode_material_sampling`, `decode_material_sampling`.
 
 **Depends on.** `base`, `containers`, `math`, `hash` (the container's content hash), `io` (atomic writes and reads); meshoptimizer v1.2 (MIT, third_party/LICENSES.md).
 
@@ -347,7 +347,7 @@ position with it and no caller pinned it. For every group that is not a heightfi
    The level's error is the **covered size of the largest island removed** ("What the eye loses
    when an island goes", below; until the second leg it was the island's extent) or, if larger,
    the farthest a grown corner moved; islands that are not free pass through untouched. A survivor
-   that is a closed part has a bound of its own ("A closed part stays inside its group's box",
+   that is a closed part can be held to a box ("A closed part stays inside its group's box",
    below). If that removes too little to count as a level (upstream's stuck threshold, 0.85)
    nothing is changed and the build goes on as upstream does.
 3. Otherwise the regular result stands, or the sloppy one where upstream takes it, and **its
@@ -473,15 +473,27 @@ larger of the last one's and its own step, while an island's steps go one way an
 arithmetic, equal boards four times as long as wide pass the stored error at the fourth doubling,
 and by a fifth at the sixth).
 
-**The rule, by the kind of part**, read from the triangles alone:
+**The rule is off by default and asked for** (`ClusterLodOptions::bound_closed_parts`):
+`engine-content build --bound-closed-parts`, `MeshOptions` for a host that builds through the
+library, `SceneDesc::lod` for the renderer's own import, and one constant for all three,
+`k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
+would build every import again to do it. Not asked for, a build is the one before the rule: the same
+bytes under the same key, the source never asked which of its parts are closed, so it costs nothing;
+the closed-part counts of the build's summary are then left out. It bounds the loose-island rule and
+does nothing without it. The part borders (below) are asked for apart from it, and the two may be
+asked for together.
 
-- **A part of the source is closed when every edge of it joins two triangles whose third corners
-  differ** (`find_closed_parts`: triangles joined by position over the whole mesh, before the first
-  level; the edges counting-sorted by their smaller position, so it is linear and reads no hash).
-  A box is closed whether or not hard edges split its vertices. One open edge anywhere makes the
-  whole part open: a box with a face missing, a tube without caps, a wall that is one sheet, and a
-  sheet with both faces modelled, whose edges join a triangle to itself turned over. The source is
-  asked because a level can flatten a box into a sheet; every vertex names its source's.
+**What it does, by the kind of part**, read from the triangles alone:
+
+- **A part of the source is closed when every edge of it joins at least two triangles whose third
+  corners are not all one point** (`find_closed_parts`: triangles joined where their positions are
+  exactly equal, over one primitive, before the first level; the edges counting-sorted by their
+  smaller position, so it is linear and reads no hash). A box is closed whether or not hard edges
+  split its vertices. One open edge anywhere makes the whole part open: a box with a face missing or
+  in another material, a side that meets its neighbour in a T-junction, a tube without caps, a wall
+  that is one sheet, and a sheet with both faces modelled, whose edges join a triangle to itself
+  turned over. The source is asked because a level can flatten a box into a sheet; every vertex names
+  its source's.
 - **A closed island grows inside the box of its group's own triangles** (`hold_in_box`). `grow_least`
   says how; then along each axis it is moved back in by the least that will do, or, where it is
   longer than the box, squeezed onto it. The squeeze is what a clad wall needs: its group's box is
@@ -500,16 +512,19 @@ and by a fifth at the sixth).
   where it was removed before, the group's one error counts the closed parts' sums, and a group that
   leaves too many pairs goes on as step 2 says, open parts and all.
 
-**On the real buildings measured it does nothing** (2026-12-27), because their parts are open. Three
-real town houses of 5,458 to 21,631 triangles and 10 to 13 materials have 125, 198 and 386 parts and
-not one closed: none in its own primitive, none when the primitives are joined by position, none with
-positions merged to a millimetre. Every level has the triangles, errors and reach it had: up to 4.1,
-1.3 and 8.0 m outside the house. A real roof of 53,737 triangles and 11 materials has 6 closed parts
-of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m outside at the
-worst. What keeps those inside today is `--no-loose-islands`, 0 m outside for all four, whose coarsest
-cuts are 363, 473, 406 and 333 triangles where they are 297, 405, 387 and 301. Finding out that a
-part is open costs little: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 % of
-their builds (a debug build beside other work, three runs each, so an upper bound).
+**For a mesh whose parts are open it does nothing**, and the five real buildings measured
+(2026-12-27) are open by this test, which is not to say that each is an open shell: a T-junction or
+a face in another material is enough. Four have 125, 198, 386 and 115 parts and not one closed. Three of those are
+town houses of 5,458 to 21,631 triangles and 10 to 13 materials: none closed in its own primitive,
+none when the primitives are joined by position, none with positions merged to a millimetre, and
+every level with the rule has the triangles, errors and reach it has without it, up to 4.1, 1.3 and
+8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11 materials, has 6
+closed parts of 1,608, 144 triangles in all, and its levels are the same to the triangle, 1.9 m
+outside at the worst. What keeps the houses and the roof inside today is `--no-loose-islands`, 0 m
+outside for all four, whose coarsest cuts are 363, 473, 406 and 333 triangles where they are 297,
+405, 387 and 301. Finding out that a part is open costs little where it is asked for: 19 to 119 ms
+summed over the parts of three of these files, 2.5 to 6 % of their builds (a debug build beside
+other work, three runs each, so an upper bound).
 
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
 quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
@@ -522,14 +537,16 @@ primitive being read alone; a sheet whose two faces are cut along different diag
 closed. One mesh holding several buildings is held to
 each group's box, which may span the gap between two. A closed part beside grown open ones is held
 to a box those have widened. A removed part is still scored by what it covered and not by how far
-away the rest is. A far tile still stores an error of 0 for the form it takes. **Left for a second
-stage: the sum for open islands**, whose errors have the same fault and would move every bought
-tree; `open_short` in the build's summary counts the groups it would touch. With it go the measured
-cost in triangles of a real building and a pile, and pictures of both.
+away the rest is. A far tile still stores an error of 0 for the form it takes. **Left for a later
+stage of the row: a bound on the growth of open parts**, which is what the measured buildings need,
+and the sum for open islands, whose errors have the same fault and would move every bought tree;
+`open_short` in the build's summary counts the groups it would touch. With it go the measured cost
+in triangles of a real building and a pile, and pictures of both.
 
-The build's summary (`loose_islands`) counts `closed_parts` and `open_parts` of the source,
-`closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in every group the
-rule was tried on, and `open_short`.
+The build's summary (`loose_islands`) counts `open_short`, the groups whose error is under the moves
+of a corner nothing bounds, in every build; and in one that was asked, `closed_parts` and
+`open_parts` of the source, `closed_grown` of `islands_grown`, and `closed_left`, the pairs left for
+want of room in every group the rule was tried on.
 
 ### Coverage errors for an imported alpha-tested part
 
@@ -579,22 +596,21 @@ a pixel wide the picture is the cards' covered area and not their places.
 alone the one number the importer measured from the part's mask: no generator, and no material
 in any decision about a triangle. A group that is one connected surface has at most one island
 and is built exactly as before, error included. A heightfield (`up`) is never read for islands.
-An opaque pile gets what a crown gets, inside its groups' boxes: the test's 1,200 separate octahedra
-lose no stone whose covered size is over the cut's error and keep all of their area and 96 % of their
-silhouette at every cut (99 % before the boxes; the test asks for 85).
+An opaque pile gets what a crown gets: the test's 1,200 separate octahedra lose no stone whose
+covered size is over the cut's error and keep 99 % of their silhouette at every cut (96 % and all of
+their area with their closed parts bounded, above; the test asks for 85).
 
 **What moved.** Every imported mesh's cache key, and no version: `cluster_cache_key` mixes the
 rule in when it is on, as it mixes a heightfield's `up`, so an entry an import made before the
 rule is never read again (one rebuild per imported mesh per machine) and a mesh built without the
 rule keeps the key and the bytes it had. The constant names the rule as it stands, so the second
-leg's errors moved it again (the first leg's entries were never on `main`), and so did G351's box:
-every imported mesh is rebuilt once for it, into the same bytes when it has no closed part. The
-borders' own word ([below](#part-borders-locked-where-two-parts-meet)) is mixed in only for a build
-that asks for them, so it moves no key of its own accord. An imported mesh whose every group holds
-one connected surface builds the same sections under its new key: `determinism_tests.cpp`'s table did
-not move in either leg nor for the box, but for the row that holds the key, and the test builds the
-shredded-atlas torus (288 UV islands, one surface by position) with the rule and without to the same
-bytes.
+leg's errors moved it again (the first leg's entries were never on `main`). An imported mesh
+whose every group holds one connected surface builds the same sections under its new key:
+`determinism_tests.cpp`'s table did not move in either leg, and the test builds the
+shredded-atlas torus (288 UV islands, one surface by position) with the rule and without to the
+same bytes. The word for the closed parts' boxes (above) and the one for the borders
+([below](#part-borders-locked-where-two-parts-meet)) are each mixed in only for a build that asks,
+so neither moves a key of its own accord.
 
 **Generators: what each would gain.** `build_cluster_lod` is one function for an import and for
 every generator that calls it, and the first build of this rule had it on for all of them. It is
@@ -678,15 +694,23 @@ quarter (the same clusters, vertices and geometric errors as without; a coverage
 whose own never exceeds its parent's and whose parent's never exceeds the geometric error; half
 the geometric error where a card was removed; a tenth of the triangles at 100 m under the foliage
 threshold with 95 % of the area; and the words carried through `merge_cluster_lod` beside a part
-that has none); the crown and the needles held to one hash of their bytes each; and
+that has none); the crown and the needles held to one hash of their bytes each, whether or not the
+build was asked to bound closed parts, of which they have none; and
 `measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
-image, and with a mask that keeps nothing. `closed_parts_tests.cpp`: which parts are closed (a box
+image, and with a mask that keeps nothing. `closed_parts_tests.cpp`, asking for the
+bound but where it says otherwise: which parts are closed (a box
 welded, split and one triangle short, a card with one face and with two, boxes that touch and that
-do not); a house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outside the
-source's box, exactly, and none farther from the corner it stands for than its level's error, the
+do not); the house and the wall below held to one hash of their bytes each not asked and asked, the
+first outside its box as it was before the rule, with no part counted; a house of 402 boxes and a
+clad wall of 1,536 boards, no vertex of any level outside the source's box, exactly, and none farther from the corner it stands for than its level's error, the
 wall's boards having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of
 their area, every one left alone and counted, and a hair over, grown; and cards and tetrahedra in one
-group, whose first level keeps the closed parts in the box and lets the open ones past it.
+group, whose first level keeps the closed parts in the box and lets the open ones past it. The key
+takes the word only when it is asked for and there is a loose-island rule (`cluster_file_tests.cpp`,
+`content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
+only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
+each way with and without the held borders (`part_borders_tests.cpp` in `content_build`,
+`part_borders_load_tests.cpp`): each option does what it does alone.
 
 ## Part borders: locked where two parts meet
 

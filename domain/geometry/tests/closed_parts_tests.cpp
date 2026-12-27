@@ -2,12 +2,15 @@
 // group's box"; roadmap G351). The loose-island rule removes one of each pair of loose parts and
 // grows the other; a part that is closed grows only inside its group's box, so a mesh of closed
 // parts never leaves its own, and a level's error is at least the sum of the moves its corners
-// have made. CPU only.
+// have made. The build has to be asked for it (`ClusterLodOptions::bound_closed_parts`), and every
+// case here asks but the ones that say what a build that is not asked makes. CPU only.
+#include <core/hash/hash.h>
 #include <domain/geometry/cluster_lod.h>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -21,6 +24,7 @@ namespace {
 // every toolchain. No two parts of a fixture share a position: the counts below would say so.
 struct LooseParts {
   Vector<Vec3> positions;
+  Vector<Vec2> uvs;  // one a vertex or none at all
   Vector<u32> indices;
   Vector<u8> closed;  // one a vertex: it is a closed part's
   u32 closed_count = 0;
@@ -45,6 +49,36 @@ struct LooseParts {
                               {2, 6, 7}, {2, 7, 3}, {0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}};
     for (const auto& f : faces)
       triangle(first + f[0], first + f[1], first + f[2]);
+    ++closed_count;
+  }
+  // A closed plate with eight corners, five metres in radius and a 64th thick, **whose lower face
+  // is wound as its upper one is**, as a mesh put together from pieces can be: `k_plate_vertices`
+  // vertices and 28 triangles. Its two faces and its rim are three charts of the atlas, so each
+  // corner is vertices of two charts whose UVs disagree.
+  static constexpr u32 k_plate_vertices = 32;
+  void plate(i32 z) {
+    constexpr i32 outline[8][2] = {{320, 0},  {226, 226},   {0, 320},  {-226, 226},
+                                   {-320, 0}, {-226, -226}, {0, -320}, {226, -226}};
+    const u32 first = positions.size();
+    for (u32 ring = 0; ring < 4; ++ring) {  // the lower face, the upper, the rim's two edges
+      for (u32 k = 0; k < 8; ++k) {
+        const i32 x = outline[k][0], y = outline[k][1];
+        vertex(x, y, ring % 2 == 0 ? z : z + 1, true);
+        uvs.push_back(
+            ring < 2 ? Vec2{static_cast<f32>(x + 320 + static_cast<i32>(ring) * 704) / 2048.0f,
+                            static_cast<f32>(y + 320) / 2048.0f}
+                     : Vec2{static_cast<f32>(k) / 32.0f, 0.5f + static_cast<f32>(ring) / 16.0f});
+      }
+    }
+    for (u32 k = 1; k + 1 < 8; ++k) {
+      triangle(first, first + k, first + k + 1);
+      triangle(first + 8, first + 8 + k, first + 8 + k + 1);
+    }
+    for (u32 k = 0; k < 8; ++k) {
+      const u32 low = first + 16, high = first + 24, next = (k + 1) % 8;
+      triangle(low + k, low + next, high + next);
+      triangle(low + k, high + next, high + k);
+    }
     ++closed_count;
   }
   // Four triangles over four vertices: the alternate corners of a cube of side 2 `h`.
@@ -73,13 +107,34 @@ struct LooseParts {
   }
 };
 
-bool build_loose(const LooseParts& parts, ClusterLodMesh& lod, bool loose_islands = true) {
-  ClusterLodOptions options = imported_lod_options(ClusterLodOptions{});
+// As an import builds it, asked to bound its closed parts or, with `bounded` false, as nobody
+// asked.
+bool build_loose(const LooseParts& parts, ClusterLodMesh& lod, bool bounded = true,
+                 bool loose_islands = true) {
+  ClusterLodOptions asked;
+  asked.bound_closed_parts = bounded;
+  ClusterLodOptions options = imported_lod_options(asked);
   options.loose_islands = loose_islands;
+  AttributeSource attributes;
+  attributes.uvs = std::span<const Vec2>(parts.uvs.data(), parts.uvs.size());
   std::string error;
-  const bool ok = build_cluster_lod(parts.positions, parts.indices, options, lod, &error);
+  const bool ok =
+      build_cluster_lod(parts.positions, parts.indices, options, lod, &error, attributes);
   if (!ok) MESSAGE(error);
   return ok;
+}
+
+// Everything a level draws and is chosen by.
+u64 bytes_of(const ClusterLodMesh& lod) {
+  const auto add = [](u64 seed, const auto& v) {
+    return hash_bytes(v.data(), v.size() * sizeof(v[0]), seed);
+  };
+  u64 h = add(k_hash_seed, lod.mesh.clusters);
+  h = add(h, lod.lod);
+  h = add(h, lod.mesh.vertices);
+  h = add(h, lod.mesh.vertex_source);
+  h = add(h, lod.mesh.triangles);
+  return add(h, lod.mesh.quantized);
 }
 
 // Where the vertices of the levels above the finest stand, against the source.
@@ -207,13 +262,56 @@ f64 least_area_kept(const ClusterLodMesh& lod) {
   return source > 0.0 ? least / source : 0.0;
 }
 
+// The parts of a fixture of flat plates, `vertices` source vertices each, that one level draws with
+// an edge of one triangle and the level above it with less of the area the plate shows along z:
+// what has an open border to grow, had it not been modelled closed.
+u32 trimmed_sheets(const LooseParts& parts, const ClusterLodMesh& lod, u32 vertices) {
+  const u32 count = parts.positions.size() / vertices;
+  const u32 levels = lod.level_cluster_counts.size();
+  Vector<f64> area(count * levels, 0.0);
+  Vector<std::array<f64, 7>> edges;  // whose and which level's, and its two ends in order
+  for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+    const ClusterDesc& desc = lod.mesh.clusters[c];
+    for (u32 t = desc.triangle_offset; t < desc.triangle_offset + desc.triangle_count; ++t) {
+      std::array<f64, 3> p[3];
+      u32 at = 0;
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 v = desc.vertex_offset + ClusterMesh::unpack(lod.mesh.triangles[t], k);
+        const Vec3 q = lod.mesh.vertices[v];
+        p[k] = {static_cast<f64>(q.x), static_cast<f64>(q.y), static_cast<f64>(q.z)};
+        at = lod.mesh.vertex_source[v] / vertices * levels + lod.lod[c].level;
+      }
+      area[at] += 0.5 * std::abs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) -
+                                 (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]));
+      for (u32 k = 0; k < 3; ++k) {
+        const std::array<f64, 3>& a = std::min(p[k], p[(k + 1) % 3]);
+        const std::array<f64, 3>& b = std::max(p[k], p[(k + 1) % 3]);
+        edges.push_back({static_cast<f64>(at), a[0], a[1], a[2], b[0], b[1], b[2]});
+      }
+    }
+  }
+  std::sort(edges.begin(), edges.end());
+  Vector<u8> open(count * levels, u8{0});
+  for (u32 i = 0; i < edges.size(); ++i) {
+    if ((i == 0 || edges[i - 1] != edges[i]) && (i + 1 == edges.size() || edges[i + 1] != edges[i]))
+      open[static_cast<u32>(edges[i][0])] = 1;
+  }
+  u32 out = 0;
+  for (u32 plate = 0; plate < count; ++plate) {
+    bool trimmed = false;
+    for (u32 at = plate * levels + 1; at + 1 < (plate + 1) * levels; ++at)
+      trimmed = trimmed || (open[at] != 0 && area[at + 1] > 0.0 && area[at + 1] < 0.998 * area[at]);
+    out += trimmed ? 1u : 0u;
+  }
+  return out;
+}
+
 void report(const char* name, const Reach& reach) {
   char line[256];
   std::snprintf(line, sizeof line,
                 "%s, above the finest level: %u of %u vertices moved, the farthest %.3f m; %.3f m "
                 "outside the source's box; at most %.3f times the error",
-                name, reach.moved, reach.vertices, reach.farthest, reach.outside,
-                reach.over_error);
+                name, reach.moved, reach.vertices, reach.farthest, reach.outside, reach.over_error);
   MESSAGE(line);
 }
 
@@ -259,7 +357,7 @@ void make_clad_wall(LooseParts& out) {
       out.box(column * 66, row * 18, 0, column * 66 + 64, row * 18 + 16, 2);
 }
 
-void check_closed_mesh(const char* name, const LooseParts& parts, f64 least_move,
+void check_closed_mesh(const char* name, const LooseParts& parts, f64 least_move, f64 least_area,
                        ClusterLodMesh& lod) {
   REQUIRE(build_loose(parts, lod));
   std::string error;
@@ -287,6 +385,10 @@ void check_closed_mesh(const char* name, const LooseParts& parts, f64 least_move
   // And none is farther from the corner it stands for than its level's error, which is rounded up
   // from the sum of its moves: the slack is the double's own.
   CHECK(reach.over_error <= 1.0 + 1e-9);
+  // Nor is a closed part given its area back by a regular level, which bounds nothing.
+  CHECK(lod.aggregate.islands_restored == 0);
+  // The box costs area no error counts: a little under what each mesh keeps today (geometry.md).
+  CHECK(least_area_kept(lod) > least_area);
 }
 
 }  // namespace
@@ -338,11 +440,54 @@ TEST_CASE("closed parts: a part is closed when every edge of it joins two differ
   apart.card(32, 32, 96, 32);
   count(apart, 2, 1);
 
-  // A build without the rule asks nothing.
-  ClusterLodMesh without;
-  REQUIRE(build_loose(apart, without, false));
-  CHECK(without.aggregate.closed_parts == 0);
-  CHECK(without.aggregate.open_parts == 0);
+  // A build that was not asked does not look, and neither does one with no loose-island rule.
+  for (const bool loose_islands : {true, false}) {
+    CAPTURE(loose_islands);
+    ClusterLodMesh without;
+    REQUIRE(build_loose(apart, without, !loose_islands, loose_islands));
+    CHECK(without.aggregate.closed_parts == 0);
+    CHECK(without.aggregate.open_parts == 0);
+  }
+}
+
+TEST_CASE("closed parts: a build that is not asked makes the levels it made before") {
+  LooseParts house, wall;
+  make_house(house);
+  make_clad_wall(wall);
+  struct Pin {
+    const char* name;
+    const LooseParts* parts;
+    bool bounded;
+    u64 bytes;
+  };
+  // Taken on MSVC, 2026-12-27. The two that are not asked have the levels, the errors and the reach
+  // the builder gave these meshes before it had the rule: the house 0.457 m outside its box, the
+  // wall 2.858.
+  const Pin pins[] = {{"house, not asked", &house, false, 0x5e0494850abee104ull},
+                      {"house, asked", &house, true, 0x6291b35acfdaa51eull},
+                      {"clad wall, not asked", &wall, false, 0xc1236590745062a6ull},
+                      {"clad wall, asked", &wall, true, 0x4d6018a15ec33a30ull}};
+  for (const Pin& pin : pins) {
+    CAPTURE(pin.name);
+    ClusterLodMesh lod;
+    REQUIRE(build_loose(*pin.parts, lod, pin.bounded));
+    report(pin.name, *pin.parts, lod);
+    const Reach reach = reach_of(*pin.parts, lod, true);
+    report(pin.name, reach);
+    // Both ways the island rule makes levels of this mesh by growing its parts.
+    REQUIRE(lod.aggregate.by_islands > 0);
+    REQUIRE(lod.aggregate.islands_grown > 0);
+    REQUIRE(reach.moved > 0);
+    CHECK(lod.aggregate.closed_parts == (pin.bounded ? pin.parts->closed_count : 0u));
+    CHECK((lod.aggregate.closed_grown > 0) == pin.bounded);
+    CHECK((reach.outside > 0.25) == !pin.bounded);
+    const u64 bytes = bytes_of(lod);
+    char line[96];
+    std::snprintf(line, sizeof line, "%s: 0x%016llx", pin.name,
+                  static_cast<unsigned long long>(bytes));
+    MESSAGE(line);
+    CHECK(bytes == pin.bytes);
+  }
 }
 
 TEST_CASE("closed parts: a house of boxes never leaves its own box at any level") {
@@ -350,7 +495,7 @@ TEST_CASE("closed parts: a house of boxes never leaves its own box at any level"
   make_house(house);
   REQUIRE(house.closed_count == 402);
   ClusterLodMesh lod;
-  check_closed_mesh("house", house, 0.1, lod);
+  check_closed_mesh("house", house, 0.1, 0.25, lod);
 }
 
 TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves") {
@@ -358,13 +503,15 @@ TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves"
   // step first: doubled k times about its centre a corner has gone d (sqrt(2)^k - 1), d its
   // distance from the centre (0.516 m), and the largest board removed on the way covered 0.538 m
   // times sqrt(2)^(k - 1), so the sum passes the step from the fourth doubling on, by 2 per cent
-  // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. More
-  // than two metres of travel is the premise that the wall gets to the fifth (9.4 on MSVC).
+  // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. That
+  // is for growth with no box; here a move back into the box and a squeeze onto it are travel too,
+  // so the distance does not say which doubling a board is at. Measured, a corner goes 9.359 m
+  // (5.260 m in a build that is not asked), and without the sum it goes 2.484 times its error.
   LooseParts wall;
   make_clad_wall(wall);
   REQUIRE(wall.closed_count == 1536);
   ClusterLodMesh lod;
-  check_closed_mesh("clad wall", wall, 2.0, lod);
+  check_closed_mesh("clad wall", wall, 2.0, 0.7, lod);
 }
 
 TEST_CASE("closed parts: a pair whose survivor would keep under three quarters is left alone") {
@@ -410,6 +557,41 @@ TEST_CASE("closed parts: a pair whose survivor would keep under three quarters i
     CHECK(lod.aggregate.closed_left > 0);
     CHECK(reach_of(slabs, lod, true).outside == 0.0);
   }
+}
+
+TEST_CASE("closed parts: one a level has opened is not grown back by a regular one") {
+  // A regular level gives an open island the area it trimmed off it back by growing it about its
+  // centre, with no box and no sum (`restore_island_area`). A closed part can come to that step
+  // with an open border: these plates have no room to grow, so every pair is left; the regular
+  // simplifier will not move a corner where two charts meet; and the sloppy one, which merges what
+  // shares a cell, drops one of two triangles that name the same three corners **the same way
+  // round**, so a plate whose faces are wound alike comes out a sheet with one. (Wound outward the
+  // two faces are two, and every edge of a closed part keeps two triangles.) The level above trims
+  // the sheet, and must leave it trimmed.
+  LooseParts plates;
+  for (i32 i = 0; i < 32; ++i)
+    plates.plate(i * 24);
+  ClusterLodMesh lod;
+  REQUIRE(build_loose(plates, lod));
+  std::string error;
+  CHECK_MESSAGE(validate_cluster_lod(lod, plates.indices, &error), error);
+  report("plates", plates, lod);
+  const Reach reach = reach_of(plates, lod, true);
+  report("plates", reach);
+  const u32 trimmed = trimmed_sheets(plates, lod, LooseParts::k_plate_vertices);
+  char line[96];
+  std::snprintf(line, sizeof line, "plates: %u trimmed with an edge of one triangle, %u regrown",
+                trimmed, lod.aggregate.islands_restored);
+  MESSAGE(line);
+  REQUIRE(lod.aggregate.closed_parts == 32);
+  REQUIRE(lod.aggregate.open_parts == 0);
+  REQUIRE(lod.aggregate.sloppy > 0);
+  REQUIRE(lod.aggregate.regular > 0);
+  CHECK(lod.aggregate.islands_restored == 0);
+  CHECK(reach.outside == 0.0);
+  CHECK(reach.over_error <= 1.0 + 1e-9);
+  // Said last, so that a build that grows them back says first what that did.
+  REQUIRE(trimmed > 0);
 }
 
 TEST_CASE("closed parts: a closed and an open part of one group each keep their own rule") {
