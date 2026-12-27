@@ -377,11 +377,16 @@ std::string line_plate_gltf() {
          refract_test::base64(bin) + "\"}]}";
 }
 
-// Black and white by the texel across, so that level 0 is speckled and level 1 already one grey.
+// Black and white across, `k_stripe` texels each. A stripe is 8 texels at level 0, 4 at level 1, 2
+// at level 2 and 1 at level 3, and from level 4 on the map is one grey: each of levels 0 to 3 looks
+// unlike the next, so a hit that asks finer than the level kept (level 2) shows. A stripe of one
+// texel is grey from level 1 on, where an ask between 1 and the level kept would not.
+constexpr u32 k_stripe = 8;
+
 void write_stripes(const test::TempDir& tmp) {
   std::vector<u8> rgba(std::size_t{k_stripes} * k_stripes * 4);
   for (std::size_t t = 0; t < rgba.size() / 4; ++t) {
-    const u8 value = t % 2 == 0 ? u8{255} : u8{0};
+    const u8 value = t / k_stripe % 2 == 0 ? u8{255} : u8{0};  // a row is a whole count of pairs
     for (std::size_t c = 0; c < 3; ++c)
       rgba[t * 4 + c] = value;
     rgba[t * 4 + 3] = 255;
@@ -457,10 +462,13 @@ TEST_CASE("water refract: a plate with its UVs on a line has a density with the 
 // 1: the bound, built", item 6). `water_refraction` has its own copy of the lines that take a
 // hit's width, and this is the case that holds it to the floor. The plate lies on the bed 4 m down,
 // some 9 m from the eye. Whole, with the floor and without: without it every hit on the plate reads
-// level 0, black or white by the texel. Then with the bound on, which keeps the plate's map from
-// level 1 or coarser: the picture is the whole scene's to the byte. The stripes are one grey from
-// level 1 on, so with level 0 gone the last check does not see a hit that asks too fine: that the
-// floor is there is the first premise's to hold, the pixels it moves in the whole scene.
+// level 0, black or white by the stripe. Then with the bound on, which keeps the plate's map from
+// level 1 or coarser: the picture is the whole scene's to the byte. Both of those have the floor
+// on, so the last check sees a floor too weak for the bound: a hit that asks finer than the level
+// kept reads it in the whole scene and not in the held one, and the stripes differ between the two
+// (`write_stripes`). It does not see an ask at the level kept or coarser, for which nothing is
+// missing, nor one finer by less than the picture's rounding. That there is a floor at all is the
+// first premise's to hold, the pixels it moves in the whole scene.
 TEST_CASE("water refract: a plate with its UVs on a line is the same with the bound on") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_refract_line");
@@ -492,13 +500,21 @@ TEST_CASE("water refract: a plate with its UVs on a line is the same with the bo
   }
   device.destroy();
   const Changes floor = changes(whole[0].frame, sharp[0].frame, whole[0].water_instance);
+  // First, so that a red premise below still leaves the picture's figures (a level of ~0u: the
+  // plate's record is not told).
+  MESSAGE("the plate under the water: the floor changes "
+          << floor.changed << " pixels (" << floor.off_water << " off the water); the bound holds "
+          << held[0].texture_managed << " textures, the plate's from level "
+          << held[0].log_texture_top << "; with the bound off " << whole[0].texture_managed
+          << ", from level " << whole[0].log_texture_top);
+  CHECK(whole[0].texture_managed == 0u);  // drawn with the bound off
   // The scene has the ground's two maps beside the plate's, and the bound holds none of a
   // terrain's: it holds one texture, and the record read below is the plate's.
-  REQUIRE_MESSAGE(held[0].texture_managed == 1u, "the bound holds the plate's map and no other");
-  REQUIRE_MESSAGE(held[0].log_texture_top != ~0u, "the plate's map is told from the ground's");
-  MESSAGE("the plate under the water: the floor changes "
-          << floor.changed << " pixels (" << floor.off_water << " off the water); held from level "
-          << held[0].log_texture_top);
+  const bool one_held = held[0].texture_managed == 1u;
+  const bool told = held[0].log_texture_top != ~0u;
+  CHECK_MESSAGE(one_held, "the bound holds the plate's map and no other");
+  CHECK_MESSAGE(told, "the plate's map is told from the ground's");
+  REQUIRE((one_held && told));
   // The premises: hits on the plate are in the picture and the floor decides what they read, and a
   // level they would read without it is not resident. A texture the bound does not hold is resident
   // from level 0, as is one of density 0, so the second says the held one is the plate's too.
