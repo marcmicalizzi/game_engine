@@ -14,6 +14,7 @@
 #include <core/json/json_value.h>
 #include <domain/geometry/cluster_lod.h>
 #include <foundation/input/input.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_time.h>
@@ -279,15 +280,16 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   future.set("walk", std::move(walk));
   CHECK_FALSE(view::session_from_json(future, back, &error));
   CHECK(error.find("walk integration version") != std::string::npos);
-  // So is one recorded before the water was measured to the floor stood on (W307, walk version 4),
-  // and one before the doors (S91, version 3): a mesh prop's body twelve ticks after it appears,
-  // declared doors as kinematic bodies, E opening them. Version 2 walked a house's leaf as part of
-  // its wall and a prop's body at once, and version 1 before it.
-  for (const u64 before_doors : {u64{3}, u64{2}, u64{1}}) {
-    CAPTURE(before_doors);
+  // So is one recorded before a cut mesh's triangle had one tile (W286, walk version 6): version 4,
+  // and 5, the number a held walk had beside it. So is one from before the water was measured to
+  // the floor stood on (W307, version 4), and one before the doors (S91, version 3): a mesh prop's
+  // body twelve ticks after it appears, declared doors as kinematic bodies, E opening them. Version
+  // 2 walked a house's leaf as part of its wall and a prop's body at once, and version 1 before it.
+  for (const u64 past_version : {u64{5}, u64{4}, u64{3}, u64{2}, u64{1}}) {
+    CAPTURE(past_version);
     JsonValue past = json;
     JsonValue old_walk = *past.find("walk");
-    old_walk.set("version", before_doors);
+    old_walk.set("version", past_version);
     past.set("walk", std::move(old_walk));
     error.clear();
     CHECK_FALSE(view::session_from_json(past, back, &error));
@@ -353,6 +355,15 @@ TEST_CASE("walk: a held walk's log is written under a version of its own") {
   };
   CHECK(refused_under(held_json, view::k_walk_version));
   CHECK(refused_under(unheld_json, view::k_walk_version_held));
+  // Neither number is one a walk was written under before, held (5) or not, and a block of either
+  // kind under one of those is refused. Red when a move takes a past number for today's.
+  for (const u32 past : {1u, 2u, 3u, 4u, 5u}) {
+    CAPTURE(past);
+    CHECK(view::k_walk_version != past);
+    CHECK(view::k_walk_version_held != past);
+    CHECK(refused_under(held_json, past));
+    CHECK(refused_under(unheld_json, past));
+  }
 }
 
 // **A journal's header has no holds to replay, and its replay does not pretend to** (W200;
@@ -1268,6 +1279,63 @@ TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next 
   CHECK(walker.stats().drops == 2);
   CHECK(std::fabs(walker.feet().y) < 0.05);
   CHECK(std::fabs(walker.feet().z - 3.0) < 0.05);
+}
+
+// **The collision is told the walk's ring with nothing built ahead** (W286; scene_collision.md, "A
+// triangle has one tile"). It holds a cut triangle's one tile to what the ring keeps: at a ring of
+// 0.9 tiles the reach is (0.9 - 0.7071) * 32 - 1 = 5.17 m, and 8 m if the ring is left unsaid. The
+// walker stands 5 m inside the corner (32, 32) of its tile on both sides, on a sheet 400 m across:
+// the tile past the corner is 7.07 m off and its middle 29.7 m, past the ring's 28.8, so it is
+// never held, and the ground is ready only if the reach asked for is under 7.07 m.
+//
+// What makes it fail: `Config::ring_radius_tiles` said only when tiles are built ahead
+// (`walk.collision.prefetch_tiles` above 0), which leaves triangles in no held tile.
+TEST_CASE("walk: the collision is told the walk's ring with nothing built ahead") {
+  struct Reset {
+    tunables::Tunable* tunable;
+    ~Reset() {
+      if (tunable != nullptr) tunable->reset();
+    }
+  };
+  renderer::SceneData scene;
+  const Vec3 corners[4] = {{-200.0f, 0.0f, -200.0f},
+                           {-200.0f, 0.0f, 200.0f},
+                           {200.0f, 0.0f, 200.0f},
+                           {200.0f, 0.0f, -200.0f}};
+  const u32 faces[6] = {0, 1, 3, 1, 2, 3};  // counter-clockwise seen from above
+  std::string error;
+  geometry::ClusterLodMesh sheet;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(std::span<const Vec3>(corners, 4),
+                                              std::span<const u32>(faces, 6),
+                                              geometry::ClusterLodOptions{}, sheet, &error),
+                  error);
+  REQUIRE_MESSAGE(
+      geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(&sheet, 1),
+                                     scene.lod, scene.parts, &error),
+      error);
+  scene.mesh_fit.resize(scene.parts.size(), Mat4::identity());
+  gfx::InstanceDesc desc;
+  REQUIRE_MESSAGE(renderer::make_instance(scene, renderer::SceneInstance{}, 0, desc, &error),
+                  error);
+  scene.instances.push_back(desc);
+  scene.pair_count = scene.parts[0].cluster_count;
+
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  const Reset reset{prefetch};
+  view::WalkParams params;
+  params.radius_tiles = 0.9f;
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(params, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  REQUIRE(prefetch != nullptr);
+  REQUIRE(prefetch->set_from_text("0", nullptr));  // read at the drop, which makes the collision
+  (void)walker.drop(WorldPos{27.0, 5.0, 27.0});
+  REQUIRE(walker.player());
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+  CHECK(walker.ground_ready());
 }
 
 namespace {

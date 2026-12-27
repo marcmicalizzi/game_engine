@@ -370,6 +370,7 @@ bool CollisionView::create(const renderer::SceneData& scene,
   }
   config.keep_shapes = true;
   config.prefetch_radius_tiles = 0.0f;
+  config.ring_radius_tiles = radius_tiles;  // the walk's cuts are drawn, so its reach (W286)
   if (!impl->consumer.create(impl->world, scene, ground, config, error, tiles, nullptr, proxies))
     return false;
   impl->ring.add_consumer(impl->consumer.consumer());

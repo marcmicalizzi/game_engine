@@ -445,7 +445,13 @@ ClothSheet build_cloth_sheet(u32 columns, u32 rows, f32 spacing, f32 compliance,
   return sheet;
 }
 
-LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 volume_compliance) {
+namespace {
+
+// Both public forms of the lattice builder. `share` is the per-kind form's boundary scaling
+// (soft_body.h): off, every edge takes its kind's compliance as given, which with three equal
+// numbers is the one-number form to the bit.
+LatticeVolume build_lattice(u32 n, f32 spacing, const LatticeEdgeCompliance& compliance, bool share,
+                            f32 volume_compliance) {
   LatticeVolume lattice;
   if (n < 2 || !(spacing > 0.0f)) return lattice;
   lattice.n = n;
@@ -464,43 +470,59 @@ LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 
     }
   }
 
-  const auto add_edge = [&lattice, edge_compliance](u32 a, u32 b) {
-    lattice.edges.push_back(SoftEdge{a, b, edge_compliance});
+  // `scale` is 1, 2 or 4: how many times fewer cells share this edge than share an interior one
+  // of its kind. A power of two, so the product is exact, and by 1 it is the number given.
+  const auto add_edge = [&lattice](u32 a, u32 b, f32 edge_compliance, f32 scale) {
+    lattice.edges.push_back(SoftEdge{a, b, edge_compliance * scale});
+  };
+  // 2 for a layer of particles on the block's surface when the scaling is on, else 1.
+  const u32 last_layer = n - 1;
+  const auto outer = [share, last_layer](u32 i) {
+    return share && (i == 0 || i == last_layer) ? 2.0f : 1.0f;
   };
 
   // Axis edges. Generated once per direction, so no pair appears twice.
   for (u32 z = 0; z < n; ++z)
     for (u32 y = 0; y < n; ++y)
       for (u32 x = 0; x + 1 < n; ++x)
-        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y, z));
+        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y, z), compliance.axis,
+                 outer(y) * outer(z));
   for (u32 z = 0; z < n; ++z)
     for (u32 y = 0; y + 1 < n; ++y)
       for (u32 x = 0; x < n; ++x)
-        add_edge(lattice.index(x, y, z), lattice.index(x, y + 1, z));
+        add_edge(lattice.index(x, y, z), lattice.index(x, y + 1, z), compliance.axis,
+                 outer(x) * outer(z));
   for (u32 z = 0; z + 1 < n; ++z)
     for (u32 y = 0; y < n; ++y)
       for (u32 x = 0; x < n; ++x)
-        add_edge(lattice.index(x, y, z), lattice.index(x, y, z + 1));
+        add_edge(lattice.index(x, y, z), lattice.index(x, y, z + 1), compliance.axis,
+                 outer(x) * outer(y));
 
   // Face diagonals, one plane at a time, again without duplicates: a face shared by two cells
   // is visited once because the loop is over planes, not over cells.
   for (u32 z = 0; z < n; ++z)
     for (u32 y = 0; y + 1 < n; ++y)
       for (u32 x = 0; x + 1 < n; ++x) {
-        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y + 1, z));
-        add_edge(lattice.index(x + 1, y, z), lattice.index(x, y + 1, z));
+        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y + 1, z), compliance.face_diagonal,
+                 outer(z));
+        add_edge(lattice.index(x + 1, y, z), lattice.index(x, y + 1, z), compliance.face_diagonal,
+                 outer(z));
       }
   for (u32 z = 0; z + 1 < n; ++z)
     for (u32 y = 0; y + 1 < n; ++y)
       for (u32 x = 0; x < n; ++x) {
-        add_edge(lattice.index(x, y, z), lattice.index(x, y + 1, z + 1));
-        add_edge(lattice.index(x, y + 1, z), lattice.index(x, y, z + 1));
+        add_edge(lattice.index(x, y, z), lattice.index(x, y + 1, z + 1), compliance.face_diagonal,
+                 outer(x));
+        add_edge(lattice.index(x, y + 1, z), lattice.index(x, y, z + 1), compliance.face_diagonal,
+                 outer(x));
       }
   for (u32 z = 0; z + 1 < n; ++z)
     for (u32 y = 0; y < n; ++y)
       for (u32 x = 0; x + 1 < n; ++x) {
-        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y, z + 1));
-        add_edge(lattice.index(x + 1, y, z), lattice.index(x, y, z + 1));
+        add_edge(lattice.index(x, y, z), lattice.index(x + 1, y, z + 1), compliance.face_diagonal,
+                 outer(y));
+        add_edge(lattice.index(x + 1, y, z), lattice.index(x, y, z + 1), compliance.face_diagonal,
+                 outer(y));
       }
 
   // Body diagonals and the five tetrahedra of each cell. Edges alone let a cube fold; the
@@ -517,10 +539,10 @@ LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 
         const u32 v101 = lattice.index(x + 1, y, z + 1);
         const u32 v011 = lattice.index(x, y + 1, z + 1);
         const u32 v111 = lattice.index(x + 1, y + 1, z + 1);
-        add_edge(v000, v111);
-        add_edge(v100, v011);
-        add_edge(v010, v101);
-        add_edge(v110, v001);
+        add_edge(v000, v111, compliance.body_diagonal, 1.0f);
+        add_edge(v100, v011, compliance.body_diagonal, 1.0f);
+        add_edge(v010, v101, compliance.body_diagonal, 1.0f);
+        add_edge(v110, v001, compliance.body_diagonal, 1.0f);
         // Six tetrahedra sharing the (0,0,0)-(1,1,1) diagonal: the Kuhn decomposition, and the
         // same one Jolt's own cube fixture uses. The five-tetrahedron alternative needs its
         // orientation flipped in every other cell, and a cell whose orientation is wrong
@@ -572,6 +594,19 @@ LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 
     }
   }
   return lattice;
+}
+
+}  // namespace
+
+LatticeVolume build_lattice_volume(u32 n, f32 spacing, f32 edge_compliance, f32 volume_compliance) {
+  return build_lattice(n, spacing,
+                       LatticeEdgeCompliance{edge_compliance, edge_compliance, edge_compliance},
+                       false, volume_compliance);
+}
+
+LatticeVolume build_lattice_volume(u32 n, f32 spacing, const LatticeEdgeCompliance& edge_compliance,
+                                   f32 volume_compliance) {
+  return build_lattice(n, spacing, edge_compliance, true, volume_compliance);
 }
 
 }  // namespace engine::physics

@@ -344,4 +344,16 @@ u64 CharacterBody::stand_refusals() const noexcept {
 
 u64 CharacterBody::hash() const noexcept { return impl_ != nullptr ? impl_->hash : 0; }
 
+u32 CharacterBody::contact_count() const noexcept {
+  return impl_ != nullptr ? static_cast<u32>(impl_->character->GetActiveContacts().size()) : 0u;
+}
+
+bool CharacterBody::contacts_capped() const noexcept {
+  return impl_ != nullptr && impl_->character->GetMaxHitsExceeded();
+}
+
+u32 CharacterBody::contact_cap() const noexcept {
+  return impl_ != nullptr ? static_cast<u32>(impl_->character->GetMaxNumHits()) : 0u;
+}
+
 }  // namespace engine::physics
