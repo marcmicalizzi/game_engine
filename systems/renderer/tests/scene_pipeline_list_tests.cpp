@@ -148,6 +148,16 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   CHECK(with_look.size() == with_passes.size());
   CHECK(count_of(with_look, "frame_encode") == 0);
   CHECK(count_of(with_look, "frame_encode+frame_encode_look") == 1);
+
+  // With the filter as well, the one module that has both, in the same place: neither alone.
+  ResolvedSettings look_edges = look;
+  look_edges.edge_filter = true;
+  const Vector<ScenePipeline> with_both = scene_pipeline_list(plain, look_edges, passes);
+  CHECK(with_both.size() == with_passes.size());
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look_edges") == 1);
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look") == 0);
+  CHECK(count_of(with_both, "frame_encode_edges") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look_edges") == 0);
 }
 
 // The edge filter and a display look each draw the encode with a module of their own, and there is

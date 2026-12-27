@@ -266,7 +266,9 @@ is the stand-in sky's flat clear is taken as the target shows it, neither expose
 - *On an HDR target* it is the same place: linear light in units of paper white, up to the display's
   peak, before PQ or scRGB. A *linear* target has no curve, and the exposed light is mixed as it is.
 - *With another curve.* The curve is applied to each tap and never inverted, so a curve that has no simple inverse
-  asks nothing of the filter but to be called in the same one place.
+  asks nothing of the filter but to be called in the same one place. The look's
+  ([its page](display-transform-grounding.md#the-order-and-where-the-later-stages-go)) is such a curve and is
+  called there, in the encode's module for the two together: the look on each tap, and then the mix.
 
 **Not with sampling over time.** An accumulated picture already holds many samples a pixel, and its
 visibility word is one frame's at an offset, so a mix along that word's staircase would move with the

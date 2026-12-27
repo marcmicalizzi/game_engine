@@ -112,6 +112,11 @@ void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) no
 constexpr const char* frame_encode_module(const ResolvedSettings& resolved) noexcept {
   return resolved.edge_filter ? "frame_encode_edges" : "frame_encode";
 }
+// The same where the frame has a look (R472): the fragment stage's module, under `frame_encode`'s
+// vertex stage. With the filter on as well it is the one that tones each pixel and then mixes.
+constexpr const char* frame_encode_look_module(const ResolvedSettings& resolved) noexcept {
+  return resolved.edge_filter ? "frame_encode_look_edges" : "frame_encode_look";
+}
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

@@ -74,6 +74,7 @@
 #include <shaders/frame_encode.spv.h>
 #include <shaders/frame_encode_edges.spv.h>
 #include <shaders/frame_encode_look.spv.h>
+#include <shaders/frame_encode_look_edges.spv.h>
 #include <shaders/gi_update.spv.h>
 #include <shaders/gi_update_terrain.spv.h>
 #include <shaders/hiz_build.spv.h>
@@ -1357,6 +1358,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   shaders_.add_embedded("frame_encode_look", shaders::k_frame_encode_look_spirv,
                         shaders::k_frame_encode_look_spirv_size);  // R472: loaded with a look alone
+  if (resolved_.look && resolved_.edge_filter) {  // the look's second module: the two together
+    shaders_.add_embedded("frame_encode_look_edges", shaders::k_frame_encode_look_edges_spirv,
+                          shaders::k_frame_encode_look_edges_spirv_size);
+  }
   shaders_.add_embedded("ray_visibility", shaders::k_ray_visibility_spirv,
                         shaders::k_ray_visibility_spirv_size);
   shaders_.add_embedded("resolve_half_sun", shaders::k_resolve_half_sun_spirv,
@@ -1688,10 +1693,10 @@ bool SceneRenderer::describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& res
   encode_desc.fragment_entry = "fs_encode";
   encode_desc.layout = bindless.pipeline_layout();
   encode_desc.color_format = desc_.color_format;
-  // R472: with a look the fragment stage is the look's module, its numbers constants of it; without
-  // one this description is what it was.
+  // R472: with a look the fragment stage is the look's module (the one that filters too, with the
+  // edge filter on), its numbers constants of it; without one this description is what it was.
   if (resolved_.look) {
-    const gfx::Shader* look = shaders_.get("frame_encode_look", error);
+    const gfx::Shader* look = shaders_.get(frame_encode_look_module(resolved_), error);
     if (look == nullptr) return false;
     encode_desc.fragment = look->module;
     encode_desc.fragment_entry = "fs_encode_look";

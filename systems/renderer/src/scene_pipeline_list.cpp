@@ -316,7 +316,8 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, resolve.module, "vs_fullscreen/fs_resolve");
     // R472: with a look, the encode's fragment stage is the look's module.
     if (resolved.look) {
-      add(out, "frame_encode+frame_encode_look", "vs_encode/fs_encode_look");
+      const std::string name = std::string("frame_encode+") + frame_encode_look_module(resolved);
+      add(out, name.c_str(), "vs_encode/fs_encode_look");
     } else {
       add(out, frame_encode_module(resolved), "vs_encode/fs_encode");
     }

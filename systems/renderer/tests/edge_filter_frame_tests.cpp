@@ -12,7 +12,8 @@
 //      of the unfiltered linear picture's pixels, to a half float's precision: the shader's rule is
 //      the CPU's, against the stand-in sky's clear too, which no white balances.
 //   4. **A neighbour over the display's white is mixed as the white it is shown as.**
-//   5. **A display look and the filter are both drawn**, in a build that has a look.
+//   5. **A display look and the filter are both drawn**, in a build that has a look, and in the
+//      order the pages give: the mix is of what the look shows, and not the look of a mix.
 //
 // The scene is hills under the stand-in sky, whose ridges against the sky and each other are the
 // staircases; the cases fail if none of them is one.
@@ -23,6 +24,7 @@
 #include <core/math/math.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/look.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
@@ -91,6 +93,7 @@ struct Rig {
   GpuScene scene;
   SceneRenderer renderer;
   std::string error;
+  bool scrgb = false;  // an scRGB target where the picture is not the linear radiance
 
   // The settings are read inside, so the filter is on only if its tunable is while this runs.
   bool build(const gfx::Device& device, bool edges, bool linear, bool dither = true) {
@@ -120,6 +123,9 @@ struct Rig {
     if (linear) {
       rd.color_format = gfx::Format::R16G16B16A16Sfloat;
       rd.display = gfx::DisplayEncoding::Linear;
+    } else if (scrgb) {
+      rd.color_format = gfx::Format::R16G16B16A16Sfloat;
+      rd.display = gfx::DisplayEncoding::ScRgb;
     }
     return renderer.create(device, scene, resolved, rd, &error);
   }
@@ -558,6 +564,126 @@ TEST_CASE("edge filter: with a display look on, both are drawn") {
   MESSAGE("the look changes " << look.alone_moved << " of the " << look.alone
                               << " pixels no edge is beside");
   CHECK(look.alone_moved > 0);
+}
+
+// The two together against each alone, and the order of them. An scRGB target is half floats, so the
+// light captured from it is the look's own output over paper white with no code between: with both
+// on, a pixel is the CPU's mix of the picture the look draws alone, and one no edge is beside is
+// that picture's. Had the mix come first the picture would be the look of the mixed radiance, which
+// the case works out from the linear light and has to find another picture before it holds anything.
+TEST_CASE("edge filter: a display look tones each pixel before the mix") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const auto draw = [&gpu](bool look, bool edges, bool linear, CapturedFrame& out) {
+    const ScopedTunable looked("renderer.display.look", look ? "on" : "off");
+    Rig rig;
+    rig.scrgb = !linear;
+    REQUIRE_MESSAGE(rig.build(gpu.device, edges, linear, false), rig.error);
+    REQUIRE(rig.resolved.look == look);
+    REQUIRE(rig.resolved.edge_filter == edges);
+    REQUIRE_MESSAGE(shoot(rig, true, out), rig.error);
+    CHECK(out.edge_filter == edges);
+    REQUIRE(out.light.size() == usize{k_width} * k_height * 3);
+  };
+  CapturedFrame radiance;  // neither, and no display's curve
+  CapturedFrame look_alone;
+  CapturedFrame filter_alone;
+  CapturedFrame both;
+  draw(false, false, true, radiance);
+  draw(true, false, false, look_alone);
+  draw(false, true, false, filter_alone);
+  draw(true, true, false, both);
+  CHECK(both.ids == look_alone.ids);
+  CHECK(both.depth == look_alone.depth);
+  CHECK(radiance.ids == look_alone.ids);
+
+  const gfx::LookTerms terms = gfx::look_terms(gfx::LookNumbers{});
+  const f32 ceiling = gfx::k_default_peak_nits / gfx::k_default_paper_white_nits;
+  // The pixel and its neighbours' shares of one picture's light.
+  const auto mixed = [](const CapturedFrame& from, const EdgeWeights& w, u32 p, f64 out[3]) {
+    for (u32 c = 0; c < 3; ++c) {
+      const auto light = [&](u32 pixel) { return static_cast<f64>(from.light[pixel * 3 + c]); };
+      out[c] = light(p) * (1.0 - static_cast<f64>(w.sum()));
+      if (w.above > 0.0f) out[c] += static_cast<f64>(w.above) * light(p - k_width);
+      if (w.below > 0.0f) out[c] += static_cast<f64>(w.below) * light(p + k_width);
+      if (w.left > 0.0f) out[c] += static_cast<f64>(w.left) * light(p - 1);
+      if (w.right > 0.0f) out[c] += static_cast<f64>(w.right) * light(p + 1);
+    }
+  };
+  // How far a light is from the one wanted, past the two half floats' rounding: the bound of the
+  // linear radiance's case, below.
+  const auto apart = [](const f64 got[3], const f64 want[3]) {
+    f64 most = 0.0;
+    for (u32 c = 0; c < 3; ++c) {
+      const f64 error = std::fabs(got[c] - want[c]);
+      if (error > want[c] / 1024.0 + 1e-5) most = std::max(most, error);
+    }
+    return most;
+  };
+  const auto at = [](const CapturedFrame& from, u32 p, f64 out[3]) {
+    for (u32 c = 0; c < 3; ++c)
+      out[c] = static_cast<f64>(from.light[p * 3 + c]);
+  };
+
+  const Vector<Verdict> verdicts = judge(look_alone);
+  u32 settled = 0;        // mixed, and the answer hangs on no rounding and no tie
+  u32 other_order = 0;    // of those, the ones the look of the mix would show another light
+  u32 wrong = 0;          // off the CPU's mix of the look's own picture
+  u32 wrong_settled = 0;  // of those, the ones that hang on no rounding
+  u32 smoothed = 0;       // settled, and not the light the look alone draws
+  u32 alone = 0;          // pixels no edge is beside
+  u32 toned = 0;          // of those, the ones not the light the filter alone draws
+  f64 worst = 0.0;
+  for (u32 p = 0; p < verdicts.size(); ++p) {
+    const Verdict& verdict = verdicts[p];
+    f64 got[3];
+    f64 want[3];
+    f64 other[3];
+    at(both, p, got);
+    mixed(look_alone, verdict.weights, p, want);
+    f64 miss = apart(got, want);
+    // A tied pixel is held to one of its three answers, any one, for all its channels.
+    for (u32 k = 0; k < 3 && verdict.tied && miss > 0.0; ++k) {
+      mixed(look_alone, verdict.ties[k], p, other);
+      miss = std::min(miss, apart(got, other));
+    }
+    worst = std::max(worst, miss);
+    wrong += miss > 0.0 ? 1u : 0u;
+    wrong_settled += miss > 0.0 && !verdict.hanging ? 1u : 0u;
+    if (verdict.alone) {
+      ++alone;
+      at(filter_alone, p, other);
+      toned += apart(got, other) > 0.0 ? 1u : 0u;
+    }
+    if (verdict.weights.sum() <= 0.0f || verdict.hanging || verdict.tied) continue;
+    ++settled;
+    at(look_alone, p, other);
+    smoothed += apart(got, other) > 0.0 ? 1u : 0u;
+    f64 light[3];
+    mixed(radiance, verdict.weights, p, light);
+    const f32 exposed[3] = {static_cast<f32>(light[0]), static_cast<f32>(light[1]),
+                            static_cast<f32>(light[2])};
+    f32 shown[3];
+    gfx::look_tone(exposed, ceiling, terms, shown);
+    for (u32 c = 0; c < 3; ++c)
+      other[c] = static_cast<f64>(shown[c]);
+    other_order += apart(other, want) > 0.0 ? 1u : 0u;
+  }
+  MESSAGE("mixed and settled " << settled << " of " << verdicts.size() << " pixels, " << other_order
+                               << " of them another light were the mix first; off the mix of the "
+                               << "look's picture " << wrong << ", " << wrong_settled
+                               << " of them settled, worst by " << worst << "; the filter moves "
+                               << smoothed << " under the look, and the look " << toned << " of the "
+                               << alone << " pixels no edge is beside; " << doubts(verdicts));
+  REQUIRE(settled > 0);
+  REQUIRE(other_order > 0);  // the two orders are two pictures here
+  REQUIRE(alone > 0);
+  CHECK(wrong_settled == 0);
+  CHECK(smoothed > 0);
+  CHECK(toned > 0);
 }
 
 TEST_CASE("edge filter: the shader's mix is the CPU's, in the linear radiance") {
