@@ -28,7 +28,7 @@
 //   [x] determinism       k_determinism below: derived (ADR-0080 decision 11)
 //   [x] zero cost unused  nothing is allocated or recorded until a DeviceStep is created
 //   [x] docs, tests, size table
-//   [x] bench             bench/water_live_bench.cpp
+//   [x] bench             bench/water_live_bench.cpp, bench/water_live_reach_bench.cpp (W435)
 
 #include <core/base/macros.h>
 #include <core/base/types.h>

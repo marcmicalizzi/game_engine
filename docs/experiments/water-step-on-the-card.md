@@ -50,6 +50,17 @@ Of each gather step, the step's length pass (one workgroup reducing a record per
 
 **Sub-steps.** At 0.5 m cells every state's step is longer than a 60 Hz frame — 0.036 s for the lake, 0.036–0.044 s for the stream, 0.023 s for the beach's bore — so **one step a tick** at every grid of the three, by the reference's rule dt = 0.45 dx / (max(|u| + c) + max(|v| + c)). The bench reports the mean step; a budget's sub-step count should use the shortest step a state reaches, which for these states is within a few percent of the mean (the beach's 0.0227–0.0229 s) and for a flood or a fall can be much shorter. The count scales with the cell: at 0.25 m the beach would take two, and a fall's foot (the grounding page's 6.3 m/s on 5 cm) a few. A first budget is cells × sub-steps × about 0.025 ms per million cells on this card, the beach's rate, for depth and momenta only.
 
+## A river's worth of tiles (W435)
+
+**Not measured (2026-12-25)**: the bench is written, and this section has no figure until it has run on a card. The grids above are squares of one state each; `water_live.reach.*` steps a generated winding channel and the tributary that joins it (`systems/water_live/tests/winding_reach.h`), two rows of tiles of 64 cells a side at 0.25 m, 8, 16, 32 and 64 tiles, with a tenth, a quarter, a half and all of the cells wet.
+
+- **What it reports.** Milliseconds a sub-step (median and p95) and that over the tiles; the bytes a tile, the allocator's count around `DeviceStep::create` on the device's side and the host's; and, with `StepOptions::wet_groups`, how many workgroups ran. `whole_*` is the switch off and `wet_*` on.
+- **A tile's figure is the rectangle's share.** The card has no tiles that wake and retire until W253's next form, so what is stepped is the one rectangle a live area is today, divided by the tiles it covers. `tiles_*` stands beside it: the reference's `TiledArea` in double on one CPU thread with every tile awake, which needs no card and says nothing about the card's time.
+- **The share stays the one named.** The wet cells are counted out, nearest the two centrelines first; the dry ones are banks a metre over the water; and the state is put back every 256 steps, about 5 s at the 0.018 s step its deepest water allows at the start (*derived* from the step rule), in which it moves some 4 m of the shortest reach's 64. The least share seen is printed beside the share asked for.
+- **What it leaves out.** Its ends are open edges, which take no pass of their own; a river fed by a discharge runs the edges' pass too.
+
+`engine_water_live_bench.exe --filter=water_live.reach.* --gpu-lock --wait-quiet=<s>`.
+
 ## Holding the card to the reference
 
 The device cases (`tests/water_live_device_tests.cpp`) run the reference's own cases through both and compare. The bounds come from one argument: single precision's unit roundoff is 2²⁹ times double's, and a first-order monotone step under its CFL limit does not amplify a perturbation, so the card may stray from the reference by about one ulp of the water involved a step, S × 2⁻²³ after S steps; a reference bound that is a count of double's ulps is scaled by 2²⁹.

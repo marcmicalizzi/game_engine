@@ -46,7 +46,7 @@ engine_module_tests(NAME water_live
     tests/live_water_trial_device_tests.cpp tests/edge_run_values_device_tests.cpp
     tests/wet_cells_tests.cpp tests/live_region_fill_tests.cpp tests/wet_piece_tests.cpp
     tests/live_fall_tests.cpp tests/device_fall_tests.cpp tests/carried_device_tests.cpp
-    tests/tile_levels_tests.cpp
+    tests/tile_levels_tests.cpp tests/winding_reach_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
@@ -76,6 +76,7 @@ if(TARGET engine_water_live_tests AND TARGET engine::renderer AND TARGET engine:
   engine_test_generators(engine_water_live_tests water terrain)
 endif()
 
-# The step's GPU time at three grids and three states, both forms of the arithmetic.
+# The step's GPU time at three grids and three states, both forms of the arithmetic; and over a
+# generated winding reach by its tiles and its wet share (W435, tests/winding_reach.h).
 engine_module_bench(NAME water_live
-  SOURCES bench/water_live_bench.cpp)
+  SOURCES bench/water_live_bench.cpp bench/water_live_reach_bench.cpp)
