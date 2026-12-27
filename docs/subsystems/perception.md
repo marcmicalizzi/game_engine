@@ -28,7 +28,7 @@ Two things would shrink the first and the third, and neither is in this stage: t
 
 **What the graph cannot say.** A region is one connected component of one tile, and hearing knows nothing finer:
 
-- **A wall inside a region is not there.** Two rooms of one tile that join through a doorway a traveller can walk are one region, so a sound passes from one to the other along the straight line, with no way round and no opening's loss. A house that stands inside a tile is that case. Only a wall that separates two regions blocks. The portal points do not mend it; a path over the polygons for listeners in the source's region (`NavMesh::find_path`) would.
+- **A wall inside a region is not there.** Two rooms of one tile that join through a doorway a traveller can walk are one region, so a sound passes from one to the other along the straight line, with no way round and no opening's loss. A house that stands inside a tile is that case. Only a wall that separates two regions blocks. The portal points do not mend it; a path over the polygons for listeners in the source's region (`NavMesh::find_path`) would (roadmap S150).
 - **Ground nobody can walk blocks a sound as a wall does.** The graph has no edge over a river, a gorge or a fence, so the far bank is reached by the bridge or not at all. How high the thing in the way stands is not read: a fence blocks as a cliff does.
 - **Height is read inside the source's region only.** There the straight distance is taken in three dimensions, and straight through a floor: two storeys of one tile joined by a stair a traveller can walk are one region. Beyond it a path runs from centroid to centroid, so neither how high the source is over its ground nor how high the listener is counts, and `find_region` gives a point far above a tile to one of that tile's regions.
 - **Which region a point is in is `find_region`'s estimate**: the region whose box holds the point, and of several the nearest centroid. Where the boxes of two regions of one tile overlap, a listener can be placed on the wrong side of the wall between them.
@@ -109,7 +109,7 @@ About 0.2 µs a region settled and 35 ns a listener. **The cost follows the budg
 - **Scent** (roadmap S139): the decaying field of the plan's other row.
 - **A host.** No host makes a bus, an inbox or a `Hearing`, and nothing registers with the scheduler's table: `resolve` is called by whoever holds the graph and the listeners. Listeners are spans in this stage, with no component type; a `Hearing` component and a `Heard` event raised back onto the bus belong with the first consumer (S53's routine overrides).
 - **Portal points and widths** from the region graph (roadmap S140, a follow-up for nav): the first and last legs measured to where the two stand, a border doorway charged as an opening, a link between neighbouring tiles told from their border. It comes before the first host that resolves short sounds ("The model").
-- **Walls inside a region, and sound over ground nobody can walk** ("What the graph cannot say"): neither is mended by S140.
+- **Walls inside a region (roadmap S150), and sound over ground nobody can walk** ("What the graph cannot say"): neither is mended by S140.
 - **One figure for all frequencies.** The air's share is 1 kHz's; a low rumble carries farther and a hiss less far, and the model does not say so.
 - **The loudest path.** The shortest path's loudness is heard; a longer way with fewer doors is not searched.
 
