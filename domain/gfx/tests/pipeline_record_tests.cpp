@@ -73,9 +73,8 @@ struct Recording {
     add(k_from_a_path, "shaders/resolve", 2 * gfx::k_recorded_spirv_bytes, 0x6000 + build);
     add(k_other, "path_trace", 2 * gfx::k_recorded_spirv_bytes, 0x7000 + build);
     const gfx::BindlessConfig granted = granted_table();
-    gfx::detail::register_layout(recorder,
-                                 {k_table_set.bits(), k_table_layout.bits(),
-                                  gfx::detail::table_layout_hash(granted), granted});
+    gfx::detail::register_layout(recorder, {k_table_set.bits(), k_table_layout.bits(),
+                                            gfx::detail::table_layout_hash(granted), granted});
   }
 
   // The same table of other capacities, as another device grants them.
@@ -208,8 +207,7 @@ PipelineRequest full_mesh(Recording&) {
 template <class Change>
 void comes_through(PipelineRecordFile& file, Vector<u64>& keys, const char* what,
                    PipelineRequest (*base)(Recording&), Change change,
-                   const gfx::BindlessConfig& granted = granted_table(),
-                   u32 facts = k_both_facts) {
+                   const gfx::BindlessConfig& granted = granted_table(), u32 facts = k_both_facts) {
   CAPTURE(what);
   Recording run(&file);
   run.recorder.key_bits = facts;
@@ -279,7 +277,7 @@ TEST_CASE("pipeline record: every input of the key comes through the line on its
   comes_through(
       file, keys, "no table", [](Recording& run) { return compute_request(run, false); },
       unchanged);
-  constexpr u32 gfx::BindlessConfig::*k_capacities[] = {
+  constexpr u32 gfx::BindlessConfig::* k_capacities[] = {
       &gfx::BindlessConfig::sampled_images, &gfx::BindlessConfig::storage_images,
       &gfx::BindlessConfig::samplers, &gfx::BindlessConfig::acceleration_structures,
       &gfx::BindlessConfig::push_constant_bytes};
@@ -756,9 +754,9 @@ TEST_CASE("pipeline record: a pipeline made from its line is the compile that wa
       modules[s] = small.by_name(request.stages[s].module);
     gfx::RecordedPipelineHandles handles;
     std::string error;
-    REQUIRE_MESSAGE(gfx::create_recorded_pipeline(device, request, modules, &small.table, handles,
-                                                  &error),
-                    error);
+    REQUIRE_MESSAGE(
+        gfx::create_recorded_pipeline(device, request, modules, &small.table, handles, &error),
+        error);
     gfx::destroy_recorded_pipeline(device, handles);
   }
   Vector<gfx::PipelineCreation> remade;
@@ -834,9 +832,9 @@ TEST_CASE("pipeline record: a line older than its shader makes the changed shade
     }
     gfx::RecordedPipelineHandles handles;
     std::string error;
-    REQUIRE_MESSAGE(gfx::create_recorded_pipeline(device, request, modules, &small.table, handles,
-                                                  &error),
-                    error);
+    REQUIRE_MESSAGE(
+        gfx::create_recorded_pipeline(device, request, modules, &small.table, handles, &error),
+        error);
     gfx::destroy_recorded_pipeline(device, handles);
     const u64 next_key = gfx::recorded_pipeline_key(request, spirv);
     CHECK(next_key != request.key);

@@ -86,8 +86,8 @@ u64 request_identity(const RecordedPipeline& r) {
   constexpr u64 k_no_bytes[3] = {};
   u64 id = recorded_pipeline_key(r, k_no_bytes);
   for (const RecordedStage& stage : r.stages)
-    id = hash_combine(hash_bytes(stage.module.data(), stage.module.size(), id),
-                      stage.module.size());
+    id =
+        hash_combine(hash_bytes(stage.module.data(), stage.module.size(), id), stage.module.size());
   return id;
 }
 
@@ -356,8 +356,7 @@ std::string PipelineRecord::text() const {
 bool create_recorded_pipeline(const Device& device, const RecordedPipeline& request,
                               const ShaderModuleHandle (&modules)[3], const BindlessSet* table,
                               RecordedPipelineHandles& out, std::string* error) {
-  const detail::PipelineRecorder* recorder =
-      device.valid() ? device.handles().pipelines : nullptr;
+  const detail::PipelineRecorder* recorder = device.valid() ? device.handles().pipelines : nullptr;
   if (recorder == nullptr) return refuse(error, "no device");
   if (recorder->key_bits != device_bits_of(request))
     return refuse(error, "recorded on a device whose micromaps or statistics flag differ");
@@ -544,8 +543,7 @@ PipelineRecordFile* pipeline_record_file(std::string_view directory) {
   }
   if (const io::Status made = io::make_directories(directory); made != io::Status::Ok) {
     ENGINE_LOG_WARN(log_record, "pipeline record's directory not made: nothing recorded",
-                    log::field("directory", directory),
-                    log::field("error", io::status_name(made)));
+                    log::field("directory", directory), log::field("error", io::status_name(made)));
     return nullptr;
   }
   // The program and the process as the hold log names them.
