@@ -2161,9 +2161,9 @@ struct KeptOnCpu {
   Vector<u64> drawn;    // `instance << 32 | cluster`, in order, as VisibleCensus::pairs gives them
   Vector<u64> casters;  // the same, of the pairs kept only as casters
   u32 caster_only = 0;  // clusters some pair keeps as a caster and no pair draws
-  // The cone's test against the same cosine in doubles, over every cone of the scene; how many of
-  // them the packed axis alone would answer otherwise; and the nearest a pair the frustum and the
-  // cut let through comes to its cone's edge.
+  // The cone's test against the same cosine in doubles, over every pair's cone (a mesh's cones once
+  // an instance); how many of them the packed axis alone would answer otherwise; and the nearest a
+  // pair the frustum and the cut let through comes to its cone's edge.
   u32 cones = 0;
   f64 cone_error = 0.0;
   u32 packed_apart = 0;
@@ -2172,7 +2172,7 @@ struct KeptOnCpu {
 
 // The cull pass's cone test (cluster_cull.slang, `backfacing` and what it is handed), operation for
 // operation: the apex and the axis moved into the frame's space, whose origin is the camera, and
-// the axis normalized there. The stored axis is up to 0.6 % off unit length, so the packed reading
+// the axis normalized there. The stored axis is up to 0.7 % off unit length, so the packed reading
 // and this one part near a cone's edge.
 struct ConeTest {
   bool usable = false;  // the cluster has a cone, and the camera is not on its apex
