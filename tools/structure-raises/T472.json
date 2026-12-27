@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T472",
+  "reason": "water.md gains the configure and build commands for the three configurations no preset covers: the water on with terrain, sky or scatter off, on Windows and Linux",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 2834
+  }
+}
