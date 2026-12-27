@@ -17,7 +17,7 @@ defines none. The rows below say so one by one, with what to read to close each.
 
 | # | Source | What was read |
 |---|---|---|
-| 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
+| 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. **The reading is of that commit only**, where the library is under the MIT License (its `LICENSE` file there); an older release or commit of it may have carried another licence, and nothing was or is to be taken from one. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
 | 2 | A search engine's summary of two pages on the weight of roofing (a roofing reference chart and an engineering reference table) and of an FAO farm-structures chapter | The summary only; none of the three pages could be opened. Nothing from it is used |
 | 3 | A third-party dataset of deck joist spans (`cleartoolhub/woodworking-code-and-material-data` on GitHub, `data/deck-joist-spans.csv`, commit `0ccb17b6`, 2026-12-21), which says it transcribes the 2024 International Residential Code's deck joist table | The file's rows for the code's baseline jurisdiction. A transcription by a tool vendor, **not checked against the code**; recorded for the next stage, used by nothing |
 
@@ -27,25 +27,38 @@ modification and partial factors.
 
 ## Timber
 
-EN 338 gives, for each strength class, characteristic values: the 5-percentile of strength (95
-of 100 pieces of the class are stronger) and the mean of density.
+EN 338 gives, for each strength class, characteristic values. **Characteristic means the 5th
+percentile, not an average**: 95 of 100 pieces of the class are stronger. Every strength below
+is one; density is given both ways, and the two rows say which.
+
+A reader checked the C16 row against two publications that reprint the 2016 table, and it
+agrees. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
+publication: they are in the library's transcription only**, and are marked † below and where
+the code takes one.
 
 | Quantity | Symbol | C16 | C24 | D30 | D40 | Source |
 |---|---|---|---|---|---|---|
 | Bending strength, N/mm^2 | f_m,k | 16 | 24 | 30 | 40 | 1 |
-| Compression along the grain, N/mm^2 | f_c,0,k | 17 | 21 | 24 | 27 | 1 |
-| Compression across the grain, N/mm^2 | f_c,90,k | 2.2 | 2.5 | 5.3 | 5.5 | 1 |
+| Compression **parallel** to the grain (a post along its length), N/mm^2 | f_c,0,k | 17 | 21 | 24 † | 27 | 1 |
+| Compression **perpendicular** to the grain (a bearing), N/mm^2 | f_c,90,k | 2.2 | 2.5 | 5.3 † | 5.5 | 1 |
 | Shear, N/mm^2 | f_v,k | 3.2 | 4.0 | 3.9 | 4.2 | 1 |
-| Density, 5-percentile, kg/m^3 | rho_k | 310 | 350 | 530 | 550 | 1 |
-| Density, mean, kg/m^3 | rho_mean | 370 | 420 | 640 | 660 | 1 |
+| Density, characteristic (5th percentile), kg/m^3 | rho_k | 310 | 350 | 530 | 550 | 1 |
+| Density, **mean**, kg/m^3 | rho_mean | 370 | 420 | 640 | 660 | 1 |
 
 What the code takes (`k_strengths` in `domain/support/src/graph.cpp`, pinned by the test "the
 defaults are the cited figures"):
 
-| Category | Bearing | Bending | Density | From |
+| Category | `bearing_kpa`: compression perpendicular to the grain, characteristic | `bending_kpa`: bending strength, characteristic | `density_kg_m3`: mean density | From |
 |---|---|---|---|---|
 | `timber_softwood` | 2,200 kPa | 16,000 kPa | 370 kg/m^3 | C16: f_c,90,k, f_m,k, rho_mean |
-| `timber_hardwood` | 5,300 kPa | 30,000 kPa | 640 kg/m^3 | D30: f_c,90,k, f_m,k, rho_mean |
+| `timber_hardwood` | 5,300 kPa † | 30,000 kPa | 640 kg/m^3 | D30: f_c,90,k, f_m,k, rho_mean |
+
+**No figure here is a post's strength.** A post loaded along its grain is in compression
+parallel to the grain, 17 N/mm^2 for C16 and 24 † for D30, about eight and about five times the
+perpendicular figure. The code records the perpendicular one alone, under the name of a bearing,
+and uses it for nothing else; a capacity worked out for a post's own length from `bearing_kpa`
+would be wrong by that factor. Stage 1 computes no member's capacity: every path's is its
+caller's number, and `bearing_capacity_n` is offered for the contact between two members.
 
 The choices, and why:
 
@@ -56,15 +69,19 @@ The choices, and why:
   weak side of the truth, since most pieces are stronger than the 5-percentile, so a default
   frame gives way somewhat sooner than its real one would. The mean strength is not in the table
   and the factors were not read, so nothing is scaled.
-- **Across the grain for a bearing.** Where a beam sits on a post or a rafter on a plate, the
-  member on top is pressed across its grain, and that is the weak direction by a factor of about
-  eight in softwood (17 against 2.2 N/mm^2 for C16). A bearing's default capacity is therefore
-  f_c,90,k times the bearing area: `bearing_capacity_n`, 22 kN for 100 cm^2 of softwood.
+- **Perpendicular to the grain for a bearing.** Where a beam sits on a post or a rafter on a
+  plate, the member on top is pressed across its grain, and that is the weak direction by a
+  factor of about eight in softwood (17 parallel against 2.2 perpendicular, N/mm^2, for C16). A
+  bearing's default capacity is therefore f_c,90,k times the bearing area: `bearing_capacity_n`,
+  22 kN for 100 cm^2 of softwood. The tests' and the bench's timber frame gives every path that
+  capacity, the plate-on-post paths included: there it stands for the plate crushing where it
+  sits, which is the weaker of the two at that contact, and not for the post.
 - **C16 and D30** are choices inside the tables: a low softwood class, so that a default errs
   toward giving way, and the lowest hardwood class whose row was read. Which class a given
   species and grade falls in was not read; a game that knows its timber overrides the capacity,
   which is the caller's number on every path.
-- **Mean density for mass**, since an element's weight is what it is, not a lower bound on it.
+- **Mean density for mass** (370 and 640 kg/m^3, not the characteristic 310 and 530), since an
+  element's weight is what it is, not a lower bound on it.
   Nothing uses it yet: this stage's elements state their mass.
 - **The bending figures are recorded and unused.** A member's capacity in bending depends on
   its section and its span, and the building description has neither posts nor beams yet

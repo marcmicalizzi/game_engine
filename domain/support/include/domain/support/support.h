@@ -61,13 +61,18 @@ inline constexpr u32 k_none = 0xFFFFFFFFu;
 
 /// A category's default strengths, read from a published table and cited on
 /// docs/experiments/support-strengths.md. All zero: no source has been read for it yet, so the
-/// category defines no strength and is off by default.
+/// category defines no strength and is off by default. The two strengths are characteristic
+/// values: the 5th percentile, which 95 pieces in 100 exceed, not an average.
 struct Strength {
-  /// The stress a bearing surface carries across the grain or the bed, kPa (kN/m^2).
+  /// Compression PERPENDICULAR to the grain (timber's f_c,90,k), kPa (kN/m^2): what a bearing
+  /// surface carries where one member sits on another and is pressed across its grain. It is
+  /// **not** what a post carries along its own length: that is compression parallel to the grain
+  /// (f_c,0,k), five to eight times this for timber, and no default records it yet.
   u32 bearing_kpa = 0;
-  /// The bending stress at which a member breaks, kPa.
+  /// Bending strength (timber's f_m,k), kPa.
   u32 bending_kpa = 0;
-  /// Mean density, kg/m^3, for an element whose mass is not stated.
+  /// MEAN density (timber's rho_mean, not the characteristic rho_k), kg/m^3: the one for an
+  /// element's mass when it is not stated.
   u32 density_kg_m3 = 0;
 };
 
@@ -84,9 +89,10 @@ constexpr u64 weight_n(u32 mass_kg) noexcept {
   return (static_cast<u64>(mass_kg) * 980665u + 50000u) / 100000u;
 }
 
-/// What a bearing surface of a category carries by default, whole newtons: its bearing stress
-/// times the area, rounded down and held to what a path can record. 0 for a category with no
-/// recorded strength.
+/// What a bearing surface of a category carries by default, whole newtons: its compression
+/// strength perpendicular to the grain times the area, rounded down and held to what a path can
+/// record. 0 for a category with no recorded strength. The capacity of the contact between two
+/// members, never of a post loaded along its grain.
 u32 bearing_capacity_n(Category category, u32 area_cm2) noexcept;
 
 // ---- what a graph is built from ----------------------------------------------------------------

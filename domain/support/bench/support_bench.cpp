@@ -29,7 +29,8 @@ struct Settlement {
     elements.push_back(e);
   }
 
-  // The tests' frame: four posts, two plates, four rafters, three battens, a covering.
+  // The tests' frame: four posts, two plates, four rafters, three battens, a covering. Every
+  // capacity is a bearing's, compression perpendicular to the grain of the member on top.
   void frame(u32 base) {
     const i64 cap = support::bearing_capacity_n(support::Category::timber_softwood, 100);
     for (u32 i = 0; i < 4; ++i)

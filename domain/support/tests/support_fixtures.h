@@ -58,7 +58,10 @@ inline constexpr u32 k_frame_elements = 14;
 /// A timber frame, ids `base` to `base + 13`: four posts on the ground (0 to 3), two plates
 /// each on two posts (4 on 0 and 1, 5 on 2 and 3), four rafters each on both plates (6 to 9),
 /// three battens each on two neighbouring rafters (10 to 12), and a covering on all three (13).
-/// Every bearing is a softwood surface of `bearing_cm2`.
+/// Every path's capacity is that of a softwood bearing of `bearing_cm2`, compression
+/// perpendicular to the grain: the member on top pressed across its grain where it sits. That
+/// holds for a plate on a post too; it is the contact's capacity, never the post's own strength
+/// along its grain, which is several times more and which no path here stands for.
 inline void add_frame(Object& o, u32 base, u32 bearing_cm2 = 100) {
   const i64 cap = support::bearing_capacity_n(support::Category::timber_softwood, bearing_cm2);
   for (u32 i = 0; i < 4; ++i)

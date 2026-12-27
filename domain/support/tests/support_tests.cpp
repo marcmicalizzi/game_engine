@@ -53,7 +53,9 @@ bool conserves(const Built& b) {
 }  // namespace
 
 TEST_CASE("support: the defaults are the cited figures") {
-  // EN 338:2016 Table 1, C16, and Table 3, D30 (docs/experiments/support-strengths.md).
+  // EN 338:2016 Table 1, C16, and Table 3, D30 (docs/experiments/support-strengths.md):
+  // compression perpendicular to the grain (not parallel, a post's), bending, both
+  // characteristic, and the mean density (not the characteristic 310 and 530).
   const support::Strength soft = support::strength_of(Category::timber_softwood);
   CHECK(soft.bearing_kpa == 2200u);
   CHECK(soft.bending_kpa == 16000u);
@@ -71,7 +73,7 @@ TEST_CASE("support: the defaults are the cited figures") {
   }
   CHECK(support::category_on(settings, Category::timber_softwood));
   CHECK(support::category_on(settings, Category::timber_hardwood));
-  // 2.2 N/mm^2 over 100 cm^2 is 22 kN; the capacity saturates rather than wraps.
+  // 2.2 N/mm^2 across the grain over 100 cm^2 is 22 kN; the capacity saturates rather than wraps.
   CHECK(support::bearing_capacity_n(Category::timber_softwood, 100) == 22000u);
   CHECK(support::bearing_capacity_n(Category::timber_hardwood, 0xFFFFFFFFu) == 0xFFFFFFFFu);
   // 9.80665 N a kilogram, to the nearest newton.
