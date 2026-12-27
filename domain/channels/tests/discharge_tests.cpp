@@ -1,14 +1,17 @@
 // A network's water from its sources (channels.md, "Discharge"; roadmap W120 stage A): the
 // discharge summed down the links and conserved at a confluence, a point source joining
 // everything downstream of it, a link wet from where its discharge is a sheet's, and the
-// planner's links solved downstream first so a tributary meets its main stem's level.
+// planner's links solved downstream first so a tributary meets its main stem's level. And the
+// courses inside a larger stream's flood bed (W450), whose larger is the discharge's to say.
 #include <domain/channels/discharge.h>
 #include <domain/channels/falls.h>
 #include <domain/channels/flow_fixture.h>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 
 using namespace engine;
@@ -236,4 +239,265 @@ TEST_CASE("discharge: the planner's links are solved downstream first, and meet"
   REQUIRE(solve_network(layer, n, flow, ground, options, nullptr, solved, error));
   CHECK_FALSE(solved[0].wet);
   CHECK_FALSE(solved[1].wet);
+}
+
+// ---- W450: a small stream inside a larger one's flood bed
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// A line through corners on whole metres, a point a step: each leg in as many equal steps as its
+// longer side has metres, so a leg along an axis has a point a metre and every coordinate here is
+// a whole or a half metre, exact.
+ChannelLink walked(std::initializer_list<WorldPos> corners, f32 area, u32 first_cell) {
+  ChannelLink link;
+  link.cells.push_back(first_cell);
+  link.cells.push_back(first_cell + 1);
+  const WorldPos* last = nullptr;
+  const auto put = [&](f64 x, f64 z) {
+    ChannelPoint p;
+    p.at = WorldPos{x, 0.0, z};
+    p.width_m = 1.0f;
+    p.depth_m = 0.3f;
+    p.area_m2 = area;
+    link.line.push_back(p);
+  };
+  for (const WorldPos& corner : corners) {
+    if (last == nullptr) {
+      put(corner.x, corner.z);
+    } else {
+      const f64 dx = corner.x - last->x, dz = corner.z - last->z;
+      const u32 steps = static_cast<u32>(std::max(std::fabs(dx), std::fabs(dz)));
+      for (u32 i = 1; i <= steps; ++i)
+        put(last->x + i * (dx / steps), last->z + i * (dz / steps));
+    }
+    last = &corner;
+  }
+  link.keep = link.line.size();
+  return link;
+}
+
+void give_bed(ChannelLink& link, f32 left, f32 right) {
+  link.flood_left.assign(link.line.size(), left);
+  link.flood_right.assign(link.line.size(), right);
+}
+
+// The larger stream of these cases: 200 m along z = 0 toward +x, 3 m^3/s at the default runoff (30
+// l/s a km^2 over 100 km^2), its bed 12 m to the left, which is +z, and 5 m to the right.
+ChannelLink river() {
+  ChannelLink link = walked({WorldPos{0, 0, 0}, WorldPos{200, 0, 0}}, 1e8f, 100);
+  give_bed(link, 12.0f, 5.0f);
+  return link;
+}
+bool in_river_bed(const WorldPos& at) { return at.x >= 0 && at.x <= 200 && at.z > -5 && at.z < 12; }
+u32 points_in_river_bed(const ChannelLink& link) {
+  u32 inside = 0;
+  for (const ChannelPoint& p : link.line)
+    inside += in_river_bed(p.at) ? 1u : 0u;
+  return inside;
+}
+// 6 l/s that comes down x = 30 from z = 30, runs a hundred metres along z = `along_z` and goes back
+// up x = 130.
+ChannelLink brook(f64 along_z, f64 from_z, f32 area = 2e5f) {
+  return walked({WorldPos{30, 0, from_z}, WorldPos{30, 0, along_z}, WorldPos{130, 0, along_z},
+                 WorldPos{130, 0, from_z}},
+                area, 200);
+}
+
+CoursesInBeds count_courses(const ChannelLayer& layer, const ChannelNetwork& n, NetworkFlow& flow) {
+  std::string error;
+  REQUIRE_MESSAGE(network_flow(layer, n, flow, error), error);
+  // No two of these lines have joined: none flows into another, none is another's tributary.
+  for (u32 k = 0; k < n.links.size(); ++k) {
+    REQUIRE(flow.links[k].down == ~0u);
+    REQUIRE(n.links[k].trunk == ~0u);
+  }
+  return courses_in_beds(layer, n, flow);
+}
+
+}  // namespace
+
+TEST_CASE("discharge: a small stream inside a larger one's flood bed is counted and named") {
+  ChannelLayer layer;
+  layer.name = "region";
+  ChannelNetwork n;
+  n.links.push_back(river());
+  n.links.push_back(brook(6, 30));
+  // The premise: the bed holds the brook from its point 19, at z = 11, to its point 129, at z = 11
+  // again. At z = 12 it stands on the bed's edge, which is outside.
+  const ChannelLink& course = n.links[1];
+  REQUIRE(course.line.size() == 149);
+  REQUIRE(points_in_river_bed(course) == 111);
+  REQUIRE(course.line[18].at == WorldPos{30, 0, 12});
+  REQUIRE_FALSE(in_river_bed(course.line[18].at));
+  REQUIRE(in_river_bed(course.line[19].at));
+  REQUIRE(in_river_bed(course.line[129].at));
+  NetworkFlow flow;
+  const CoursesInBeds found = count_courses(layer, n, flow);
+  REQUIRE(flow.links[0].discharge[0] > flow.links[1].discharge[0]);
+  CHECK(found.links == 1);
+  CHECK(found.course_m == 110.0);
+  REQUIRE(found.courses.size() == 1);
+  CHECK(found.courses[0].link == "region link 1");
+  CHECK(found.courses[0].inside == "region link 0");
+  CHECK(found.courses[0].from == WorldPos{30, 0, 11});
+  CHECK(found.courses[0].to == WorldPos{130, 0, 11});
+  CHECK(found.courses[0].length_m == 110.0);
+  CHECK(found.courses[0].beds == 1);
+  CHECK(course_in_bed_text(found.courses[0]) ==
+        "region link 1 runs 110.0 m inside the flood bed of region link 0, from (30.0, 11.0) to "
+        "(130.0, 11.0)");
+  const JsonValue printed = courses_in_beds_json(found);
+  f64 number = 0;
+  REQUIRE(printed.find("links") != nullptr);
+  REQUIRE(printed.find("links")->get_f64(number));
+  CHECK(number == 1.0);
+  REQUIRE(printed.find("course_m")->get_f64(number));
+  CHECK(number == 110.0);
+  REQUIRE(printed.find("list")->size() == 1);
+  CHECK((*printed.find("list"))[0].find("link")->as_string() == "region link 1");
+  CHECK((*printed.find("list"))[0].find("inside")->as_string() == "region link 0");
+  CoursesInBeds both = found;
+  both.add(found);
+  CHECK(both.links == 2);
+  CHECK(both.course_m == 220.0);
+  CHECK(both.courses.size() == 2);
+
+  // The index's cell is the lattice's, and the answer is not the cell's.
+  n.spacing_mm = 4000;
+  const CoursesInBeds coarse = count_courses(layer, n, flow);
+  REQUIRE(coarse.courses.size() == 1);
+  CHECK(course_in_bed_text(coarse.courses[0]) == course_in_bed_text(found.courses[0]));
+
+  // The larger is the one with more water, whichever comes first.
+  ChannelNetwork turned;
+  turned.links.push_back(brook(6, 30));
+  turned.links.push_back(river());
+  const CoursesInBeds other = count_courses(layer, turned, flow);
+  REQUIRE(other.courses.size() == 1);
+  CHECK(other.courses[0].link == "region link 0");
+  CHECK(other.courses[0].inside == "region link 1");
+  CHECK(other.course_m == 110.0);
+
+  // The bed's two sides are its own: 6 m to the right of the river is past its 5 m there, and 4 m
+  // is inside it, the hundred metres of that leg and no more.
+  n.links[1] = brook(-6, -30);
+  REQUIRE(points_in_river_bed(n.links[1]) == 0);
+  CHECK(count_courses(layer, n, flow).links == 0);
+  n.links[1] = brook(-4, -30);
+  REQUIRE(points_in_river_bed(n.links[1]) == 101);
+  CHECK(count_courses(layer, n, flow).course_m == 100.0);
+
+  // Past `keep` a tributary has joined its trunk, and is not read: with 60 points kept the course
+  // is points 19 to 59; with 36 it has gone 11 m along a bed 17 m wide, which is no course in it.
+  n.links[1] = brook(6, 30);
+  n.links[1].keep = 60;
+  const CoursesInBeds joined = count_courses(layer, n, flow);
+  REQUIRE(joined.courses.size() == 1);
+  CHECK(joined.course_m == 40.0);
+  CHECK(joined.courses[0].to == WorldPos{65, 0, 6});
+  n.links[1].keep = 36;
+  CHECK(count_courses(layer, n, flow).links == 0);
+}
+
+TEST_CASE("discharge: a course that only crosses a larger stream's flood bed is not counted") {
+  ChannelLayer layer;
+  layer.name = "region";
+  NetworkFlow flow;
+  ChannelNetwork n;
+  n.links.push_back(river());
+  // Straight across: 16 points in the bed and no way along it.
+  n.links.push_back(walked({WorldPos{100, 0, 40}, WorldPos{100, 0, -40}}, 2e5f, 200));
+  REQUIRE(points_in_river_bed(n.links[1]) == 16);
+  CHECK(count_courses(layer, n, flow).links == 0);
+  // At 45 degrees: 15 m along a bed 17 m wide.
+  n.links[1] = walked({WorldPos{80, 0, 40}, WorldPos{160, 0, -40}}, 2e5f, 200);
+  REQUIRE(points_in_river_bed(n.links[1]) == 16);
+  CHECK(count_courses(layer, n, flow).links == 0);
+  // One across to two along: 32 m along it, which is more than its width, and that is a course
+  // inside the bed, 32 steps of the root of 1.25.
+  n.links[1] = walked({WorldPos{40, 0, 40}, WorldPos{200, 0, -40}}, 2e5f, 200);
+  REQUIRE(points_in_river_bed(n.links[1]) == 33);
+  const CoursesInBeds slanted = count_courses(layer, n, flow);
+  CHECK(slanted.links == 1);
+  CHECK(slanted.course_m == doctest::Approx(32.0 * std::sqrt(1.25)));
+
+  // A river that turns back on itself 20 m over: its two limbs' beds, 12 m to the left of each,
+  // overlap. A course straight across both is nearest one limb and then the other, 120 m on down
+  // the river's line in one step of a metre, and has still gone no way along it.
+  n.links[0] =
+      walked({WorldPos{0, 0, 0}, WorldPos{100, 0, 0}, WorldPos{100, 0, 20}, WorldPos{0, 0, 20}},
+             1e8f, 100);
+  give_bed(n.links[0], 12.0f, 5.0f);
+  n.links[1] = walked({WorldPos{50, 0, -20}, WorldPos{50, 0, 40}}, 2e5f, 200);
+  u32 held = 0;
+  for (const ChannelPoint& p : n.links[1].line)
+    held += (p.at.z > -5 && p.at.z < 12) || (p.at.z > 8 && p.at.z < 25) ? 1u : 0u;
+  REQUIRE(held == 29);
+  CHECK(count_courses(layer, n, flow).links == 0);
+}
+
+TEST_CASE("discharge: a course is counted in the bed of no stream that is not larger") {
+  ChannelLayer layer;
+  NetworkFlow flow;
+  // The line that is counted above, in a bed whose stream carries less than it does, and as much.
+  for (const f32 area : {2e8f, 1e8f}) {
+    ChannelNetwork n;
+    n.links.push_back(river());
+    n.links.push_back(brook(6, 30, area));
+    REQUIRE(points_in_river_bed(n.links[1]) == 111);
+    const CoursesInBeds found = count_courses(layer, n, flow);
+    REQUIRE(flow.links[1].discharge[0] >= flow.links[0].discharge[0]);
+    CHECK(found.links == 0);
+    CHECK(found.course_m == 0.0);
+    CHECK(found.courses.empty());
+  }
+  // A stream alone is in no bed, its own included.
+  ChannelNetwork alone;
+  alone.links.push_back(river());
+  REQUIRE(points_in_river_bed(alone.links[0]) == 201);
+  CHECK(count_courses(layer, alone, flow).links == 0);
+  // With no water in the year there is no larger one.
+  ChannelNetwork n;
+  n.links.push_back(river());
+  n.links.push_back(brook(6, 30));
+  CHECK(count_courses(layer, n, flow).links == 1);
+  layer.flow.stage = 0.0f;
+  CHECK(count_courses(layer, n, flow).links == 0);
+  // The forked network of the cases above has no flood bed.
+  layer.flow.stage = 1.0f;
+  const ChannelNetwork forked = forked_network();
+  std::string error;
+  REQUIRE(network_flow(layer, forked, flow, error));
+  for (const ChannelLink& link : forked.links)
+    REQUIRE(link.flood_left.empty());
+  CHECK(courses_in_beds(layer, forked, flow).links == 0);
+}
+
+TEST_CASE("discharge: a course inside two larger beds at once is counted once") {
+  ChannelLayer layer;
+  layer.name = "region";
+  ChannelNetwork n;
+  n.links.push_back(river());
+  n.links.push_back(brook(6, 30));
+  // A second stream along z = 20 with half the river's water and 15 m of bed each side: it holds
+  // the whole of the brook, and neither of the two streams' lines is in the other's bed.
+  n.links.push_back(walked({WorldPos{0, 0, 20}, WorldPos{200, 0, 20}}, 5e7f, 300));
+  give_bed(n.links[2], 15.0f, 15.0f);
+  REQUIRE(points_in_river_bed(n.links[1]) == 111);
+  REQUIRE(points_in_river_bed(n.links[2]) == 0);
+  for (const ChannelPoint& p : n.links[1].line)
+    REQUIRE(std::fabs(p.at.z - 20) < 15);
+  NetworkFlow flow;
+  const CoursesInBeds found = count_courses(layer, n, flow);
+  REQUIRE(flow.links[0].discharge[0] > flow.links[2].discharge[0]);
+  REQUIRE(flow.links[2].discharge[0] > flow.links[1].discharge[0]);
+  // The brook's whole line once, 24 + 100 + 24 m, named by the river, which is the larger.
+  CHECK(found.links == 1);
+  CHECK(found.course_m == 148.0);
+  REQUIRE(found.courses.size() == 1);
+  CHECK(found.courses[0].beds == 2);
+  CHECK(course_in_bed_text(found.courses[0]) ==
+        "region link 1 runs 148.0 m inside the flood bed of region link 0 (the largest of 2 beds "
+        "it lies in there), from (30.0, 30.0) to (130.0, 30.0)");
 }

@@ -74,6 +74,51 @@ bool flow_in_range(const ChannelFlow& flow, std::string& error);
 bool network_flow(const ChannelLayer& layer, const ChannelNetwork& network, NetworkFlow& out,
                   std::string& error);
 
+// **A course inside a larger stream's flood bed** (W450; channels.md, "A small stream inside a
+// larger one's flood bed", which holds these words too). It is a stretch of one link's kept points
+// (`ChannelLink::keep`: past them a tributary is inside its trunk's banks and the two have joined),
+// one after another, each inside the flood bed of one other link that is larger there, and going
+// farther along that link than its bed is wide.
+//
+//   * Inside: the point stands nearer to a stretch between two neighbouring points of the other
+//     link's line than the bed reaches there on the point's side (`flood_left` and `flood_right`,
+//     read between the two points as the cut reads them). A point on the edge is outside, and
+//     there is no tolerance.
+//   * Larger: the other link's discharge at the upper point of that stretch, `network_flow`'s, is
+//     greater than the course's own at its point. An equal one is not larger.
+//   * Farther along than wide: the steps the point's nearest place takes along the other line,
+//     summed with their signs and none counted longer than the course's own step, against the
+//     bed's two reaches together where they are widest over the stretch. A course that goes no
+//     farther only crosses, as a tributary does on its way to its junction, and is not counted.
+//   * Where beds overlap: counted stretches of one link in different beds that share a point, or
+//     follow one another with none between, are one course. Its metres are counted once, and it
+//     is named by the bed whose link has the greatest discharge beside it (of equals, the lower
+//     index).
+//
+// The count names what the plan did and changes none of it.
+struct CourseInBed {
+  std::string link;       // the course's own, "<layer> link <index>"
+  std::string inside;     // the larger link, named the same way
+  WorldPos from{}, to{};  // its first and last point inside
+  f64 length_m = 0;       // of its own line between the two
+  u32 beds = 1;           // the larger links whose beds it is counted in there
+};
+struct CoursesInBeds {
+  u32 links = 0;                // the links that hold a counted course
+  f64 course_m = 0;             // the courses' lengths, summed
+  Vector<CourseInBed> courses;  // by link, then downstream
+  void add(const CoursesInBeds& other);
+};
+// `flow` is this network's. Serial, and the same answer from every toolchain: it decides by sums,
+// products, a division and a square root, and sorts by keys that are never equal. It walks the
+// lattice cells each flood bed's box touches, once a cell's length of line, and then every kept
+// point once against the lines marked in its own cell: never every point against every bed.
+CoursesInBeds courses_in_beds(const ChannelLayer& layer, const ChannelNetwork& network,
+                              const NetworkFlow& flow);
+// The printed line's `in_beds` (apps.md), and the sentence a command says of one course.
+JsonValue courses_in_beds_json(const CoursesInBeds& found);
+std::string course_in_bed_text(const CourseInBed& course);
+
 // One link solved: its profile and the block the description carries (`reach` and the flood
 // bed's reaches at each station, and the bank's reach where the recipe moved it, as the planner's
 // writer always wrote them). Empty for a dry link.

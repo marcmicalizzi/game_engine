@@ -1121,8 +1121,9 @@ set's heightfield's spacing unless `--lattice` names one. It writes the blocks a
 (each dry link, its reason, its discharge and the film's depth) and prints one line: links wet and
 dry, the scene's own blocks replaced, kept and dropped as laid, kilometres, stations a
 kilometre, crests, falls, jumps, drowned feet, hanging tails, the largest Froude number, the
-stations over a bank (count, worst, where), the rises by kind with the worst of each and where,
-and the solve's seconds a kilometre. `--jobs` is 1 by default: until the tile set's point read
+stations over a bank (count, worst, where), the planner's courses inside a larger stream's flood bed
+([there](#a-small-stream-inside-a-larger-ones-flood-bed)), the rises by kind with the worst of each
+and where, and the solve's seconds a kilometre. `--jobs` is 1 by default: until the tile set's point read
 gives up its lock (T128), readers on a pool are slower than one thread.
 
 **An author's line** is a `water_channels` block whose name is not a planner's link: its `points`,
@@ -1576,6 +1577,61 @@ steps down terrace by terrace; a scarp a walker reads on a wide floor (the bed s
 of a thalweg under the bank's top, 15 cm on a 0.6 m channel: a change of colour, not a step);
 the bars' own material apart from the bed's. W93's continuation reached the bed's material and
 stopped there.
+
+### A small stream inside a larger one's flood bed
+
+(2026-12-27, roadmap W450; a reported small stream inside a larger one's flood bed, its water a few
+centimetres over that bed and its sheet cut off straight over the larger stream's.) Lines join
+where they reach one cell of the lattice, and every line is routed before any flood bed is laid; the
+bed is as wide as the valley's floor allows, and the ground is the lowest of all the cuts. So a
+stream that comes down beside a larger one can run on for a long way in the larger one's bed, on
+ground that is no longer its own. **The solve counts and names these courses and changes none of
+them.** `engine-content channels` and `engine-content flow solve` print them as `in_beds` and say a
+sentence of each on the error stream ([apps](apps.md#engine-content-flow-a-streams-water-from-its-discharge));
+no plan, cut, block or key depends on the count (`courses_in_beds`).
+
+**A course inside a larger stream's flood bed** is a stretch of one link's kept points
+(`ChannelLink::keep`: past them a tributary is inside its trunk's banks and the two have joined),
+one after another, each inside the flood bed of one other link that is larger there, and going
+farther along that link than its bed is wide.
+
+- **Inside**: the point stands nearer to a stretch between two neighbouring points of the other
+  link's line than the bed reaches there on the point's side (`flood_left` and `flood_right`, read
+  between the two points as the cut reads them). A point on the edge is outside, and there is no
+  tolerance.
+- **Larger**: the other link's discharge at the upper point of that stretch, `network_flow`'s, is
+  greater than the course's own at its point. An equal one is not larger.
+- **Farther along than wide**: the steps the point's nearest place takes along the other line,
+  summed with their signs and none counted longer than the course's own step, against the bed's two
+  reaches together where they are widest over the stretch. A course that goes no farther only
+  crosses, as a tributary does on its way to its junction, and is not counted.
+- **Where beds overlap**: counted stretches of one link in different beds that share a point, or
+  follow one another with none between, are one course. Its metres are counted once, and it is
+  named by the bed whose link has the greatest discharge beside it (of equals, the lower index).
+
+The width is the bound because it is the bed's own number and no new one: a straight course at 45
+degrees or more to the larger stream is across the bed before it has gone that far along it. The
+clipped step is for a larger stream that winds, where the nearest place jumps from one limb to the
+next. A tributary that runs a long way in its own trunk's bed before they join is counted, for that
+is the same fault; so is a dry link, whose cut is laid all the same. **Not counted**: an author's
+line, which has no flood bed and is no link; two entries' links against each other; and, since a bed
+closes to the channel's width at each end of its link, a course beside a junction can come out as
+two, or a piece of it too short to count be left out.
+
+**What it costs** is the beds' area and the lines' length, never every point against every bed: each
+cell's length of a line with a bed marks the lattice's cells its box touches, the marks are sorted,
+and each kept point is tried against the lines marked in its own cell. By that arithmetic a
+kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000 marks and
+fifty short tests a point inside it, where the solve takes 0.13 to 0.16 s a kilometre
+([the cook](#the-cook)). So it is always counted, on one thread, and `in_beds.seconds` says what it
+took (not measured, 2026-12-27).
+
+**Why it is only counted.** To carry such a course to the larger stream's channel where it enters
+the bed moves lines, cuts and water, and is a new version of the plan. It is owed two things first:
+how many courses a real world has and where, which is this count's to say; and a reading of the
+published work on how a tributary crosses a larger river's floodplain (it can join at once, or run
+beside the river for a long way before it does), so that the rule is a river's and not this
+lattice's. Neither is done.
 
 ## The steep reaches
 
@@ -2292,7 +2348,9 @@ junction (`keep`), its bed is lowered — never raised — over its last `conflu
 own widths to the trunk's bed, reaching it at that point and holding it to the junction, and its
 surface is lowered the same way to the trunk's surface there (keeping a centimetre of water), so the
 two ribbons meet at the trunk's bank line without overlapping. The tributary's cut runs on to the
-junction, where the tile set's union of sections opens it into the trunk's.
+junction, where the tile set's union of sections opens it into the trunk's. A trunk's flood bed
+joins nothing: a line that enters one short of its junction is
+[counted](#a-small-stream-inside-a-larger-ones-flood-bed) and left as it is.
 
 ## Hollows
 
