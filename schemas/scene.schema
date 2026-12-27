@@ -175,9 +175,9 @@ struct MeshMaterialSnow @version(1) {
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
 /// Version 6: `caster_policy` (roadmap T151).
-/// The version after it: `wetting` (roadmap W408).
+/// Version 7: `wetting` (roadmap W408).
 /// Version owed: `snow` (roadmap W410).
-struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, additive) @W410_MESH_VERSION_OWED(version, additive) {
+struct Mesh @version(7) @additive(3, 4, 5, 6, 7) @W410_MESH_VERSION_OWED(version, additive) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -212,7 +212,7 @@ struct Mesh @version(6) @additive(3, 4, 5, 6) @W408_MESH_VERSION_OWED(version, a
   caster_policy: MeshCasterPolicy? @since(6)
   /// How its materials take water, in order, a later entry over an earlier one for the same
   /// material (W408). Empty: the mesh is drawn the same wet or dry.
-  wetting: MeshMaterialWetting[] @W408_MESH_VERSION_OWED(since)
+  wetting: MeshMaterialWetting[] @since(7)
   /// How its materials hold snow, in order, a later entry over an earlier one for the same material
   /// (W410). Empty: as the ground does.
   snow: MeshMaterialSnow[] @W410_MESH_VERSION_OWED(since)
@@ -1803,7 +1803,7 @@ enum SkyWhite : u8 {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(7) @additive(4, 5, 6, 7) @W408_SKY_VERSION_OWED(version, additive) {
+struct Sky @version(8) @additive(4, 5, 6, 7, 8) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1883,7 +1883,7 @@ struct Sky @version(7) @additive(4, 5, 6, 7) @W408_SKY_VERSION_OWED(version, add
   /// for as long as it runs. Past 0.85 water stands on them as a film. Drawn only on the materials
   /// `Mesh.wetting` names; the ground's wetness is its shores'. 0: dry, and the scene draws what it
   /// drew. Refused with a sentence out of its range.
-  surface_wetness: f32 = 0 @W408_SKY_VERSION_OWED(since)
+  surface_wetness: f32 = 0 @since(8)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
@@ -2132,7 +2132,7 @@ struct WaterShape @version(3) {
 /// mesh carries under each vertex (the level less the ground there, zero where the ground stands
 /// above the water). The walker wades in it and stops at the chest. Append-only: a field added
 /// later has a default that draws what the block drew before it.
-struct WaterBody @version(6) @W408_WATER_VERSION_OWED(version) {
+struct WaterBody @version(7) @additive(7) {
   name: string
   /// The surface's height, a world y, metres.
   level_m: f64 = 0 @unit(m)
@@ -2245,7 +2245,7 @@ struct WaterBody @version(6) @W408_WATER_VERSION_OWED(version) {
   /// between 0.08 and 0.32 and like walls differ by as much, so there is no default: absent, no
   /// band. More than 0 and at most 10. A body whose level moves (a tide, a live state's `grid`) is
   /// refused one.
-  wall_wet_m: f32? @W408_WATER_VERSION_OWED(since) @unit(m)
+  wall_wet_m: f32? @since(7) @unit(m)
 }
 
 /// **A channel of flowing water, solved** (docs/subsystems/channels.md, "The water's description";
