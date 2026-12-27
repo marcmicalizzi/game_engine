@@ -3518,7 +3518,7 @@ this switch had put the light along the lobe in: under a sky brighter than the g
 more than it held and came out too dark. It takes out what the pixel holds now, whatever light that is:
 the highlight along the lobe with its share of the opening, or the traced one, under the coat's share.
 Off, the line is the expression it was. That one takes the whole of `ambient`'s highlight, though an
-occlusion map or a coat left less of it and a ray may have brought another; the default keeps that.
+occlusion map or a coat left less of it and a ray may have brought another: that fault is R541's.
 `wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
 to move, on a card, and first with no device that what it would move could be seen.
 
