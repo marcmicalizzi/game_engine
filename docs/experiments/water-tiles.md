@@ -18,6 +18,45 @@ A tile's baked edges (flux, stage, critical) have ghosts whose speeds enter that
 
 **What the halo costs the first order only.** A one-cell halo is the whole stencil of a first-order face. A second-order reconstruction (W199's row proposes it) reads two cells either side of a face and needs a halo of two.
 
+## A tile nobody observes
+
+Roadmap W436, written 2026-12-25 and **not yet built or run**: every figure here is *derived* and none is measured. **Off by default**: `water_live.tiles.slow_ticks` is 1, and then no tile is slow and no byte moves. The code is `systems/water_live/src/tile_rates.cpp`, the reference's form alone; the card's step is not touched.
+
+A **slow** tile takes one step over a **run** of the others' sub-steps. `slow_ticks` is the most ticks a run may touch. **Which tiles are unobserved is the caller's to say** (`TileTick::unobserved`, a byte a tile), from the simulation's own observers and never from a camera; the reference chooses none, so the same ticks step the same way again.
+
+**One longer step, and not the same steps taken late.** A tile that took every sub-step it missed, later and in a row, would be nearer the all-fast answer, but it would step as many cells as before, and it would need its neighbours' edge cells kept for each of those sub-steps; its neighbours would still read it late. It moves work and saves none. One step of the run's length D saves a step of the tile for every sub-step of the run past the first. Its price is that D must itself be a stable step, and the error below.
+
+**What the length may be.** The step's condition is D (a + b) ≤ 0.45 dx, a and b the fastest |u| + c and |v| + c ([water_state](../subsystems/water_state.md), "The step's length"). A run is held to it twice: over the slow tiles' own cells and their edges' ghosts, as any step of theirs is; and over those cells with **the others' cells along their seams, as they stood at every sub-step of the run**. A sub-step that would pass either closes the run first and opens another. In still water at 0.25 m cells and 60 ticks a second:
+
+| ticks a run | 1 | 2 | 3 | 4 | 8 |
+|---|---|---|---|---|---|
+| the deepest water that allows it | 1.16 m | 0.29 m | 0.13 m | 0.073 m | 0.018 m |
+
+So the setting is a ceiling and seldom the length: raising it past what the water allows changes nothing, and moving water allows less than the table. In water deeper than 0.29 m nothing is gained but where a faster tile elsewhere cuts the others' tick into several sub-steps, which a slow tile then does not take. **What that comes to on a real reach is not known** and is to be counted on W435's before a saving is claimed; no saving is stated here. All slow tiles share one run, so the fastest of them sets the length for all; a clock each would free the still ones and is not written.
+
+**At a seam between the two rates:**
+
+- While the run is open the fast tile's halo holds the slow tile's edge cells **as they stood when the run opened**. The fast tile computes the seam's faces at every sub-step, as it does any other.
+- Each of those faces' fluxes times its sub-step's length is added up on the slow tile's side (`SlowSeams::sent`).
+- When the run closes the slow tile has a wall there whose faces are given, as a tile at [twice the cell](water-nested-tiles.md#the-seam) has: the sums over D. It never reckons a flux of its own there. Two slow tiles side by side have ordinary halos, their cells having stood still together.
+- A run of one sub-step hands over that sub-step's own numbers, undivided. **So where the water allows one sub-step the slow tile is the tile stepped with the rest, to the bit**, unless an edge's ghost cut the step.
+
+**What is kept exactly.** The water: what a fast cell loses is dt / dx of each flux, and what the slow cell gains is D / dx of their sum over D, the same number to the rounding. A sub-step rounds a cell's water at most four times, the sum's product and addition are two more and the run's division and product two at most, so an area's account closes within (8 s + n) eps V over s sub-steps and n cells. It closes **at every tick and not only at a run's end**, the water on its way counted apart (`TiledArea::crossing_m3`); it is 0 when no run is open. The momentum crosses the same way, each side less its own pressure. A lake at rest passes nothing at a seam and stays at rest, to the bit where its heights are binary fractions.
+
+**No cell gives more than it holds.** A face takes from a slow cell at most the face's fastest speed times the depth the cell stood at (water_state's bound, which holds whatever the state across the face). Of a cell's four faces, two on each axis, at least one an axis lies between slow cells, and a face at a seam or at a ghost is covered by one of the two conditions; so the four speeds add up to at most both conditions' sums, and D times them to at most 2 × 0.45 dx: nine tenths of what the cell held, whatever the neighbour does. No limiter is needed. This asks for two cells each way, so a tile one cell wide is never slow. It is the depth's sign that is proved, not the velocities' stability, which only the cases will show.
+
+**What differs, and by how much.** Against the same tile stepped every sub-step dt, for a wave of speed w over the tile's length L, to first order in its height:
+
+|Δη| ≤ ½ w (D − dt) L max|η″| + w (D − dt) max|η′|
+
+The first term is the scheme's own spreading, w (dx − w dt) / 2, which is *less* for a longer step: a slow tile keeps a wave's height a little better than a fast one. The second is the wave shifted at the seams, since each tile reads the other's edge up to D − dt old. While a run is open the slow tile's own cells are also old by the time it owes, which adds w max|η′| times that. **The worst case** is the condition's: w D is under 0.225 dx in still water and under 0.45 dx in any, so the shift is under a quarter of a cell or a half, 6 or 11 cm at 0.25 m; it does not grow with the setting past that, and at D = dt it is nothing. In terms of the wave's length λ and height A it is at most A w (D − dt) (π² L / λ² + π / λ): two ticks a run on 0.25 m of water, over a tile of 16 m, that is 0.7 % of a 32 m wave's height, 2.1 % of a 16 m one's, 7.5 % of an 8 m one's and 28 % of a 4 m one's, the first term the most of it in the short ones, which the fast step itself mostly loses. The bound is first order and says nothing at a bore or a shoreline, where only the account and the depth's sign are held. The nested page's fourth source (its table) has what such an interface costs in general: one order less consistent in a step, still first order over a run.
+
+**When a run closes, whatever its length**: at `slow_ticks`; before a check, a wake, a retirement, a change of level or of rate; and before a tile's cells are written from outside (`page_depth`). So a check reads every tile at one time, and no run is longer than the 30 ticks between two.
+
+**Which tiles may not be slow** (`can_slow`): a sleeping one; one at twice the cell, or beside one (the coarse level wins: the two together are not written); one on a flux, stage, critical or open edge of the area, since the ends of a reach share a discharge by live depths each sub-step (W379) and a fall reads its lip every tick; any tile of an area a fall lands in; one a single cell wide.
+
+**With the setting off** what is left is comparisons: a tick asks whether the interval is over one tick and whether a run is open, a sub-step whether there is a slow tile and, a tile, whether it is one. Nothing is allocated and nothing summed.
+
 ## Seams
 
 **A side of a tile is one of three things**, decided by one function, `TiledArea::tile_edges`, over the tile's own cells:
@@ -104,8 +143,24 @@ W381's three (first run 2026-12-27, the figures `msvc-debug`'s; the cases above 
 
 **What fails without what** (2026-12-09, each by a hand edit undone with git and the case seen to pass again): with the need's wake never queued, the dam's case stops at its first requirement (the east tile never woke); with a seam the baked answer runs in through made outflow-only instead of a flux edge, the run's case fails on both seams' kinds and its tile, fed nothing upstream, never settles in its 2,400 ticks; with an event leaving a settled run standing, the event's case retires its tile at tick 750, before the 786 a crossing after the event allows. W378's three (2026-12-22, the same way): with no walls at a halo's ends, both of W378's cases fail (the account off by 0.18 m³ awake and 0.06 with a tile asleep) and so does W255's cut lip, whose two tiles count 1.167 m³ where one counts 1.000; with them on flux sides only, the account (0.40 and 0.17 m³) and the cut lip fail and the reach holds; with them on every side but a flux one, the reach and the account (0.21 and 0.23 m³) fail and the cut lip holds. W380's one (2026-12-24): with the baked momenta handed to the tiles as before, both of its cases fail, every part and every inflow a tenth short, and the tile that should take the whole given 0.675 of it. W379's four (2026-12-24): with the whole edge not told to the grids, each tile brings in the whole discharge, and the cut edge, W378's reach, W380's inflow and the coarse cases then standing fail; with the baked parts back in the place of the one sum, the cases that ask what an awake tile is handed fail; with only a waking tile's neighbours made again, the two outer tiles bring in 0.126 m³ and not 0.167, one and a half cells' part; with a coarse cell counted once, the edge brings in up to half as much again as it declares, and W195's own shared edge fails with W379's. The cases of a tile's own share (the same day): with a coarse grid not told the whole edge, the two with both tiles awake fail and W380's sum with them; with 0.7 and 0.3 of the discharge in the place of the shares, those two fail and W380's sum passes; with a coarse grid told the count in the area's cells, the dry edge's alone fails, a coarse tile taking half its part; with a coarse tile's part halved while the other sleeps, the lone tile's fails. W381's four (2026-12-27, each edit taken out by hand): with a dry cell given the kind of the run before it, the hollow fills to 0.50 m and all three of its cases fail; with a stage run never cut at the settling floor, the stream's eight runs come out as seven and the falling surface's 22 as one, with a cell held 12.6 mm off its own level; with the values a run not handed to the step, the seam lets in none of the baked 1.2 m³/s and lets out 1.51 where the baked is 1.18, W378's account loses its inflow over the seam, and neither tile that should settle retires; with a coarse tile's border read a fine cell at a time, both cases that read one fail on its runs' cells, and a coarse tile alone on a flux edge takes no step.
 
+W436's nine (written 2026-12-25, not yet built or run), in `tile_rates_tests.cpp`, no device:
+
+- the water through seams between two rates, and between two slow tiles, with a dam, rain and runs of several ticks: the account closed at every tick with what is on its way counted, no depth under zero, and the steps counted;
+- the same through seven changes that each find a run open: a slow tile retired and woken, tiles made slow and stepped with the rest again, a tile taken to twice the cell and back;
+- the bytes with the interval at one tick though every tile is called unobserved, and at four with none;
+- a metre of water, whose slow tiles hold the bytes of the area with none at each of 600 ticks;
+- a lake at rest to the bit through runs of three ticks, islands across the seams;
+- a run no longer than the cells on both sides of its seam allow, still water waiting as a bore comes to it, with nothing clamped;
+- **a wave of 1 mm and 32 m into a slow tile and out of it**, runs of two ticks, within the bound above and a quarter over it, 0.8 % of its height; what it reads is owed;
+- which tiles are refused, and that a tick's set alone makes a tile slow;
+- the same ticks twice, the caller's set changing under way: the same bytes, no tile behind at a check, and no allocation in a tick that changes nothing.
+
+`domain/water_state/tests/edge_tests.cpp` has the length the run rests on: `Solver::stable_step` told a step's inputs gives the length that step then takes, ghosts in it.
+
+
 ## Not yet built
 
 - **The card's form** (the row's step (e)): the tile table on the card, the pages by tag grown in `LiveWater::prepare`, the reduction's pass every 30 ticks read back labelled with its tick and applied at T + 30 (a decision that arrives late applied when it does and counted beside a dropped tick and a refused wake), and the card held to this reference tile by tile; with it, ADR-0081 decision 6's apply pass (a tick's wakes written at its own boundary on the card).
 - engine-view's walker as the observer, and the host's line that says a scene's worst case at load.
 - A woken tile starting from what its seam counted while it slept, the balance spent downstream, the save's rules (decision 7 and ADR-0080's third and eighth decisions: a stale reach's tiles kept awake or frozen and saved).
+- **For a tile nobody observes** (W436): the count of what it would save on W435's reach, which comes before anything else of it; the host's rule for which tiles those are; a drawn slow tile, whose cells are old by up to a run and then move at once; one both slow and at twice the cell, whose cells would allow runs twice as long; a run a tile in place of one for all; and the card's form.

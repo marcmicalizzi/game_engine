@@ -35,6 +35,11 @@ tunables::Float g_coarse_rise_m{
     "water_live.tiles.coarse_rise_m", 0.05, 0.0, 4096.0,
     "Metres a coarse cell's bed may stand over the lowest of its four fine ones: a tile with more "
     "anywhere steps at the fine cell at any distance (W405), read when an area's tiles are made"};
+tunables::Int g_slow_ticks{
+    "water_live.tiles.slow_ticks", 1, 1, 30,
+    "The most ticks one step of a tile nobody observes may span (W436): fewer where its water "
+    "allows no more, and never past a check's tick, every 30th; read when an area's tiles are "
+    "made; 1 (the default): every tile steps every tick"};
 
 bool is_x_side(u32 side) noexcept { return side == k_edge_west || side == k_edge_east; }
 
@@ -74,6 +79,7 @@ TileRanges tile_ranges() noexcept {
   r.hysteresis_m = g_hysteresis_m.get();
   r.coarse_m = g_coarse_m.get();
   r.coarse_rise_m = g_coarse_rise_m.get();
+  r.slow_ticks = static_cast<u32>(g_slow_ticks.get());
   return r;
 }
 
@@ -127,6 +133,15 @@ bool TiledArea::set_coarse(u32 tile, bool to_coarse) {
     if (!can_coarsen(tile)) return false;
   }
   if (t.coarse == to_coarse) return true;
+  if (slow_count_ != 0) {
+    // A coarse tile and the tiles beside it step every sub-step (W436, can_slow).
+    catch_up();
+    set_slow(tile, false);
+    for (u32 s = 0; s < 4; ++s) {
+      const i32 nb = neighbour(tile, s);
+      if (nb >= 0) set_slow(static_cast<u32>(nb), false);
+    }
+  }
   if (to_coarse) {
     lay_coarse(tile);
     t.grid.reset();

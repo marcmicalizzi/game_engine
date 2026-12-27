@@ -205,7 +205,8 @@ energy E the discharge is the most that energy passes, at critical depth 2E/3 (C
 so a still pool spills over it as over a broad crest, and at a steady state the hydrostatic drawdown
 ends at critical depth there (the real brink's 0.715 d_c is non-hydrostatic and the picture's to
 draw, "Falls live in the mixed tier"). The ghosts' speeds join the step's limit, so the positivity
-argument above covers their faces; `stable_step()` reads the cells alone. Water that comes in carries
+argument above covers their faces; `stable_step()` reads the cells alone, and given a step's inputs
+the ghosts too (W436). Water that comes in carries
 the edge cell's concentration, as the open edge's copied ghost does. **The outflow-only edge mirrors
 an inward flow** where W229's row asked for the ghost's inward velocity clamped to zero, because
 the central-upwind flux passes part of a cell's own flow through a ghost at rest: with equal depths,

@@ -476,6 +476,17 @@ f64 Solver::stable_step(jobs::JobSystem* jobs) {
   return config_.cfl * config_.cell_m / speed;
 }
 
+// step()'s own limit, expression for expression: a step asked for this length takes it whole.
+f64 Solver::stable_step(const Inputs& in, jobs::JobSystem* jobs) {
+  if (!inputs_fit(in)) return 0.0;
+  f64 a = 0.0;
+  f64 b = 0.0;
+  max_speeds(jobs, a, b);
+  ghost_edges(in, a, b);
+  const f64 speed = a + b;
+  return speed > 0.0 ? config_.cfl * config_.cell_m / speed : std::numeric_limits<f64>::infinity();
+}
+
 f64 flux_conveyance(f64 depth_m, f64 manning, f64 dry_depth_m) noexcept {
   if (!(depth_m >= dry_depth_m)) return 0.0;
   const f64 cb = cube_root(depth_m);
