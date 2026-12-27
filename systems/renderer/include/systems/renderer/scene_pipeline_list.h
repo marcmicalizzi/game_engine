@@ -66,6 +66,9 @@ struct ScenePipelineFacts {
   bool coat = false;       // a clear coat (`has_coated_materials`, R469)
   bool unshadowed_lamps = false;  // a lamp the frame lights casts no shadow (R464)
   bool lamp_pictures = false;  // a lamp the frame lights throws a picture (`scene_light_bits`, R459)
+  // The sun's disc is sampled (R455): the renderer's word as R380's is, `renderer.shadow.sun_disc`
+  // read once at the load, so a pipeline made later in play carries what the loaded ones do.
+  bool sun_disc = false;
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 

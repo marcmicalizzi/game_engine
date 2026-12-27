@@ -1714,6 +1714,8 @@ class SceneRenderer {
                      f32 offset_y);
   SunDiscState sun_disc_state_;
   u32 sun_disc_word_ = 0;
+  // The switch as the load read it: what every pipeline of this renderer carries, whenever made.
+  bool sun_disc_on_ = false;
   bool read_visibility(CapturedFrame& out, const CaptureChannels& channels, std::string* error);
   bool read_motion(CapturedFrame& out, std::string* error);
   bool read_color(const CaptureChannels& channels, CapturedFrame& out, std::string* error);

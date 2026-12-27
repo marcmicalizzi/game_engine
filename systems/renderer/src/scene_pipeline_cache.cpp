@@ -11,6 +11,7 @@
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
@@ -89,6 +90,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.whitecaps = variant.water && water_whitecaps_tunable();  // W133
   facts.live_fit = live_levels_fitted(desc, variant);            // W241
   facts.unshadowed_lamps = variant.unshadowed;                   // R464
+  facts.sun_disc = sun_disc_tunable() != SunDisc::Off;           // R455
   return facts;
 }
 

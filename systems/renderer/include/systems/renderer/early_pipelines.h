@@ -302,6 +302,7 @@ struct ResolveKey {
   bool coat = false;
   bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
   bool lamp_pictures = false;  // R459's (`gfx::k_spec_scene_lamp_pictures`)
+  bool sun_disc = false;       // R455's (`gfx::k_spec_sun_disc`), only where it traces
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

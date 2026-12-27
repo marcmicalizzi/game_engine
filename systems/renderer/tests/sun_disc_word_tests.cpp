@@ -139,20 +139,22 @@ TEST_CASE("sun disc: a heavy new frame and a resampled view settle nothing") {
   }
 }
 
-TEST_CASE("sun disc: the switch is off and sets the constant only where rays are traced") {
+TEST_CASE("sun disc: the switch is off and the constant is set by the word it is handed alone") {
   CHECK(sun_disc_tunable() == SunDisc::Off);
-  const auto count = [](bool traced) {
+  const auto count = [](bool on) {
     gfx::Specialization spec;
-    sun_disc_specialize(spec, traced);
+    sun_disc_specialize(spec, on);
     return spec.count;
   };
-  CHECK(count(true) == 0u);
   struct Restore {
     ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_disc=off"); }
   } restore;
-  for (const char* on : {"renderer.shadow.sun_disc=on", "renderer.shadow.sun_disc=forced"}) {
-    CAPTURE(on);
-    REQUIRE(tunables::apply_overrides(on));
+  // Whatever the switch says by now: a pipeline carries what its renderer read at the load. That
+  // only a pipeline that traces is handed it is scene_pipeline_list_tests.cpp's.
+  for (const char* now : {"renderer.shadow.sun_disc=off", "renderer.shadow.sun_disc=on",
+                          "renderer.shadow.sun_disc=forced"}) {
+    CAPTURE(now);
+    REQUIRE(tunables::apply_overrides(now));
     CHECK(count(true) == 1u);
     CHECK(count(false) == 0u);
   }

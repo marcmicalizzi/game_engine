@@ -189,7 +189,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::half_sun, "resolve_half_sun", "half_sun_main", sizeof(u64));
     half.bindless_set = true;
     half.specialization = scene_fact_specialization(facts);
-    sun_disc_specialize(half.specialization, true);  // R455 (off): the resolve's rays, its aim
+    sun_disc_specialize(half.specialization, facts.sun_disc);  // R455 (off): as the resolve aims
     out.push_back(half);
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
       ScenePipelineDesc sun = half;

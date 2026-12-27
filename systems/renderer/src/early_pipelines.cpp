@@ -27,6 +27,7 @@
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
@@ -1071,6 +1072,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
   stats_.key.unshadowed = variant.unshadowed;  // R464
+  // R455: read here, on the calling thread, as the renderer's creation will read it.
+  stats_.key.sun_disc = variant.shadows && sun_disc_tunable() != SunDisc::Off;
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1136,6 +1139,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.whitecaps = stats_.key.whitecaps;
     facts.unshadowed_lamps = stats_.key.unshadowed;  // R464
     facts.lamp_pictures = stats_.key.lamp_pictures;
+    facts.sun_disc = stats_.key.sun_disc;  // R455
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1260,6 +1264,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.coat != stats_.key.coat) add("coat");                             // R469
       if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");           // R464
       if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
+      if (key.sun_disc != stats_.key.sun_disc) add("sun_disc");                 // R455
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

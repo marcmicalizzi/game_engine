@@ -222,7 +222,8 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
   const ResolvePipelineChoice choice =
       resolve_pipeline_choice(set.pipeline_facts, resolved_.shadows, resolve_diagnose_);
   gfx::Specialization spec = fact_specialization(set.pipeline_facts);  // the two sun passes'
-  sun_disc_specialize(spec, resolved_.shadows);  // R455: as the load's list describes them
+  // R455: as the load's list describes them.
+  sun_disc_specialize(spec, resolved_.shadows && set.pipeline_facts.sun_disc);
   const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   std::string* error = &set.error;

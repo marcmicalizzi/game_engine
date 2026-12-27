@@ -259,7 +259,8 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
 
 // R455 (docs/experiments/sun-disc-shadows.md): the sun's disc is off, and off no pipeline carries
 // its constant. On, every resolve and sun pass that traces does, one entry more and nothing else of
-// the word moved; a resolve whose shadows are the maps or none does not.
+// the word moved; a resolve whose shadows are the maps or none does not. The switch is the load's:
+// set after it, with the renderer's word still off, it reaches no pipeline made later.
 TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline while it is off") {
   const auto held = [](const gfx::Specialization& spec) {
     for (u32 i = 0; i < spec.count; ++i)
@@ -283,11 +284,16 @@ TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline whil
       const auto descs = [&] {
         return describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
       };
+      facts.sun_disc = false;
       const Vector<ScenePipelineDesc> off = descs();
       REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
-      const Vector<ScenePipelineDesc> on = descs();
+      REQUIRE(sun_disc_tunable() == SunDisc::On);
+      const Vector<ScenePipelineDesc> late = descs();
       REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=off"));
+      facts.sun_disc = true;
+      const Vector<ScenePipelineDesc> on = descs();
       REQUIRE(on.size() == off.size());
+      REQUIRE(late.size() == off.size());
       u32 carrying = 0;
       for (u32 i = 0; i < on.size(); ++i) {
         using Slot = ScenePipelineSlot;
@@ -295,6 +301,7 @@ TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline whil
                                       on[i].slot == Slot::sun_pass);
         CHECK(on[i].slot == off[i].slot);
         CHECK_FALSE(held(off[i].specialization));
+        CHECK_FALSE(held(late[i].specialization));
         CHECK(held(on[i].specialization) == asks);
         CHECK(on[i].specialization.count == off[i].specialization.count + (asks ? 1u : 0u));
         carrying += asks ? 1u : 0u;

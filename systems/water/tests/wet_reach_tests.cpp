@@ -443,8 +443,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
-          "renderer.ambient.highlight=false,renderer.shadow.sun_disc=off,"
-          "renderer.reflect.glossy=0");
+          "renderer.ambient.highlight=false,renderer.reflect.glossy=0");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -479,8 +478,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_sward_card_law);
   REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
   adds(gfx::k_spec_highlight_occlusion);
-  // Every module's whose shadows are traced: R455's switch (off).
-  REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
+  // Every module's whose shadows are traced: R455's switch (off), as the load read it.
+  full.sun_disc = true;
   adds(gfx::k_spec_sun_disc);
   // A scene that may reflect: R456's switch (off).
   REQUIRE(tunables::apply_overrides("renderer.reflect.glossy=1"));

@@ -19,10 +19,12 @@ namespace engine::renderer {
 enum class SunDisc : u32 { Off = 0, On = 1, Forced = 2 };
 SunDisc sun_disc_tunable() noexcept;
 
-// Sets `gfx::k_spec_sun_disc` on `spec` where the switch is not off and the shadows are traced;
-// leaves it as it was otherwise, so with the switch off every pipeline's word is the one before
-// R455. Read when the pipelines are made, so the switch is set before the renderer is.
-void sun_disc_specialize(gfx::Specialization& spec, bool traced_shadows) noexcept;
+// Sets `gfx::k_spec_sun_disc` on `spec` where `on`, and leaves `spec` as it was otherwise, so
+// with the switch off every pipeline's word is the one before R455. `on` is the switch **as the load
+// read it** (`ScenePipelineFacts::sun_disc`, `SceneRenderer::sun_disc_on_`) on a pipeline whose
+// shadows are traced. A pipeline made later in play, by a tile's facts or the accumulation switched,
+// would otherwise aim by a switch the loaded resolve was not made with.
+void sun_disc_specialize(gfx::Specialization& spec, bool on) noexcept;
 
 // A new frame's share of the blend past which it settles nothing: at a share w the settled picture
 // keeps w / (2 - w) of one frame's variance, a nineteenth at the default 0.1 and a seventh here.

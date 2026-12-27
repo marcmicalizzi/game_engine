@@ -991,6 +991,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   light_cap_ = lights_read.light_cap;
   unshadowed_lamps_ = lights_read.unshadowed;  // R464
   lamp_pictures_ = lights_read.pictures;  // R459
+  sun_disc_on_ = sun_disc_tunable() != SunDisc::Off;  // R455: read here and at no later frame
   far_forest_.reset(&scene.data().far_forest);
   frame_fires_.clear();
   frame_fires_.reserve(k_max_fires);
@@ -2438,7 +2439,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .whitecaps = water_whitecaps_held(scene_->data()),   // W133
                     .coat = scene_->has_coated_materials(),              // R469
                     .unshadowed = resolved_.shadows && unshadowed_lamps_,   // R464
-                    .lamp_pictures = lamp_pictures_};                    // R459
+                    .lamp_pictures = lamp_pictures_,                     // R459
+                    .sun_disc = resolved_.shadows && sun_disc_on_};      // R455
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
@@ -3005,6 +3007,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.live_fit = live_fit_bodies(*scene_, nullptr, nullptr) != 0u;
   facts.coat = scene_->has_coated_materials();  // R469
   facts.unshadowed_lamps = unshadowed_lamps_;   // R464
+  facts.sun_disc = sun_disc_on_;                // R455
   return facts;
 }
 

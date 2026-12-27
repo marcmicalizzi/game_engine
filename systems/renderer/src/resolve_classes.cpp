@@ -288,7 +288,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           highlight_occlusion_specialize(folded.specialization);
           // R461: on every class of a resolve that traces nothing.
           lamp_maps_specialize(folded.specialization, resolved_.shadows);
-          sun_disc_specialize(folded.specialization, resolved_.shadows);  // R455: the same
+          // R455: the choice's word, which the load read, on every class of a resolve that traces.
+          sun_disc_specialize(folded.specialization, resolved_.shadows && sun_disc_on_);
           // R380: the water classes read the pass's planes; where another class's draw meets the
           // open sea it traces, as it did. A class with a module of its own (above) keeps the
           // choice's whole word, this constant with it, so the sky's and the ground's modules read

@@ -18,15 +18,15 @@ tunables::Enum<SunDisc> sun_disc{
     "moon's shadow rays go to a point of the disc that changes with the pixel and the frame, one "
     "ray as before, so a shadow softens with its caster's distance once the accumulation has "
     "settled it. on needs renderer.reconstruction.accumulation; forced samples without it, which "
-    "is grain and a measurement's (renderer.md, A shadow that softens with distance; read when the "
-    "resolve's pipelines are made; R455)"};
+    "is grain and a measurement's (renderer.md, A shadow that softens with distance; read at the "
+    "load, so turning it on needs one; R455)"};
 
 }  // namespace
 
 SunDisc sun_disc_tunable() noexcept { return sun_disc.get(); }
 
-void sun_disc_specialize(gfx::Specialization& spec, bool traced_shadows) noexcept {
-  if (traced_shadows && sun_disc_tunable() != SunDisc::Off) spec.set(gfx::k_spec_sun_disc, 1u);
+void sun_disc_specialize(gfx::Specialization& spec, bool on) noexcept {
+  if (on) spec.set(gfx::k_spec_sun_disc, 1u);
 }
 
 bool sun_disc_settles(const ResolvedSettings& resolved, bool resampled) noexcept {
@@ -72,7 +72,8 @@ void SceneRenderer::fill_sun_disc(gfx::ResolveParams& resolve, const FrameDesc& 
                                   f32 offset_x, f32 offset_y) {
   if (view == 0) {
     sun_disc_word_ = 0;
-    const SunDisc mode = resolved_.shadows ? sun_disc_tunable() : SunDisc::Off;
+    // Turned on after the load it stays off: no pipeline of this renderer reads the word.
+    const SunDisc mode = resolved_.shadows && sun_disc_on_ ? sun_disc_tunable() : SunDisc::Off;
     if (mode == SunDisc::Forced) {
       // With no accumulation there is no phase to follow: its own sequence by the frame's index.
       if (motion_ == nullptr)

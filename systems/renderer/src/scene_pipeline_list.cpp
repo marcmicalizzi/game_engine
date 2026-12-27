@@ -103,7 +103,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   highlight_occlusion_specialize(out.specialization);
   // R461 (`renderer.shadow.lamp_maps`, off): the untraced modules alone declare it.
   lamp_maps_specialize(out.specialization, shadows);
-  sun_disc_specialize(out.specialization, shadows);  // R455 (`renderer.shadow.sun_disc`, off)
+  // R455 (`renderer.shadow.sun_disc`, off, as the load read it): every module that traces.
+  sun_disc_specialize(out.specialization, shadows && facts.sun_disc);
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
