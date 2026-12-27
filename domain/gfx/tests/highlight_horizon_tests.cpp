@@ -2,7 +2,8 @@
 // docs/experiments/highlight-horizon.md), with no device: the share of a specular lobe that comes
 // from above the horizon, by the lobe summed and by each closed form that could stand for it. The
 // one case holds what the derivations say and nothing else, and prints how far each form is from
-// the sum, as the table the page wants (without -s, which prints every check that passes as well):
+// the sum at four F0s and from each of the sum's two parts, as the tables the page wants (without
+// -s, which prints every check that passes as well):
 //
 //   engine_gfx_tests --test-case="gfx: the share of a highlight above the horizon*"
 #include "energy_fit.h"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -66,6 +68,39 @@ constexpr Form k_forms[] = {
     {"S widened about R458's direction", horizon::horizon_wide},
     {"the overlap widened about R458's direction", horizon::horizon_wide_overlap},
 };
+constexpr std::size_t k_plain_count = std::size(k_forms);
+
+// The forms that take the surface's F0, and the two weights of its Fresnel: the ones summed at the
+// same point, which say what a form is worth with nothing else wrong, and the resolve's own fit.
+struct FormByF0 {
+  const char* name;
+  double (*share)(double alpha, double v, double a, double y, double f0,
+                  const horizon::Weights& summed, const horizon::Weights& fitted);
+};
+constexpr FormByF0 k_forms_by_f0[] = {
+    {"candidate: the overlap, its width by F0",
+     [](double alpha, double v, double a, double y, double f0, const horizon::Weights&,
+        const horizon::Weights&) { return horizon::horizon_width_by_f0(alpha, v, a, y, f0); }},
+    {"candidate: the overlap by the Fresnel split, the lobe's own weights",
+     [](double alpha, double v, double a, double y, double f0, const horizon::Weights& summed,
+        const horizon::Weights&) {
+       return horizon::horizon_by_fresnel(alpha, v, a, y, f0, summed);
+     }},
+    {"candidate: the overlap by the Fresnel split, the resolve's weights",
+     [](double alpha, double v, double a, double y, double f0, const horizon::Weights&,
+        const horizon::Weights& fitted) {
+       return horizon::horizon_by_fresnel(alpha, v, a, y, f0, fitted);
+     }},
+};
+constexpr std::size_t k_form_count = k_plain_count + std::size(k_forms_by_f0);
+
+const char* name_of(std::size_t form) {
+  return form < k_plain_count ? k_forms[form].name : k_forms_by_f0[form - k_plain_count].name;
+}
+
+// The engine's dielectric, a gem's, a dark metal's, and white.
+constexpr double k_f0s[] = {0.04, 0.2, 0.5, 1.0};
+constexpr std::size_t k_f0_count = std::size(k_f0s);
 
 // A point of the grid.
 struct Place {
@@ -89,11 +124,40 @@ struct Misses {
   }
   double mean() const { return count > 0 ? sum / static_cast<double>(count) : 0.0; }
 };
+// A form at one F0.
 struct Row {
-  Misses metal;       // F0 1, the whole grid
-  Misses metal_mid;   // F0 1, roughness 0.2 to 0.6
-  Misses level;       // a level floor, facing up, whose share is 1: the whole grid
-  Misses dielectric;  // F0 0.04, the whole grid
+  Misses all;    // the whole grid
+  Misses mid;    // roughness 0.2 to 0.6
+  Misses level;  // a level floor, facing up, whose share is 1: the whole grid
+  void add(double share, double truth, const Place& place) {
+    all.add(share - truth, place);
+    if (place.roughness <= 0.6) mid.add(share - truth, place);
+    if (place.up.tilt == 0.0) level.add(share - 1.0, place);  // the sum's is 1 there, exactly
+  }
+  // A floor that is out by rounding alone is right everywhere.
+  bool keeps_a_floor() const { return std::fabs(level.worst) < 1e-12; }
+};
+
+// A closed form against one part of the sum alone, the scale's lobe or the bias's. A part returns
+// next to nothing at some points (the bias at roughness 0.2, n.v 0.95) and its share there is
+// worth as little, so two means weigh each point by what the part returns.
+struct PartRow {
+  Misses all;
+  Misses mid;
+  double sized = 0.0;  // the error's size, weighed
+  double weight = 0.0;
+  double leaned = 0.0;  // the error with its sign, weighed, where the surface faces above the side
+  double upper = 0.0;
+  void add(double share, double truth, double part, const Place& place) {
+    const double error = share - truth;
+    all.add(error, place);
+    if (place.roughness <= 0.6) mid.add(error, place);
+    sized += std::fabs(error) * part;
+    weight += part;
+    if (place.up.tilt >= 90.0) return;
+    leaned += error * part;
+    upper += part;
+  }
 };
 
 // The largest and its place: roughness, n.v, tilt, azimuth.
@@ -104,26 +168,45 @@ void put_worst(std::ostringstream& out, const Misses& misses) {
       << std::setprecision(3);
 }
 
-std::string table(const std::vector<Row>& rows) {
+std::string table(const std::vector<Row>& rows, double f0) {
   std::ostringstream out;
-  out << std::fixed;
-  out << "| Form | Largest | Where: roughness, n.v, tilt, azimuth | Mean | Largest, 0.2 to 0.6 | "
-         "Where | Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n.v | "
-         "Largest, F0 0.04 | Mean, F0 0.04 |\n|---|---|---|---|---|---|---|---|---|---|---|";
+  out << std::fixed << std::setprecision(2) << "| F0 " << f0;
+  out << " | Largest | Where: roughness, n.v, tilt, azimuth | Mean | Largest, 0.2 to 0.6 | Where | "
+         "Mean, 0.2 to 0.6 | A level floor's share, the worst | Where: roughness, n.v |\n"
+         "|---|---|---|---|---|---|---|---|---|";
   for (std::size_t f = 0; f < rows.size(); ++f) {
     const Row& row = rows[f];
-    out << "\n| " << k_forms[f].name << " | ";
-    put_worst(out, row.metal);
-    out << " | " << row.metal.mean() << " | ";
-    put_worst(out, row.metal_mid);
-    out << " | " << row.metal_mid.mean() << " | " << 1.0 + row.level.worst << " | ";
-    // A floor that is out by rounding alone is right everywhere.
-    if (std::fabs(row.level.worst) < 1e-12)
-      out << "everywhere";
+    out << "\n| " << name_of(f) << " | ";
+    put_worst(out, row.all);
+    out << " | " << row.all.mean() << " | ";
+    put_worst(out, row.mid);
+    out << " | " << row.mid.mean() << " | " << 1.0 + row.level.worst << " | ";
+    if (row.keeps_a_floor())
+      out << "everywhere |";
     else
-      out << std::setprecision(2) << row.level.at.roughness << ", " << row.level.at.n_dot_v;
-    out << std::setprecision(3) << " | " << std::showpos << row.dielectric.worst << std::noshowpos
-        << " | " << row.dielectric.mean() << " |";
+      out << std::setprecision(2) << row.level.at.roughness << ", " << row.level.at.n_dot_v << " |";
+  }
+  return out.str();
+}
+
+// Which form fits which part of the sum, of the closed forms that keep a level floor whole.
+std::string part_table(const std::vector<PartRow>& parts, const std::vector<Row>& rows) {
+  std::ostringstream out;
+  out << std::fixed
+      << "| Form | Part | Largest | Where: roughness, n.v, tilt, azimuth | Mean | "
+         "Largest, 0.2 to 0.6 | Where | Mean, 0.2 to 0.6 | Mean, weighed by the part | "
+         "Signed, weighed, tilt under 90 |\n|---|---|---|---|---|---|---|---|---|---|";
+  for (std::size_t f = 0; f < k_plain_count; ++f) {
+    if (!rows[f].keeps_a_floor()) continue;
+    for (std::size_t p = 0; p < 2; ++p) {
+      const PartRow& part = parts[2 * f + p];
+      out << "\n| " << k_forms[f].name << (p == 0 ? " | scale | " : " | bias | ");
+      put_worst(out, part.all);
+      out << " | " << part.all.mean() << " | ";
+      put_worst(out, part.mid);
+      out << " | " << part.mid.mean() << " | " << part.sized / part.weight << " | " << std::showpos
+          << part.leaned / part.upper << std::noshowpos << " |";
+    }
   }
   return out.str();
 }
@@ -163,7 +246,6 @@ std::string point_table() {
 }  // namespace
 
 TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed and by each form") {
-  constexpr double k_f0s[] = {1.0, 0.04};
   const ref::Dvec3 normal{0.0, 0.0, 1.0};
   const std::vector<Up> ups = all_ups();
   std::vector<ref::Dvec3> directions;
@@ -171,10 +253,16 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   for (const Up& up : ups)
     directions.push_back(horizon::up_at(up.tilt, up.azimuth));
 
-  std::vector<Row> rows(std::size(k_forms));
+  std::vector<std::vector<Row>> tables(k_f0_count, std::vector<Row>(k_form_count));
+  std::vector<PartRow> parts(2 * k_plain_count);  // a form's scale, then its bias
   double worst_albedo = 0.0;
   double worst_exact = 0.0;  // the limits a form is exact at
   double worst_lean = 0.0;
+  double worst_width = 0.0;      // the ends of the width by F0
+  double worst_split_end = 0.0;  // the Fresnel split with one weight at zero
+  double worst_weights = 0.0;    // the resolve's two weights against its one number
+  double white_apart = 0.0;      // at F0 1, the split and the overlap widened
+  u32 floored = 0;               // points where the fit's bias is under zero
   for (const double roughness : k_roughnesses) {
     CAPTURE(roughness);
     const double alpha = ref::alpha_of(roughness);
@@ -206,24 +294,71 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
         REQUIRE(sums.above.back().at(f0) / whole == 0.0);
       }
 
+      // The Fresnel's two parts, as the lobe returns them and as the resolve's fit has them. Where
+      // the fit's bias is over zero the two are its reflectance, the number the resolve weighs its
+      // ambient highlight by.
+      const horizon::Weights summed{sums.whole.scale(), sums.whole.bias()};
+      const horizon::Weights fitted = horizon::fitted_weights(roughness, n_dot_v);
+      REQUIRE(summed.scale > 0.0);
+      REQUIRE(summed.bias > 0.0);
+      REQUIRE(fitted.scale > 0.0);
+      REQUIRE(fitted.bias >= 0.0);
+      if (fitted.bias > 0.0) {
+        for (const double f0 : k_f0s)
+          worst_weights = std::max(
+              worst_weights, std::fabs(f0 * fitted.scale + fitted.bias -
+                                       ref::env_specular(ref::splat(f0), roughness, n_dot_v).x));
+      } else {
+        ++floored;
+      }
+
       for (std::size_t k = 0; k < ups.size(); ++k) {
         const double a = directions[k].z;
         const double y = ref::dot(mirror, directions[k]);
         const horizon::Leaned d = horizon::lean(alpha, n_dot_v, a, y);
         worst_lean = std::max({worst_lean, std::fabs(d.up - ref::dot(leaned, directions[k])),
                                std::fabs(d.normal - leaned.z)});
-        const double metal = sums.above[k].at(1.0) / sums.whole.at(1.0);
-        const double dielectric = sums.above[k].at(0.04) / sums.whole.at(0.04);
-        for (std::size_t f = 0; f < rows.size(); ++f) {
-          Row& row = rows[f];
+        const Place place{roughness, n_dot_v, ups[k]};
+        const horizon::Parts& above = sums.above[k];
+        for (std::size_t f = 0; f < k_plain_count; ++f) {
           const double share = k_forms[f].share(alpha, n_dot_v, a, y);
           REQUIRE(std::isfinite(share));
-          const Place place{roughness, n_dot_v, ups[k]};
-          row.metal.add(share - metal, place);
-          if (roughness <= 0.6) row.metal_mid.add(share - metal, place);
-          if (k == 0) row.level.add(share - 1.0, place);  // facing up: the sum's is 1, above
-          row.dielectric.add(share - dielectric, place);
+          for (std::size_t i = 0; i < k_f0_count; ++i)
+            tables[i][f].add(share, above.at(k_f0s[i]) / sums.whole.at(k_f0s[i]), place);
+          parts[2 * f].add(share, above.scale() / summed.scale, summed.scale, place);
+          parts[2 * f + 1].add(share, above.bias() / summed.bias, summed.bias, place);
         }
+        for (std::size_t f = 0; f < std::size(k_forms_by_f0); ++f) {
+          for (std::size_t i = 0; i < k_f0_count; ++i) {
+            const double share =
+                k_forms_by_f0[f].share(alpha, n_dot_v, a, y, k_f0s[i], summed, fitted);
+            REQUIRE(share >= 0.0);
+            REQUIRE(share <= 1.0 + 1e-12);
+            tables[i][k_plain_count + f].add(share, above.at(k_f0s[i]) / sums.whole.at(k_f0s[i]),
+                                             place);
+          }
+        }
+        // What the new forms are at their ends: the width by F0 the plain overlap up to the
+        // dielectric's F0 and the overlap widened at 1, and the split either of them where the
+        // other's weight is zero, at any F0.
+        const double plain = horizon::horizon_split_overlap(alpha, n_dot_v, a, y);
+        const double wide = horizon::horizon_wide_overlap(alpha, n_dot_v, a, y);
+        for (const double f0 : {0.0, 0.02, horizon::k_dielectric_f0})
+          worst_width =
+              std::max(worst_width,
+                       std::fabs(horizon::horizon_width_by_f0(alpha, n_dot_v, a, y, f0) - plain));
+        worst_width = std::max(
+            worst_width, std::fabs(horizon::horizon_width_by_f0(alpha, n_dot_v, a, y, 1.0) - wide));
+        for (const double f0 : k_f0s) {
+          const double no_bias =
+              horizon::horizon_by_fresnel(alpha, n_dot_v, a, y, f0, {summed.scale, 0.0});
+          const double no_scale =
+              horizon::horizon_by_fresnel(alpha, n_dot_v, a, y, f0, {0.0, summed.bias});
+          worst_split_end =
+              std::max({worst_split_end, std::fabs(no_bias - wide), std::fabs(no_scale - plain)});
+        }
+        const double white = horizon::horizon_by_fresnel(alpha, n_dot_v, a, y, 1.0, summed);
+        white_apart = std::max(white_apart, std::fabs(white - wide));
         if (roughness == 1.0) {
           // Every treatment of the rough end reaches the cosine lobe about the normal at alpha 1.
           const double cosine = 0.5 * (1.0 + a);
@@ -242,11 +377,27 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
         worst_exact = std::max(worst_exact, std::fabs(form(alpha, n_dot_v, 1.0, n_dot_v) - 1.0));
         worst_exact = std::max(worst_exact, std::fabs(form(alpha, n_dot_v, -1.0, -n_dot_v)));
       }
+      // And so have the ones made of them, at every F0.
+      for (const FormByF0& form : k_forms_by_f0) {
+        for (const double f0 : k_f0s) {
+          const double level = form.share(alpha, n_dot_v, 1.0, n_dot_v, f0, summed, fitted);
+          const double ceiling = form.share(alpha, n_dot_v, -1.0, -n_dot_v, f0, summed, fitted);
+          worst_exact = std::max({worst_exact, std::fabs(level - 1.0), std::fabs(ceiling)});
+        }
+      }
     }
   }
   // Closed forms at their exact limits, a dozen operations in double from numbers of order one.
   CHECK(worst_exact < 1e-12);
   CHECK(worst_lean < 1e-12);
+  CHECK(worst_width < 1e-12);
+  CHECK(worst_split_end < 1e-12);
+  CHECK(worst_weights < 1e-12);
+  MESSAGE("the fit's bias is held at zero at " << floored << " of "
+                                               << std::size(k_roughnesses) * std::size(k_views)
+                                               << " points; at F0 1 the split by the lobe's own "
+                                                  "weights and the overlap widened are at most "
+                                               << white_apart << " apart");
   MESSAGE("the whole against energy_fit.h's own grid: at most " << worst_albedo);
 
   // **The sum against itself** at twice the grid both ways. Two things are left on a grid. A row
@@ -268,6 +419,14 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
       2.0 * 0.5 / static_cast<double>(k_rings) + turns_error(horizon::k_turns);
   double worst_split = 0.0;
   double worst_overlap = 0.0;
+  // And **the sum against its own two parts**: with Schlick's Fresnel it is F0 * scale + bias, both
+  // whole and over any horizon, so the sum made with a surface's own F0 in every sample is that to
+  // rounding. A sum of n terms none of which is negative is out by at most n eps / 2 of itself, and
+  // a term's own few operations by a few eps more. Four sums are in the comparison (the direct one,
+  // `white`, and `grazing` twice), none over `white`: n eps of `white` each has them all.
+  constexpr double k_samples = static_cast<double>(horizon::k_heights * horizon::k_turns);
+  constexpr double k_line_error = 4.0 * k_samples * std::numeric_limits<double>::epsilon();
+  double worst_line = 0.0;
   for (const double roughness : {0.2, 0.5, 1.0}) {
     CAPTURE(roughness);
     const double alpha = ref::alpha_of(roughness);
@@ -277,6 +436,22 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
       const horizon::LobeSums fine = horizon::sum_lobe(
           roughness, n_dot_v, directions, 2 * horizon::k_heights, 2 * horizon::k_turns);
       const double across = std::sqrt(1.0 - n_dot_v * n_dot_v);
+      // Two passes sum the lobe at the four F0s themselves, a pass's `white` at one of them and its
+      // `grazing` at another.
+      const auto off_the_line = [&](const horizon::Parts& split, double direct, double f0) {
+        const double off = std::fabs(direct - (f0 * split.scale() + split.bias()));
+        worst_line = std::max(worst_line, off / coarse.whole.white);
+      };
+      for (const horizon::Ends& ends : {horizon::Ends{0.2, 0.04}, horizon::Ends{1.0, 0.5}}) {
+        const horizon::LobeSums direct = horizon::sum_lobe(
+            roughness, n_dot_v, directions, horizon::k_heights, horizon::k_turns, ends);
+        off_the_line(coarse.whole, direct.whole.white, ends.white);
+        off_the_line(coarse.whole, direct.whole.grazing, ends.grazing);
+        for (std::size_t k = 0; k < ups.size(); ++k) {
+          off_the_line(coarse.above[k], direct.above[k].white, ends.white);
+          off_the_line(coarse.above[k], direct.above[k].grazing, ends.grazing);
+        }
+      }
       for (std::size_t k = 0; k < ups.size(); ++k) {
         CAPTURE(ups[k].tilt);
         CAPTURE(ups[k].azimuth);
@@ -306,6 +481,9 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
       }
     }
   }
+  CHECK(worst_line <= k_line_error);
+  MESSAGE("the sum with a surface's own F0 in every sample against F0 * scale + bias: at most "
+          << worst_line << " of the white lobe, of " << k_line_error << " allowed");
   MESSAGE("the sum at 256 x 128 against 512 x 256: at most "
           << worst_change << " of the share, where the largest bound is " << worst_bound);
   MESSAGE("the stretched cosine lobe summed: S within " << worst_split << ", the overlap within "
@@ -324,8 +502,12 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   }
 
   // What the form is chosen from. Each error is the form's sky share less the sum's.
-  MESSAGE("the sky share of a highlight, each form less the lobe summed, over "
-          << rows.front().metal.count << " points:\n"
-          << table(rows));
+  MESSAGE("the sky share of each part of the sum, each form less the part, over "
+          << parts.front().all.count << " points:\n"
+          << part_table(parts, tables.front()));
+  for (std::size_t i = 0; i < k_f0_count; ++i)
+    MESSAGE("the sky share of a highlight, each form less the lobe summed, over "
+            << tables[i].front().all.count << " points:\n"
+            << table(tables[i], k_f0s[i]));
   MESSAGE("the sky share itself at three of them:\n" << point_table());
 }

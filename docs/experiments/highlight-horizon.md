@@ -142,6 +142,21 @@ and what is asked is the matte half of one plus a. Three ways there:
   exact at both ends of the roughness and on a floor and a ceiling, and between them it is no more derived
   than the form before it.
 
+**The surface's F0.** Schlick's reflectance is a straight line in F0, so the lobe's sum is F0 times a
+scale plus a bias: the scale is the lobe weighed by 1 − (1 − v·h)⁵ and the bias by (1 − v·h)⁵, whose
+lobe leans to grazing. The sky share of the whole is then the two lobes' shares, weighed by what each
+returns. Two candidates know it, both between the overlap and the overlap widened:
+
+- **the width by F0**: the α that leans the axis and holds the width down is scaled, by nothing up to F0
+  0.04 and by one at F0 1, on a straight line between. One evaluation, for one F0: a coloured metal has
+  three. Exact ends in F0, a choice between them;
+- **the Fresnel split**: the overlap widened for the scale's lobe and the overlap for the bias's, weighed
+  by F0 times the scale and by the bias. Two evaluations, for any number of F0s. The resolve has the two
+  weights already: its ambient highlight is F0 times a fitted scale plus a fitted bias (`brdf_env_fit`).
+  The fit's bias falls under zero at the rough end, to −0.0024, where it is held at zero and the split is
+  the overlap widened. With no scale it is the overlap; at F0 1 it is **not** the overlap widened, since
+  a white metal's sum has the bias in it as well.
+
 ## What the sum is, and what the case holds
 
 `highlight_horizon_reference.h` sums the engine's lobe, by the visibility and Fresnel of
@@ -153,6 +168,11 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 
 - facing up the share is 1 and facing down 0, at every roughness and view;
 - the whole is the lobe's directional albedo by [R386's integral](brdf-energy-fit.md);
+- the sum made with a surface's own F0 in every sample, 0.04, 0.2, 0.5 and 1, is F0 times the scale plus
+  the bias, whole and over every horizon, to the rounding of its 32,768 terms (3e-11 of the white lobe
+  allowed, 7e-15 found);
+- the two candidates that know F0 are what they are made of at their ends, and the resolve's two weights
+  are its own reflectance;
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
   an allowance across the azimuths of one over their number for each grid, which is argued in the case and
   not proved;
@@ -190,6 +210,30 @@ from GGX and nothing of their algebra's.
   forms knows.
 - Today's form is out by 0.90 at the worst and 0.23 in the mean over roughness 0.2 to 0.6, and R458's
   direction by 0.45 and 0.14.
+
+### Which form fits which part
+
+The forms with a level floor's 1, each against the scale's lobe alone and the bias's alone, over the same
+points. The bias is next to nothing face on at a small roughness, and its share there is worth as little,
+so the last two columns weigh every point by what the part returns. The very last keeps the sign, and is
+over the tilts under 90 degrees alone: what a form gives the sky too much of there it gives the ground at
+the opposite up, so over all of them the signs cancel.
+
+| Form | Part | Largest | Where | Mean | Mean, weighed | Signed, weighed, tilt under 90 |
+|---|---|---|---|---|---|---|
+| the normal's cosine lobe (today) | scale | -0.885 | 0.20, 0.20, 150, 180 | 0.176 | 0.177 | +0.035 |
+| the normal's cosine lobe (today) | bias | +0.928 | 0.20, 0.10, 30, 0 | 0.327 | 0.410 | +0.240 |
+| refused: S, the surface's horizon guessed | scale | +0.615 | 1.00, 0.20, 105, 180 | 0.093 | 0.085 | -0.039 |
+| refused: S, the surface's horizon guessed | bias | +0.864 | 0.20, 0.95, 60, 0 | 0.101 | 0.016 | +0.002 |
+| the overlap | scale | +0.516 | 1.00, 0.05, 90, 180 | 0.075 | 0.068 | -0.028 |
+| the overlap | bias | +0.864 | 0.20, 0.95, 60, 0 | 0.113 | 0.020 | +0.013 |
+| the overlap widened about R458's direction | scale | -0.396 | 0.30, 0.05, 15, 0 | 0.041 | 0.038 | +0.004 |
+| the overlap widened about R458's direction | bias | +0.874 | 0.25, 0.95, 60, 0 | 0.160 | 0.042 | +0.040 |
+
+So the overlap widened is the scale's form and, of the forms that are not refused, the plain overlap the
+bias's. That is why the order turns between a metal and a dielectric: the widened form keeps 0.040 too much
+of the bias's lobe for the sky where the surface faces above the side, and 0.004 of the scale's. The plain
+overlap is out the other way on the scale, −0.028, and by +0.013 on the bias.
 
 **What it decides.** The form goes into the resolve as a third value of the constant 458
 (`renderer.ambient.highlight` becoming a choice of three, off still the default), at the primary surface

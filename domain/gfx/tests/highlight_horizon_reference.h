@@ -38,11 +38,22 @@ inline Dvec3 up_at(double tilt, double azimuth) {
 // ---- the lobe, summed --------------------------------------------------------------------------
 
 // A sum over the lobe in Schlick's two parts. The Fresnel is a straight line in F0, so a surface's
-// is F0 times the sum at F0 1 and 1 - F0 times the sum at F0 0.
+// is F0 times the sum at F0 1 and 1 - F0 times the sum at F0 0. Written the resolve's way, F0 times
+// a scale plus a bias: the scale is the lobe weighed by 1 - (1 - v.h)^5 and the bias by
+// (1 - v.h)^5, which is `grazing` itself.
 struct Parts {
   double white = 0.0;
   double grazing = 0.0;
   double at(double f0) const { return f0 * white + (1.0 - f0) * grazing; }
+  double scale() const { return white - grazing; }
+  double bias() const { return grazing; }
+};
+
+// The two reflectances a pass sums the lobe at, for `Parts::white` and `Parts::grazing`. Any but 1
+// and 0 is a check on the line between those two, and then only the two fields mean anything.
+struct Ends {
+  double white = 1.0;
+  double grazing = 0.0;
 };
 
 struct LobeSums {
@@ -65,8 +76,10 @@ struct LobeSums {
 // row ends where its light goes under the surface, and everything before that is over it, v.h with
 // it. U.L times 1 + t^2 is a quadratic in t too, so a row crosses a world horizon at most twice.
 inline LobeSums sum_lobe(double roughness, double n_dot_v, const std::vector<Dvec3>& ups,
-                         u32 heights = k_heights, u32 turns = k_turns) {
+                         u32 heights = k_heights, u32 turns = k_turns, const Ends& ends = {}) {
   const double alpha = brdf_ref::alpha_of(roughness);
+  const Dvec3 white_f0 = brdf_ref::splat(ends.white);
+  const Dvec3 grazing_f0 = brdf_ref::splat(ends.grazing);
   const double across = std::sqrt(std::max(1.0 - n_dot_v * n_dot_v, 0.0));
   const double cell = 1.0 / (static_cast<double>(heights) * static_cast<double>(turns));
   LobeSums sums;
@@ -82,8 +95,8 @@ inline LobeSums sum_lobe(double roughness, double n_dot_v, const std::vector<Dve
   const auto worth = [&](double w, double n_dot_h, double v_dot_h, double n_dot_l) {
     const double weight = 4.0 * w * w * w * cell * 4.0 *
                           brdf_ref::v_smith(n_dot_v, n_dot_l, alpha) * n_dot_l * v_dot_h / n_dot_h;
-    return Parts{weight * brdf_ref::f_schlick(brdf_ref::splat(1.0), v_dot_h).x,
-                 weight * brdf_ref::f_schlick(brdf_ref::splat(0.0), v_dot_h).x};
+    return Parts{weight * brdf_ref::f_schlick(white_f0, v_dot_h).x,
+                 weight * brdf_ref::f_schlick(grazing_f0, v_dot_h).x};
   };
   const Parts mirror = worth(1.0, 1.0, n_dot_v, n_dot_v);
   for (u32 j = 0; j < turns; ++j) {
@@ -289,6 +302,54 @@ inline double horizon_wide(double alpha, double v, double a, double y) {
 inline double horizon_wide_overlap(double alpha, double v, double a, double y) {
   const Leaned d = lean(alpha, v, a, y);
   return horizon_split_overlap(alpha / (1.0 + alpha), d.normal, a, d.up);
+}
+
+// ---- the forms that know the surface's F0 ------------------------------------------------------
+//
+// Of the forms with a level floor's 1, the overlap widened is the nearest for a metal and the plain
+// overlap for a dielectric (the page's table). Both candidates below go from the one to the other.
+
+// The F0 of the engine's dielectric (brdf.slang, `brdf_f0`), where the first candidate starts.
+inline constexpr double k_dielectric_f0 = 0.04;
+
+// The overlap with its widening scaled by F0: none at 0.04 and under, whole at 1, a straight line
+// between. What is scaled is the alpha the widening uses, both for how far the axis leans from the
+// mirror to the normal and for what the width 2 alpha / (1 + alpha) is held down by, so the two
+// ends are `horizon_split_overlap` and `horizon_wide_overlap` themselves. One evaluation, for one
+// F0: a coloured metal has three.
+inline double horizon_width_by_f0(double alpha, double v, double a, double y, double f0) {
+  const double much = alpha * brdf_ref::clamp01((f0 - k_dielectric_f0) / (1.0 - k_dielectric_f0));
+  const Leaned d = lean(much, v, a, y);
+  return horizon_split_overlap(alpha / (1.0 + much), d.normal, a, d.up);
+}
+
+// What the lobe returns of a white surrounding in Schlick's two parts, F0 * scale + bias.
+struct Weights {
+  double scale = 0.0;
+  double bias = 0.0;
+};
+
+// The two the resolve has already for its ambient highlight (brdf.slang, `brdf_env_fit`). The fit's
+// bias falls to -0.0024 at the rough end, and a weight under zero would send a share out of 0 to 1,
+// so it is held at 0: there the split is its first part alone.
+inline Weights fitted_weights(double roughness, double n_dot_v) {
+  Weights fitted;
+  brdf_ref::env_fit(roughness, n_dot_v, fitted.scale, fitted.bias);
+  fitted.bias = std::max(fitted.bias, 0.0);
+  return fitted;
+}
+
+// The overlap by the Fresnel split: the sky share of a sum of two lobes is their shares weighed by
+// what each returns. The scale's lobe takes the overlap widened and the bias's, which leans to
+// grazing, the plain overlap; the case prints how far each is from its part. Two evaluations, for
+// any number of F0s. A weight of zero leaves the other part's form, and two level floors' 1 are 1.
+// **At F0 1 it is not the overlap widened**: the bias is in a white metal's sum as well.
+inline double horizon_by_fresnel(double alpha, double v, double a, double y, double f0,
+                                 const Weights& weights) {
+  const double scaled = f0 * weights.scale;
+  const double wide = horizon_wide_overlap(alpha, v, a, y);
+  const double plain = horizon_split_overlap(alpha, v, a, y);
+  return (scaled * wide + weights.bias * plain) / (scaled + weights.bias);
 }
 
 // ---- the stretched cosine lobe, summed ---------------------------------------------------------
