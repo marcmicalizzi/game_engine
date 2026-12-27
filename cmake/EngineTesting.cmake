@@ -550,6 +550,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.hdr_measure PROPERTIES LABELS "tools")
 
+  # The static town's measuring script (tools/static-town.ps1, roadmap W433): its refusals, a dry
+  # run's plan and a run through stand-ins for engine-content and engine-view. No GPU and no window.
+  add_test(NAME tools.static_town
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/static-town.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.static_town PROPERTIES LABELS "tools")
+
   # "Documentation moves with the code" (AGENTS.md), over this tree: a module has a page, an ADR
   # is numbered and indexed, and every link resolves. It reads files, so it runs under every
   # preset including the minimal ones, where the documentation is the same documentation.

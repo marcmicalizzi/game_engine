@@ -328,6 +328,7 @@ Tree expansion: [species profiles](tree-species-expansion.md) and [season design
 [G144: the site a placement reads](site-and-ecotope.md) grounds the site query and the scatter kinds' ecotope responses: heat load, the treeline and its aspect shift, the krummholz band, unimodal responses.
 
 [T130: the static-asset world](static-asset-world.md): a world of imported glTF and hand placement flown at every gate, and the audit of what such a world gets from each feature built for generated ones, what that costs it, and what would make it work.
+[W433: the static town](static-town.md): several thousand distinct static meshes, or a town's 150 placed 5,010 times, written as glTF files, and the script that records their scene's load time, peak commit and standing device bytes. Not measured (2026-12-27).
 [R164: foliage, lit from both sides](foliage-two-sided-light.md) grounds the renderer's foliage optics (a leaf's transmission, a needle card's sphere of normals by the Lambert sphere's law) in the leaf-optics literature and measures what they do to the engine's conifers and broadleaves.
 [R233 and W177: a leaf's two faces, and a blade in the wind](leaf-faces-and-reconfiguration-grounding.md) grounds a broadleaf's lower face against its upper (the direction by band, why, which species are two-coloured, the leaf libraries that hold both faces) and a blade's reconfiguration in the wind (Vogel's shapes by leaf form, the leaf's drag exponent, where reconfiguration starts), with a reading for each row kept apart.
 

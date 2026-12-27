@@ -1162,7 +1162,7 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 `engine_module_tests(... PARTS <n>)` and `engine_app(... E2E_PARTS <n>)` register an executable
 as `<name>.1` to `<name>.<n>`, each running its own files' cases through doctest's
-`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` ten (T476) and `water` six
+`--source-file=` filter. `engine_view` has eight parts (T399), `engine_content` five (T499), `gfx` two, `renderer` ten (T476) and `water` six
 (T454; five since T416, four since T386). `resolve_class_water_tests.cpp` cost 741 s on 2026-12-23
 and 9 s the gate before, for pipelines only its cases compile, met cold: it is three files since
 ([T454](parts-and-the-line.md#the-waters-three-long-files-split-t454)).

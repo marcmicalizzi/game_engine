@@ -22,8 +22,11 @@
 #include <test_temp_dir.h>
 
 #include <filesystem>
+#include <initializer_list>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 using namespace engine;
@@ -162,4 +165,126 @@ TEST_CASE("static world: imported meshes placed by hand fly through every raster
     REQUIRE_MESSAGE(summary.find("frame_loop") != nullptr, "no summary in " << jsonl);
     CHECK_MESSAGE(second == 0, raster << ": the second flight allocated\n" << output);
   }
+}
+
+// The static town (docs/experiments/static-town.md, roadmap W433), a few meshes of it: what
+// `tools/static-town.ps1` rests on. The load finds every mesh `build-all` built, by the same key,
+// so what the script times is a load and not a build; and the summary has each figure the script
+// reads, by the name it reads it by, which its own test takes from a stand-in's word.
+TEST_CASE("static town: the load reads what build-all built, and says what the script records") {
+  const test::TempDir tmp("engine_view_static_town");
+  const std::string dir = tmp.file("kit");
+  const std::string ddc = tmp.file("ddc");
+  const std::filesystem::path view = test::app_path(ENGINE_APP_PATH);
+  const std::string content =
+      slashes((view.parent_path() / ("engine-content" + view.extension().string())).string());
+  std::string output;
+  REQUIRE_MESSAGE(run(content, {"town-kit", dir, "--meshes", "5"}, output) == 0, output);
+  output.clear();
+  REQUIRE_MESSAGE(
+      run(content, {"build-all", dir + "/manifest.json", "--cache", "--ddc", ddc}, output) == 0,
+      output);
+  auto containers = [&] {
+    u32 n = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(ddc + "/clusters", error))
+      n += entry.path().extension() == ".clusters" ? 1u : 0u;
+    return n;
+  };
+  REQUIRE(containers() == 6);  // the ground and five meshes
+
+  const std::string jsonl = tmp.file("town.jsonl");
+  output.clear();
+  const i32 code = run(view.string(),
+                       {"--scene",
+                        dir + "/scene.json",
+                        "--camera-path",
+                        dir + "/camera-path.json",
+                        "--offscreen",
+                        "--benchmark",
+                        jsonl,
+                        "--frames",
+                        "4",
+                        "--repeat",
+                        "1",
+                        "--width",
+                        "160",
+                        "--height",
+                        "96",
+                        "--raster",
+                        "hw",
+                        "--audio",
+                        "off",
+                        "--ddc",
+                        ddc,
+                        "--memory-report",
+                        "--startup-trace",
+                        tmp.file("trace.json")},
+                       output);
+  if (code == 3) {
+    MESSAGE("engine-view cannot draw it here: " << output);
+    return;
+  }
+  REQUIRE_MESSAGE(code == 0, output);
+  CHECK(containers() == 6);  // a mesh whose key was another's would have been built here
+
+  std::string lines;
+  REQUIRE(io::read_file(jsonl, lines) == io::Status::Ok);
+  JsonValue summary;
+  std::istringstream stream(lines);
+  for (std::string line; std::getline(stream, line);)
+    if (!line.empty()) REQUIRE_MESSAGE(parse_json(line, summary).ok, line);
+  CHECK(number(summary, "instances") == 6);
+  auto figure = [&](std::initializer_list<const char*> path) {
+    const JsonValue* at = &summary;
+    for (const char* key : path) {
+      at = at->find(key);
+      if (at == nullptr) {
+        FAIL_CHECK("the summary has no " << key);
+        return 0.0;
+      }
+    }
+    f64 v = 0.0;
+    CHECK(at->get_f64(v));
+    return v;
+  };
+  const f64 peak = figure({"memory", "exit", "process", "peak_commit_mib"});
+#if defined(_WIN32)
+  CHECK(peak > 0.0);  // no other system says it (core/platform/address_space.h)
+#else
+  CHECK(peak >= 0.0);
+#endif
+  CHECK(figure({"memory", "exit", "process", "commit_mib"}) > 0.0);
+  CHECK(figure({"memory", "uploaded", "process", "commit_mib"}) > 0.0);
+  CHECK(figure({"memory", "exit", "place", "device_total_mib"}) > 0.0);
+  bool blocks = false;
+  const JsonValue* owners = summary.find("memory")->find("exit")->find("owners");
+  REQUIRE(owners != nullptr);
+  for (usize i = 0; i < owners->size(); ++i)
+    blocks = blocks || ((*owners)[i].find("name")->as_string() == "device-local blocks" &&
+                        (*owners)[i].find("committed_mib") != nullptr);
+  CHECK(blocks);
+  // The script brackets a load by the end of the run before it and the start of its own flight.
+  const JsonValue* machine = summary.find("machine_state");
+  REQUIRE(machine != nullptr);
+  CHECK(machine->find("start") != nullptr);
+  CHECK(machine->find("end") != nullptr);
+  f64 main_ms = -1.0;
+  f64 loaded_ms = -1.0;
+  f64 scene_ms = -1.0;
+  REQUIRE(summary.find("startup") != nullptr);
+  const JsonValue* milestones = summary.find("startup")->find("milestones");
+  REQUIRE(milestones != nullptr);
+  for (usize i = 0; i < milestones->size(); ++i) {
+    const JsonValue& milestone = (*milestones)[i];
+    const std::string_view name = milestone.find("name")->as_string();
+    f64* out = name == "main"           ? &main_ms
+               : name == "scene_loaded" ? &loaded_ms
+               : name == "gpu_scene"    ? &scene_ms
+                                        : nullptr;
+    if (out != nullptr) CHECK(milestone.find("ms")->get_f64(*out));
+  }
+  CHECK(main_ms >= 0.0);
+  CHECK(loaded_ms > main_ms);
+  CHECK(scene_ms > loaded_ms);
 }

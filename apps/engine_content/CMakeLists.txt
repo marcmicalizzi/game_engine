@@ -18,7 +18,7 @@ set(_content_deps base containers math hash time log platform jobs io json geome
     assets atlas texture content_build image)
 set(_content_tests tests/content_tests.cpp tests/determinism_tests.cpp tests/limit_dump_tests.cpp
     tests/normal_cases_tests.cpp tests/texture_tests.cpp tests/ground_tests.cpp tests/facts_tests.cpp
-    tests/static_kit_tests.cpp tests/pdb_name_tests.cpp)
+    tests/static_kit_tests.cpp tests/town_kit_tests.cpp tests/pdb_name_tests.cpp)
 if(TARGET engine::tissue)
   list(APPEND _content_deps tissue schemas)
   list(APPEND _content_tests tests/tissue_tests.cpp)
@@ -154,7 +154,7 @@ engine_app(NAME engine_content OUTPUT engine-content
           flora_commands.cpp rocks_commands.cpp channels_commands.cpp cover_commands.cpp soil_commands.cpp morphs.cpp
           landform_commands.cpp matgen_commands.cpp routes_commands.cpp caves_commands.cpp
           bridges_commands.cpp ground_commands.cpp falls_commands.cpp static_kit_commands.cpp
-          facts_commands.cpp
+          town_kit_commands.cpp town_kit_pictures.cpp kit_gltf.cpp facts_commands.cpp
           alpha_merge_commands.cpp
           flow_commands.cpp flow_solve.cpp
           dwellings_commands.cpp village_commands.cpp micromaps_commands.cpp
@@ -165,13 +165,16 @@ engine_app(NAME engine_content OUTPUT engine-content
   # start nothing else: they run in the CPU pool, not a GPU chain (roadmap T170, what-to-run.md,
   # "Tests that open no device"). A command that opens one takes this off.
   E2E_NO_DEVICE
-  # Three parts. Two since roadmap T183: the 86 cases took 524 to 546 s of the 600 s budget in
+  # Five parts. Two since roadmap T183: the 86 cases took 524 to 546 s of the 600 s budget in
   # msvc-debug on a loaded machine, spread over the tissue settles (Jolt's soft body and the cage's
   # winding queries, about 220 s), the erg's statistics (70 s), the crowns (51 s) and the rest; no
   # one loop to make faster. Three since gate b99b (2026-12-19): the second part, 476 s in
   # msvc-release beside the device suites on the gate before, was ended by the budget in its last
-  # case, its flora cooks two and a half times slower beside two debug viewer parts.
-  E2E_PARTS 3)
+  # case, its flora cooks two and a half times slower beside two debug viewer parts. Five since
+  # T499 (2026-12-27): with W433's town cases, about 90 s, three parts took 524, 442 and 490 s in
+  # one run and 537, 477 and 473 s in the next (msvc-debug on a loaded machine, no driver, four
+  # jobs), and two of them were ended by the budget on a full one.
+  E2E_PARTS 5)
 
 if(TARGET engine::tissue)
   target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_TISSUE=1)
