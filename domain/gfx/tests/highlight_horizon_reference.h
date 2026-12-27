@@ -297,8 +297,13 @@ inline double horizon_wide(double alpha, double v, double a, double y) {
 // it lacks. At alpha 1, D is N, so the surface's plane is the lobe's own and cuts nothing off (`qz`
 // is 1), and what is left is S about N, 1/2 (1 + a) as above. Facing up, D.U is N.D, the two
 // horizons are one plane and the share is 1 at every alpha; facing down they are opposite and it is
-// 0. As alpha goes to 0, D goes to R and the width to 2 alpha: the overlap's own terms. Between the
-// ends it is no more derived than `horizon_wide` is.
+// 0. Everywhere else it is no more derived than `horizon_wide` is.
+//
+// **Neither widened form is exact at the smooth end.** As alpha goes to 0, D goes to R, but no
+// faster than the lobe narrows: it leans by about alpha s where the half width is 2 alpha, so the
+// horizon's edge stays displaced by a fixed share of the lobe. With the mirror on the horizon
+// (y = 0) both go to 1/2 (1 + a / sqrt(5 a^2 + 4 v^2)) and the lobe summed to a half: 0.699 against
+// 0.502 at roughness 0.05, n.v 0.5, tilt 30, azimuth 0. Only a horizon many widths away is right.
 inline double horizon_wide_overlap(double alpha, double v, double a, double y) {
   const Leaned d = lean(alpha, v, a, y);
   return horizon_split_overlap(alpha / (1.0 + alpha), d.normal, a, d.up);

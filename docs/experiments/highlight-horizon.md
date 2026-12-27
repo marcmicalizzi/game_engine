@@ -117,7 +117,8 @@ at roughness 0.3 and 0.81 at 0.6, at n·v 0.5, and 0.74 and 0.57 at n·v 0.1. Tw
   lobe's about −N. Exact for a surface facing up or down. In between it can be far out and even leave its
   range: at roughness 0.6, n·v 0.1, a wall and up 120 degrees round from the eye it is 1.37 before it is
   held (arithmetic), where the lobe summed is 0.75 and the next form says 0.99. The clamp hides that, so
-  the guess is **refused**, and stays in the table to show it;
+  the guess is **refused**, and stays in the table to show it. Its blend, below, is refused with it: it
+  carries the same clamped value, 1 − α of it;
 - **the overlap**, the stretched cosine lobe over both planes at once, exactly. Undo the stretch and it is
   a plain cosine lobe over the wedge two planes cut from a half sphere: Lambert's rule over three great
   circles. Three arc tangents, two square roots for the planes' normals and one for a determinant. Where
@@ -139,8 +140,22 @@ and what is asked is the matte half of one plus a. Three ways there:
 - **the overlap widened** the same way: the overlap about D, with N·D and D·U for v and y and the same
   half width. At α = 1 the surface's plane is the lobe's own and cuts nothing off, which leaves ½ (1 + a);
   on a level floor D·U is N·D, the two horizons are one plane, and the share is 1 at every α. So it is
-  exact at both ends of the roughness and on a floor and a ceiling, and between them it is no more derived
+  exact at roughness 1, and on a level floor and a ceiling at every roughness, and elsewhere no more derived
   than the form before it.
+
+**Neither widened form is exact at the smooth end.** The axis leans from the mirror by about αs and the
+lobe's half width is 2α, so the two shrink together and the horizon's edge stays displaced by a fixed share
+of the lobe, however smooth the surface. With the mirror on the horizon both go to ½ (1 + a / √(5a² + 4v²))
+where the lobe goes to a half. What the case prints there, at n·v 0.5, tilt 30, azimuth 0:
+
+| Roughness | The lobe summed | The overlap | S widened | The overlap widened |
+|---:|---:|---:|---:|---:|
+| 0.05 | 0.502 | 0.500 | 0.699 | 0.699 |
+| 0.2 | 0.528 | 0.502 | 0.709 | 0.711 |
+| 0.3 | 0.564 | 0.512 | 0.722 | 0.732 |
+
+The horizon's edge on a satin metal is what this row is for, so these count beside the means below.
+The two candidates that follow have the fault as far as they widen.
 
 **The surface's F0.** Schlick's reflectance is a straight line in F0, so the lobe's sum is F0 times a
 scale plus a bias: the scale is the lobe weighed by 1 − (1 − v·h)⁵ and the bias by (1 − v·h)⁵, whose
@@ -176,8 +191,9 @@ and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what foll
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
   an allowance across the azimuths of one over their number for each grid, which is argued in the case and
   not proved;
-- S and the overlap are the stretched cosine lobe's, summed separately, and each treatment reaches its
-  exact ends.
+- S and the overlap are the stretched cosine lobe's, summed separately; each treatment reaches its rough
+  end, and the three forms with the surface's plane in them that are not blended have a level floor's 1 and
+  a ceiling's 0. Nothing in it holds a widened form at the smooth end, where it is not exact.
 
 ## The table
 
