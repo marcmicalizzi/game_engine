@@ -363,9 +363,12 @@ clocks than the fast ones is not known.
   better reference, being of the same hour; else the same entry of the last green gate. Never a flight
   without the profiler, whose cost is in every one of these.
 
+**This table is reasoned and not measured**: no flight has been read with it yet, and the flights T275
+still owes are what would confirm or correct it.
+
 the flight against its reference | how it reads
 ---|---
-every pass slower by about the same share; the SM or the memory clock's median lower; fewer watts | **a session's shift**: the card ran slower under the same work
+every pass slower, though not all by one share (8 to 19 % by pass in the one shift recorded under "The limit per pass", `accumulate` more); the SM or the memory clock's median lower; fewer watts | **a session's shift**: the card ran slower under the same work
 one pass or a few slower and the others where they were; the clocks the same | **a slowing** of those passes: the binary's, or a state of that pass (the two reds above); the pair tells which
 every pass slower; the clocks the same | not the clocks: something every pass shares, as the binary, the scene, the settings or another program on the card; the pair tells whether it is the binary
 the clocks lower; the watts the same or higher | not told by the clocks: a card at its power or heat limit lowers its own clock, and a binary that works it harder can bring it there; the pair tells
@@ -373,10 +376,12 @@ the clocks lower; the watts the same or higher | not told by the clocks: a card 
 **How much a clock can explain.** A pass that waits only on the shader cores takes time in inverse
 proportion to their clock, and one that waits on memory grows by less for the same fall, so an SM
 clock that fell from `c0` to `c1` explains a pass's milliseconds up to about `c0 / c1` times the
-reference's; the memory clock is read the same way for a pass that waits on it. A pass slower by
-clearly more than both allow is slower for a reason of its own, whatever the session did to the
-others. This is arithmetic and not a measurement. A flight whose `p10` stands well under its median
-changed clock on the way, and its passes' means hold both.
+reference's; the memory clock is read the same way for a pass that waits on it. This is arithmetic
+and not a measurement. A pass slower than both allow is not shown to be the binary's by that: in the
+shift recorded above `accumulate` moved further than every other pass (0.700 to 0.940 ms from its
+fastest flight to its slowest) with the code the same. When every pass is slower and one is slower
+still, the pair against the kept binary tells, before anyone reads that pass's shader. A flight whose
+`p10` stands well under its median changed clock on the way, and its passes' means hold both.
 
 ## What the owner decides about the pair
 
