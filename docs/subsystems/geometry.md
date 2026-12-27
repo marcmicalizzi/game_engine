@@ -346,9 +346,10 @@ position with it and no caller pinned it. For every group that is not a heightfi
    has how), so the pair's covered area is exactly what it was and the group's triangles halve.
    The level's error is the **covered size of the largest island removed** ("What the eye loses
    when an island goes", below; until the second leg it was the island's extent) or, if larger,
-   the farthest a grown corner moved; islands that are not free pass through untouched. If that
-   removes too little to count as a level (upstream's stuck threshold, 0.85) nothing is changed
-   and the build goes on as upstream does.
+   the farthest a grown corner moved; islands that are not free pass through untouched. A survivor
+   that is a closed part has a bound of its own ("A closed part stays inside its group's box",
+   below). If that removes too little to count as a level (upstream's stuck threshold, 0.85)
+   nothing is changed and the build goes on as upstream does.
 3. Otherwise the regular result stands, or the sloppy one where upstream takes it, and **its
    error is raised to the covered size of every island it removed whole**, free or not.
 4. **A regular result gives every shrunk leaf its area back** (`restore_island_area`; Nanite's
@@ -462,6 +463,61 @@ element in one dimension or in two (its figures show a leaf widened and a leaf s
 ways). The island's length is the line from its area-weighted centre to its farthest corner,
 so the rule reads a quad's diagonal for its length, which is within the quad's own width of it.
 
+### A closed part stays inside its group's box
+
+**The fault** (G351, found on a streamed town, 2026-12-26). A house of separate walls, beams and
+boards is loose islands, and nothing bounded their growth: its coarsest levels reached metres
+outside the house. A cut chosen by distance never shows it, the level's error being metres too; a
+far tile, which takes the coarsest form, draws it. And the error was too small: a level's is the
+larger of the last one's and its own step, while an island's steps go one way and add up (by
+arithmetic, equal boards four times as long as wide pass the stored error at the fourth doubling,
+and by a fifth at the sixth).
+
+**The rule, by the kind of part**, read from the triangles alone:
+
+- **A part of the source is closed when every edge of it joins two triangles whose third corners
+  differ** (`find_closed_parts`: triangles joined by position over the whole mesh, before the first
+  level; the edges counting-sorted by their smaller position, so it is linear and reads no hash).
+  A box is closed whether or not hard edges split its vertices. One open edge anywhere makes the
+  whole part open: a box with a face missing, a tube without caps, a wall that is one sheet, and a
+  sheet with both faces modelled, whose edges join a triangle to itself turned over. The source is
+  asked because a level can flatten a box into a sheet; every vertex names its source's.
+- **A closed island grows inside the box of its group's own triangles** (`hold_in_box`). `grow_least`
+  says how; then along each axis it is moved back in by the least that will do, or, where it is
+  longer than the box, squeezed onto it. The squeeze is what a clad wall needs: its group's box is
+  as thick as one board, so a board can grow along the wall and no thicker. A survivor left with
+  under three quarters of the pair's area is not grown and its pair stays, both drawn. A level's
+  group lies in the box of the level below it, so **a mesh whose parts are all closed never leaves
+  its own box, at any level**.
+- **Its moves are added up** (`VertexPool::moved`), each measured between the two float positions,
+  the move back into the box included, and a level that grew it admits to at least the largest
+  sum. A later level's error is never under an earlier one's, so every level's error is at least
+  the distance of each such vertex from the corner it stands for. A regular level never gives a
+  closed part its area back (step 4 above), though it may have flattened it to an open sheet.
+- **An open island is as it was**: the same growth and the same error, no box and no sum, and a mesh
+  with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
+  holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
+  where it was removed before, the group's one error counts the closed parts' sums, and a group that
+  leaves too many pairs goes on as step 2 says, open parts and all.
+
+What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
+quarter less than its pair did, again at every level that squeezes it, and no error counts that. It
+covers the vertices' own moves and not a simplifier's: a level that collapses edges after one that
+grew keeps the larger of the two errors, as every mesh's levels do. A building of single sheets is
+open and still grows, and so does an unlocked piece of a box cut between two materials, each
+primitive being read alone; a sheet whose two faces are cut along different diagonals reads as
+closed. One mesh holding several buildings is held to
+each group's box, which may span the gap between two. A closed part beside grown open ones is held
+to a box those have widened. A removed part is still scored by what it covered and not by how far
+away the rest is. A far tile still stores an error of 0 for the form it takes. **Left for a second
+stage: the sum for open islands**, whose errors have the same fault and would move every bought
+tree; `open_short` in the build's summary counts the groups it would touch. With it go the measured
+cost in triangles of a real building and a pile, and pictures of both.
+
+The build's summary (`loose_islands`) counts `closed_parts` and `open_parts` of the source,
+`closed_grown` of `islands_grown`, `closed_left`, the pairs left for want of room in the levels the
+rule made, and `open_short`.
+
 ### Coverage errors for an imported alpha-tested part
 
 The forest's own cards go by a **coverage error** held to the foliage threshold ("Two errors",
@@ -510,18 +566,21 @@ a pixel wide the picture is the cards' covered area and not their places.
 alone the one number the importer measured from the part's mask: no generator, and no material
 in any decision about a triangle. A group that is one connected surface has at most one island
 and is built exactly as before, error included. A heightfield (`up`) is never read for islands.
-An opaque pile gets what a crown gets: the test's 1,200 separate octahedra lose no stone whose
-covered size is over the cut's error and keep 99 % of their silhouette at every cut.
+An opaque pile gets what a crown gets, inside its groups' boxes: the test's 1,200 separate octahedra
+lose no stone whose covered size is over the cut's error and keep at least 85 % of their silhouette
+at every cut (99 % when last measured, before the boxes).
 
 **What moved.** Every imported mesh's cache key, and no version: `cluster_cache_key` mixes the
 rule in when it is on, as it mixes a heightfield's `up`, so an entry an import made before the
 rule is never read again (one rebuild per imported mesh per machine) and a mesh built without the
 rule keeps the key and the bytes it had. The constant names the rule as it stands, so the second
-leg's errors moved it again (the first leg's entries were never on `main`). An imported mesh
-whose every group holds one connected surface builds the same sections under its new key:
-`determinism_tests.cpp`'s table did not move in either leg, and the test builds the
-shredded-atlas torus (288 UV islands, one surface by position) with the rule and without to the
-same bytes.
+leg's errors moved it again (the first leg's entries were never on `main`), and so did G351's box:
+every imported mesh is rebuilt once for it, into the same bytes when it has no closed part. It and
+the borders' own word ([below](#part-borders-locked-where-two-parts-meet)) are one key, so a cache
+that has seen neither pays once for both. An imported mesh whose every group holds one connected
+surface builds the same sections under its new key: `determinism_tests.cpp`'s table did not move in
+either leg, and the test builds the shredded-atlas torus (288 UV islands, one surface by position)
+with the rule and without to the same bytes.
 
 **Generators: what each would gain.** `build_cluster_lod` is one function for an import and for
 every generator that calls it, and the first build of this rule had it on for all of them. It is
@@ -605,8 +664,14 @@ quarter (the same clusters, vertices and geometric errors as without; a coverage
 whose own never exceeds its parent's and whose parent's never exceeds the geometric error; half
 the geometric error where a card was removed; a tenth of the triangles at 100 m under the foliage
 threshold with 95 % of the area; and the words carried through `merge_cluster_lod` beside a part
-that has none); and `measure_mask_cover` on a quad over a half-opaque mask, through a transform,
-with no UVs, with no image, and with a mask that keeps nothing.
+that has none); the crown and the needles held to one hash of their bytes each; and
+`measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
+image, and with a mask that keeps nothing. `closed_parts_tests.cpp`: which parts are closed (a box
+welded, split and one triangle short, a card with one face and with two, boxes that touch and that
+do not); a house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outside the
+source's box, exactly, and none farther from the corner it stands for than its level's error, the
+wall's boards having moved over a metre; and cards and tetrahedra in one group, whose first level
+keeps the closed parts in the box and lets the open ones past it.
 
 ## Part borders: locked where two parts meet
 
@@ -868,10 +933,11 @@ read, or a capture at another size, that sees it.
 
 Roadmap G198 (2026-11-13; `far_form.h`, the container's sections 44 to 48). The owner, after a
 walk: "rocks need impostors at distance". A distance form keeps the top of a mesh's DAG, and a DAG
-**coarsens what is connected and never removes a piece**: a talus patch is a bed and a hundred
-loose stones and blocks, each a closed piece that the simplifier can shrink to a few triangles and
-no further, so a far ring of the forest's talus kept most of every patch's clusters (the measurement
-is on [rocks](rocks.md#a-deposit-past-the-first-ring)), and every kept cluster is a pair and a share
+built without the loose-island rule, as every generated mesh's is, **coarsens what is connected and
+seldom removes a piece**: a talus patch is a bed and a hundred loose stones and blocks, each a
+closed piece that the simplifier can shrink to a few triangles and no further, so a far ring of the
+forest's talus kept most of every patch's clusters (the measurement is on
+[rocks](rocks.md#a-deposit-past-the-first-ring)), and every kept cluster is a pair and a share
 of the mesh room whether or not it draws. The far form is the mesh as it can be drawn from far
 enough that a piece of it is under a pixel: **made from the mesh alone**, for any rigid mesh — an
 imported boulder and a generated talus alike — and carried in its container, so no generator is

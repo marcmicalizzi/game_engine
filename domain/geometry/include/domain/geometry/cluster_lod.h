@@ -146,6 +146,11 @@ struct ClusterLodOptions {
   // surface is built exactly as before, and so is every heightfield (`up`). False is the build
   // before the rule, byte for byte.
   //
+  // A part of the source that is **closed**, a wall, a beam, a stone, grows only inside the box of
+  // its group, and the level's error is at least the sum of the moves its corners have made
+  // (G351; geometry.md, "A closed part stays inside its group's box"). An open part, which a leaf
+  // card is, has neither.
+  //
   // **Off by default, and on for every imported mesh** (`imported_lod_options`, which the content
   // build and the renderer's import both go through). A generator that calls this builder was
   // shaped against the old behaviour and has to be measured before it takes the rule (geometry.md
@@ -210,6 +215,15 @@ struct AggregateStats {
   u32 vertices_added = 0;    // the grown islands' corners: positions no source vertex has
   u32 errors_raised =
       0;  // regular or sloppy results raised to the extent of an island they removed
+  // The source's own parts, counted once a build and not a level: closed when every edge joins two
+  // triangles whose third corners differ, open for one edge that does not.
+  u32 closed_parts = 0;
+  u32 open_parts = 0;
+  u32 closed_grown = 0;  // of `islands_grown`: held to its group's box, its moves added up
+  u32 closed_left = 0;   // pairs left as they were, the closed survivor having no room to grow
+  // Groups whose error is under the sum of the moves of an **open** island's corner: the error a
+  // cut goes by says less than that corner has moved. Counted, and nothing done about it.
+  u32 open_short = 0;
 };
 
 // What the heightfield guard saw during one build (`ClusterLodOptions::up`), counted by the

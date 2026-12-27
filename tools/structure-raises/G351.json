@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G351",
+  "reason": "geometry.md takes the rule for a closed part in the loose-island section: how a part is found closed, the box, the sum of its moves, what the sum does not cover, what a mixed group changes and the counts; apps.md names the summary's count",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 33,
+    "page:docs/subsystems/geometry.md": 5504
+  }
+}
