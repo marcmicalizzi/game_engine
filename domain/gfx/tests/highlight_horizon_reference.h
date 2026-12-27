@@ -184,6 +184,11 @@ inline double surface_share(double alpha, double v) { return horizon_split(alpha
 // divided by Sn, since the lobe that is left is less than one. Exact for a surface facing up
 // (1, nothing under it is sky) and one facing down (0, all of it is), at every alpha, and as alpha
 // goes to 0 with the mirror over the surface. Between them it is a guess that can leave 0..1.
+//
+// **Refused, and kept so that the table says why.** The clamp hides a wrong formula: at roughness
+// 0.6, n.v 0.1, a wall and up 120 degrees round from the eye it is 1.37 before the clamp, where the
+// lobe summed is 0.750. The part under the surface lies near grazing on the side away from the eye,
+// and a lobe about -N has lost that side. So its mean, which looks good, is not to be chosen on.
 inline double horizon_split_own(double alpha, double v, double a, double y) {
   const double sn = surface_share(alpha, v);
   return brdf_ref::clamp01((horizon_split(alpha, v, a, y) - (1.0 - sn) * 0.5 * (1.0 - a)) / sn);
@@ -272,6 +277,18 @@ inline double horizon_split_overlap_blended(double alpha, double v, double a, do
 inline double horizon_wide(double alpha, double v, double a, double y) {
   const Leaned d = lean(alpha, v, a, y);
   return horizon_split(alpha / (1.0 + alpha), d.normal, a, d.up);
+}
+
+// The overlap, widened the same way: the same lobe about D, cut by the surface's plane as well,
+// with N.D and D.U in the places of v and y. That gives it the ends `horizon_wide` has and the one
+// it lacks. At alpha 1, D is N, so the surface's plane is the lobe's own and cuts nothing off (`qz`
+// is 1), and what is left is S about N, 1/2 (1 + a) as above. Facing up, D.U is N.D, the two
+// horizons are one plane and the share is 1 at every alpha; facing down they are opposite and it is
+// 0. As alpha goes to 0, D goes to R and the width to 2 alpha: the overlap's own terms. Between the
+// ends it is no more derived than `horizon_wide` is.
+inline double horizon_wide_overlap(double alpha, double v, double a, double y) {
+  const Leaned d = lean(alpha, v, a, y);
+  return horizon_split_overlap(alpha / (1.0 + alpha), d.normal, a, d.up);
 }
 
 // ---- the stretched cosine lobe, summed ---------------------------------------------------------
