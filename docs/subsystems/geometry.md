@@ -528,9 +528,9 @@ to 4.1, 1.3 and 8.0 m outside the house. The fifth, a church's roof of 53,737 tr
 materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the
 triangle, 1.9 m outside at the worst. What keeps the houses and the roof inside today is
 `--no-loose-islands`, 0 m outside for all four, whose coarsest cuts are 363, 473, 406 and 333
-triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs little where it is asked for: 19 to 119 ms
-summed over the parts of three of these files, 2.5 to 6 % of their builds (a debug build beside
-other work, three runs each, so an upper bound).
+triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs little where
+it is asked for: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 % of their
+builds (a debug build beside other work, three runs each, so an upper bound).
 
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
 quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
