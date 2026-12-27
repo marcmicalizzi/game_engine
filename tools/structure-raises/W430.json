@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W430",
+  "reason": "The reach census: a call and a summary field in engine-view's census pass, and what it counts, traces and leaves out on the pages of the modules that hold it",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 2,
+    "engine_view.run_offscreen.lines": 2,
+    "page:docs/subsystems/renderer.md": 1001,
+    "page:docs/subsystems/apps.md": 427,
+    "page:docs/subsystems/gfx.md": 102,
+    "page:docs/subsystems/geometry.md": 123
+  }
+}
