@@ -1,6 +1,6 @@
 # placement_check
 
-Layer: domain. Status (2026-12-26): the library is built, with the search for neighbours that took the place of its first (G319), and its cases pass with MSVC in a debug build; its bench has run in a release build. Neither Clang nor GCC has built that search yet (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
+Layer: domain. Status (2026-12-27): the library is built, with the search for neighbours that took the place of its first (G319), and its cases pass with MSVC and Clang in debug builds and GCC in a release build, the search's pinned counts the same on all three; its bench has run in a release build (roadmap G19, and the first of A17's validators; [plan 07 §7.4](../plan/07-content-pipeline.md#74-validation-rules-automatic), [plan 06 §6.6](../plan/06-agent-tooling.md#66-introspection)). Nothing calls it yet: the reader that makes boxes of a scene's placements is the next piece of work, and the protocol method comes later ([below](#not-yet)).
 
 ## Purpose
 
