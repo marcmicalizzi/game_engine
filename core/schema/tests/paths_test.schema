@@ -20,7 +20,8 @@ struct Part @version(1) {
   parts: Part[]
 }
 
-/// A type that names itself twice and holds no path: asked whether it can, the answer comes at once.
+/// A type that names itself twice and holds no path: asked whether it can, the answer comes at
+/// once.
 struct Fork @version(1) {
   name: string
   left: Fork[]

@@ -2979,10 +2979,10 @@ struct SubjectState @version(1) {
   /// place its roots do not admit), as they were spelled: never opened.
   outside: string[]
   /// The digest compares with another host's: this host has registered the type of every record it
-  /// covers, so it knows which files they name, and every file the subject names was read and hashed
-  /// here, or is honestly not there. False when `not_comparable` is not empty, and then `same` is
-  /// false and a close carrying a digest is refused (`subject not readable here`), never called
-  /// "subject moved".
+  /// covers, so it knows which files they name, and every file the subject names was read and
+  /// hashed here, or is honestly not there. False when `not_comparable` is not empty, and then
+  /// `same` is false and a close carrying a digest is refused (`subject not readable here`), never
+  /// called "subject moved".
   comparable: bool = false
   /// What keeps this host from comparing, as answered: every entry of `outside`, every name a glTF
   /// of the subject names that was not followed (its URI's rule, the stored path's text rules or
