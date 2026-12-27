@@ -9,6 +9,8 @@
 // `authored` generator, as every streamed load does.
 #include "../src/far_forest_build.h"
 
+#include <core/json/json.h>
+#include <core/schema/json_reflect.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/cluster_cull.h>
@@ -24,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <schemas/scene.h>
 #include <span>
 #include <string>
 
@@ -47,10 +50,16 @@ geometry::LodFormCut cut_at(f32 distance_m) {
   return cut;
 }
 
-// A closed block 4 m square and 6 m tall, its faces lightly swelled between their edges: `fine`
-// quads a side at the finest, and a coarsest level of `coarse` a side that says it stands
-// `error_m` off the block.
-void make_block(u32 fine, u32 coarse, f32 error_m, geometry::ClusterLodMesh& out) {
+// A coarser level of a block: its quads a side, and how far off the block it says it stands.
+struct BlockLevel {
+  u32 quads = 1;
+  f32 error_m = 0.0f;
+};
+
+// A closed block 4 m square and 6 m tall, its faces lightly swelled between their edges: 16 quads a
+// side at the finest, then `levels`, each coarser and farther off than the one before.
+void make_block(std::span<const BlockLevel> levels, geometry::ClusterLodMesh& out) {
+  constexpr u32 fine = 16;
   struct Face {
     Vec3 corner;
     Vec3 u;
@@ -69,7 +78,7 @@ void make_block(u32 fine, u32 coarse, f32 error_m, geometry::ClusterLodMesh& out
   Vector<Vec3> normals;
   Vector<Vec2> uvs;
   Vector<u32> finest;
-  Vector<u32> coarsest;
+  Vector<Vector<u32>> coarser(static_cast<u32>(levels.size()));
   const u32 row = fine + 1;
   for (const Face& face : faces) {
     const u32 base = positions.size();
@@ -95,21 +104,29 @@ void make_block(u32 fine, u32 coarse, f32 error_m, geometry::ClusterLodMesh& out
         }
     };
     quads(1, finest);
-    quads(fine / coarse, coarsest);
+    for (u32 k = 0; k < coarser.size(); ++k)
+      quads(fine / levels[k].quads, coarser[k]);
   }
   geometry::AttributeSource attributes;
   attributes.normals = std::span<const Vec3>(normals.data(), normals.size());
   attributes.uvs = std::span<const Vec2>(uvs.data(), uvs.size());
-  geometry::ClusterLodLevel level;
-  level.indices = std::span<const u32>(coarsest.data(), coarsest.size());
-  level.error = error_m;
+  Vector<geometry::ClusterLodLevel> stated(coarser.size());
+  for (u32 k = 0; k < coarser.size(); ++k) {
+    stated[k].indices = std::span<const u32>(coarser[k].data(), coarser[k].size());
+    stated[k].error = levels[k].error_m;
+  }
   std::string error;
   REQUIRE_MESSAGE(geometry::build_cluster_lod_levels(
                       std::span<const Vec3>(positions.data(), positions.size()),
                       std::span<const u32>(finest.data(), finest.size()),
-                      std::span<const geometry::ClusterLodLevel>(&level, 1),
+                      std::span<const geometry::ClusterLodLevel>(stated.data(), stated.size()),
                       geometry::ClusterLodOptions{}, out, &error, attributes),
                   error);
+}
+// The same with one coarser level.
+void make_block(u32 quads, f32 error_m, geometry::ClusterLodMesh& out) {
+  const BlockLevel level{quads, error_m};
+  make_block(std::span<const BlockLevel>(&level, 1), out);
 }
 
 // What the roots of `dag` are, and how many the engine's rule refuses at `distance_m` for an
@@ -241,8 +258,8 @@ struct Mixed {
 void make_mixed(Mixed& out) {
   geometry::ClusterLodMesh passing;
   geometry::ClusterLodMesh failing;
-  make_block(16, 1, k_fit_true_error_m, passing);
-  make_block(16, 1, k_fit_false_error_m, failing);
+  make_block(1, k_fit_true_error_m, passing);
+  make_block(1, k_fit_false_error_m, failing);
   const Roots good = roots_at(passing, k_fit_hand_off_m, 1.0f);
   const Roots bad = roots_at(failing, k_fit_hand_off_m, 1.0f);
   REQUIRE_MESSAGE(good.count > 0, "the passing block has roots");
@@ -270,7 +287,7 @@ TEST_CASE("far forest fit: a mesh whose roots pass is merged to the same bytes e
   const test::TempDir tmp("renderer_far_fit_pass");
   REQUIRE(tmp.ok());
   geometry::ClusterLodMesh block;
-  make_block(16, 1, k_fit_true_error_m, block);
+  make_block(1, k_fit_true_error_m, block);
   const Roots roots = roots_at(block, k_fit_hand_off_m, 1.0f);
   REQUIRE_MESSAGE(roots.count > 0, "the block has roots");
   REQUIRE_MESSAGE(roots.refused == 0, "and every one passes at the hand-off's distance");
@@ -380,7 +397,7 @@ TEST_CASE("far forest fit: a mesh whose roots fail is counted, and stands for it
 
 TEST_CASE("far forest fit: a mesh over the triangle limit is counted, and drawn only when asked") {
   geometry::ClusterLodMesh block;
-  make_block(16, 8, k_fit_true_error_m, block);
+  make_block(8, k_fit_true_error_m, block);
   const Roots roots = roots_at(block, k_fit_hand_off_m, 1.0f);
   REQUIRE_MESSAGE(roots.triangles > k_far_max_triangles, "the coarsest form is over the limit");
   REQUIRE_MESSAGE(roots.refused == 0, "and its error is no reason to leave it out");
@@ -423,7 +440,7 @@ TEST_CASE("far forest fit: the distance is taken into the mesh's units by its la
   // Half a metre passes at 1,000 m; on a mesh placed at three times its size it is a metre and a
   // half, and does not.
   geometry::ClusterLodMesh block;
-  make_block(16, 1, k_fit_true_error_m, block);
+  make_block(1, k_fit_true_error_m, block);
   REQUIRE_MESSAGE(roots_at(block, k_fit_hand_off_m, 1.0f).refused == 0, "it passes at its size");
   const Roots large = roots_at(block, k_fit_hand_off_m, 3.0f);
   REQUIRE_MESSAGE(large.refused == large.count, "and fails at three times it");
@@ -550,9 +567,18 @@ void write_block(const test::TempDir& tmp, const char* name, const geometry::Clu
   REQUIRE_MESSAGE(geometry::write_cluster_file(tmp.file(name), file, &error), error);
 }
 
+// The triangles of every cluster of a loaded mesh, all its levels.
+u32 triangles_of(const SceneData& scene, u32 mesh) {
+  const geometry::ClusterMeshPart& part = scene.parts[mesh];
+  u32 triangles = 0;
+  for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c)
+    triangles += scene.lod.mesh.clusters[c].triangle_count;
+  return triangles;
+}
+
 }  // namespace
 
-TEST_CASE("far forest fit: a streamed load asks at its outermost ring's edge, off by default") {
+TEST_CASE("far forest fit: a streamed load stands in the outermost ring's form, off by default") {
   if (scene_gen::GeneratorRegistry::global().find_placement("authored") == nullptr) {
     MESSAGE("no authored generator in this build");
     return;
@@ -563,11 +589,17 @@ TEST_CASE("far forest fit: a streamed load asks at its outermost ring's edge, of
   // tiles less half a tile's diagonal and the quarter tile of a step between two updates
   // (`ring_floor_m`).
   constexpr f32 k_edge_m = (9.0f - 0.70710678f - 0.25f) * 32.0f;
+  constexpr f32 k_last_ring_m = (4.0f - 0.70710678f - 0.25f) * 32.0f;  // that ring's own floor
   geometry::ClusterLodMesh passing;
   geometry::ClusterLodMesh failing;
-  make_block(16, 1, 0.1f, passing);
-  make_block(16, 1, 3.0f, failing);
-  REQUIRE_MESSAGE(roots_at(passing, k_edge_m, 1.0f).refused == 0, "a tenth of a metre passes");
+  make_block(1, 0.15f, passing);
+  // Five centimetres are half a pixel from the outermost ring and several from the one inside it,
+  // so the outermost draws the block from its middle level up and the inner ones draw it finer.
+  const BlockLevel failing_levels[] = {{8, 0.05f}, {1, 3.0f}};
+  make_block(std::span<const BlockLevel>(failing_levels, 2), failing);
+  REQUIRE_MESSAGE(roots_at(passing, k_edge_m, 1.0f).refused == 0, "fifteen centimetres pass");
+  REQUIRE_MESSAGE(roots_at(passing, k_last_ring_m, 1.0f).refused > 0,
+                  "and would not at the outermost ring's inner edge");
   const Roots bad = roots_at(failing, k_edge_m, 1.0f);
   REQUIRE_MESSAGE(bad.count > 0, "the other block has roots");
   REQUIRE_MESSAGE(bad.refused == bad.count, "and three metres fail");
@@ -617,16 +649,39 @@ TEST_CASE("far forest fit: a streamed load asks at its outermost ring's edge, of
   CHECK(on.instances.size() == off.instances.size() + 1u);
   CHECK(on.parts.size() + 1u == off.parts.size());
   REQUIRE(on.streamed.size() == 1u);
+  // What each ring draws the failing block as, from the set the world streams: the file's second
+  // instance (id 2) is one of it.
+  const StreamedPlacements& entry = on.streamed[0];
+  scene::AuthoredSet set;
+  schema::ReadContext context;
+  REQUIRE(schema::from_json(set, entry.params, context));
+  REQUIRE(set.instances.size() == 3u);
+  REQUIRE(set.instances[1].id == 2u);
+  REQUIRE(set.instances[1].forms < set.forms.size());
+  const auto& ring_forms = set.forms[set.instances[1].forms].rings;
+  REQUIRE(ring_forms.size() == 3u);
+  u32 ring_mesh[3] = {};
+  for (u32 r = 0; r < 3; ++r) {
+    REQUIRE(ring_forms[r] < entry.meshes.size());
+    ring_mesh[r] = entry.meshes[ring_forms[r]];
+    REQUIRE(ring_mesh[r] < on.parts.size());
+  }
+  REQUIRE_MESSAGE(ring_mesh[0] == 1u, "the innermost ring draws the block itself");
+  REQUIRE_MESSAGE(ring_mesh[2] != ring_mesh[0], "the outermost ring's form is a cut of its own");
+  REQUIRE_MESSAGE(ring_mesh[2] != ring_mesh[1], "and not the form of the ring inside it");
+  REQUIRE_MESSAGE(triangles_of(on, ring_mesh[2]) < triangles_of(on, ring_mesh[0]),
+                  "the outermost ring's form has fewer triangles than the innermost's");
+  REQUIRE_MESSAGE(triangles_of(on, ring_mesh[2]) < triangles_of(on, ring_mesh[1]),
+                  "and than the ring's inside it");
   u32 tinted = 0;
   for (const FarStandIn& stand : on.far_forest.stand_ins) {
     CAPTURE(stand.instance);
     REQUIRE(stand.instance < on.instances.size());
     CHECK(on.instances[stand.instance].mesh == stand.mesh);
-    // The form is the outermost ring's: a cut of the failing mesh the tail already draws.
+    // The form is the outermost ring's, of the failing block: no other ring's.
+    CHECK(stand.mesh == ring_mesh[2]);
     REQUIRE(stand.mesh < on.form_source.size());
     CHECK(on.form_source[stand.mesh] == 1u);
-    CHECK(std::find(on.streamed[0].meshes.begin(), on.streamed[0].meshes.end(), stand.mesh) !=
-          on.streamed[0].meshes.end());
     CHECK(gfx::instance_tint_code(on.instances[stand.instance]) == stand.tint);
     tinted += stand.tint != 0 ? 1u : 0u;
   }
