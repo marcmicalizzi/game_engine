@@ -3616,8 +3616,11 @@ std::string not_checked_text(const TissueReport& report) {
     nodes_total += r.nodes;
     if (r.checked()) continue;
     nodes += r.nodes;
-    names += (names.empty() ? "" : ", ") + r.region + " (" + std::to_string(r.nodes_past) +
-             " of its " + std::to_string(r.nodes) + " nodes too far from the origin)";
+    std::string why = r.why;
+    if (r.nodes_past > 0)
+      why = std::to_string(r.nodes_past) + " of its " + std::to_string(r.nodes) +
+            " nodes too far from the origin";
+    names += (names.empty() ? "" : ", ") + r.region + " (" + why + ")";
   }
   if (names.empty()) return {};
   return "not checked: the thickness of " + std::to_string(regions_not_checked(report)) + " of " +
@@ -3632,11 +3635,13 @@ JsonValue rows_json(const TissueReport& report) {
   u64 nodes = 0;
   u64 nodes_total = 0;
   JsonValue names = JsonValue::array();
+  JsonValue reasons = JsonValue::array();
   for (const RegionReach& r : report.reach) {
     nodes_total += r.nodes;
     if (r.checked()) continue;
     nodes += r.nodes;
     names.push_back(JsonValue(r.region));
+    reasons.push_back(JsonValue(r.why));
   }
   JsonValue not_checked = JsonValue::object();
   not_checked.set("regions", JsonValue(regions_not_checked(report)));
@@ -3644,6 +3649,7 @@ JsonValue rows_json(const TissueReport& report) {
   not_checked.set("nodes", JsonValue(nodes));
   not_checked.set("nodes_total", JsonValue(nodes_total));
   not_checked.set("names", std::move(names));
+  not_checked.set("reasons", std::move(reasons));
   out.set("not_checked", std::move(not_checked));
   JsonValue rows = JsonValue::array();
   for (const ValidationRow& r : report.rows) {

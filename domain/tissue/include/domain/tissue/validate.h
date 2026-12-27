@@ -15,10 +15,12 @@
 // diagnostic, the acceptance record). `engine-content tissue validate` exits 1 when any error row
 // fails.
 //
-// **A region too far to measure is not a pass.** One too far from the origin for its thickness to
-// be measured is skipped, and beside that row the report keeps which regions were and how much of
-// the body they are (`reach`): `validate` exits 4 when there is one and no error row failed. A row
-// skipped for any other reason is not in `reach` as unchecked and leaves the exit as it was.
+// **A thickness that was not checked is not a pass.** A region a thickness field names is not
+// checked when it is too far from the origin, its reference surface is curved, or its law is not
+// one this build evaluates. Its row is skipped, and the report keeps which regions were, why, and
+// how much of the body they are (`reach`): `validate` exits 4 when there is one and no error row
+// failed. A row skipped for any other reason is not in `reach` as unchecked and leaves the exit as
+// it was.
 //
 // **The report is the numbers the rows stand on**, grouped by region, frame, binding and state, in
 // millimetres and millilitres, because that is how the reviews state them: `engine-content tissue
@@ -67,14 +69,16 @@ struct ValidateOptions {
   std::string cage_source_sha256;
 };
 
-// A region whose thickness was to be measured (`fat.thickness_ripple`), and how many of its nodes
-// have a coordinate at or past the distance from the origin the measure's tolerance holds to. One
-// is enough for the whole region: nothing of it is measured then.
+// A region whose thickness was to be measured (`fat.thickness_ripple`), and why it was not checked:
+// "position error" (a node at or past the distance from the origin the measure's tolerance holds
+// to), "curved reference surface" or "law not evaluated", and empty where it was. One such node,
+// one turn of the surface, or one of several fields is enough for the whole region.
 struct RegionReach {
   std::string region;
   u32 nodes = 0;
-  u32 nodes_past = 0;
-  bool checked() const noexcept { return nodes_past == 0; }
+  u32 nodes_past = 0;  // the nodes past the distance; zero under the other reasons
+  std::string why;
+  bool checked() const noexcept { return why.empty(); }
 };
 
 struct TissueReport {
@@ -88,15 +92,16 @@ struct TissueReport {
 // Runs every validator over a definition read from an interchange or a container.
 void validate_tissue(const TissueFile& file, const ValidateOptions& options, TissueReport& out);
 
-// How many regions of `report.reach` were too far to be checked.
+// How many regions of `report.reach` were not checked.
 u32 regions_not_checked(const TissueReport& report) noexcept;
-// Which regions were too far to be checked and how much of the total they are, in one line without
-// its newline; empty when none was.
+// Which regions were not checked, why, and how much of the total they are, in one line without its
+// newline; empty when all were.
 std::string not_checked_text(const TissueReport& report);
 
 // {"errors", "warnings", "not_checked": {"regions", "regions_total", "nodes", "nodes_total",
-// "names"}, "rows": [...]} and, with the numbers, {"rows", "numbers", ...}. `not_checked` is
-// always there, its counts zero when no region was too far.
+// "names", "reasons"}, "rows": [...]} and, with the numbers, {"rows", "numbers", ...}.
+// `not_checked` is always there, its counts zero when every region of `reach` was checked; `names`
+// and `reasons` go together, one of each a region.
 JsonValue rows_json(const TissueReport& report);
 JsonValue report_json(const TissueReport& report);
 

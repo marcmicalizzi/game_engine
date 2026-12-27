@@ -2,11 +2,11 @@
 // synthetic definition written as an interchange, imported into a container, described, validated
 // and reported, one JSON line each; a broken block or a broken contract refused with exit 1; the
 // capability line; the layered model's fixtures, and a capability failure as exit 3 that the
-// fixture mode never matches; a body part of which is too far from the origin to be checked, as
-// exit 4 with what was not checked named; a runtime cage derived from a ten-node body and measured
-// against it;
-// and the authoring side's native supine fixtures, where the machine has them, reading row for row
-// as they always have and each giving the runtime cage the experiment page records.
+// fixture mode never matches; a body whose thickness was not checked (too far from the origin, over
+// a curved reference surface, or under a law not evaluated), as exit 4 with what was not checked
+// named; a runtime cage derived from a ten-node body and measured against it; and the authoring
+// side's native supine fixtures, where the machine has them, reading row for row as they always
+// have and each giving the runtime cage the experiment page records.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <domain/tissue/sha256.h>
@@ -422,6 +422,49 @@ f32 move_slab_along_x(tissue::TissueFile& slab, f32 by) {
   return furthest;
 }
 
+// Moves two edge nodes of a layered slab's lower surface, of edges end to end along its middle,
+// one down and one up by `by` metres, in the construction and every state alike, and the certified
+// state's hash with them. Each edge's two faces are as large as the other's, so what one adds to
+// the cells' volume the other takes away, in the same depot, and the mass ledger holds.
+void bend_lower_surface(tissue::TissueFile& slab, f32 by) {
+  const tissue::TissueBlock* construction = slab.find("fat.nodes");
+  REQUIRE(construction != nullptr);
+  u32 bent[2] = {~0u, ~0u};
+  for (u32 i = 0; i < construction->count; ++i) {
+    Vec3 p;
+    std::memcpy(&p, construction->bytes.data() + i * sizeof(Vec3), sizeof(Vec3));
+    if (std::fabs(p.y) > 1.0e-6f || std::fabs(p.z) > 1.0e-6f) continue;
+    if (std::fabs(p.x - 0.01f) < 1.0e-6f) bent[0] = i;
+    if (std::fabs(p.x - 0.03f) < 1.0e-6f) bent[1] = i;
+  }
+  REQUIRE(bent[0] != ~0u);
+  REQUIRE(bent[1] != ~0u);
+  for (const char* name : {"fat.nodes", "state.rest", "state.reference", "state.compressed"}) {
+    tissue::TissueBlock* block = nullptr;
+    for (tissue::TissueBlock& one : slab.blocks)
+      if (one.name == name) block = &one;
+    REQUIRE(block != nullptr);
+    for (u32 k = 0; k < 2; ++k) {
+      Vec3 p;
+      std::memcpy(&p, block->bytes.data() + bent[k] * sizeof(Vec3), sizeof(Vec3));
+      p.z += k == 0 ? -by : by;
+      std::memcpy(block->bytes.data() + bent[k] * sizeof(Vec3), &p, sizeof(Vec3));
+    }
+    tissue::seal_block(slab, *block);
+  }
+  slab.definition.certificates[0].state_sha256 =
+      tissue::sha256_hex(slab.find("state.reference")->bytes);
+}
+
+// The one reason a line's `not_checked` gives; empty when it gives none, or more than one.
+std::string reason_of(const JsonValue& share) {
+  const JsonValue* reasons = share.find("reasons");
+  if (reasons == nullptr || reasons->size() != 1) return {};
+  std::string_view reason;
+  (*reasons)[usize{0}].get_string(reason);
+  return std::string(reason);
+}
+
 }  // namespace
 
 TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line says how much") {
@@ -475,6 +518,7 @@ TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line 
     std::string_view name;
     (*names)[usize{0}].get_string(name);
     CHECK(name == "fat");
+    CHECK(reason_of(*share) == "position error");
 
     // A declaration of exactly this outcome matches it and still accepts no partial check.
     const std::string declared = tmp.file(std::string(body.name) + ".expected.json");
@@ -501,6 +545,85 @@ TEST_CASE("tissue: a body part of which was not checked is exit 4, and the line 
     run = content({"tissue", "validate", requiring, "--no-modes"});
     CHECK(run.exit_code == 1);
     CHECK(verdict_of(run.result, "definition.requirements") == "fail");
+  }
+}
+
+TEST_CASE("tissue: a field over a curved surface or under an unknown law is exit 4, and why") {
+  engine::test::TempDir tmp("content_tissue_not_evaluated");
+  const std::string dir = tmp.file("example");
+  REQUIRE(content({"tissue", "example", dir}).exit_code == 0);
+  tissue::TissueFile built;
+  std::string error;
+  REQUIRE_MESSAGE(tissue::read_tissue_file(dir + "/layered-slab.tissue", built, &error), error);
+  REQUIRE(built.find("fat.nodes") != nullptr);
+  const u64 nodes = built.find("fat.nodes")->count;
+  REQUIRE(built.definition.thickness_fields.size() == 1);
+  REQUIRE(built.definition.thickness_fields[0].region == "fat");
+  REQUIRE(built.definition.thickness_fields[0].law == "uniform-v1");
+  // The fixture requires fat.thickness_positive, which an unknown law skips too: that is a failed
+  // requirement and exit 1, so these bodies do not ask for it.
+  std::vector<std::string> rows;
+  for (const std::string& row : built.definition.requirements.rows)
+    if (row != "fat.thickness_positive") rows.push_back(row);
+  REQUIRE(rows.size() + 1 == built.definition.requirements.rows.size());
+  built.definition.requirements.rows.clear();
+  for (const std::string& row : rows)
+    built.definition.requirements.rows.push_back(row);
+
+  // Each skip beside its nearest neighbour that is checked. An edge node `bend` out of the plane, a
+  // centimetre from the nodes its chords run to, turns them by `bend` over that centimetre or more,
+  // and by no more than four times it; the row calls a surface flat to 1e-9 of a cosine.
+  struct Body {
+    const char* name;
+    f32 bend;
+    const char* law;
+    const char* reason;
+  };
+  constexpr f64 k_flat = 1.0e-9;
+  constexpr f64 k_chord_m = 0.01;
+  for (const Body& body : {Body{"nearly-flat", 5.0e-8f, "uniform-v1", ""},
+                           Body{"curved", 2.0e-5f, "uniform-v1", "curved reference surface"},
+                           Body{"known-law", 0.0f, "uniform-v1", ""},
+                           Body{"unknown-law", 0.0f, "sampled-v1", "law not evaluated"}}) {
+    INFO("the layered slab " << body.name << ", bent by " << body.bend << " m, law " << body.law);
+    const std::string reason = body.reason;
+    const bool skipped = !reason.empty();
+    const f64 slope = static_cast<f64>(body.bend) / k_chord_m;
+    if (reason == "curved reference surface") {
+      REQUIRE(1.0 - std::cos(slope) > k_flat);
+    } else {
+      REQUIRE(1.0 - std::cos(4.0 * slope) < k_flat);
+    }
+    tissue::TissueFile slab = built;
+    if (body.bend > 0.0f) bend_lower_surface(slab, body.bend);
+    slab.definition.thickness_fields[0].law = body.law;
+    const std::string file = tmp.file(std::string(body.name) + ".tissue");
+    REQUIRE_MESSAGE(tissue::write_tissue_file(file, slab, &error), error);
+
+    const u64 unchecked = skipped ? 1 : 0;
+    Run run = content({"tissue", "validate", file, "--no-modes"});
+    INFO(run.output);
+    CHECK(run.exit_code == (skipped ? k_exit_not_checked : 0));
+    CHECK(count(run.result, "errors") == 0);
+    CHECK(verdict_of(run.result, "fat.thickness_ripple") == (skipped ? "skipped" : "pass"));
+    const JsonValue* share = run.result.find("not_checked");
+    REQUIRE(share != nullptr);
+    CHECK(count(*share, "regions") == unchecked);
+    CHECK(count(*share, "regions_total") == 1);
+    CHECK(count(*share, "nodes") == unchecked * nodes);
+    CHECK(count(*share, "nodes_total") == nodes);
+    REQUIRE(share->find("names") != nullptr);
+    CHECK(share->find("names")->size() == unchecked);
+    CHECK(reason_of(*share) == reason);
+    if (!skipped) continue;
+
+    // Declared, it matches and is still not checked; the report judges nothing.
+    const std::string declared = tmp.file(std::string(body.name) + ".expected.json");
+    CHECK(content({"tissue", "validate", file, "--no-modes", "--write-expect", declared})
+              .exit_code == 0);
+    CHECK(content({"tissue", "validate", file, "--no-modes", "--expect", declared}).exit_code ==
+          k_exit_not_checked);
+    CHECK(content({"tissue", "report", file, "--no-modes"}).exit_code == 0);
   }
 }
 

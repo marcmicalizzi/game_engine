@@ -9,10 +9,10 @@
 //   tissue info <file.tissue>                       the header, every section (known or not) and
 //                                                   the definition's outline
 //   tissue validate <file.tissue|interchange.json>  every validator row; exit 1 on a failing error,
-//                                                   4 when a region is too far out to measure
+//                                                   4 when a field's thickness was not checked
 //       --expect <expected.json>                    the fixture mode: exit 0 exactly when the rows
 //                                                   that fail or are skipped are the declared ones
-//                                                   and no region is too far out to measure
+//                                                   and every field's thickness was checked
 //       --write-expect <expected.json>              write the declaration this run would match
 //   tissue report <file.tissue|interchange.json>    the rows and every number they stand on
 //   tissue capabilities                             what this build reads and evaluates, one line
@@ -37,12 +37,12 @@
 // matches it against a declared failure: a missing capability is not an expected physical failure.
 //
 // **Exit 4 is "not checked"**: no error row failed, or with --expect none that is not declared, and
-// a region with a thickness field is too far from the origin for it to be measured (validate.h,
-// RegionReach), so the body is neither passed nor failed. What was not checked and how much is in
-// the line's `not_checked` and in a sentence on stderr. A failed error row nobody declared is
-// exit 1 whatever else was not checked, and nothing accepts such a region: no flag, and no
-// declaration of the fixture mode. A row skipped for any other reason is not counted and is no
-// exit 4.
+// the thickness of a region a field names was not checked: too far from the origin, over a curved
+// reference surface, or under a law this build does not evaluate (validate.h, RegionReach). The
+// body is neither passed nor failed. What was not checked, why and how much is in the line's
+// `not_checked` and in a sentence on stderr. A failed error row nobody declared is exit 1 whatever
+// else was not checked, and nothing accepts such a region: no flag, and no declaration of the
+// fixture mode. A row skipped for any other reason is not counted and is no exit 4.
 #include "content_commands.h"
 
 #include <core/base/types.h>
@@ -85,13 +85,13 @@ const char* k_tissue_usage =
     "  info <file.tissue>                       header, sections and the definition's outline\n"
     "  validate <file.tissue|interchange.json>  every validator row as one JSON line; exit 1 when\n"
     "                                           an error row fails, 4 when none does and a\n"
-    "                                           region is too far out to measure\n"
+    "                                           field's thickness was not checked\n"
     "      --no-modes   skip transferring each binding under the other two normal modes\n"
     "      --expect <expected.json>\n"
     "                   the fixture mode: exit 0 exactly when the rows that fail or are skipped\n"
     "                   are the ones the file declares, whatever their severity; every\n"
     "                   difference is printed to stderr and in the line's \"expect\"; 4 when they\n"
-    "                   are and a region is too far out to measure\n"
+    "                   are and a field's thickness was not checked\n"
     "      --write-expect <expected.json>\n"
     "                   write the declaration this run would match, for review; exit 0\n"
     "      --source <reference.tissue>\n"
@@ -133,9 +133,10 @@ const char* k_tissue_usage =
     "exit 3 is a capability failure: the file requires what this build does not have, or the\n"
     "declaration names a row it does not implement; never a validation result.\n"
     "exit 4 is not checked: no error row failed, or with --expect none that is not declared, and\n"
-    "a region is too far from the origin for its thickness to be measured; the line's\n"
-    "\"not_checked\" names it and says how much of the body. A row skipped for any other reason\n"
-    "is not counted there.\n";
+    "the thickness of a region a field names was not checked: too far from the origin, over a\n"
+    "curved reference surface, or under a law this build does not evaluate. The line's\n"
+    "\"not_checked\" names it, the reason and how much of the body. A row skipped for any other\n"
+    "reason is not counted there.\n";
 
 int usage(const char* message) {
   if (message != nullptr) std::fprintf(stderr, "engine-content tissue: %s\n", message);

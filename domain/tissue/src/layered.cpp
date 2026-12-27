@@ -1169,6 +1169,27 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
     r.verdict = Verdict::skipped;
     r.note = std::move(why);
   };
+  // What the report says of the whole body: each region once, whatever fields it carries, and not
+  // checked when any of them was not. `why` is empty for a field that was; the first reason stands
+  // for the region, and each field's own row carries its own.
+  const auto reach = [&](const char* why, u32 nodes_past) {
+    const u32 nodes = static_cast<u32>(region->nodes.size());
+    RegionReach* found = nullptr;
+    for (RegionReach& one : w_.report.reach)
+      if (one.region == field.region) found = &one;
+    if (found == nullptr) {
+      w_.report.reach.push_back(RegionReach{field.region, nodes, 0, std::string()});
+      found = &w_.report.reach.back();
+    }
+    if (*why == '\0') return;
+    if (found->checked()) {
+      found->why = why;
+      found->nodes_past = nodes_past;
+    }
+    r.value.set("not_checked", JsonValue(why));
+    r.value.set("nodes", JsonValue(nodes));
+    r.value.set("nodes_not_checked", JsonValue(nodes));
+  };
   const i32 si = find_surface(m_, field.surface);
   if (region == nullptr || !region->ok) return skip("the field's region does not resolve");
   if (si < 0 || !m_.surfaces[si].ok || m_.surfaces[si].def->region != field.region)
@@ -1190,6 +1211,7 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
     lowest = mean * (1.0 - d);
     highest = mean * (1.0 + d);
   } else if (field.law != "uniform-v1") {
+    reach("law not evaluated", 0);
     return skip("law '" + field.law + "' is not one this build evaluates");
   }
   if (!(lowest > 0.0) || !std::isfinite(highest))
@@ -1215,17 +1237,10 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
     }
     past += out >= k_position_reach_m ? 1u : 0u;
   }
-  // What the report says of the whole body: each region once, whatever fields it carries.
-  bool counted = false;
-  for (const RegionReach& one : w_.report.reach)
-    counted = counted || one.region == field.region;
-  if (!counted) w_.report.reach.push_back(RegionReach{field.region, n, past});
   r.value.set("farthest_coordinate_mm", number(farthest * k_mm));
   r.value.set("checked_below_mm", number(k_position_reach_m * k_mm));
   if (farthest >= k_position_reach_m) {
-    r.value.set("not_checked", JsonValue("position error"));
-    r.value.set("nodes", JsonValue(n));
-    r.value.set("nodes_not_checked", JsonValue(n));
+    reach("position error", past);
     r.value.set("nodes_past_the_distance", JsonValue(past));
     return skip("not checked: node " + str(farthest_node) + " of region " + field.region + " at " +
                 xyz(d3(x[farthest_node])) + " is " + mm(farthest) +
@@ -1234,6 +1249,7 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
                 mm(k_position_reach_m) + ": none of the region's " + str(n) +
                 " nodes is checked, " + str(past) + " of them past it (roadmap C84)");
   }
+  reach("", 0);
   const Vector<u32> own = chords(s);
   // The surface's chords by their sorted nodes, and its rim: the chord edges used once.
   struct Key {
@@ -1439,13 +1455,15 @@ void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* regi
   // not the chords', so a field that is not flat throughout is skipped (and says so) unless a
   // node that could be measured already failed. A surface that is all rim has nothing to measure.
   if (r.verdict != Verdict::fail) {
-    if (turning > 0)
+    if (turning > 0) {
+      reach("curved reference surface", 0);
       skip("the reference surface turns at " + str(turning) + " of its " +
            str(turning + static_cast<u32>(realized.size())) +
            " nodes off its rim: a curved surface's normal and its far face are not the chords', "
            "and the curved evaluation is not built");
-    else if (realized.empty())
+    } else if (realized.empty()) {
       skip("the reference surface has no node off its rim: nothing is measured");
+    }
   }
   if (realized.empty()) return;
   r.value.set("realized_min_mm", number(least * k_mm));

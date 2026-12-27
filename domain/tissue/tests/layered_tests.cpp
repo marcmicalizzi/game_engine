@@ -532,6 +532,18 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     INFO(expectation_text(result));
     CHECK(result.matched());
   };
+  // The report's one region, fat, is not checked for `why`, with all of its nodes.
+  const auto not_checked_for = [](const TissueReport& report, const std::string& why, u32 nodes) {
+    REQUIRE(report.reach.size() == 1);
+    CHECK(report.reach[0].region == "fat");
+    CHECK(report.reach[0].why == why);
+    CHECK(report.reach[0].nodes == nodes);
+    CHECK(report.reach[0].nodes_past == 0);
+    CHECK(regions_not_checked(report) == 1);
+    CHECK(not_checked_text(report) ==
+          "not checked: the thickness of 1 of 1 regions, " + std::to_string(nodes) + " of " +
+              std::to_string(nodes) + " nodes: fat (" + why + ")");
+  };
   const char* k_ripple_alone = R"({
     "format": "astra.tissue.expected-failures.v1",
     "failures": [{"id": "fat.thickness_ripple", "subject": "thickness field fat",
@@ -669,6 +681,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     CHECK(r->verdict == Verdict::skipped);
     CHECK(r->note.find("the reference surface turns at") != std::string::npos);
     CHECK(number_of(*r, "nodes_where_the_surface_turns") > 0.0);
+    not_checked_for(report, "curved reference surface", nodes.size());
   }
 
   SUBCASE("a reference surface that is all rim is skipped, and the note blames no curvature") {
@@ -737,6 +750,7 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     REQUIRE(report.reach.size() == 1);
     CHECK(report.reach[0].region == "fat");
     CHECK(report.reach[0].nodes_past == 0);
+    CHECK(report.reach[0].why.empty());
     CHECK(regions_not_checked(report) == 0);
     CHECK(not_checked_text(report).empty());
   }
@@ -818,11 +832,14 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     JsonValue share = JsonValue::object();
     JsonValue names = JsonValue::array();
     names.push_back(JsonValue("far"));
+    JsonValue reasons = JsonValue::array();
+    reasons.push_back(JsonValue("position error"));
     share.set("regions", JsonValue(1u));
     share.set("regions_total", JsonValue(u64{2}));
     share.set("nodes", JsonValue(u64{each}));
     share.set("nodes_total", JsonValue(u64{each} * 2));
     share.set("names", std::move(names));
+    share.set("reasons", std::move(reasons));
     const JsonValue line = rows_json(report);
     REQUIRE(line.find("not_checked") != nullptr);
     CHECK(write_json(*line.find("not_checked")) == write_json(share));
@@ -835,5 +852,24 @@ TEST_CASE("layered: the thickness a field's cells realize is held to its law") {
     const ValidationRow* r = row_of(report);
     CHECK(r->verdict == Verdict::skipped);
     CHECK(r->note == "law 'sampled-v1' is not one this build evaluates");
+    not_checked_for(report, "law not evaluated", fixture::read<Vec3>(slab, "fat.nodes").size());
+  }
+
+  SUBCASE("a region with two fields, one of them not checked, is counted once and not checked") {
+    for (const u32 unknown : {0u, 1u}) {
+      INFO("field " << unknown << " of the region has a law this build does not evaluate");
+      TissueFile slab = make_layered_slab();
+      ThicknessField second = slab.definition.thickness_fields[0];
+      second.name = "again";
+      slab.definition.thickness_fields.push_back(second);
+      slab.definition.thickness_fields[unknown].law = "sampled-v1";
+      const TissueReport report = validated(slab);
+      const ValidationRow* one = row_of(report);
+      const ValidationRow* two = find(report, "fat.thickness_ripple", "thickness field again");
+      REQUIRE(two != nullptr);
+      REQUIRE(one->verdict == (unknown == 0 ? Verdict::skipped : Verdict::pass));
+      REQUIRE(two->verdict == (unknown == 1 ? Verdict::skipped : Verdict::pass));
+      not_checked_for(report, "law not evaluated", fixture::read<Vec3>(slab, "fat.nodes").size());
+    }
   }
 }
