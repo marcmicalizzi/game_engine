@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G353",
+  "reason": "geometry.md takes a section on a group whose simplification comes back empty: why the simplifier returns nothing, that the group is kept terminal and what was drawn before, the count and where it prints, and the cache version that moves for it",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/geometry.md": 2637
+  }
+}

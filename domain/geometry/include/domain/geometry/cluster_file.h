@@ -1055,7 +1055,13 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 //    `ClusterLodOptions::bound_closed_parts` is in the key when it is on, beside the loose-island
 //    rule it bounds, and it is off unless it is asked for, so an import that does not ask keeps its
 //    key, its entry and its bytes.)
-inline constexpr u32 k_cluster_cache_version = 16;
+// 17: a group whose simplification came back empty is kept, terminal (2026-12-27, G353; geometry.md
+//    "A group simplified to nothing"). An entry built at 16 from a mesh with such a group gives it a
+//    parent error and nothing above it, so past that error it is drawn by nothing, and never where
+//    it is alone on a page of a streamed mesh. Which meshes have one is known only by building
+//    them, so no tag in a source hash can name them. A mesh with none builds the same bytes as
+//    before and merely moves to a new cache path.
+inline constexpr u32 k_cluster_cache_version = 17;
 
 // The cache key: the source's content hash (`assets::source_mesh_hash`) mixed with the build
 // options and the version above. `page_bytes` is the streaming page target the container was

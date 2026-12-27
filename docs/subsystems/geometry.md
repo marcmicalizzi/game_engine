@@ -594,9 +594,10 @@ a given grid or none does, and where each grid that keeps them keeps more than t
 nothing.
 
 **The group is kept, terminal, as one whose simplification is refused for being too large is**: its
-clusters take the parent error `k_lod_terminal_error` and are drawn at every cut, its coverage error
-is terminal, no level is made from it, and in an import's part that holds its borders its vertices
-are locked for the levels its neighbours go on to. An empty result is under any size limit, so until
+clusters take the parent error `k_lod_terminal_error` and are drawn at every cut (below a mesh's
+authored levels, up to the first of them), its coverage error is terminal, no level is made from it,
+and in an import's part that holds its borders its vertices are locked for the levels its neighbours
+go on to. An empty result is under any size limit, so until
 2026-12-27 it was accepted: the group's clusters took a finite parent error and nothing stood above
 them. The group was drawn up to that error and by nothing past it, and in a mesh streamed by pages,
 alone on its page, not at any distance: a page is held where a group on it is terminal and asked for
@@ -612,6 +613,12 @@ in every build: with the loose-island rule or without it, and of a heightfield t
 counts there are zero. `engine-content build` prints it as `loose_islands.emptied`, summed over the
 primitives in their order and 0 for a generated mesh, whose generator builds its own levels. A
 container does not hold it, so `info` and `stats`, which read one, cannot say it.
+
+**The cache.** An entry built at 16 from a mesh with such a group has the hole, so
+`k_cluster_cache_version` went to **17**. Which meshes have one is known only by building them, so
+every mesh's key moves, a generated one's among them, and each is built again once; one with no such
+group comes back with its bytes but for section 15, the key. A test that pins a whole container pins
+that section with it.
 
 ### Coverage errors for an imported alpha-tested part
 
@@ -834,7 +841,7 @@ its open borders either (below).
 
 **The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
 it moves no key or bytes, no cached import is built again for it, and `k_cluster_cache_version`
-stays 16; a terrain's key and a generated mesh's never take it. An import built with it has a key of
+stayed 16; a terrain's key and a generated mesh's never take it. An import built with it has a key of
 its own: one with a shared border has other coarse levels, and one with none is the container it was
 but for section 15, the key. `engine-content build` and the renderer's glTF path both call
 `assets::part_border_locks` and `part_attribute_source` at the same point, because they share cache
@@ -914,7 +921,7 @@ step of each, 0.53 mm between a 30 m module and a 40 m one. `open_borders_tests.
 the profile's second point: 16/65,535 of a unit apart. A grid two meshes share is a later row (G349).
 
 **The key and the bytes.** A file that asks takes a tag in its source hash; every other file keeps its
-key and its bytes, and `k_cluster_cache_version` stays 16. A file that asks and has nothing open
+key and its bytes, and `k_cluster_cache_version` stayed 16. A file that asks and has nothing open
 builds the bytes it built. `--no-hold-borders` builds as if no node asked, under a key of its own.
 
 **The price.** No cut goes under what the held outline needs: a piece whose triangles are joined edge
