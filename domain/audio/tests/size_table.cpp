@@ -41,6 +41,11 @@ ENGINE_EXPECT_SIZE(64, 4, NoiseParams);
 ENGINE_EXPECT_SIZE(64, 4, NoisePayload);
 ENGINE_EXPECT_SIZE(12, 4, NoiseBand);
 ENGINE_EXPECT_SIZE(12, 4, NoiseLowpass);
+// A bus that carries a signal (submix.h; S41), read and written once a block: its gain's ramp 12,
+// its low-pass 8, two states for each of twelve channels 96, and four bytes, 120 padded to two
+// whole cache lines. A mixer whose tree has no submix holds none.
+ENGINE_EXPECT_SIZE(128, 64, Submix);
+ENGINE_EXPECT_SIZE(8, 4, BusLowpass);
 ENGINE_EXPECT_SIZE(8, 4, VoiceEvent);
 ENGINE_EXPECT_SIZE(8, 4, VoiceHandle);
 ENGINE_EXPECT_SIZE(4, 4, ClipHandle);

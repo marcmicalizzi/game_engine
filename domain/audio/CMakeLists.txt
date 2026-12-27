@@ -32,7 +32,7 @@ engine_module(NAME audio LAYER domain OPTIONAL WHOLE_ARCHIVE
   SOURCES src/audio.cpp src/backend.cpp src/clip_store.cpp src/decoder.cpp src/device.cpp
           src/endpoint.cpp src/format.cpp src/limiter.cpp src/mixer.cpp src/protocol.cpp
           src/spatial.cpp src/stream.cpp src/clip_file.cpp src/clip_step.cpp
-          src/noise_voice.cpp src/vbap.cpp)
+          src/noise_voice.cpp src/vbap.cpp src/submix.cpp)
 
 # miniaudio is linked PRIVATE: its header, and the defines that shape its structs, reach
 # src/backend.cpp and nothing that includes a public header of this module (physics.md, "Why
