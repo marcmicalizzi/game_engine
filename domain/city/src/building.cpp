@@ -556,8 +556,8 @@ struct Maker {
       return fail("the lot leaves no room for a point tower");
     // A bedroom as wide as its bed asks for in this plate's rooms band, as a bar's (bar()): every
     // side of the plate is one depth, so one width holds for all of them.
-    bar_bedroom_cm = limits::bedroom_width_cm(limits::bedroom_sides(r),
-                                              plate.depth_cm - r.service_band_cm);
+    bar_bedroom_cm =
+        limits::bedroom_width_cm(limits::bedroom_sides(r), plate.depth_cm - r.service_band_cm);
     const i32 c = r.corridor_cm;
     b.corridor_cm = c;
     b.footprint = plate.footprint;

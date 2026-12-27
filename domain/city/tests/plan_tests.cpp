@@ -761,8 +761,8 @@ TEST_CASE("city plan: the key is the parameters' and not their spelling") {
 
 // The keys of the default island at five seeds, from before the building rules had a field for a
 // point tower's limits. Fails when a member nobody set reaches the key.
-// PIN-OWED(P26): k_generator_version went from 1 to 2 and the key holds it, so these are version 1's
-// values; take the new ones from this case's "seed" lines.
+// PIN-OWED(P26): k_generator_version went from 1 to 2 and the key holds it, so these are version
+// 1's values; take the new ones from this case's "seed" lines.
 TEST_CASE("city plan: a field of the building rules that nobody set does not move the key") {
   struct Kept {
     u64 seed, key;
