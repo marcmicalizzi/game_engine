@@ -271,7 +271,6 @@ TEST_CASE(
   }
 }
 
-// Twelve meshes: nine houses, two small pieces and, last, the landmark.
 TEST_CASE(
     "engine-content town-kit: the town's houses are closed over ten to fourteen parts, and "
     "the same bytes from every toolchain") {
@@ -280,6 +279,18 @@ TEST_CASE(
   const std::string fewer = tmp.file("fewer");
   REQUIRE(run(town(dir, 12)).exit_code == 0);
   REQUIRE(run(town(fewer, 3)).exit_code == 0);
+  // What the case and its pin rest on: twelve meshes hold every class.
+  JsonValue record;
+  REQUIRE(parse_json(file_text(dir + "/kit.json"), record).ok);
+  const JsonValue* classes = record.find("classes");
+  REQUIRE(classes != nullptr);
+  constexpr std::pair<const char*, u32> k_premise[] = {{"house", 9}, {"small", 2}, {"landmark", 1}};
+  for (const auto& [name, meshes] : k_premise) {
+    CAPTURE(name);
+    const JsonValue* c = classes->find(name);
+    REQUIRE(c != nullptr);
+    REQUIRE(number(*c, "meshes") == meshes);
+  }
   std::set<std::string> buffers;
   for (u32 i = 0; i < 12; ++i) {
     CAPTURE(i);
@@ -340,6 +351,10 @@ TEST_CASE(
   // its normal and its surface picture. Most houses have thirteen parts.
   std::set<std::string> families;
   std::map<usize, u32> houses_with;
+  // Each mesh's class, told from its files: a small piece by its few materials, and the one
+  // landmark by the triangles the record gives it.
+  const u64 landmark_triangles = number(*classes->find("landmark"), "most");
+  std::map<std::string, std::vector<u32>> of_class;
   for (u32 i = 0; i < 30; ++i) {
     CAPTURE(i);
     JsonValue gltf;
@@ -369,6 +384,13 @@ TEST_CASE(
     for (usize k = 0; k < images.size(); ++k)
       CHECK(uris.insert(std::string(images[k].find("uri")->as_string())).second);
     if (materials.size() >= 10) ++houses_with[materials.size()];
+    u64 triangles = 0;
+    for (const PartRead& part : read_parts(dir, i))
+      triangles += part.indices.size() / 3;
+    of_class[materials.size() < 10             ? "small"
+             : triangles == landmark_triangles ? "landmark"
+                                               : "house"]
+        .push_back(i);
   }
   CHECK(families.size() >= 15);
   CHECK(families.size() <= 25);
@@ -395,9 +417,14 @@ TEST_CASE(
     if (i > 0) CHECK_MESSAGE(spots.insert({x, z}).second, "two pieces stand on one spot");
   }
   CHECK(times[0] == 1);
-  for (u32 i = 0; i < 30; ++i) {
-    CAPTURE(i);
-    CHECK((times[i + 1] == 13 || times[i + 1] == 1 || times[i + 1] == 117));
+  for (const ExpectedTown& e : k_expected_town) {
+    CAPTURE(e.spread.name);
+    const std::vector<u32>& members = of_class[e.spread.name];
+    REQUIRE(members.size() == e.spread.share);
+    for (const u32 i : members) {
+      CAPTURE(i);
+      CHECK(times[i + 1] == e.copies);
+    }
   }
 }
 
@@ -493,7 +520,18 @@ TEST_CASE(
   REQUIRE(lines.size() == 4);  // the ground, two houses and the summary
   for (u32 i = 0; i < 2; ++i) {
     CAPTURE(i);
-    CHECK(number(lines[i + 1], "materials") == read_parts(dir, i).size());
+    const usize parts = read_parts(dir, i).size();
+    CHECK(number(lines[i + 1], "materials") == parts);
+    // Every picture the house names was read: built, or the same as one another mesh had built. It
+    // names a colour a part, and a normal and a surface picture a family.
+    JsonValue gltf;
+    REQUIRE(parse_json(file_text(mesh_file(dir, i, ".gltf")), gltf).ok);
+    const usize pictures = gltf.find("images")->size();
+    REQUIRE(pictures >= parts + 2);
+    CHECK(number(lines[i + 1], "images") == pictures);
+    const JsonValue* textures = lines[i + 1].find("textures");
+    REQUIRE(textures != nullptr);
+    CHECK(number(*textures, "built") + number(*textures, "shared") == pictures);
   }
   CHECK(number(lines.back(), "built") == 3);
   CHECK(number(lines.back(), "failed") == 0);
