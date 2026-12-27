@@ -1210,10 +1210,11 @@ TEST_CASE("profile: a station with an open side is never counted as lowered to a
 
 TEST_CASE("profile: a level carried down from an open side is counted as the open side's") {
   // The open ground above for 20 m, then a bed of 10 m between banks. The open half writes 0.089 m
-  // of the 0.517 asked, and that level is carried down the rest nearly flat: 0.091 m at x = 40. By
-  // hand, banks 1 m up ask 0.580 m and would lower nothing themselves, so the carry alone leaves
-  // those stations short; banks 0.1 m up ask 0.526 and hold 0.10, short whatever stands above them,
-  // and each is lowered to a bank, though the carry is the lower and writes the level.
+  // of the 0.517 asked, and that level is carried down the rest without falling while the bed does:
+  // 0.091 m at x = 40. By hand, banks 1 m up ask 0.580 m and would lower nothing themselves, so the
+  // carry alone leaves those stations short; banks 0.1 m up ask 0.526 and hold 0.10, short whatever
+  // stands above them, and each is counted as lowered to a bank, though the level written is the
+  // carried one, the lower of the two.
   for (const f64 bank_rise : {1.0, 0.1}) {
     CAPTURE(bank_rise);
     Level l;
@@ -1235,14 +1236,15 @@ TEST_CASE("profile: a level carried down from an open side is counted as the ope
     REQUIRE(above > 0);
     REQUIRE(above < p.stats.stations);
     const u32 banked = p.stats.stations - above;
-    CHECK(p.stats.over_bank == p.stats.stations);
-    CHECK(p.stats.open_bank == above);
-    CHECK(p.stats.short_of_flow == (bank_rise < 0.5 ? banked : 0u));
-    CHECK(p.stats.open_short_of_flow == (bank_rise < 0.5 ? above : p.stats.stations));
+    // The premise: the upper half alone is open, and the banked half is written at its level.
+    REQUIRE(p.stats.open_bank == above);
+    REQUIRE(p.stats.over_bank == p.stats.stations);
     for (const ProfileStation& s : p.stations) {
       CAPTURE(s.x);
-      CHECK(std::fabs(s.depth - 0.090) <= 0.002);
+      REQUIRE(std::fabs(s.depth - 0.090) <= 0.002);
     }
+    CHECK(p.stats.short_of_flow == (bank_rise < 0.5 ? banked : 0u));
+    CHECK(p.stats.open_short_of_flow == (bank_rise < 0.5 ? above : p.stats.stations));
   }
 }
 

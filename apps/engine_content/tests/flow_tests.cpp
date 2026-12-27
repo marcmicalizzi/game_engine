@@ -457,8 +457,8 @@ TEST_CASE("engine-content flow: a line solved to a film is named") {
   CHECK(sheet.text.find("\"open_short_of_flow\":0") == std::string::npos);
   CHECK(sheet.text.find("written as a film") == std::string::npos);
   CHECK(sheet.text.find("bed_width_m") == std::string::npos);
-  // With a bed named on that ground the section is its own, 1.5 x 20 + 4 x 1 = 34 m a side whatever
-  // `--reach` says, and the remedy says so.
+  // With a bed named on that ground the section is its own, 1.5 x 20 + 4 x 1 = 34 m a side, not
+  // `--reach`'s 5: the sentence gives the 34 and never advises a longer reach.
   write_wide_scene(level, "named.json", R"(,"bed_width_m":20)", true);
   const auto named = run({"flow", "solve", level.file("named.json"), level.file("named-flow.json"),
                           "--ddc", level.file("ddc"), "--resistance", "manning", "--reach", "5"});

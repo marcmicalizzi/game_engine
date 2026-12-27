@@ -474,7 +474,7 @@ block's `derived_from` and what it carries, never from its name (`blocks_replace
 `blocks_kept`, `blocks_laid_dropped`). An author's block may name its bed's width as `bed_width_m`,
 and a line most of whose stations are far shallower than their discharge asks is named on the error
 stream with its cause (`over_bank.short_of_flow` counts those lowered to a bank,
-`over_bank.open_short_of_flow` those beside an open side or held to such a one's level; W437,
+`over_bank.open_short_of_flow` those by an open side or held to its level downstream; W437,
 [channels](channels.md#a-bed-its-author-names)).
 `engine-content flow fixture <dir>` writes the closed-form scene the solver is held to. What is
 solved and why, the description's fields and the fixture's derivation:
