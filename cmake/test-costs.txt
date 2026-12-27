@@ -307,7 +307,7 @@ water water_eye_tests.cpp 1  # b108-msvc-debug
 water wet_ground_scene_tests.cpp 1  # b108-msvc-debug
 water wet_reach_tests.cpp 1  # b108-msvc-debug
 water wind_street_tests.cpp 1  # b108-msvc-debug
-renderer gi_cache_tests.cpp 405  # b109b-msvc-debug
+renderer gi_cache_tests.cpp 25  # estimate, T476 (2026-12-27), to measure
 renderer shadow_caster_tests.cpp 377  # b109b-msvc-debug
 renderer sward_steps_tests.cpp 308  # b109b-msvc-debug
 renderer alpha_mask_tests.cpp 267  # b109b-msvc-debug
