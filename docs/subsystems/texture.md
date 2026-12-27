@@ -1329,8 +1329,8 @@ still never the direct term. `--view occlusion` (`gfx::ResolveMode::Occlusion`) 
 unencoded — a captured byte is the occlusion times 255, 1 where the material has none — beside
 `--view albedo`, which is how a test or a person checks what the map says without the lights in the
 way. An ORM image (occlusion in red beside roughness and metallic) is one texture serving both
-slots, as it already was. Under `renderer.ambient.highlight` (off; R458) the value multiplies the
-diffuse share alone, and the highlight takes the share of its own lobe that the same opening leaves it
+slots, as it already was. With `renderer.ambient.highlight` not `off` (R458, R539) the value multiplies the
+diffuse share alone, and the highlight takes the share of its lobe the opening leaves it
 ([renderer](renderer.md#the-indirect-highlights-own-occlusion)).
 
 ### Mip selection without quads

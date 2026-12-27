@@ -3533,8 +3533,11 @@ read of the frame's table along the lobe, at the horizon where the lobe looks do
 gives way to `along_lobe`'s, so at roughness 1 it is the cosine mean about the normal and not one read of
 the sky along it; on a level floor that lets a little of the ground in. The opening's share, the
 exchange, the film's line and what is left alone are `along_lobe`'s, and so is the light a ray's fade ends
-in. A pixel pays one read of the ambient, one of the sky, three arc tangents and four roots; no texture, no
-pass and no parameter more.
+in. What a pixel pays, at `horizon` alone: for the share three arc tangents and four roots; two more
+evaluations of the ambient, at the normal and along the lobe, whose direction is a root; under a frame's sky
+one read of its table, four loads with an arc tangent, two arc cosines and two roots, and one root more
+where the lobe looks down; and under an occlusion map a second read of the map and the opening's share,
+three roots and two logarithms. No texture, no pass and no parameter more.
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
