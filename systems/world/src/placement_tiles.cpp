@@ -149,6 +149,21 @@ struct PlacementTiles::Entry {
   }
 };
 
+// **A stand** (W453; world.md, "Builds off the frame's thread"): the surface at one time, and the
+// description it is made from. A `TerrainSampler` keeps the address of its description (terrain.h),
+// so the two are one object, the description declared first: the sampler is made over the member
+// and goes before it. Never copied nor moved, since the sampler holds the address of its own
+// owner's member; it changes hands by its pointer.
+struct PlacementTiles::Stand {
+  explicit Stand(renderer::TerrainDesc at) : desc(std::move(at)), sampler(desc) {}
+  Stand(const Stand&) = delete;
+  Stand& operator=(const Stand&) = delete;
+  Stand(Stand&&) = delete;
+  Stand& operator=(Stand&&) = delete;
+  const renderer::TerrainDesc desc;
+  const renderer::TerrainSampler sampler;
+};
+
 PlacementTiles::PlacementTiles() = default;
 PlacementTiles::~PlacementTiles() {
   // A job still building reads the entries this lets go.
@@ -156,7 +171,7 @@ PlacementTiles::~PlacementTiles() {
 }
 
 const renderer::TerrainSampler* PlacementTiles::stand_sampler() const noexcept {
-  return stand_.get();
+  return stand_ != nullptr ? &stand_->sampler : nullptr;
 }
 
 scene_gen::Context PlacementTiles::context_for(const Entry& entry, u8 ring,
@@ -954,7 +969,7 @@ u32 PlacementTiles::restand(f64 surface_time_s, u32 budget) {
     // A job in flight stands its tiles on the surface it was given, kept until it is collected.
     if (job_ != nullptr && job_->in_flight && stand_ != nullptr && job_->stand == stand_sampler())
       job_stand_ = std::move(stand_);
-    stand_ = std::make_unique<renderer::TerrainSampler>(at);
+    stand_ = std::make_unique<Stand>(std::move(at));
     stand_time_ = surface_time_s;
   }
   // Built here, a job's tiles first: it asks the same entries (and may let a tile go).
