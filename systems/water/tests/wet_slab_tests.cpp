@@ -102,7 +102,7 @@ TEST_CASE("wet surface: a wet slab under still water keeps its darkening and has
     MESSAGE("a wet slab, the eye in the water " << in_water << ": " << darker
                                                 << " pixels show the water in its pores, worst "
                                                 << worst << " of 255 from its twin's");
-    CHECK(darker > 1900u);
+    REQUIRE_MESSAGE(darker > 1900u, "the slab shows, and its wet colour is another than its dry");
     CHECK(worst <= 1);
   }
   device.destroy();

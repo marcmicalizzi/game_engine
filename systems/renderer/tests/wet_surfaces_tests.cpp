@@ -576,8 +576,8 @@ TEST_CASE("wet surface: the eye and a pane see the material the water would make
     MESSAGE("traced " << traced << ": wet against its twin " << same.sum << " codes, worst "
                       << same.worst << "; the water moved its block " << block.sum
                       << " and the pane, by the block behind the eye, " << pane.sum);
+    REQUIRE_MESSAGE(block.sum > 0u, "the water moves the near block the eye sees");
     CHECK(same.worst <= 1u);
-    CHECK(block.sum > 0u);
     CHECK(unsaid.worst <= 1u);  // the stone the scene says nothing of, in a wet scene
     if (reflects) {
       CHECK(pane.sum > 0u);  // the block is seen nowhere but in the pane
@@ -632,7 +632,7 @@ TEST_CASE("wet surface: the bounce carries the colour the water makes") {
   MESSAGE("the floor: wet against its twin " << same.sum << " codes, twin against dry "
                                              << control.sum << ", wet against dry " << moved.sum);
   REQUIRE(control.sum > k_floor_codes);
-  CHECK(moved.sum > 0u);
+  REQUIRE_MESSAGE(moved.sum > 0u, "the wet block's bounce moves the floor");
   CHECK(same.sum * 3 < moved.sum);
 }
 
@@ -672,7 +672,7 @@ TEST_CASE("wet surface: the reference path tracer wets what the frame does") {
   const Apart block = apart(traced[0].color, traced[2].color, ids, k_near);
   MESSAGE("the reference: wet against its twin " << same.sum << " codes, worst " << same.worst
                                                  << "; wet against dry " << moved.sum);
-  CHECK(block.sum > 0u);
+  REQUIRE_MESSAGE(block.sum > 0u, "the water moves the near block in the traced picture");
   CHECK(same.sum * 17 < moved.sum);
 }
 
@@ -703,7 +703,7 @@ TEST_CASE("wet surface: a dry scene is its bytes, and an unsaid surface unmoved 
     CHECK(wet_surfaces_held(rig.scene.data()) == (s == 2));
     REQUIRE_MESSAGE(rig.shoot(2, shot[s]), rig.error);
   }
-  CHECK(shot[0].covered > 1000u);
+  REQUIRE_MESSAGE(shot[0].covered > 1000u, "the scene stands in the picture");
   CHECK(shot[0].color == shot[1].color);
   // Another pipeline, so its arithmetic may be the driver's own to a code.
   CHECK(apart(shot[0].color, shot[2].color, shot[0], k_everything).worst <= 1u);
