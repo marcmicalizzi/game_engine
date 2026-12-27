@@ -126,11 +126,21 @@ u32 pixel_of(const Point& p) {
   return static_cast<u32>(row) * k_pixels + static_cast<u32>(column);
 }
 
+// A count, or a frame that may be -1, as the schema types them. A field that is not there is said
+// and read as a number no check here asks for, so the case goes on to the picture.
 u64 field_u64(const JsonValue& object, const char* name) {
   const JsonValue* v = object.find(name);
   u64 out = 0;
-  REQUIRE_MESSAGE((v != nullptr && v->get_u64(out)), "no whole number named " << name);
-  return out;
+  const bool read = v != nullptr && v->get_u64(out);
+  CHECK_MESSAGE(read, "no whole number named " << name);
+  return read ? out : ~u64{0};
+}
+i64 field_i64(const JsonValue& object, const char* name) {
+  const JsonValue* v = object.find(name);
+  i64 out = 0;
+  const bool read = v != nullptr && v->get_i64(out);
+  CHECK_MESSAGE(read, "no whole number named " << name);
+  return read ? out : i64{-2};
 }
 
 }  // namespace
@@ -179,7 +189,10 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   MESSAGE(k_tiles << " bridges of " << clusters << " clusters, the largest " << largest
                   << "; the room holds " << k_room_least << " to " << k_room_most);
   // The room cannot hold them all, so a tile is refused, and it holds any one, so a tile is not. A
-  // refused tile's post needs none of the room: it is the scene's mesh.
+  // refused tile's post needs none of the room: it is the scene's mesh. Both are expected with
+  // room to spare, by an estimate made by reading and not measured (2026-12-27): a bridge is 90 to
+  // 170 clusters with its coarser levels, so 25 of them are about 2,200 to 4,200 against 702, and
+  // the largest is about 170 against 398.
   REQUIRE(clusters > k_room_most);
   REQUIRE(largest <= k_room_least);
 
@@ -211,7 +224,9 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   }
   REQUIRE_MESSAGE(exit_code == 0, output);
 
-  // The records: the last frame's counts, and the summary's block against all of them.
+  // The run's own premises, before anything is judged: a record a frame, each with its `world`, a
+  // summary, and the capture of the marker. From there on every line is a CHECK, so the records'
+  // counts, the summary's and the picture's pixels are each looked at whatever the others say.
   std::string text;
   REQUIRE(io::read_file(jsonl, text) == io::Status::Ok);
   std::istringstream lines(text);
@@ -246,22 +261,7 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   MESSAGE("the last of " << records << " frames: " << refused << " tiles refused, " << drawn
                          << " of their placements drawn and " << left_out << " not");
   REQUIRE(records == k_frames);
-  CHECK(refused > 0);
-  CHECK(refused < k_tiles);
-  CHECK(drawn == refused);     // each one's post
-  CHECK(left_out == refused);  // each one's bridge
-  const JsonValue* block = summary.find("refused");
-  REQUIRE_MESSAGE((block != nullptr && block->is_object()), "the summary has no `refused` block");
-  CHECK(field_u64(*block, "records") == records);
-  CHECK(field_u64(*block, "worst_tiles") == worst_tiles);
-  CHECK(field_u64(*block, "worst_drawn") == worst_drawn);
-  CHECK(field_u64(*block, "worst_left_out") == worst_left_out);
-  CHECK(field_u64(*block, "left_out_frames") == left_out_frames);
-  CHECK(field_u64(*block, "last_left_out_frame") == k_frames - 1);  // bridges are missing still
-
-  // The picture after as many frames of holding still: a post at every tile's centre, each an
-  // instance of its own and none of them the ground, whose instances are what the tiles' corners
-  // show (no post or bridge reaches one).
+  REQUIRE_MESSAGE(summary.is_object(), "the run wrote no summary");
   std::string held;
   std::error_code ec;
   for (const auto& entry : std::filesystem::directory_iterator(shots, ec)) {
@@ -272,6 +272,32 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   std::string ids;
   REQUIRE(io::read_file(held, ids) == io::Status::Ok);
   REQUIRE(ids.size() == usize{k_pixels} * k_pixels * 12);  // instance, cluster, triangle: u32 each
+
+  // The counts. A tile is two placements, its post and its bridge, so R refused tiles have 2R: the
+  // R posts are drawn and the R bridges are not. Without `admit_meshes`' call of `draw_resident`
+  // none of the 2R is drawn: `drawn` is 0 and `left_out` 2R, so the third and fourth checks are red
+  // and so are the posts' pixels below, while R stands and a thing is left out in the last frame
+  // either way.
+  CHECK(refused > 0);
+  CHECK(refused < k_tiles);
+  CHECK(drawn == refused);     // each one's post
+  CHECK(left_out == refused);  // each one's bridge
+  const JsonValue* block = summary.find("refused");
+  const bool summed = block != nullptr && block->is_object();
+  CHECK_MESSAGE(summed, "the summary has no `refused` block");
+  if (summed) {
+    CHECK(field_u64(*block, "records") == records);
+    CHECK(field_u64(*block, "worst_tiles") == worst_tiles);
+    CHECK(field_u64(*block, "worst_drawn") == worst_drawn);
+    CHECK(field_u64(*block, "worst_left_out") == worst_left_out);
+    CHECK(field_u64(*block, "left_out_frames") == left_out_frames);
+    // The bridges the room refused are left out still at the end. -1 where no frame left any out.
+    CHECK(field_i64(*block, "last_left_out_frame") == static_cast<i64>(k_frames) - 1);
+  }
+
+  // The picture after as many frames of holding still: a post at every tile's centre, each an
+  // instance of its own and none of them the ground, whose instances are what the tiles' corners
+  // show (no post or bridge reaches one).
   const auto instance_at = [&ids](const Point& p) {
     u32 word = 0;
     std::memcpy(&word, ids.data() + usize{pixel_of(p)} * 12, sizeof(word));
