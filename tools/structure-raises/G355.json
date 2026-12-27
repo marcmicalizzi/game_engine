@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G355",
+  "reason": "The page gains the section on a grown island kept inside its source: the fault, the rule, the statistic and what is not established, and the apps page names the two new keys",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 169,
+    "page:docs/subsystems/geometry.md": 5335
+  }
+}
