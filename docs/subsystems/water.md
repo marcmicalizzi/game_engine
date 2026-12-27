@@ -814,7 +814,8 @@ requires none of the three, so `systems/water/CMakeLists.txt` lists the first fi
 2026-12-27; not yet built with one of them off). Every preset that builds the water builds all
 three, the `*-no-ecs` ones included, and has the cases; `msvc-minimal` and `linux-clang-minimal`
 build no water. No preset has the water on and one of the three off, so that build is configured
-by hand, with `-DENGINE_WITH_TERRAIN=OFF` for one.
+by hand, with `-DENGINE_WITH_WIND_FIELD=OFF` for one; with the terrain or the sky off the tests stop
+compiling at `reflect_scene_tests.cpp` until its helpers stand outside their guard (T472).
 
 R151's GPU case (`tests/resolve_class_water_tests.cpp`) draws the shore test's basin with the
 resolve split by pixel class ([renderer](renderer.md#the-resolve-by-pixel-class)): under `modules`
