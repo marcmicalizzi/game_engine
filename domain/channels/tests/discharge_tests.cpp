@@ -344,9 +344,16 @@ TEST_CASE("discharge: a small stream inside a larger one's flood bed is counted 
   CHECK(found.courses[0].to == WorldPos{130, 0, 11});
   CHECK(found.courses[0].length_m == 110.0);
   CHECK(found.courses[0].beds == 1);
+  // A hundred metres down a bed of 12 and 5, in on the river's left and out on its left.
+  CHECK(found.courses[0].along_m == 100.0);
+  CHECK(found.courses[0].bed_width_m == 17.0);
+  CHECK(found.courses[0].farther_along_than_wide);
+  CHECK_FALSE(found.courses[0].crosses);
+  CHECK(found.farther_along_than_wide == 1);
+  CHECK(found.crossings == 0);
   CHECK(course_in_bed_text(found.courses[0]) ==
-        "region link 1 runs 110.0 m inside the flood bed of region link 0, from (30.0, 11.0) to "
-        "(130.0, 11.0)");
+        "region link 1 runs 110.0 m inside the flood bed of region link 0, 100.0 m along it where "
+        "the bed is 17.0 m wide, from (30.0, 11.0) to (130.0, 11.0)");
   const JsonValue printed = courses_in_beds_json(found);
   f64 number = 0;
   REQUIRE(printed.find("links") != nullptr);
@@ -357,9 +364,20 @@ TEST_CASE("discharge: a small stream inside a larger one's flood bed is counted 
   REQUIRE(printed.find("list")->size() == 1);
   CHECK((*printed.find("list"))[0].find("link")->as_string() == "region link 1");
   CHECK((*printed.find("list"))[0].find("inside")->as_string() == "region link 0");
+  REQUIRE(printed.find("courses")->get_f64(number));
+  CHECK(number == 1.0);
+  REQUIRE(printed.find("farther_along_than_wide")->get_f64(number));
+  CHECK(number == 1.0);
+  REQUIRE(printed.find("crossings")->get_f64(number));
+  CHECK(number == 0.0);
+  REQUIRE((*printed.find("list"))[0].find("along_m")->get_f64(number));
+  CHECK(number == 100.0);
+  REQUIRE((*printed.find("list"))[0].find("bed_width_m")->get_f64(number));
+  CHECK(number == 17.0);
   CoursesInBeds both = found;
   both.add(found);
   CHECK(both.links == 2);
+  CHECK(both.farther_along_than_wide == 2);
   CHECK(both.course_m == 220.0);
   CHECK(both.courses.size() == 2);
 
@@ -389,42 +407,89 @@ TEST_CASE("discharge: a small stream inside a larger one's flood bed is counted 
   CHECK(count_courses(layer, n, flow).course_m == 100.0);
 
   // Past `keep` a tributary has joined its trunk, and is not read: with 60 points kept the course
-  // is points 19 to 59; with 36 it has gone 11 m along a bed 17 m wide, which is no course in it.
+  // is points 19 to 59, 35 m along the bed. With 36 it is points 19 to 35, 5 m down to z = 6 and 11
+  // along a bed 17 m wide: counted, and not among those that go farther along than it is wide.
   n.links[1] = brook(6, 30);
   n.links[1].keep = 60;
   const CoursesInBeds joined = count_courses(layer, n, flow);
   REQUIRE(joined.courses.size() == 1);
   CHECK(joined.course_m == 40.0);
   CHECK(joined.courses[0].to == WorldPos{65, 0, 6});
+  CHECK(joined.courses[0].along_m == 35.0);
+  CHECK(joined.farther_along_than_wide == 1);
   n.links[1].keep = 36;
-  CHECK(count_courses(layer, n, flow).links == 0);
+  const CoursesInBeds brief = count_courses(layer, n, flow);
+  REQUIRE(brief.courses.size() == 1);
+  CHECK(brief.links == 1);
+  CHECK(brief.course_m == 16.0);
+  CHECK(brief.courses[0].along_m == 11.0);
+  CHECK(brief.courses[0].bed_width_m == 17.0);
+  CHECK(brief.courses[0].to == WorldPos{41, 0, 6});
+  CHECK(brief.farther_along_than_wide == 0);
+  CHECK(brief.crossings == 0);
+  // One point inside, the first past the edge, is a course of no length.
+  n.links[1].keep = 20;
+  const CoursesInBeds point = count_courses(layer, n, flow);
+  REQUIRE(point.courses.size() == 1);
+  CHECK(point.course_m == 0.0);
+  CHECK(point.courses[0].from == WorldPos{30, 0, 11});
+  CHECK(point.courses[0].to == WorldPos{30, 0, 11});
+  n.links[1].keep = 19;
+  CHECK(count_courses(layer, n, flow).courses.empty());
 }
 
-TEST_CASE("discharge: a course that only crosses a larger stream's flood bed is not counted") {
+TEST_CASE("discharge: a course that crosses a larger stream's flood bed is counted as crossing") {
   ChannelLayer layer;
   layer.name = "region";
   NetworkFlow flow;
   ChannelNetwork n;
   n.links.push_back(river());
-  // Straight across: 16 points in the bed and no way along it.
+  // Straight across: 16 points in the bed, z = 11 to -4, and no way along it.
   n.links.push_back(walked({WorldPos{100, 0, 40}, WorldPos{100, 0, -40}}, 2e5f, 200));
   REQUIRE(points_in_river_bed(n.links[1]) == 16);
-  CHECK(count_courses(layer, n, flow).links == 0);
-  // At 45 degrees: 15 m along a bed 17 m wide.
+  const CoursesInBeds straight = count_courses(layer, n, flow);
+  REQUIRE(straight.courses.size() == 1);
+  CHECK(straight.links == 1);
+  CHECK(straight.crossings == 1);
+  CHECK(straight.farther_along_than_wide == 0);
+  CHECK(straight.courses[0].crosses);
+  CHECK(straight.courses[0].along_m == 0.0);
+  CHECK(straight.courses[0].bed_width_m == 17.0);
+  CHECK(course_in_bed_text(straight.courses[0]) ==
+        "region link 1 runs 15.0 m inside the flood bed of region link 0, 0.0 m along it where the "
+        "bed is 17.0 m wide, and crosses it, from (100.0, 11.0) to (100.0, -4.0)");
+  // Ended at z = -4, inside, it has not left the bed, and is no crossing.
+  n.links[1].keep = 45;
+  REQUIRE(n.links[1].line[44].at == WorldPos{100, 0, -4});
+  const CoursesInBeds ended = count_courses(layer, n, flow);
+  REQUIRE(ended.courses.size() == 1);
+  CHECK(ended.course_m == 15.0);
+  CHECK(ended.crossings == 0);
+  // At 45 degrees: 15 m along a bed 17 m wide, in 15 steps of the root of 2.
   n.links[1] = walked({WorldPos{80, 0, 40}, WorldPos{160, 0, -40}}, 2e5f, 200);
   REQUIRE(points_in_river_bed(n.links[1]) == 16);
-  CHECK(count_courses(layer, n, flow).links == 0);
-  // One across to two along: 32 m along it, which is more than its width, and that is a course
-  // inside the bed, 32 steps of the root of 1.25.
+  const CoursesInBeds diagonal = count_courses(layer, n, flow);
+  REQUIRE(diagonal.courses.size() == 1);
+  CHECK(diagonal.course_m == doctest::Approx(15.0 * std::sqrt(2.0)));
+  CHECK(diagonal.courses[0].along_m == doctest::Approx(15.0));
+  CHECK(diagonal.crossings == 1);
+  CHECK(diagonal.farther_along_than_wide == 0);
+  // One across to two along: 32 m along it, which is more than its width, and across it too, in 32
+  // steps of the root of 1.25.
   n.links[1] = walked({WorldPos{40, 0, 40}, WorldPos{200, 0, -40}}, 2e5f, 200);
   REQUIRE(points_in_river_bed(n.links[1]) == 33);
   const CoursesInBeds slanted = count_courses(layer, n, flow);
   CHECK(slanted.links == 1);
   CHECK(slanted.course_m == doctest::Approx(32.0 * std::sqrt(1.25)));
+  REQUIRE(slanted.courses.size() == 1);
+  CHECK(slanted.courses[0].along_m == doctest::Approx(32.0));
+  CHECK(slanted.farther_along_than_wide == 1);
+  CHECK(slanted.crossings == 1);
 
   // A river that turns back on itself 20 m over: its two limbs' beds, 12 m to the left of each,
   // overlap. A course straight across both is nearest one limb and then the other, 120 m on down
-  // the river's line in one step of a metre, and has still gone no way along it.
+  // the river's line in one step of a metre: that step is counted as the metre the course went. It
+  // comes in on the river's right and, past both limbs, leaves on its right: no crossing.
   n.links[0] =
       walked({WorldPos{0, 0, 0}, WorldPos{100, 0, 0}, WorldPos{100, 0, 20}, WorldPos{0, 0, 20}},
              1e8f, 100);
@@ -434,7 +499,12 @@ TEST_CASE("discharge: a course that only crosses a larger stream's flood bed is 
   for (const ChannelPoint& p : n.links[1].line)
     held += (p.at.z > -5 && p.at.z < 12) || (p.at.z > 8 && p.at.z < 25) ? 1u : 0u;
   REQUIRE(held == 29);
-  CHECK(count_courses(layer, n, flow).links == 0);
+  const CoursesInBeds both_limbs = count_courses(layer, n, flow);
+  REQUIRE(both_limbs.courses.size() == 1);
+  CHECK(both_limbs.course_m == 28.0);
+  CHECK(both_limbs.courses[0].along_m == 1.0);
+  CHECK(both_limbs.farther_along_than_wide == 0);
+  CHECK(both_limbs.crossings == 0);
 }
 
 TEST_CASE("discharge: a course is counted in the bed of no stream that is not larger") {
@@ -497,7 +567,30 @@ TEST_CASE("discharge: a course inside two larger beds at once is counted once") 
   CHECK(found.course_m == 148.0);
   REQUIRE(found.courses.size() == 1);
   CHECK(found.courses[0].beds == 2);
+  CHECK(found.farther_along_than_wide == 1);
+  CHECK(found.crossings == 0);
   CHECK(course_in_bed_text(found.courses[0]) ==
         "region link 1 runs 148.0 m inside the flood bed of region link 0 (the largest of 2 beds "
-        "it lies in there), from (30.0, 30.0) to (130.0, 30.0)");
+        "it lies in there), 100.0 m along it where the bed is 17.0 m wide, from (30.0, 30.0) to "
+        "(130.0, 30.0)");
+
+  // Down the second stream's bed and then straight across the river's: 14 m to z = 16, a hundred
+  // along the second bed, 30 m wide, and 20 more to z = -4, the river's last metre inside. The
+  // river names it, whose bed it only crosses, and the second bed is why it goes farther along
+  // than wide.
+  n.links[1] = walked(
+      {WorldPos{30, 0, 30}, WorldPos{30, 0, 16}, WorldPos{130, 0, 16}, WorldPos{130, 0, -30}}, 2e5f,
+      200);
+  REQUIRE(points_in_river_bed(n.links[1]) == 16);
+  const CoursesInBeds onward = count_courses(layer, n, flow);
+  REQUIRE(onward.courses.size() == 1);
+  CHECK(onward.course_m == 134.0);
+  CHECK(onward.courses[0].inside == "region link 0");
+  CHECK(onward.courses[0].beds == 2);
+  CHECK(onward.courses[0].to == WorldPos{130, 0, -4});
+  CHECK(onward.courses[0].along_m == 0.0);
+  CHECK(onward.courses[0].bed_width_m == 17.0);
+  CHECK(onward.courses[0].crosses);
+  CHECK(onward.crossings == 1);
+  CHECK(onward.farther_along_than_wide == 1);
 }

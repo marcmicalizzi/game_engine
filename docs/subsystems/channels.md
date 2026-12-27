@@ -1592,8 +1592,8 @@ no plan, cut, block or key depends on the count (`courses_in_beds`).
 
 **A course inside a larger stream's flood bed** is a stretch of one link's kept points
 (`ChannelLink::keep`: past them a tributary is inside its trunk's banks and the two have joined),
-one after another, each inside the flood bed of one other link that is larger there, and going
-farther along that link than its bed is wide.
+one after another, each inside the flood bed of one other link that is larger there. Every one is
+counted, however short: a single point inside is a course, of no length.
 
 - **Inside**: the point stands nearer to a stretch between two neighbouring points of the other
   link's line than the bed reaches there on the point's side (`flood_left` and `flood_right`, read
@@ -1601,24 +1601,31 @@ farther along that link than its bed is wide.
   tolerance.
 - **Larger**: the other link's discharge at the upper point of that stretch, `network_flow`'s, is
   greater than the course's own at its point. An equal one is not larger.
-- **Farther along than wide**: the steps the point's nearest place takes along the other line,
-  summed with their signs and none counted longer than the course's own step, against the bed's two
-  reaches together where they are widest over the stretch. A course that goes no farther only
-  crosses, as a tributary does on its way to its junction, and is not counted.
-- **Where beds overlap**: counted stretches of one link in different beds that share a point, or
-  follow one another with none between, are one course. Its metres are counted once, and it is
-  named by the bed whose link has the greatest discharge beside it (of equals, the lower index).
+- **Its metres along the larger link** (`along_m`): the steps the point's nearest place takes along
+  that link's line, summed with their signs and none counted longer than the course's own step, the
+  sum given without its sign. **The bed's width there** (`bed_width_m`): its two reaches together,
+  where they are widest beside the course.
+- **Farther along than wide** (`farther_along_than_wide`): those metres are more than that width.
+  These courses are counted a second time, apart from the rest.
+- **Crossing** (`crosses`, counted as `crossings`): the course comes into the bed on one side of the
+  larger link's line and leaves it on the other, read at its first and last point inside. One that
+  comes in and leaves on the same side is not a crossing, nor is one that begins or ends in the bed.
+  These are counted apart too.
+- **Where beds overlap**: stretches of one link in different beds that share a point, or follow one
+  another with none between, are one course. Its metres are counted once, and it is named by the bed
+  whose link has the greatest discharge beside it (of equals, the lower index), whose are its metres
+  along, its width and its crossing. It goes farther along than wide if it does in any of its beds.
 
-The width is the bound because it is the bed's own number and no new one: a straight course at 45
-degrees or more to the larger stream is across the bed before it has gone that far along it. The
-clipped step is for a larger stream that winds, where the nearest place jumps from one limb to the
-next. A tributary that runs a long way in its own trunk's bed before they join is counted, for that
-is the same fault; so is a dry link, whose cut is laid all the same. **Not counted**: a course that
-leaves the bed or ends in it before it has gone as far as the bed is wide, however near the larger
-stream it runs (100 m of course is none in a bed of 100 m, a stream 33 m wide); an author's
-line, which has no flood bed and is no link; two entries' links against each other; and, since a bed
-closes to the channel's width at each end of its link, a course beside a junction can come out as
-two, or a piece of it too short to count be left out.
+**How to read the three counts.** `courses` is every one, and most of a sound network's are
+ordinary: a tributary has to pass through its trunk's bed to reach the junction. The second count
+sets apart the ones that run on in a bed, with no number of its own: a straight course at 45 degrees
+or more to the larger stream is across the bed before it has gone as far along it as the bed is
+wide. It alone would miss a course of a hundred metres in a bed a hundred wide, so no course is left
+out and each prints its metres beside the width. The clipped step is for a larger stream that winds,
+where the nearest place jumps from one limb to the next. A tributary in its own trunk's bed is
+counted, and so is a dry link, whose cut is laid all the same. **Not counted**: an author's line,
+which has no flood bed and is no link, and two entries' links against each other. A bed closes to
+the channel's width at each end of its link, so a course beside a junction can come out as two.
 
 **What it costs** is the beds' area and the lines' length, never every point against every bed: each
 cell's length of a line with a bed marks the lattice's cells its box touches, the marks are sorted,
@@ -1626,7 +1633,12 @@ and each kept point is tried against the lines marked in its own cell. By that a
 kilometre of bed 18 m wide on the 4 m lattice, a point each half metre, is some 9,000 marks and
 fifty short tests a point inside it, where the solve takes 0.13 to 0.16 s a kilometre
 ([the cook](#the-cook)). So it is always counted, on one thread, and `in_beds.seconds` says what it
-took (not measured, 2026-12-27).
+took. `engine-content channels` had no discharge and now asks `network_flow` for it: one pass over
+the lines' points and one more a point source, with no ground read. On the ridged ground
+[above](#one-plan), 63.6 km of line and some 127,000 points, that is about a millisecond with no
+source; and were every metre of it in a bed 18 m wide, the count would sort 570,000 marks and make
+6.6 million short tests, about a tenth of a second: together under 3 % of the 4.7 s the command
+takes there with its plan read. That is arithmetic and not a measurement (2026-12-27).
 
 **Why it is only counted.** To carry such a course to the larger stream's channel where it enters
 the bed moves lines, cuts and water, and is a new version of the plan. It is owed two things first:

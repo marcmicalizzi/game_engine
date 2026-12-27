@@ -201,6 +201,7 @@ TEST_CASE("engine-content channels and flow solve name a small stream in a large
   REQUIRE(number_at(bare_line, "flood_bed_m") == 0.0);
   REQUIRE(bare_line.find("in_beds") != nullptr);
   CHECK(number_at(*bare_line.find("in_beds"), "links") == 0.0);
+  CHECK(number_at(*bare_line.find("in_beds"), "courses") == 0.0);
   CHECK(number_at(*bare_line.find("in_beds"), "entries_uncounted") == 0.0);
   CHECK(bare_line.find("in_beds")->find("list")->size() == 0);
   CHECK(bare.text.find("inside the flood bed of") == std::string::npos);
@@ -243,14 +244,19 @@ TEST_CASE("engine-content channels and flow solve name a small stream in a large
   const auto holds_the_course = [&](const JsonValue& line, const std::string& text) {
     const JsonValue& in_beds = *line.find("in_beds");
     CHECK(number_at(in_beds, "links") == 1.0);
+    CHECK(number_at(in_beds, "courses") == 1.0);
+    CHECK(number_at(in_beds, "farther_along_than_wide") == 1.0);
+    CHECK(number_at(in_beds, "crossings") == 0.0);  // it begins and ends in the bed
     CHECK(std::fabs(number_at(in_beds, "course_m") - length) <= 0.001);
     const JsonValue& list = *in_beds.find("list");
     REQUIRE(list.size() == 1);
     CHECK(list[0].find("link")->as_string() == "valley link 1");
     CHECK(list[0].find("inside")->as_string() == "valley link 0");
     CHECK(number_at(list[0], "beds") == 1.0);
+    CHECK(number_at(list[0], "bed_width_m") == 8.0);
+    CHECK(number_at(list[0], "along_m") > 8.0);
     CHECK(text.find("placements 0: valley link 1 runs ") != std::string::npos);
-    CHECK(text.find(" inside the flood bed of valley link 0, from (") != std::string::npos);
+    CHECK(text.find(" inside the flood bed of valley link 0, ") != std::string::npos);
   };
   const auto counted = channels_run("counted.json");
   REQUIRE_MESSAGE(counted.code == 0, counted.text);

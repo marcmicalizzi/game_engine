@@ -220,13 +220,18 @@ struct BedPlace {
   f64 along = 0;      // the place's distance down the bed's line, metres
   f64 width = 0;      // the bed's two reaches there, together
   f64 discharge = 0;  // the bed's link's, at the stretch's upper point
+  bool left = false;  // which side of the bed's line the point stands
 };
-// Points [first, last] of a course that go farther along one bed than it is wide.
+// Points [first, last] of a course inside one bed.
 struct BedStretch {
   u32 first = 0;
   u32 last = 0;
   u32 link = 0;
-  f64 discharge = 0;  // the greatest beside the stretch
+  f64 discharge = 0;       // the greatest beside the stretch
+  f64 along = 0;           // metres gone down the bed's line, negative up it
+  f64 width = 0;           // the bed's widest beside the stretch
+  bool from_left = false;  // the sides of its first and last point
+  bool to_left = false;
 };
 
 i32 cell_of(f64 v, f64 cell) { return static_cast<i32>(std::floor(v / cell)); }
@@ -251,7 +256,8 @@ bool bed_holds(const ChannelLink& link, const Vector<f64>& s, u32 i, f64 x, f64 
     return r0 + t * (r1 - r0);
   };
   const f64 left = read(link.flood_left), right = read(link.flood_right);
-  const f64 reach = ex * (z - a.z) - ez * (x - a.x) >= 0 ? left : right;
+  out.left = ex * (z - a.z) - ez * (x - a.x) >= 0;
+  const f64 reach = out.left ? left : right;
   out.d2 = dx * dx + dz * dz;
   out.along = s[i] + t * (s[i + 1] - s[i]);
   out.width = left + right;
@@ -261,6 +267,8 @@ bool bed_holds(const ChannelLink& link, const Vector<f64>& s, u32 i, f64 x, f64 
 
 void CoursesInBeds::add(const CoursesInBeds& other) {
   links += other.links;
+  farther_along_than_wide += other.farther_along_than_wide;
+  crossings += other.crossings;
   course_m += other.course_m;
   for (const CourseInBed& c : other.courses)
     courses.push_back(c);
@@ -326,7 +334,7 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
   const auto name_of = [&](u32 k) { return p.name + " link " + std::to_string(k); };
   Vector<BedPlace> places;
   Vector<BedStretch> stretches;
-  Vector<u32> beds;
+  Vector<BedStretch> beds;
   for (u32 k = 0; k < count; ++k) {
     const ChannelLink& link = n.links[k];
     const u32 m = std::min<u32>(link.keep, link.line.size());
@@ -370,52 +378,80 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
         }
       }
     }
-    // By bed, then down the course: the stretches that go farther along a bed than it is wide.
+    // By bed, then down the course: every stretch with no point between out of the bed.
     std::sort(places.begin(), places.end(), [](const BedPlace& a, const BedPlace& b) {
       return a.link != b.link ? a.link < b.link : a.point < b.point;
     });
     stretches.clear();
     for (u32 i = 0; i < places.size();) {
-      BedStretch found{places[i].point, places[i].point, places[i].link, places[i].discharge};
-      f64 along = 0, width = places[i].width;
+      BedStretch found;
+      found.first = found.last = places[i].point;
+      found.link = places[i].link;
+      found.discharge = places[i].discharge;
+      found.width = places[i].width;
+      found.from_left = found.to_left = places[i].left;
       for (++i;
            i < places.size() && places[i].link == found.link && places[i].point == found.last + 1;
            ++i) {
         // No step longer than the course's own: where the larger line winds, the nearest place
         // jumps from one limb to the next, which is no distance gone along it.
         const f64 step = s[k][places[i].point] - s[k][found.last];
-        along += std::clamp(places[i].along - places[i - 1].along, -step, step);
-        width = std::max(width, places[i].width);
+        found.along += std::clamp(places[i].along - places[i - 1].along, -step, step);
+        found.width = std::max(found.width, places[i].width);
         found.discharge = std::max(found.discharge, places[i].discharge);
+        found.to_left = places[i].left;
         found.last = places[i].point;
       }
-      if (std::fabs(along) > width) stretches.push_back(found);
+      stretches.push_back(found);
     }
     // Stretches that share a point, or follow one another, are one course.
     std::sort(stretches.begin(), stretches.end(), [](const BedStretch& a, const BedStretch& b) {
       return a.first != b.first ? a.first < b.first : a.link < b.link;
     });
     for (u32 i = 0; i < stretches.size();) {
-      BedStretch whole = stretches[i];
+      // One entry a bed, each bed's stretches in this course summed in it: a course can leave a
+      // bed and come back to it with another bed holding it between.
+      const u32 first = stretches[i].first;
+      u32 last = stretches[i].last;
       beds.clear();
-      beds.push_back(whole.link);
-      for (++i; i < stretches.size() && stretches[i].first <= whole.last + 1; ++i) {
+      beds.push_back(stretches[i]);
+      for (++i; i < stretches.size() && stretches[i].first <= last + 1; ++i) {
         const BedStretch& next = stretches[i];
-        whole.last = std::max(whole.last, next.last);
-        if (next.discharge > whole.discharge ||
-            (next.discharge == whole.discharge && next.link < whole.link)) {
-          whole.discharge = next.discharge;
-          whole.link = next.link;
+        last = std::max(last, next.last);
+        BedStretch* bed = std::find_if(beds.begin(), beds.end(),
+                                       [&](const BedStretch& b) { return b.link == next.link; });
+        if (bed == beds.end()) {
+          beds.push_back(next);
+          continue;
         }
-        if (std::find(beds.begin(), beds.end(), next.link) == beds.end()) beds.push_back(next.link);
+        bed->last = next.last;
+        bed->to_left = next.to_left;
+        bed->along += next.along;
+        bed->width = std::max(bed->width, next.width);
+        bed->discharge = std::max(bed->discharge, next.discharge);
       }
       CourseInBed course;
+      u32 named = 0;
+      for (u32 b = 0; b < beds.size(); ++b) {
+        if (beds[b].discharge > beds[named].discharge ||
+            (beds[b].discharge == beds[named].discharge && beds[b].link < beds[named].link))
+          named = b;
+        course.farther_along_than_wide =
+            course.farther_along_than_wide || std::fabs(beds[b].along) > beds[b].width;
+      }
+      const BedStretch& bed = beds[named];
       course.link = name_of(k);
-      course.inside = name_of(whole.link);
-      course.from = link.line[whole.first].at;
-      course.to = link.line[whole.last].at;
-      course.length_m = s[k][whole.last] - s[k][whole.first];
+      course.inside = name_of(bed.link);
+      course.from = link.line[first].at;
+      course.to = link.line[last].at;
+      course.length_m = s[k][last] - s[k][first];
+      course.along_m = std::fabs(bed.along);
+      course.bed_width_m = bed.width;
       course.beds = beds.size();
+      // Into the bed and out of it again, not begun or ended there.
+      course.crosses = bed.first > 0 && bed.last + 1 < m && bed.from_left != bed.to_left;
+      out.farther_along_than_wide += course.farther_along_than_wide ? 1u : 0u;
+      out.crossings += course.crosses ? 1u : 0u;
       out.course_m += course.length_m;
       out.courses.push_back(std::move(course));
     }
@@ -438,12 +474,19 @@ JsonValue courses_in_beds_json(const CoursesInBeds& found) {
     one["inside"] = JsonValue(c.inside);
     one["beds"] = JsonValue(c.beds);
     one["course_m"] = JsonValue(round_to(c.length_m, 1e3));
+    one["along_m"] = JsonValue(round_to(c.along_m, 1e3));
+    one["bed_width_m"] = JsonValue(round_to(c.bed_width_m, 1e3));
+    one["farther_along_than_wide"] = JsonValue(c.farther_along_than_wide);
+    one["crosses"] = JsonValue(c.crosses);
     one["from"] = place(c.from);
     one["to"] = place(c.to);
     list.push_back(std::move(one));
   }
   JsonValue out = JsonValue::object();
   out["links"] = JsonValue(found.links);
+  out["courses"] = JsonValue(found.courses.size());
+  out["farther_along_than_wide"] = JsonValue(found.farther_along_than_wide);
+  out["crossings"] = JsonValue(found.crossings);
   out["course_m"] = JsonValue(round_to(found.course_m, 1e3));
   out["list"] = std::move(list);
   return out;
@@ -452,8 +495,11 @@ JsonValue courses_in_beds_json(const CoursesInBeds& found) {
 std::string course_in_bed_text(const CourseInBed& c) {
   char length[48];
   std::snprintf(length, sizeof(length), " runs %.1f m", c.length_m);
-  char ends[160];
-  std::snprintf(ends, sizeof(ends), ", from (%.1f, %.1f) to (%.1f, %.1f)", c.from.x, c.from.z,
+  char ends[224];
+  std::snprintf(ends, sizeof(ends),
+                ", %.1f m along it where the bed is %.1f m wide%s, from (%.1f, %.1f) to (%.1f, "
+                "%.1f)",
+                c.along_m, c.bed_width_m, c.crosses ? ", and crosses it" : "", c.from.x, c.from.z,
                 c.to.x, c.to.z);
   std::string out = c.link + length + " inside the flood bed of " + c.inside;
   if (c.beds > 1) out += " (the largest of " + std::to_string(c.beds) + " beds it lies in there)";
