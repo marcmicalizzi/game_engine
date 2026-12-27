@@ -578,8 +578,6 @@ exit $LASTEXITCODE
   $stood = Join-Path $sdks 'stood'
   Add-OldExport $stood
   Add-File (Join-Path $stood $markName) 'a mark'
-  # By where it leads this one holds the output, and by its own name it is inside it.
-  $null = Add-Link (Join-Path $stood 'to-above') (Join-Path $pen 'outer')
   $toStood = Add-Link (Join-Path $linkDir 'to-stood') $stood
   $moved = Join-Path $caller 'moved.ps1'
   [System.IO.File]::WriteAllText($moved, @'
@@ -596,8 +594,6 @@ exit $LASTEXITCODE
     @{ What = 'in a folder of it, which it names `..`'; From = (Join-Path $stood 'bin'); Out = '..'; Says = 'is inside' }
     @{ What = 'in it by a link'; From = $toStood; Says = 'is' }
     @{ What = 'in it, the output given by a link'; From = (Join-Path $stood 'bin'); Out = $toStood; Says = 'is inside' }
-    @{ What = 'in a link of it that leads out of it'; From = (Join-Path $stood 'to-repo'); Says = 'is inside' }
-    @{ What = 'in a link of it to a folder that holds it'; From = (Join-Path $stood 'to-above'); Says = 'is inside' }
     @{ What = 'in it by the session''s location alone'; Session = (Join-Path $stood 'bin'); Says = 'is inside' }
     @{ What = 'in it by the process''s directory alone'; Process = (Join-Path $stood 'bin'); Says = 'is inside' }
   )
@@ -610,6 +606,32 @@ exit $LASTEXITCODE
     $bare = Get-Bare $run.Output
     Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$($case.Says) the output")) -and $bare.Contains((Get-Bare 'run it from a folder outside')) -and -not $bare.Contains($wentOn)) "refused, a caller that stands $($case.What)"
     Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: a caller $($case.What)"
+  }
+  # A caller in a link the output holds. On Windows a process keeps the link's name for the folder it is
+  # in, so by that name it stands in the output and is refused. Elsewhere it stands where the link leads
+  # and never learns the link's name: that place is outside the output, there is nothing to refuse, and
+  # the two checks of the refusal are Windows' alone. There the exporter is told of a build that is not
+  # there, the first thing it asks after the caller: it stops at that, past the caller and before it
+  # empties anything. Each case has an output of its own, so what one breaks the next does not meet.
+  $noBuild = Join-Path $sdks 'no-build'
+  foreach ($case in @(@{ What = 'in a link of it that leads out of it'; Link = 'to-repo' }
+                      # By where it leads this one holds the output, and by its own name it is inside it.
+                      @{ What = 'in a link of it to a folder that holds it'; Link = 'to-above'; To = (Join-Path $pen 'outer') })) {
+    $linked = Join-Path $sdks "stood-$($case.Link)"
+    Add-OldExport $linked
+    Add-File (Join-Path $linked $markName) 'a mark'
+    if ($case.To) { $null = Add-Link (Join-Path $linked $case.Link) $case.To }
+    $was = Get-PenState
+    $run = Invoke-Exporter $worksExporter (Join-Path $linked $case.Link) (@('-Out', $linked, '-Force') + @(if (-not $IsWin) { '-BuildDir', $noBuild }))
+    $bare = Get-Bare $run.Output
+    if ($IsWin) {
+      Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare 'is inside the output')) -and $bare.Contains((Get-Bare 'run it from a folder outside')) -and -not $bare.Contains($wentOn)) "refused, a caller that stands $($case.What)"
+      Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: a caller $($case.What)"
+    }
+    else {
+      Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "no $(Join-Path $noBuild 'game_modules/build_config.cmake'):")) -and -not $bare.Contains((Get-Bare 'the folder this runs from'))) "not refused, a caller that stands $($case.What), which is where the link leads"
+      Check ((Get-PenState) -ceq $was) "and the folder it stands in is as it was, and all else: a caller $($case.What)"
+    }
   }
   # Beside it by a name that begins with its own, and above it, it stands in the way of nothing.
   $besideStood = Join-Path $sdks 'stood-beside'

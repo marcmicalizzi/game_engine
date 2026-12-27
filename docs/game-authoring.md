@@ -86,7 +86,9 @@ any other folder (`sdk.json` does not: it is written near the end). So what an a
 folder goes with the next `-Force`, a `.git` it was given too; to keep it, delete the mark, or keep it
 elsewhere. A marked folder with a name at its top that ends in a dot or a space, which Windows takes for
 another, is refused before anything goes, and so is a `-Force` run from inside the folder it would empty
-(the session's location or the process's directory, by a link too): run it from outside. An SDK exported
+(the session's location or the process's directory, by a link too): run it from outside. A link in that
+folder that leads out of it is a place inside it on Windows, where a process keeps the link's name, and a
+place outside it on Linux, where a process stands where the link leads and is not refused. An SDK exported
 before 2026-12-25 has no mark: remove it by hand once, or export beside it.
 
 The first thing the exporter does, with `-Force` or without and whatever mark is there, is to refuse an
