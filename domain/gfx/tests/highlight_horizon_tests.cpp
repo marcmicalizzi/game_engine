@@ -91,9 +91,11 @@ constexpr FormByF0 k_forms_by_f0[] = {
         const horizon::Weights& fitted) {
        return horizon::horizon_by_fresnel(alpha, v, a, y, f0, fitted);
      }},
-    // Refused by the page's criterion: at F0 0.08 and 0.12 it is behind the overlap widened over
-    // roughness 0.8 and 1 (`behind_table`). It is here to show by how much, and where it is not.
-    {"refused: the overlap, widened by two ramps",
+    // The form stage 1b builds (R539, 2026-12-27), behind its setting and off by default. It passes
+    // the page's criterion in 22 of 24 cells and in its mirror part; in the other two, F0 0.08 and
+    // 0.12 over roughness 0.8 and 1, it is behind the overlap widened (`behind_table`, and the
+    // page). No ramp is moved for them.
+    {"chosen: the overlap, widened by two ramps",
      [](double alpha, double v, double a, double y, double f0, const horizon::Weights&,
         const horizon::Weights&) { return horizon::horizon_two_ramps(alpha, v, a, y, f0); }},
 };

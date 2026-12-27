@@ -3,9 +3,10 @@
 // A highlight across the world's horizon, on the CPU in double (roadmap R539, stage 1a;
 // docs/experiments/highlight-horizon.md): what the engine's specular lobe returns from an
 // environment that is one radiance above the world's horizon and another below it, summed, and the
-// closed forms that could stand for that sum in the resolve. The plain overlap is the one the
-// resolve is to draw, by the page's criterion over the tables highlight_horizon_tests.cpp prints;
-// no shader reads any of them yet.
+// closed forms that could stand for that sum in the resolve. The overlap widened by two ramps
+// (`horizon_two_ramps`) is the one stage 1b builds there, behind its setting and off by default,
+// chosen from the tables highlight_horizon_tests.cpp prints (2026-12-27); no shader reads any of
+// them yet.
 //
 // The frame is highlight_occlusion_reference.h's: the normal N is +z and the view V leans towards
 // +x, so with v = n.v and s = sqrt(1 - v^2) the view is (s, 0, v) and its mirror R is (-s, 0, v).
@@ -343,9 +344,11 @@ inline double horizon_width_by_f0(double alpha, double v, double a, double y, do
 //
 // With either ramp at 0 it is `horizon_split_overlap` and with both at 1 `horizon_wide_overlap`.
 //
-// **Refused, and kept so that the table says why.** In the middle of the F0 ramp, over roughness
-// 0.8 and 1, it is behind the overlap widened by more than the page's criterion allows. At all six
-// F0s printed it is as near as the plain overlap in the mean, or nearer.
+// **The form stage 1b builds** (R539, 2026-12-27), behind its setting and off by default. It passes
+// the page's criterion in 22 of its 24 cells and in its mirror part. In the other two, F0 0.08 and
+// 0.12 over roughness 0.8 and 1, it is behind the overlap widened by more than the criterion
+// allows; the page has both, and no ramp is moved for them. At all six F0s printed it is as near as
+// the plain overlap in the mean, or nearer.
 inline constexpr double k_whole_f0 = 0.2;
 inline constexpr double k_whole_alpha = 0.25;
 inline double ramp_by_f0(double f0) {
