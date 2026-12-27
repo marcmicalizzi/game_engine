@@ -1064,7 +1064,19 @@ ceiling and decides nothing ADR-0063 leaves open.
      has let that level go the pixel reads the finest one held instead. Such a triangle is a sliver
      about a step of the grid wide or less, so this is a rare speck, and not measured. Without the
      switch it can be met only on a texture whose other triangles give it a density; with it, on
-     the textures the switch frees too.
+     the textures the switch frees too. **A triangle with an area on the grid and none in the
+     shader's 32 bits**: the density takes its area exactly, however thin it is, and the shader's
+     can be 0, so the floor falls to its edges' stretch, far under the density it was counted at,
+     and its hit asks finer than is kept. Worked: in a mesh 16 m across and centred on its origin,
+     corners at steps (1000, 1013), (9192, 5110) and (5095, 3061) of the grid span one step
+     squared, a ten-thousandth of a step high on an edge of 2.2 m. With its u at 0, 0 and 1/1024
+     the load counts it at 1,619 repeats a metre, so it does not hold the texture; the shader's
+     area is exactly 0 (without a fused multiply-add) and its floor 3.9e-5. Beside neighbours at
+     0.354 the hit asks 13 levels finer, against a margin of 1.53. It takes an edge of hundreds of
+     steps and a height under about a hundredth of one, more where the mesh lies far from its own
+     origin, since the corners are rounded there. **How many built triangles are so is not
+     counted**, and is owed before the switch is on by default; the mend would be the load's
+     alone, to count such a triangle at its edges' stretch.
    - **What it is worth**, from the count above ("What an asset costs"): of the 16,178 rows at 0,
      11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
      triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density

@@ -223,6 +223,11 @@ f64 edge_stretch2(const F3& edge, f64 u, f64 v) noexcept {
 // and only the edges bound what the quotient above says of it. **The floor is this expression, term
 // for term** (hit_shade.slang, `hit_density_floor`), less the lesser singular value, which a hit's
 // own width is never under.
+//
+// **The same terms, not the same numbers**: the area here is exact, and the shader's is not. A
+// triangle whose height is under about a hundredth of a step on an edge of hundreds of steps has an
+// area here and can have none there, so it counts at its quotient, far over the edges' stretch its
+// hit falls to, and that hit can ask finer than is kept (texture.md, item 6's limits).
 f64 anisotropic_density(const F3& a, const F3& b, f64 area2, f64 u1, f64 v1, f64 u2,
                         f64 v2) noexcept {
   const F3 along_u{u1 * b.x - u2 * a.x, u1 * b.y - u2 * a.y, u1 * b.z - u2 * a.z};
