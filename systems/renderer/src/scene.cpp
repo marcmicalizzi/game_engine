@@ -4384,17 +4384,30 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     }
   }
 #if ENGINE_DEBUG
-  // Each far tile and stand-in names an instance of its own mesh, whatever was left out (R538): the
-  // lean writes the record named without asking. An instance grid replaces every placed instance,
-  // the far forest's among them, so under one there is nothing to hold.
+  // Each far tile and stand-in names its own instance, whatever was left out (R538): the lean writes
+  // the record named without asking, and stand-ins of one mesh are told apart by their place alone.
+  // They end the table, the tiles and then the stand-ins, and none of them is ever left out. An
+  // instance grid replaces every placed instance, the far forest's among them, so under one there
+  // is nothing to hold (R544).
   if (resolved.grid_instances <= 1) {
-    const auto draws = [&out](u32 instance, u32 mesh) {
-      return instance < out.instances.size() && out.instances[instance].mesh == mesh;
-    };
-    for (const FarForestTile& tile : out.far_forest.tiles)
-      ENGINE_ASSERT(draws(tile.instance, tile.mesh), "a far tile names another mesh's instance");
-    for (const FarStandIn& stand : out.far_forest.stand_ins)
-      ENGINE_ASSERT(draws(stand.instance, stand.mesh), "a stand-in names another mesh's instance");
+    const u32 far_tiles = out.far_forest.tiles.size();
+    const u32 far_stand_ins = out.far_forest.stand_ins.size();
+    const u32 table_size = out.instances.size();
+    ENGINE_ASSERT(table_size >= far_tiles + far_stand_ins, "far instances missing from the table");
+    for (u32 t = 0; t < far_tiles; ++t) {
+      const FarForestTile& tile = out.far_forest.tiles[t];
+      ENGINE_ASSERT(tile.instance == table_size - far_stand_ins - far_tiles + t,
+                    "a far tile's place is stale");
+      ENGINE_ASSERT(out.instances[tile.instance].mesh == tile.mesh,
+                    "a far tile names another mesh's instance");
+    }
+    for (u32 k = 0; k < far_stand_ins; ++k) {
+      const FarStandIn& stand = out.far_forest.stand_ins[k];
+      ENGINE_ASSERT(stand.instance == table_size - far_stand_ins + k,
+                    "a stand-in's place is stale");
+      ENGINE_ASSERT(out.instances[stand.instance].mesh == stand.mesh,
+                    "a stand-in names another mesh's instance");
+    }
   }
 #endif
   out.pair_count = pair_count;
