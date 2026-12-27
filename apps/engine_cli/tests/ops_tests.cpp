@@ -15,6 +15,7 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -25,6 +26,11 @@
 #if defined(ENGINE_CLI_TESTS_STORE)
 #include <foundation/store/database.h>
 #include <foundation/store/event_log.h>
+#endif
+#if defined(ENGINE_CLI_TESTS_TISSUE)
+#include <domain/tissue/sha256.h>
+#include <domain/tissue/synthetic.h>
+#include <domain/tissue/tissue_file.h>
 #endif
 
 using namespace engine;
@@ -1337,3 +1343,118 @@ TEST_CASE("ops: engine.run_tests over a valid and an invalid document and two co
   CHECK(at(result_of(empty), "checks").size() == 0);
   CHECK(at(result_of(empty), "ok") == JsonValue(true));
 }
+
+#if defined(ENGINE_CLI_TESTS_TISSUE)
+namespace {
+
+struct MovedSlab {
+  f32 furthest_m = 0.0f;  // the region's largest coordinate on any axis, read back from its nodes
+  u64 nodes = 0;
+};
+
+// The layered slab moved `by` metres along x — its nodes, its states and the base under it alike,
+// and the certified state's hash with them — written to `path`. `requiring` makes the file name
+// the thickness row among its requirements, which a skipped row then fails.
+MovedSlab write_moved_slab(const std::string& path, f32 by, bool requiring) {
+  tissue::TissueFile slab = tissue::make_layered_slab();
+  MovedSlab out;
+  for (const char* name :
+       {"fat.nodes", "state.rest", "state.reference", "state.compressed", "base.vertices"}) {
+    tissue::TissueBlock* block = nullptr;
+    for (tissue::TissueBlock& one : slab.blocks)
+      if (one.name == name) block = &one;
+    REQUIRE(block != nullptr);
+    REQUIRE(block->bytes.size() == block->count * sizeof(Vec3));
+    const bool region = block->name == "fat.nodes";
+    if (region) out.nodes = block->count;
+    for (u64 i = 0; i < block->count; ++i) {
+      u8* bytes = block->bytes.data() + i * sizeof(Vec3);
+      Vec3 p;
+      std::memcpy(static_cast<void*>(&p), bytes, sizeof(Vec3));
+      p.x += by;
+      std::memcpy(bytes, &p, sizeof(Vec3));
+      if (region)
+        out.furthest_m =
+            std::max({out.furthest_m, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
+    }
+    tissue::seal_block(slab, *block);
+  }
+  REQUIRE(slab.definition.certificates.size() == 1);
+  slab.definition.certificates[0].state_sha256 =
+      tissue::sha256_hex(slab.find("state.reference")->bytes);
+  if (requiring) slab.definition.requirements.rows.push_back("fat.thickness_ripple");
+  std::string error;
+  REQUIRE_MESSAGE(tissue::write_tissue_file(path, slab, &error), error);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("ops: engine.run_tests is not ok over a tissue body it did not check whole") {
+  const test::TempDir tmp("ops_tests_not_checked");
+  REQUIRE(tmp.ok());
+  // The slab's end 2 mm inside the 0.5 m the thickness is checked to, and 1.9 mm past it: moved by
+  // whole 512ths of a metre, so its thickness is the bytes it was. The third fails a check as well,
+  // and a failure is the outcome whatever else was not checked. `exit_code` is
+  // `engine-content tissue validate`'s for the same file.
+  struct Body {
+    const char* name;
+    f32 by;
+    bool past;
+    bool requiring;
+    const char* outcome;
+    i32 exit_code;
+  };
+  for (const Body& body :
+       {Body{"just-inside", -0.41796875f, false, false, "pass", 0},
+        Body{"just-past", -0.421875f, true, false, "not_checked", 4},
+        Body{"just-past-requiring", -0.421875f, true, true, "fail", 1}}) {
+    INFO("the layered slab " << body.name << ", moved " << body.by << " m along x");
+    const std::string file = tmp.file(std::string(body.name) + ".tissue");
+    const MovedSlab slab = write_moved_slab(file, body.by, body.requiring);
+    REQUIRE(slab.nodes > 0);
+    if (body.past) {
+      REQUIRE(slab.furthest_m >= 0.5f);
+      REQUIRE(slab.furthest_m < 0.502f);
+    } else {
+      REQUIRE(slab.furthest_m < 0.5f);
+      REQUIRE(slab.furthest_m > 0.497f);
+    }
+
+    const Run run = cli({"--compact", "engine.run_tests",
+                         "{\"tissue\":" + json_string(file) + ",\"tissue_modes\":false}"});
+    INFO(run.stdout_text);
+    // The method answered, which is all engine-cli's exit says; the verdict is in the answer.
+    REQUIRE(run.exit_code == 0);
+    REQUIRE((number(run.result, "errors") > 0) == body.requiring);
+    CHECK(at(run.result, "ok") == JsonValue(!body.past));
+    CHECK(text(run.result, "outcome") == body.outcome);
+    const JsonValue& part = at(run.result, "not_checked");
+    const u64 unchecked = body.past ? 1 : 0;
+    CHECK(number(part, "regions") == unchecked);
+    CHECK(number(part, "regions_total") == 1);
+    CHECK(number(part, "nodes") == unchecked * slab.nodes);
+    CHECK(number(part, "nodes_total") == slab.nodes);
+    REQUIRE(at(part, "names").size() == unchecked);
+    REQUIRE(at(part, "reasons").size() == unchecked);
+    if (body.past) {
+      CHECK(at(part, "names")[0].as_string() == "fat");
+      CHECK(at(part, "reasons")[0].as_string() == "position error");
+    }
+
+    // The content tool says the same of the same file, by its exit and by the same object.
+    const std::string content_path = test::app_path(ENGINE_CONTENT_PATH);
+    const std::string_view argv[5] = {content_path, "tissue", "validate", file, "--no-modes"};
+    platform::Process p;
+    std::string error;
+    REQUIRE_MESSAGE(p.spawn(std::span<const std::string_view>(argv, 5), &error), error);
+    p.close_stdin();
+    std::string line;
+    p.read_all(line);
+    CHECK(p.wait() == body.exit_code);
+    JsonValue validated;
+    REQUIRE_MESSAGE(parse_json(line, validated).ok, line);
+    CHECK(part == at(validated, "not_checked"));
+  }
+}
+#endif

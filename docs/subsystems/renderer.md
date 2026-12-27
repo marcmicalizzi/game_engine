@@ -1361,7 +1361,8 @@ window answering through `gpu scene` without the renderer knowing it has one
 runs it on a load thread. `load_scene` does its work in this order:
 
 1. **The meshes, on the job system.** One job per mesh on one `jobs::JobSystem` made for the load
-   (`SceneDesc::load_jobs` workers, 0 one per performance CPU), the calling thread helping: each
+   (`SceneDesc::load_jobs` workers, 0 the host's `renderer.load.workers`; "How many threads a load
+   takes", below), the calling thread helping: each
    mesh's source hash, container read, generator inputs, or — on a miss — import, repairs, DAG and
    cache write is its own and lands in its own slot of `sources`, `dags` and `tables`, so nothing
    depends on the thread count or on completion order (`cooked_load_tests.cpp` loads at one worker
@@ -1460,6 +1461,76 @@ so nothing uploaded changes.
 and nothing is uploaded while the meshes load; that is the residency work's
 ([04 §4.9](../plan/04-renderer.md#49-streaming-and-residency), W47), which also bounds what is
 loaded to the spawn's neighbourhood.
+
+### How many threads a load takes
+
+**`renderer.load.workers` caps two of a load's pools, not every thread a start makes** (roadmap F64,
+2026-12-26; an integer tunable, 0 to 256): the performance workers of the pool a scene's read hands
+its placement generators, and of `load_scene`'s own. 0, the default, is one per performance CPU but
+the caller's, which is what every load took before the setting existed, when nothing but a test
+named a count and a load beside other work could not be told to leave it a core. The thread that
+waits for a pool helps it, so a setting of `n` is at most `n + 1` threads at work, and 1, the least,
+is two. A pool also has one efficiency worker, which a load hands nothing;
+`SceneLoadReport::threads` counts it, so it reads `n + 2`.
+
+**A value the machine or the range does not fit**: a count above the machine's performance CPUs is
+not clamped. That many threads are made and pinned round the same CPUs again, so they share cores,
+and each still holds a job's memory. A negative, or anything above 256, is refused and the value
+before it stays: `--tunable` exits with a usage error and `tunables.set` answers one, but
+engine-host's `--tunables` file only logs a warning, and that host goes on without the cap.
+
+- **Who sets it**: engine-view and engine-editor by `--tunable renderer.load.workers=4` (F65; the
+  editor's first load too), engine-view by a `--tunables` file as well, engine-host by its
+  `--tunables` file (through engine-mcp, by `--host-arg`), and a host that serves the protocol by
+  `tunables.set` before the load. It is read as each scene's read and load begin, so a change is the
+  next one's. engine-content takes `--tunable` on any command (F65); it never calls `load_scene`, so
+  what the cap reaches there is the generators' pools in a scene's read
+  ([apps](apps.md#a-tunable-for-any-command)). A caller that fills a `SceneDesc` itself may name a count
+  for that scene (`load_jobs`), which wins (`load_workers`, scene_ground_plan.h, is the one place
+  that decides).
+- **What it reaches**: the pool a placement generator is handed while the scene file is read
+  (`LazyPool`: the ground plans' and the expansions', each made only when a generator asks), and
+  `load_scene`'s one pool: the class read, the meshes, the texture probes and builds, the seats, the
+  distance forms, the far forest's tiles and the measured leaves. So it is every `load_scene`, a
+  host's second scene as its first.
+- **What it does not reach, and takes every performance CPU or nearly unless told otherwise**, so a
+  start that has to leave a core free needs more than this setting:
+  - a tile set's mask cook, which on a cache miss runs inside the scene's read:
+    `tileset.mask_cook_jobs`, whose 0, the default, is every performance thread, and whose 1 is the
+    reading thread alone ([tileset](tileset.md#the-mask-levels-cook));
+  - the moving ground's pool, made after the load for a scene drawn with terrain levels
+    (`MovingGround::prepare`). In a window `renderer.terrain.workers` bounds it, half the logical
+    CPUs by default. **Offscreen nothing does**: engine-view's offscreen runs, engine-host's renders
+    and an offscreen engine-editor take one worker a performance CPU but one;
+  - the trees' posing, in the frames after the load: `renderer.flora.workers`, whose 0, the default,
+    is one per performance CPU but the frame's, and never more than the trees fill.
+- **What it does not reach, and is small**. By a setting: the pipelines' threads
+  (`gfx.pipelines.threads`, and at its automatic width `gfx.pipelines.max_threads`, 8;
+  [gfx](gfx.md#pipelines-created-in-parallel)), the wind field's runners
+  (`renderer.wind.field_workers`, 4) and the walker's collision built ahead
+  (`walk.collision.prefetch_workers`, 4). By a count fixed in the code, which no setting moves: a
+  streamed world's tiles and their meshes (one performance worker and one or three efficiency
+  workers, [world](world.md)), the built textures' eight readers during the upload (above),
+  engine-view's page jobs (one and two) and the one worker that compiles from the scene file.
+- **What a worker costs besides its core** is what its job holds while it runs: for a mesh, the file
+  as read and the arrays decoded from it, and on a miss the import and the cluster build's working
+  memory; for a texture built now, the decoded image and its mip chain. A finished mesh's arrays
+  stay to the merge at any count, and the encoded sources of the textures to be built are all read
+  before the first is, so neither of those is the setting's to lower. On the largest load measured
+  the working set peaked in the merge
+  ([the measurement](../experiments/load-v35-2026-11-08.md#memory)), so a warm load's peak may not
+  move with the count at all; nobody has measured it against the count.
+- **The scene is the same at any count**: every job writes its own slot. `load_workers_tests.cpp`
+  reads and loads one scene at the default and at 1, 2 and 5 to the same bytes, and holds the
+  setting to both pools; `cooked_load_tests.cpp`, `seat_scene_tests.cpp` and `far_forest_tests.cpp`
+  hold the load alone at 1 and at every worker, over built textures, seats and the far forest.
+
+**What would decide another default**: a large scene's load timed at 1, 2, 4, 8, 16 and 0, three
+runs each on a quiet machine, once warm and once on an empty derived-data root, by engine-view
+offscreen with `--startup-trace` and `--memory-report`: the `scene file`, `meshes` and
+`cache textures` stages' times beside the process's peak commit and working set. If the time stops
+falling below the machine's count, or the cold peak climbs with it, the default becomes that count
+in a change of its own that carries the figures. Until then 0 stands.
 
 ## Content classes at load
 

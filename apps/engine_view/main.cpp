@@ -95,6 +95,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <foundation/input/input.h>
 #include <foundation/input/input_log.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/override_flag.h>
 #include <foundation/tunables/tunables.h>
 #include <foundation/window/backend/vulkan/surface.h>
 #include <foundation/window/window.h>
@@ -4411,13 +4412,9 @@ int run_view(int argc, char** argv) {
       return k_exit_usage;
     }
   }
-  if (!options.tunable_overrides.empty()) {
-    std::string problem;
-    if (!tunables::apply_overrides(options.tunable_overrides, &problem)) {
-      std::fprintf(stderr, "engine-view: --tunable: %s\n", problem.c_str());
-      log::remove_sink(&stderr_sink);
-      return k_exit_usage;
-    }
+  if (!tunables::apply_override_flags("engine-view", options.tunable_overrides, stderr)) {
+    log::remove_sink(&stderr_sink);
+    return k_exit_usage;
   }
   Interactive interactive;
   if (options.interactive) {

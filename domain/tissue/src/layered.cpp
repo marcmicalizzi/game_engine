@@ -23,6 +23,14 @@ namespace {
 // tenth of a metre) that is under 4 nm, so 0.1 µm is a few ulps of room and still two orders of
 // magnitude below anything a mechanism would move a node by.
 constexpr f64 k_position_m = 1.0e-7;
+// How far from the origin a length between two such positions stays inside that: every coordinate
+// below this. Under 0.5 m a float32 is at most 2^-26 m from what was rounded; the three axes of
+// one end add to at most sqrt(3) of that along any direction, and the two ends to twice it, 52 nm.
+// From 0.5 m the half step is 2^-25 m and the same sum is 103 nm, over the 0.1 um. The tolerance
+// is not widened for distance: a measure past this is not taken (roadmap C84).
+constexpr f64 k_position_reach_m = 0.5;
+static_assert(12.0 * 0x1p-26 * 0x1p-26 < k_position_m * k_position_m);
+static_assert(12.0 * 0x1p-25 * 0x1p-25 > k_position_m * k_position_m);
 // A rotation's orthonormality and determinant, from JSON's doubles.
 constexpr f64 k_rotation = 1.0e-9;
 // Barycentrics and shares, float32 in their blocks.
@@ -113,6 +121,8 @@ class Rows {
   void attachments();
   void surfaces();
   void fat();
+  void thickness_ripple(const ThicknessField& field, const RegionModel* region,
+                        const std::string& subject);
   void skins();
   void contact();
   void separated_contact(u32 attachment);
@@ -1124,6 +1134,347 @@ void Rows::surfaces() {
 
 // ---- fat ----------------------------------------------------------------------------------------
 
+// The thickness a field's region realizes against the thickness its law declares. A ripple of the
+// far surface moves volume from one place to another and adds none, so `fat.mass_ledger` holds
+// through it and `fat.thickness_positive` reads the law's coefficients alone: this is the row that
+// measures the cells. From every node of the reference surface where the surface is flat — off
+// its rim, where the normal is one-sided and the ray would run in the side wall — along the inward
+// normal to the first chord of the region's boundary that is not the reference surface's own.
+// Every far chord is tried (no hierarchy), each with a margin on its barycentrics, because the ray
+// from a node of a structured body leaves exactly through a node of the far surface, and a ray
+// test that is not watertight there would report a hole.
+void Rows::thickness_ripple(const ThicknessField& field, const RegionModel* region,
+                            const std::string& subject) {
+  // One minus the cosine between two chords' normals at a node the surface is flat at.
+  constexpr f64 k_flat = 1.0e-9;
+  // The margin on a far chord's barycentrics, and the least |det| over |e1| |e2| |d| a ray that
+  // is not running in the chord's plane has.
+  constexpr f64 k_edge = 1.0e-9;
+  constexpr f64 k_grazing = 1.0e-9;
+  ValidationRow& r =
+      row("fat.thickness_ripple", subject, Severity::error,
+          "at the construction, the realized thickness at every node of the field's reference "
+          "surface where that surface is flat (off its rim, its chords' normals there within "
+          "1e-9 of parallel) - from the node along the inward normal to the region's far "
+          "boundary - inside the law's own range, within 0.1 um and the chord deviation of the "
+          "far face met there: uniform-v1's h_mean; cosine-modulation-v1's h_mean (1 - |d|) to "
+          "h_mean (1 + |d|); the realized least, greatest and peak to peak reported; a region "
+          "with a coordinate 0.5 m or more from the origin not checked, and named so; " +
+              std::string(k_chordal),
+          "a ripple of the far surface moves volume and adds none, so the mass ledger holds "
+          "through it, and a positive law says nothing about the cells: the thickness a law "
+          "declares is measured where it is realized");
+  r.value.set("law", JsonValue(field.law));
+  const auto skip = [&](std::string why) {
+    r.verdict = Verdict::skipped;
+    r.note = std::move(why);
+  };
+  // What the report says of the whole body: each region once, whatever fields it carries, and not
+  // checked when any of them was not. `why` is empty for a field that was; the first reason stands
+  // for the region, and each field's own row carries its own.
+  const auto reach = [&](const char* why, u32 nodes_past) {
+    const u32 nodes = static_cast<u32>(region->nodes.size());
+    RegionReach* found = nullptr;
+    for (RegionReach& one : w_.report.reach)
+      if (one.region == field.region) found = &one;
+    if (found == nullptr) {
+      w_.report.reach.push_back(RegionReach{field.region, nodes, 0, std::string()});
+      found = &w_.report.reach.back();
+    }
+    if (*why == '\0') return;
+    if (found->checked()) {
+      found->why = why;
+      found->nodes_past = nodes_past;
+    }
+    r.value.set("not_checked", JsonValue(why));
+    r.value.set("nodes", JsonValue(nodes));
+    r.value.set("nodes_not_checked", JsonValue(nodes));
+  };
+  const i32 si = find_surface(m_, field.surface);
+  if (region == nullptr || !region->ok) return skip("the field's region does not resolve");
+  if (si < 0 || !m_.surfaces[si].ok || m_.surfaces[si].def->region != field.region)
+    return skip(
+        "the field's reference surface does not resolve to a material surface of its "
+        "region");
+  // The law's range.
+  const f64 mean = field.mean_thickness_m;
+  f64 lowest = mean;
+  f64 highest = mean;
+  if (field.law == "cosine-modulation-v1") {
+    CosineModulation modulation;
+    schema::ReadContext ctx;
+    ctx.options.ignore_unknown_fields = false;
+    if (!schema::from_json(modulation, field.coefficients, ctx))
+      return skip("the coefficients are not cosine-modulation-v1's (fat.thickness_positive)");
+    const f64 d = std::fabs(modulation.modulation);
+    if (!(d < 1.0)) return skip("the law's |d| is not below 1 (fat.thickness_positive)");
+    lowest = mean * (1.0 - d);
+    highest = mean * (1.0 + d);
+  } else if (field.law != "uniform-v1") {
+    reach("law not evaluated", 0);
+    return skip("law '" + field.law + "' is not one this build evaluates");
+  }
+  if (!(lowest > 0.0) || !std::isfinite(highest))
+    return skip("the law's thickness is not positive (fat.thickness_positive)");
+
+  const SurfaceModel& s = m_.surfaces[si];
+  const Vector<Vec3>& x = region->nodes;
+  const u32 n = static_cast<u32>(x.size());
+  // Past the distance the tolerance holds to, rounding alone can cross it: neither a pass nor a
+  // failure would mean anything, so nothing is measured. A coordinate that is no finite number is
+  // no distance, and is left to the measure below.
+  f64 farthest = 0.0;
+  u32 farthest_node = 0;
+  u32 past = 0;
+  for (u32 v = 0; v < n; ++v) {
+    const D3 p = d3(x[v]);
+    f64 out = 0.0;
+    for (const f64 along : {p.x, p.y, p.z})
+      if (std::isfinite(along)) out = std::max(out, std::fabs(along));
+    if (out > farthest) {
+      farthest = out;
+      farthest_node = v;
+    }
+    past += out >= k_position_reach_m ? 1u : 0u;
+  }
+  r.value.set("farthest_coordinate_mm", number(farthest * k_mm));
+  r.value.set("checked_below_mm", number(k_position_reach_m * k_mm));
+  if (farthest >= k_position_reach_m) {
+    reach("position error", past);
+    r.value.set("nodes_past_the_distance", JsonValue(past));
+    return skip("not checked: node " + str(farthest_node) + " of region " + field.region + " at " +
+                xyz(d3(x[farthest_node])) + " is " + mm(farthest) +
+                " from the origin along an axis, and float32 positions hold the row's 0.1 um only "
+                "below " +
+                mm(k_position_reach_m) + ": none of the region's " + str(n) +
+                " nodes is checked, " + str(past) + " of them past it (roadmap C84)");
+  }
+  reach("", 0);
+  const Vector<u32> own = chords(s);
+  // The surface's chords by their sorted nodes, and its rim: the chord edges used once.
+  struct Key {
+    u32 v[3];
+    bool operator<(const Key& o) const noexcept {
+      return std::lexicographical_compare(v, v + 3, o.v, o.v + 3);
+    }
+  };
+  const auto key_of = [](const u32* t) {
+    Key k{{t[0], t[1], t[2]}};
+    std::sort(k.v, k.v + 3);
+    return k;
+  };
+  Vector<Key> own_keys;
+  Vector<u64> edges;
+  for (u32 t = 0; t + 2 < own.size(); t += 3) {
+    own_keys.push_back(key_of(own.data() + t));
+    for (u32 k = 0; k < 3; ++k) {
+      const u32 a = own[t + k];
+      const u32 b = own[t + (k + 1) % 3];
+      edges.push_back((u64{std::min(a, b)} << 32) | u64{std::max(a, b)});
+    }
+  }
+  std::sort(own_keys.begin(), own_keys.end());
+  std::sort(edges.begin(), edges.end());
+  // 0 off the surface, 1 on it, 2 on its rim.
+  Vector<u8> where(n, 0);
+  for (const u32 v : own)
+    where[v] = 1;
+  for (u32 i = 0; i < edges.size();) {
+    u32 j = i;
+    while (j < edges.size() && edges[j] == edges[i])
+      ++j;
+    if (j - i == 1) {
+      where[static_cast<u32>(edges[i] >> 32)] = 2;
+      where[static_cast<u32>(edges[i] & 0xffffffffu)] = 2;
+    }
+    i = j;
+  }
+  // Each node's normal: its chords' outward normals summed, and how far they are from parallel.
+  Vector<D3> normal(n);
+  Vector<D3> first(n);
+  Vector<u8> seen(n, 0);
+  Vector<f64> turn(n, 0.0);
+  for (u32 t = 0; t + 2 < own.size(); t += 3) {
+    const D3 a = d3(x[own[t]]);
+    const D3 face = query::cross(d3(x[own[t + 1]]) - a, d3(x[own[t + 2]]) - a);
+    const D3 u = query::unit(face);
+    for (u32 k = 0; k < 3; ++k) {
+      const u32 v = own[t + k];
+      normal[v] = normal[v] + face;
+      if (seen[v] == 0) {
+        seen[v] = 1;
+        first[v] = u;
+      } else {
+        turn[v] = std::max(turn[v], 1.0 - query::dot(first[v], u));
+      }
+    }
+  }
+  // The far boundary: the region's boundary chords that are not the reference surface's.
+  struct FarKey {
+    Key key;
+    u32 chord;
+  };
+  Vector<u32> far;
+  Vector<FarKey> far_keys;
+  for (u32 t = 0; t + 2 < region->boundary.size(); t += 3) {
+    const Key k = key_of(region->boundary.data() + t);
+    if (std::binary_search(own_keys.begin(), own_keys.end(), k)) continue;
+    far_keys.push_back(FarKey{k, static_cast<u32>(far.size() / 3)});
+    for (u32 c = 0; c < 3; ++c)
+      far.push_back(region->boundary[t + c]);
+  }
+  std::sort(far_keys.begin(), far_keys.end(),
+            [](const FarKey& a, const FarKey& b) { return a.key < b.key; });
+  // How far each far chord's own curved face can be from its chords (zero to rounding on the
+  // straight-sided cells of a canonical reference). Per face, because it widens the tolerance: one
+  // number for the region would let a curved cell anywhere hide a ripple everywhere.
+  Vector<f64> far_deviation(static_cast<u32>(far.size() / 3), 0.0);
+  if (region->quadratic()) {
+    const auto far_chord = [&](u32 a, u32 b, u32 c) {
+      const u32 t[3] = {a, b, c};
+      const Key k = key_of(t);
+      const auto at = std::lower_bound(far_keys.begin(), far_keys.end(), k,
+                                       [](const FarKey& f, const Key& o) { return f.key < o; });
+      return at != far_keys.end() && !(k < at->key) ? at->chord : query::k_none;
+    };
+    for (u32 cell = 0; cell < region->cell_count(); ++cell)
+      for (const auto& local : p2::k_face_nodes) {
+        u32 node[6];
+        for (u32 k = 0; k < 6; ++k)
+          node[k] = region->cell(cell)[local[k]];
+        // The middle chord, over the three edge nodes, is this face's alone.
+        if (far_chord(node[3], node[4], node[5]) == query::k_none) continue;
+        D3 p[6];
+        for (u32 k = 0; k < 6; ++k)
+          p[k] = d3(x[node[k]]);
+        const f64 bound = p2::chord_deviation(p);
+        for (const auto& chord : p2::k_chords) {
+          const u32 at = far_chord(node[chord[0]], node[chord[1]], node[chord[2]]);
+          if (at != query::k_none) far_deviation[at] = bound;
+        }
+      }
+  }
+  // The far chords a node's ray meets: how far along it, and the chord's own face's deviation.
+  struct Met {
+    f64 at;
+    f64 deviation;
+  };
+  Vector<Met> met;
+  f64 largest_deviation = 0.0;
+
+  u32 rim = 0;
+  u32 turning = 0;
+  u32 outside = 0;
+  u32 unmet = 0;
+  Vector<f64> realized;
+  f64 sum = 0.0;
+  u32 least_node = 0;
+  u32 greatest_node = 0;
+  f64 least = std::numeric_limits<f64>::infinity();
+  f64 greatest = -std::numeric_limits<f64>::infinity();
+  for (u32 v = 0; v < n; ++v) {
+    if (where[v] == 0) continue;
+    if (where[v] == 2) {
+      ++rim;
+      continue;
+    }
+    if (turn[v] > k_flat) {
+      ++turning;
+      continue;
+    }
+    const D3 origin = d3(x[v]);
+    const D3 direction = query::unit(normal[v]) * -1.0;
+    f64 best = std::numeric_limits<f64>::infinity();
+    met.clear();
+    for (u32 t = 0; t + 2 < far.size(); t += 3) {
+      // Möller and Trumbore, with a margin on the barycentrics.
+      const D3 a = d3(x[far[t]]);
+      const D3 e1 = d3(x[far[t + 1]]) - a;
+      const D3 e2 = d3(x[far[t + 2]]) - a;
+      const D3 pv = query::cross(direction, e2);
+      const f64 det = query::dot(e1, pv);
+      if (!(std::fabs(det) > k_grazing * query::length(e1) * query::length(e2))) continue;
+      const f64 inv = 1.0 / det;
+      const D3 tv = origin - a;
+      const f64 bu = query::dot(tv, pv) * inv;
+      if (bu < -k_edge || bu > 1.0 + k_edge) continue;
+      const D3 qv = query::cross(tv, e1);
+      const f64 bv = query::dot(direction, qv) * inv;
+      if (bv < -k_edge || bu + bv > 1.0 + k_edge) continue;
+      const f64 hit = query::dot(e2, qv) * inv;
+      if (!(hit > 0.0)) continue;
+      best = std::min(best, hit);
+      met.push_back(Met{hit, far_deviation[t / 3]});
+    }
+    if (!std::isfinite(best)) {
+      if (unmet == 0)
+        fail(r,
+             "node " + str(v) + " at " + xyz(origin) + ": no far boundary along the inward normal");
+      ++unmet;
+      continue;
+    }
+    // The tolerance of the face met. A ray through a node or an edge meets every face that shares
+    // it at one place, and each of them bounds the surface there, so the tightest one holds.
+    f64 deviation = std::numeric_limits<f64>::infinity();
+    for (const Met& one : met)
+      if (one.at - best <= k_position_m) deviation = std::min(deviation, one.deviation);
+    largest_deviation = std::max(largest_deviation, deviation);
+    const f64 tolerance = k_position_m + deviation;
+    realized.push_back(best);
+    sum += best;
+    if (best < least) {
+      least = best;
+      least_node = v;
+    }
+    if (best > greatest) {
+      greatest = best;
+      greatest_node = v;
+    }
+    if (best < lowest - tolerance || best > highest + tolerance) {
+      if (outside == 0) {
+        const bool above = best > highest;
+        fail(r, "node " + str(v) + " at " + xyz(origin) + ": the realized thickness is " +
+                    mm(best) + ", " + mm(above ? best - highest : lowest - best) +
+                    (above ? " above the law's " + mm(highest) : " below the law's " + mm(lowest)));
+      }
+      ++outside;
+    }
+  }
+  r.value.set("declared_min_mm", number(lowest * k_mm));
+  r.value.set("declared_max_mm", number(highest * k_mm));
+  // The largest a measured node was held within, and the deviation in it.
+  r.value.set("tolerance_mm", number((k_position_m + largest_deviation) * k_mm));
+  r.value.set("chord_deviation_mm", number(largest_deviation * k_mm));
+  r.value.set("nodes_measured", JsonValue(static_cast<u64>(realized.size())));
+  r.value.set("rim_nodes", JsonValue(rim));
+  r.value.set("nodes_where_the_surface_turns", JsonValue(turning));
+  r.value.set("nodes_without_far_boundary", JsonValue(unmet));
+  r.value.set("nodes_outside_the_range", JsonValue(outside));
+  r.value.set("representation", JsonValue(k_chordal));
+  // Measured in part is not measured: where the surface turns, its normal and its far face are
+  // not the chords', so a field that is not flat throughout is skipped (and says so) unless a
+  // node that could be measured already failed. A surface that is all rim has nothing to measure.
+  if (r.verdict != Verdict::fail) {
+    if (turning > 0) {
+      reach("curved reference surface", 0);
+      skip("the reference surface turns at " + str(turning) + " of its " +
+           str(turning + static_cast<u32>(realized.size())) +
+           " nodes off its rim: a curved surface's normal and its far face are not the chords', "
+           "and the curved evaluation is not built");
+    } else if (realized.empty()) {
+      reach("no node off the rim", 0);
+      skip("the reference surface has no node off its rim: nothing is measured");
+    }
+  }
+  if (realized.empty()) return;
+  r.value.set("realized_min_mm", number(least * k_mm));
+  r.value.set("realized_max_mm", number(greatest * k_mm));
+  r.value.set("realized_mean_mm", number(sum / static_cast<f64>(realized.size()) * k_mm));
+  r.value.set("ripple_mm", number((greatest - least) * k_mm));
+  r.value.set("least_node", JsonValue(least_node));
+  r.value.set("greatest_node", JsonValue(greatest_node));
+}
+
 void Rows::fat() {
   for (const ThicknessField& field : def_.thickness_fields) {
     const std::string subject = "thickness field " + field.name;
@@ -1217,6 +1568,8 @@ void Rows::fat() {
         if (region->quadratic()) r.value.set("jacobian_ratio_min", number(least));
       }
     }
+    // ---- fat.thickness_ripple
+    thickness_ripple(field, region, subject);
     // ---- fat.mass_ledger
     {
       ValidationRow& r =

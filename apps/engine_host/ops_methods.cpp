@@ -3012,6 +3012,17 @@ bool tissue_checks(const std::string& native, const protocol::RunTestsParams& pa
               tissue::verdict_name(row.verdict), std::move(message));
     out.checks.back().value = row.value;
   }
+  // The same object `tissue::rows_json` gives `engine-content tissue validate`'s line.
+  protocol::TissueNotChecked& part = out.not_checked;
+  part.regions = tissue::regions_not_checked(report);
+  part.regions_total = static_cast<u32>(report.reach.size());
+  for (const tissue::RegionReach& region : report.reach) {
+    part.nodes_total += region.nodes;
+    if (region.checked()) continue;
+    part.nodes += region.nodes;
+    part.names.push_back(region.region);
+    part.reasons.push_back(region.why);
+  }
   return true;
 }
 #endif
@@ -3068,7 +3079,11 @@ bool engine_run_tests(protocol::Context& ctx, const protocol::RunTestsParams& pa
     if (check.severity == "error") ++out.errors;
     if (check.severity == "warning") ++out.warnings;
   }
-  out.ok = out.errors == 0;
+  // A check that did not check is not a pass, and not a failure either: the outcome says which, in
+  // the order `engine-content tissue validate` exits 1, 4 and 0.
+  const bool unchecked = out.not_checked.regions > 0;
+  out.outcome = out.errors > 0 ? "fail" : unchecked ? "not_checked" : "pass";
+  out.ok = out.errors == 0 && !unchecked;
   return true;
 }
 
@@ -3144,7 +3159,9 @@ void add_ops_methods(protocol::Dispatcher& d) {
           "engine.run_tests",
           "Run the engine's own checks that are safe inside a host — the document validators, the "
           "tissue validators over a tissue file, the content checks over built containers — and "
-          "return one structured report. Spawns nothing; ctest is CI's.")));
+          "return one structured report. Not ok when an error check failed or when a part of the "
+          "tissue was not checked; outcome says which, and not_checked what and why. Spawns "
+          "nothing; ctest is CI's.")));
 }
 
 }  // namespace engine::host

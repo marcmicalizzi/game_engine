@@ -1442,6 +1442,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
   // The world block a streamed entry is opened against: the file's, or the capability's defaults.
   const scene::WorldRings world = file.world.has_value() ? *file.world : scene::WorldRings{};
   LazyPool pool;
+  pool.workers = load_workers(out);
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.tile_size = out.world.enabled ? out.world.tile_size : 32.0f;
@@ -3897,7 +3898,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // One pool for the whole load, made first: the class read's file reads run on it (C72), then
   // the mesh jobs, then the texture pass's.
   std::optional<jobs::JobSystem> pool;
-  pool.emplace(content_build::job_config(resolved.load_jobs));
+  pool.emplace(content_build::job_config(load_workers(resolved)));
   LoadAdmission admission;
   if (!admission_before_meshes(resolved, out, admission, error, &*pool)) return false;
   if (admission.ground_refused) {

@@ -23,7 +23,19 @@ tunables::Bool placement_exclusion{
     "Leave a terrain hole, a stream's bed and banks and the water empty of placements "
     "(scene_gen.md, \"Exclusion\"); false places as before G135"};
 
+// F64: the cap whoever starts a host puts on a load. 0 until a measurement says another default
+// (renderer.md, "How many threads a load takes").
+tunables::Int load_workers_cap{
+    "renderer.load.workers", 0, 0, 256,
+    "Workers of the pool a scene's read hands its placement generators, and of its load's, beside "
+    "the thread that waits for them, read at each read and load; 0 is one per performance CPU but "
+    "the caller's. The scene loaded is the same at any value"};
+
 }  // namespace
+
+u32 load_workers(const SceneDesc& desc) noexcept {
+  return desc.load_jobs != 0 ? desc.load_jobs : static_cast<u32>(load_workers_cap.get());
+}
 
 Vector<PlacementRef> placement_entries(const scene::Scene& file, const std::string& path) {
   Vector<PlacementRef> entries;
@@ -104,6 +116,7 @@ bool plan_scene_ground(const scene::Scene& file, const std::string& path, const 
     return false;
   }
   LazyPool pool;
+  pool.workers = load_workers(out);
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.tile_size = world ? rings.tile_size : 32.0f;

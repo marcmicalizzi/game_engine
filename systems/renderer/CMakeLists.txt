@@ -264,6 +264,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # G201 stage 2: trees seated by their footprints over a bank of the test's
                     # own, at one thread and many, and the drawn ground asked (ground_sample.h).
                     tests/seat_scene_tests.cpp
+                    # F64: the host's cap on a load's workers reaches the read's pool and the
+                    # load's, and moves nothing of the scene; no device, in every configuration.
+                    tests/load_workers_tests.cpp
                     # The sand's detail on the renderer's own ground, the waves.
                     tests/ground_detail_tests.cpp
                     # R384: the layered ground's parts reach the resolve's word, and are compiled

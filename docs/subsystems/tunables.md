@@ -21,7 +21,16 @@
 - Read a tunable once per job or per frame, into a local, and pass it down. Reading inside an inner loop is a review finding.
 - Core-layer modules do not depend on this module; they take config structs (`JobSystemConfig`) that the application layer fills from tunables.
 
-**Public API.** `foundation/tunables/tunables.h`.
+**On a command line** (roadmap F65, 2026-12-26). `--tunable <name=value,...>` is one flag with one reading, `foundation/tunables/override_flag.h`: `add_override_flag` joins a repeated flag's values in order, so a later value for a name wins as it does within one list, and `apply_override_flags` applies them once and, for a malformed entry, a name no tunable has or a value its tunable refuses, prints `<program>: --tunable: <the first problem>` and answers false, on which the program exits 2. It is here and not in an app because it is about the registry and nothing of any app's; until F65 only engine-view had the flag, written out in the app, and a second program would have been a second copy.
+
+- **engine-view**, after its `--tunables <file.json>` and before anything reads a tunable ([apps](apps.md#--interactive-a-camera-somebody-flies)).
+- **engine-editor**, before it opens the document, so its first load takes them ([apps](apps.md#engine-editor-the-engines-window-on-a-document)).
+- **engine-content**, on any command and before it starts ([apps](apps.md#a-tunable-for-any-command)).
+- A program knows the tunables linked into it and no others, so a name one accepts another may refuse; a name it has and this run never reads is accepted in silence.
+- **engine-host** takes a file only, `--tunables <file.json>`, whose problems it logs as warnings and goes on; a client sets one by `tunables.set`. engine-mcp passes that file through with `--host-arg`.
+- **A bench** takes `--set=<name=value,...>`, repeatable, with the same list and its own words.
+
+**Public API.** `foundation/tunables/tunables.h`, `foundation/tunables/override_flag.h`.
 
 **Depends on.** `base`, `containers`, `json`, `platform`.
 
