@@ -39,20 +39,21 @@ JsonValue log_event(std::string_view event) {
   return line;
 }
 
-void append_log_event(const std::string& path, const JsonValue& event) {
-  if (path.empty()) return;
+bool append_log_event(const std::string& path, const JsonValue& event) {
+  if (path.empty()) return false;
   const std::string line = write_json(event, JsonWriteOptions{.pretty = false});
   // Two writers at one instant: Windows refuses the second's open, so it tries again, two seconds
   // at the most. A file whose directory is not there is not waited for.
-  if (detail::append_line(path, line)) return;
+  if (detail::append_line(path, line)) return true;
   const std::filesystem::path directory = std::filesystem::path(path).parent_path();
   std::error_code ec;
-  if (!directory.empty() && !std::filesystem::is_directory(directory, ec)) return;
+  if (!directory.empty() && !std::filesystem::is_directory(directory, ec)) return false;
   const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (std::chrono::steady_clock::now() < until) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    if (detail::append_line(path, line)) return;
+    if (detail::append_line(path, line)) return true;
   }
+  return false;
 }
 
 }  // namespace engine::gpu_lock

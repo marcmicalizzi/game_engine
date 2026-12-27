@@ -35,7 +35,8 @@ JsonValue log_event(std::string_view event);
 
 // Appends `event` to `path` as one compact line in one write, the hold log's own way, waiting out
 // another writer's instant (two seconds at the most). Best effort: a record that cannot be written
-// never stops its process. Nothing for an empty path.
-void append_log_event(const std::string& path, const JsonValue& event);
+// never stops its process. False when the file could not be opened in that time, and for an empty
+// path, so that a caller with many lines can stop asking for a file that will not open.
+bool append_log_event(const std::string& path, const JsonValue& event);
 
 }  // namespace engine::gpu_lock

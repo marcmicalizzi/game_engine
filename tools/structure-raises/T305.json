@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T305",
+  "reason": "the experiments index gains the line of the page on what grew the forest's pipeline-cache file",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 411
+  }
+}
