@@ -58,7 +58,7 @@ So **the lid is doing part of the work**: with the top at 2.5 H the vertical mod
 
 **Public API.** `include/domain/wind_field/wind_field.h`; the tile's builder is reached through `domain/gfx/wind_place.h`'s registry, by name.
 
-**Depends on.** `base`, `containers`, `math` (its deterministic ports), `gfx` (the sampled format and the builders' registry, a header and a few functions; nothing of the device).
+**Depends on.** `base`, `containers`, `hash` (a tile's key, W216), `math` (its deterministic ports), `gfx` (the sampled format and the builders' registry, a header and a few functions; nothing of the device).
 
 **Testing.** `tools/dev.ps1 test -Filter wind_field` (no device; about 30 s in msvc-debug, most of it the tile builder's two builds). The tile's build: `tests/tile_builder_tests.cpp`; the readers on the wind street: `systems/water/tests/wind_street_tests.cpp`. Benchmarks: `tools/dev.ps1 bench -Filter 'wind_field.*'`.
 
