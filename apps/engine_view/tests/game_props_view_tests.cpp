@@ -480,6 +480,7 @@ TEST_CASE(
   CHECK(number_at(*game_of(b), {"walker", "teleports"}) == 1.0);
   // The walker stands ten metres further on than it would have: the live walk covers more ground
   // than the teleporter's own distance count (a teleport is not walking).
+  REQUIRE(view_test::is_number(at(a, {"interactive", "walk", "distance_m"})));
   CHECK(number_at(a, {"interactive", "walk", "distance_m"}) ==
         doctest::Approx(number_at(b, {"interactive", "walk", "distance_m"})));
   MESSAGE("live and replayed: " << write_json(*at(a, {"interactive", "trajectory", "hash"})));

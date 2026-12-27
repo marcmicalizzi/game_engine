@@ -213,6 +213,7 @@ TEST_CASE("engine-view: a walk into a ruin's wall is stopped at the wall") {
   REQUIRE(replay_interactive != nullptr);
   REQUIRE(replay_interactive->find("trajectory") != nullptr);
   CHECK(write_json(*replay_interactive->find("trajectory")) == write_json(*trajectory));
+  REQUIRE_FALSE(text(walk, "hash").empty());
   CHECK(text(replay_interactive->find("walk"), "hash") == text(walk, "hash"));
 }
 

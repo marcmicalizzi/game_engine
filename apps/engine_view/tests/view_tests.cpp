@@ -388,6 +388,7 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
     const JsonValue& record = lines[i];
     CHECK(number_of(record, "frame") < 6);
     CHECK(number_of(record, "repeat") < 2);
+    REQUIRE(view_test::is_number(record.find("visible_pairs")));
     CHECK(number_of(record, "visible_pairs") > 0);
     REQUIRE(record.find("gpu_ms") != nullptr);
     REQUIRE(record.find("levels") != nullptr);
@@ -408,6 +409,8 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
   for (usize r = 0; r < 2; ++r) {
     const JsonValue& window = (*measured)[r];
     CHECK(number_of(window, "repeat") == r);
+    REQUIRE(view_test::is_number(window.find("start_unix_ms")));
+    REQUIRE(view_test::is_number(window.find("end_unix_ms")));
     CHECK(number_of(window, "start_unix_ms") > 1'700'000'000'000ull);
     CHECK(number_of(window, "start_unix_ms") <= number_of(window, "end_unix_ms"));
   }
@@ -446,7 +449,11 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
 // flight with `--census` twice, the tunable off and on. Off, the summary carries no `coverage`
 // block (absent or null); on, the block counts every census frame, and the timed pass's visible
 // pairs are the same in both, since the census reads after the timed pass and never inside it.
-TEST_CASE("engine-view: the census's coverage block is there with its tunable alone") {
+// The `reach` block (W430; renderer/reach_census.h) under its own tunable is held to the same, and
+// a third flight with that tunable alone shows that neither block comes with the other's. The
+// fourth is the third with traced shadows, where the census traces its own rays
+// (path_trace_reach.slang): a device that cannot trace them leaves it out and says so.
+TEST_CASE("engine-view: the census's coverage and reach blocks are there with their tunables") {
   const test::TempDir tmp("engine_view_coverage");
   const std::string scene = tmp.file("scene.json");
   const std::string path = tmp.file("path.json");
@@ -473,16 +480,63 @@ TEST_CASE("engine-view: the census's coverage block is there with its tunable al
     const JsonValue* value = object.find(key);
     return value != nullptr && value->get_u64(v) ? v : ~u64{0};
   };
-  JsonValue summaries[2];
-  for (u32 on = 0; on < 2; ++on) {
+  // The walk's clusters of one class in a `reach` block. Each step is required, since `number_of`
+  // answers a missing key with a number above every bound.
+  const auto walk_clusters_of = [&number_of](const JsonValue& block, const char* reach_class) {
+    const JsonValue* walk = block.find("walk");
+    REQUIRE(walk != nullptr);
+    const JsonValue* of_class = walk->find(reach_class);
+    REQUIRE(of_class != nullptr);
+    REQUIRE_FALSE(of_class->is_null());
+    const JsonValue* clusters = of_class->find("clusters");
+    REQUIRE(clusters != nullptr);
+    REQUIRE(clusters->find("count") != nullptr);
+    return number_of(*clusters, "count");
+  };
+  // Both off, both on, the reach census alone, and the reach census alone with traced shadows.
+  constexpr u32 k_flights = 4;
+  constexpr u32 k_traced = 3;
+  JsonValue summaries[k_flights];
+  bool traced = true;
+  for (u32 on = 0; on < k_flights; ++on) {
     CAPTURE(on);
-    const std::string jsonl = tmp.file(on != 0 ? "on.jsonl" : "off.jsonl");
+    const std::string jsonl = tmp.file("run" + std::to_string(on) + ".jsonl");
     const std::string tunable =
-        on != 0 ? "renderer.rt.census_coverage=true" : "renderer.rt.census_coverage=false";
-    const Run run = view({"--scene", scene, "--camera-path", path, "--benchmark", jsonl,
-                          "--warmup", "2", "--warmup-seconds", "0", "--census", "--tunable",
-                          tunable, "--width", "160", "--height", "90", "--shadows", "off",
-                          "--ddc", tmp.file("ddc")});
+        on == 1 ? "renderer.rt.census_coverage=true" : "renderer.rt.census_coverage=false";
+    const std::string reach =
+        on != 0 ? "renderer.rt.census_reach=true" : "renderer.rt.census_reach=false";
+    const Run run = view({"--scene",
+                          scene,
+                          "--camera-path",
+                          path,
+                          "--benchmark",
+                          jsonl,
+                          "--warmup",
+                          "2",
+                          "--warmup-seconds",
+                          "0",
+                          "--census",
+                          "--tunable",
+                          tunable,
+                          "--tunable",
+                          reach,
+                          "--width",
+                          "160",
+                          "--height",
+                          "90",
+                          "--shadows",
+                          on == k_traced ? "rt" : "off",
+                          "--ddc",
+                          tmp.file("ddc")});
+    if (run.exit_code == 3 && on == k_traced) {
+      // Three flights have drawn on this device, so all it can lack here is what shadow rays need.
+      const bool no_rays = run.output.find("cannot trace rays") != std::string::npos ||
+                           run.output.find("ray queries") != std::string::npos;
+      REQUIRE_MESSAGE(no_rays, run.output);
+      MESSAGE("the traced flight is unavailable here: " << run.output);
+      traced = false;
+      break;
+    }
     if (run.exit_code == 3) {
       MESSAGE("engine-view unavailable here: " << run.output);
       return;
@@ -499,7 +553,37 @@ TEST_CASE("engine-view: the census's coverage block is there with its tunable al
   REQUIRE_FALSE(on->is_null());
   CHECK(number_of(*on, "frames") == 6);  // half a second at 10 fps, both ends
   CHECK(number_of(*on, "pixels") == 6u * 160u * 90u);
+  REQUIRE(view_test::is_number(on->find("pixels_covered")));  // a missing key reads as ~0 (T503)
   CHECK(number_of(*on, "pixels_covered") > 0);
+  CHECK(number_of(*on, "pixels_covered") <= number_of(*on, "pixels"));
+  const JsonValue* reach_off = summaries[0].find("reach");
+  const bool reach_absent = reach_off == nullptr || reach_off->is_null();
+  CHECK(reach_absent);
+  const JsonValue* reach_on = summaries[1].find("reach");
+  REQUIRE(reach_on != nullptr);
+  REQUIRE_FALSE(reach_on->is_null());
+  REQUIRE(walk_clusters_of(*reach_on, "drawn") > 0);  // the premise: the flight drew something
+  CHECK(number_of(*reach_on, "frames") == 6);
+  CHECK(number_of(*reach_on, "frames_with_rays") == 0);  // no shadows, so no structures to trace
+  // Each block answers to its own tunable: with the reach census alone there is no `coverage`.
+  const JsonValue* coverage_alone = summaries[2].find("coverage");
+  const bool coverage_absent = coverage_alone == nullptr || coverage_alone->is_null();
+  CHECK(coverage_absent);
+  const JsonValue* reach_alone = summaries[2].find("reach");
+  REQUIRE(reach_alone != nullptr);
+  REQUIRE_FALSE(reach_alone->is_null());
+  REQUIRE(walk_clusters_of(*reach_alone, "drawn") > 0);
+  CHECK(number_of(*reach_alone, "frames") == 6);
+  // With traced shadows the census's own rays ran in every frame, and hit something.
+  if (traced) {
+    const JsonValue* reach_traced = summaries[k_traced].find("reach");
+    REQUIRE(reach_traced != nullptr);
+    REQUIRE_FALSE(reach_traced->is_null());
+    REQUIRE(walk_clusters_of(*reach_traced, "drawn") > 0);
+    REQUIRE(number_of(*reach_traced, "frames") == 6);
+    REQUIRE(number_of(*reach_traced, "frames_with_rays") == 6);
+    REQUIRE(walk_clusters_of(*reach_traced, "hit") > 0);
+  }
   // The timed pass is the same flight either way.
   const JsonValue* pairs_off = summaries[0].find("visible_pairs");
   const JsonValue* pairs_on = summaries[1].find("visible_pairs");
@@ -554,6 +638,8 @@ TEST_CASE("engine-view: --deform fills the vertex pool without changing the cut"
   CHECK(rigid_summary.find("deform")->as_string() == "none");
   CHECK(identity_summary.find("deform")->as_string() == "identity");
   CHECK(number(rigid_summary, "deform_pool_bytes") == 0);
+  REQUIRE(view_test::is_number(identity_summary.find("deform_pool_bytes")));
+  REQUIRE(view_test::is_number(identity_summary.find("visible_pairs_last")));
   CHECK(number(identity_summary, "deform_pool_bytes") > 0);
   // The same camera and the same threshold select the same clusters whether they deform or not.
   CHECK(number(identity_summary, "visible_pairs_last") ==

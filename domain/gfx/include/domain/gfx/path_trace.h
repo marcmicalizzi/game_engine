@@ -53,6 +53,13 @@ inline constexpr u32 k_pt_alpha_masks = 8u;
 // is the default (R346; docs/experiments/line-light-grounding.md, "Stage 2").
 inline constexpr u32 k_pt_one_lamp = 16u;
 
+// **What the paths reached** (W430; path_trace_reach.slang): that module writes no picture. Its
+// `output` is a word a scene cluster, `background` how many words there are, and every hit sets the
+// bit of the ray that made it in its cluster's word; `accum` and `coverage` are not read.
+inline constexpr u32 k_pt_reach_camera = 1u;  // the first hit
+inline constexpr u32 k_pt_reach_shadow = 2u;  // where a light's ray stopped, the first found
+inline constexpr u32 k_pt_reach_bounce = 4u;  // a scattered ray's hit
+
 // Mirrors PathTraceParams in path_trace.slang. 432 bytes, the last 48 read by the wet module alone.
 struct PathTraceParams {
   // Clip space to the world direction of a primary ray, `clip_to_ray(projection, view)`

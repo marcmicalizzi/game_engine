@@ -356,6 +356,150 @@ TEST_CASE("cluster pages: the permutation keeps the geometry, the DAG, and the c
                     source_of_cluster.size() * sizeof(u32)) == 0);
 }
 
+// W430: a group with no coarser version is laid out with the root, ahead of every coarser group
+// that has one. The terrain of the case below ends its DAG only at the top, where that rule moves
+// nothing, so here it is merged with a patch of two triangles, whose DAG ends at the finest level.
+TEST_CASE("cluster pages: the partition puts a fine group with no parent where the builder does") {
+  ClusterLodMesh parts[2];
+  ClusterLodMesh mesh;
+  std::string error;
+  for (u32 p = 0; p < 2; ++p) {
+    Vector<Vec3> positions;
+    Vector<u32> indices;
+    make_terrain(p == 0 ? 129 : 2, 10.0f, positions, indices);
+    REQUIRE_MESSAGE(build_cluster_lod(positions, indices, ClusterLodOptions{}, parts[p], &error),
+                    error);
+  }
+  REQUIRE(merge_cluster_lod(parts, mesh));
+  const u32 count = mesh.mesh.clusters.size();
+  u32 stuck = count;
+  Vector<u32> bytes(count);
+  for (u32 c = 0; c < count; ++c) {
+    if (mesh.lod[c].level == 0 && mesh.lod[c].parent_error >= k_lod_terminal_error) stuck = c;
+    bytes[c] = cluster_page_bytes(mesh.mesh, c);
+  }
+  REQUIRE(stuck < count);
+  ClusterPagesOptions options;
+  options.page_bytes = 2048;
+  Vector<u32> page_of;
+  u32 page_count = 0;
+  REQUIRE_MESSAGE(partition_cluster_pages(std::span<const ClusterLodDesc>(mesh.lod.data(), count),
+                                          std::span<const u32>(bytes.data(), count), options,
+                                          page_of, page_count, &error),
+                  error);
+  u32 coarser_behind = 0;
+  for (u32 c = 0; c < count; ++c)
+    if (mesh.lod[c].level > 0 && page_of[c] > page_of[stuck]) ++coarser_behind;
+  CHECK(coarser_behind > 0);
+
+  ClusterPages pages;
+  Vector<u32> source_of_cluster;
+  REQUIRE_MESSAGE(build_cluster_pages(mesh, options, pages, &error, &source_of_cluster), error);
+  CHECK(page_count == pages.pages.size());
+  u32 differ = 0;
+  for (u32 c = 0; c < count; ++c)
+    differ += page_of[source_of_cluster[c]] != pages.page_of_cluster[c] ? 1u : 0u;
+  CHECK(differ == 0);
+}
+
+// W430: the reach census counts pages in a scene that was loaded whole and kept no page table, so
+// the partition is asked of the descriptors alone: of the DAG as the builder left it, of the DAG
+// after its layout renumbered its clusters and groups, and of one mesh of a merged scene, whose
+// leaves the merge pulled to the front and whose groups start past the first mesh's.
+TEST_CASE("cluster pages: the partition from the descriptors is the builder's own") {
+  Vector<Vec3> positions;
+  Vector<u32> indices;
+  make_terrain(129, 10.0f, positions, indices);
+  ClusterLodMesh before;
+  std::string error;
+  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, ClusterLodOptions{}, before, &error),
+                  error);
+  const u32 count = before.mesh.clusters.size();
+  const auto bytes_of = [](const ClusterLodMesh& mesh) {
+    Vector<u32> bytes(mesh.mesh.clusters.size());
+    for (u32 c = 0; c < bytes.size(); ++c)
+      bytes[c] = cluster_page_bytes(mesh.mesh, c);
+    return bytes;
+  };
+  const auto lods_of = [](const ClusterLodMesh& mesh, u32 first, u32 n) {
+    return std::span<const ClusterLodDesc>(mesh.lod.data() + first, n);
+  };
+  const auto span_of = [](const Vector<u32>& values, u32 first, u32 n) {
+    return std::span<const u32>(values.data() + first, n);
+  };
+  for (const u32 page_bytes : {ClusterPagesOptions{}.page_bytes, 16u * 1024u, 2048u}) {
+    CAPTURE(page_bytes);
+    ClusterPagesOptions options;
+    options.page_bytes = page_bytes;
+    ClusterLodMesh after = before;
+    ClusterPages pages;
+    Vector<u32> source_of_cluster;
+    REQUIRE_MESSAGE(build_cluster_pages(after, options, pages, &error, &source_of_cluster), error);
+    REQUIRE(pages.pages.size() > 1);
+
+    Vector<u32> page_of;
+    u32 page_count = 0;
+    const Vector<u32> before_bytes = bytes_of(before);
+    REQUIRE_MESSAGE(
+        partition_cluster_pages(lods_of(before, 0, count), span_of(before_bytes, 0, count), options,
+                                page_of, page_count, &error),
+        error);
+    CHECK(page_count == pages.pages.size());
+    u32 differ = 0;
+    for (u32 c = 0; c < count; ++c)
+      differ += page_of[source_of_cluster[c]] != pages.page_of_cluster[c] ? 1u : 0u;
+    CHECK(differ == 0);
+
+    const Vector<u32> after_bytes = bytes_of(after);
+    REQUIRE_MESSAGE(
+        partition_cluster_pages(lods_of(after, 0, count), span_of(after_bytes, 0, count), options,
+                                page_of, page_count, &error),
+        error);
+    CHECK(page_count == pages.pages.size());
+    differ = 0;
+    for (u32 c = 0; c < count; ++c)
+      differ += page_of[c] != pages.page_of_cluster[c] ? 1u : 0u;
+    CHECK(differ == 0);
+
+    const ClusterLodMesh parts[2] = {after, after};
+    ClusterLodMesh scene;
+    Vector<ClusterMeshPart> merged;
+    Vector<u32> scene_source;
+    REQUIRE_MESSAGE(merge_cluster_meshes(std::span<const ClusterLodMesh>(parts, 2), scene, merged,
+                                         &error, ClusterOrder::leaves_first, &scene_source),
+                    error);
+    REQUIRE(merged.size() == 2);
+    REQUIRE(scene_source.size() == scene.lod.size());
+    const ClusterMeshPart& second = merged[1];
+    REQUIRE(second.cluster_count == count);
+    // `scene_source` is each merged cluster's place in its own mesh. The bytes are that mesh's: a
+    // merge gives a mesh with no attributes a stream of them.
+    Vector<u32> second_bytes(count);
+    for (u32 c = 0; c < count; ++c)
+      second_bytes[c] = after_bytes[scene_source[second.first_cluster + c]];
+    REQUIRE_MESSAGE(partition_cluster_pages(lods_of(scene, second.first_cluster, count),
+                                            span_of(second_bytes, 0, count), options, page_of,
+                                            page_count, &error),
+                    error);
+    CHECK(page_count == pages.pages.size());
+    differ = 0;
+    for (u32 c = 0; c < count; ++c) {
+      const u32 own = scene_source[second.first_cluster + c];
+      differ += page_of[c] != pages.page_of_cluster[own] ? 1u : 0u;
+    }
+    CHECK(differ == 0);
+  }
+
+  // What it refuses, and leaves empty.
+  Vector<u32> page_of(3, 7u);
+  u32 page_count = 9;
+  const Vector<u32> bytes = bytes_of(before);
+  CHECK_FALSE(partition_cluster_pages(lods_of(before, 0, count), span_of(bytes, 0, count - 1),
+                                      ClusterPagesOptions{}, page_of, page_count, &error));
+  CHECK(page_of.empty());
+  CHECK(page_count == 0);
+}
+
 TEST_CASE("cluster pages: a target smaller than a group makes oversized pages, not split groups") {
   Vector<Vec3> positions;
   Vector<u32> indices;

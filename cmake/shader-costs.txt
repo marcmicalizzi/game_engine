@@ -64,3 +64,4 @@ water_reflect_pass_terrain_stochastic 548 13.6  # T495 (2026-12-26), the joined 
 water_reflect_pass_terrain 548 13.3  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
 water_reflect_pass_stochastic 453 8.3  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
 water_reflect_pass 452 8.1  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+path_trace_reach 593 9.1  # W430 (2026-12-27), msvc-debug, other builds beside it

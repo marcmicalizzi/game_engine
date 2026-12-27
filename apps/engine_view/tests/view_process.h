@@ -9,6 +9,7 @@
 // such run says why.
 
 #include <core/base/types.h>
+#include <core/json/json_value.h>
 #include <core/platform/process.h>
 
 #include <doctest/doctest.h>
@@ -72,6 +73,20 @@ inline i32 run_program(const std::string& exe, const std::vector<std::string>& a
   p.close_stdin();
   p.read_all(output);
   return p.wait();
+}
+
+// Whether a value is there and is a number (roadmap T503): what a case requires of a key before a
+// check on its number. A key that is there is not enough: the writer puts null for a NaN or an
+// infinity (core/json/json_format.h), and the helpers that read a number answer a null, as they do
+// a missing key, with a stand-in that some bounds let by.
+inline bool is_number(const JsonValue* value) { return value != nullptr && value->is_number(); }
+
+// The same of an array: `size` elements, every one a number.
+inline bool are_numbers(const JsonValue* value, usize size) {
+  if (value == nullptr || !value->is_array() || value->size() != size) return false;
+  for (usize i = 0; i < size; ++i)
+    if (!(*value)[i].is_number()) return false;
+  return true;
 }
 
 }  // namespace engine::view_test
