@@ -7000,8 +7000,8 @@ device: what passes is merged to the same bytes under either setting, what fails
 counted under both and stands in under the one, a tile's stand-ins move with it (R537), and both name
 their own instance past one, and past two, left out for their class (R538). On a GPU, past the same,
 a hand-off takes exactly their clusters off the frame's count and gives them back, and a storm leans
-each far tile's own record about its own foot in the CPU's table of instances, which is all that case
-reads: no case checks the card's copy of a leaned record, or its picture (`far_forest_tests.cpp`;
+each far tile's own record about its own foot in the CPU's table of instances, which is all that
+case reads: no case checks the card's copy of a leaned record, or its picture (`far_forest_tests.cpp`;
 written, not yet flown).
 
 **What of it keys on its generator** (read for G198, which does not copy it): its coarsest form is
