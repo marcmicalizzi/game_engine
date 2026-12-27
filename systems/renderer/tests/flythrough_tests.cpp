@@ -2151,7 +2151,11 @@ struct HeldTunable {
 };
 
 // What the cull pass keeps of a camera's frame, by its own tests (cluster_cull.slang: the cut, the
-// frustum, the sun's caster volume, the cone) on the CPU, and so on every machine.
+// frustum, the sun's caster volume, the cone) on the CPU, and so on every machine. A copy for a
+// rigid scene with no coverage, at the default cone and caster settings, and for nothing else: it
+// tests every rigid instance of uniform scale by its cone, knows no deformation's padding, terrain
+// level, cross-fade, foliage threshold or Hi-Z, and reads neither the cone's switch nor the
+// casters'.
 struct KeptOnCpu {
   u32 drawn_pairs = 0;
   u32 caster_pairs = 0;
@@ -2227,13 +2231,14 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   settings.occlusion = false;
   // The witness, on the CPU and so with no device too: the frame below draws clusters and keeps
   // others only as casters. Without both, what the case says of casters holds as 0 == 0.
+  KeptOnCpu expected;
   {
     SceneData data;
     REQUIRE_MESSAGE(load_scene(world.desc, data, world.error), world.error);
     CameraPath flown;
     REQUIRE_MESSAGE(parse_camera_path(k_path_json, &data.terrain, flown, world.error), world.error);
     const u32 last = flown.frame_count() - 1;
-    const KeptOnCpu expected =
+    expected =
         kept_on_cpu(data, camera_path_frame(flown, last, last + 1), settings, k_width, k_height);
     MESSAGE("on the CPU: " << expected.drawn_pairs << " pairs drawn, " << expected.caster_pairs
                            << " kept as casters, " << expected.caster_only
@@ -2286,6 +2291,10 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   CHECK(one.drawn_entries == stats.visible_pairs());
   REQUIRE(stats.shadow_casters > 0);  // the premise: the frame kept casters to count
   CHECK(one.caster_entries == stats.shadow_casters);
+  // The witness against the card: the picture's pairs are the same, and the card's casters are at
+  // least the CPU's, which has the sun's volume alone where the frame has the point lights' too.
+  CHECK(expected.drawn_pairs == stats.visible_pairs());
+  CHECK(expected.caster_pairs <= stats.shadow_casters);
   CHECK(one.cascade_entries == 0);
   const auto clusters = [&one](ReachClass c) {
     return one.reach.clusters[static_cast<u32>(c)].count;
