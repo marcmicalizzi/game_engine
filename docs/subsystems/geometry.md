@@ -24,9 +24,10 @@ sum with the origin. So
 
 taken for each coordinate from its own numbers, and compared in double so the check rounds nothing of
 its own; a coordinate that is not finite is refused outright. It was a fixed 1e-6 m past the half
-step, which refused large meshes that were right: of coordinates at whole 64ths of a metre, 4 of 4,961 over 77.5 m, by up to 3.8e-6 m past the half step.
-The slack is widest at the end farthest from the grid's origin. For a mesh that starts at zero it is
-five `u` of the extent there, and what is refused is a coordinate farther from its grid point than:
+step, which refused large meshes that were right: of coordinates at whole 64ths of a metre, 4 of
+4,961 over 77.5 m, by up to 3.8e-6 m past the half step. The slack is widest at the end farthest
+from the grid's origin. For a mesh that starts at zero it is five `u` of the extent there, and what
+is refused is a coordinate farther from its grid point than:
 
 | Extent | Half a step | Slack | Refused past | Before |
 |---|---|---|---|---|
@@ -747,10 +748,10 @@ simplifier opens into sheets and a regular level then trims, none of them grown 
 beside open sheets, a level losing the narrow plates and giving the sheets none of their area; and
 cards and tetrahedra in one group, whose first level keeps the closed parts in the box and lets the
 open ones past it. The key takes the word only when it is asked for and there is a loose-island rule
-(`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
-only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
-each way with and without the held borders (`part_borders_tests.cpp` in `content_build`,
-`part_borders_load_tests.cpp`): each option does what it does alone.
+(`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a
+third time asked for, where only the key's row is its own, and a wall in parts with a part of closed
+boards is built and loaded each way with and without the held borders (`part_borders_tests.cpp` in
+`content_build`, `part_borders_load_tests.cpp`): each option does what it does alone.
 
 ## Part borders: locked where two parts meet
 
