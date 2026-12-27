@@ -18,9 +18,8 @@
 #ifndef ENGINE_STANDING_WATER_SLANG
 #define ENGINE_STANDING_WATER_SLANG
 
-// gfx::k_spec_scene_standing_water. The number is the join's: until it is given one this line does
-// not compile, by that name.
-[vk::constant_id(W409_STANDING_WATER_CONSTANT_OWED)] const bool k_scene_standing_water = false;
+// gfx::k_spec_scene_standing_water.
+[vk::constant_id(409)] const bool k_scene_standing_water = false;
 
 // gfx::StandingWaterParams (standing_water.h), 32 bytes at the head of the buffer the terrain's
 // record names; then a page a tile, then the stored tiles.

@@ -29,9 +29,8 @@ namespace engine::gfx {
 
 // The scene states standing water (standing_water.slang, `k_scene_standing_water`): given to every
 // pipeline that shades the ground — the resolve's variants, its two sun passes, the pixel classes,
-// the bounce's sample pass and the reference tracer — and to none of a scene that states none. The
-// number is the join's to give; until then this does not compile, by its name.
-inline constexpr u32 k_spec_scene_standing_water = W409_STANDING_WATER_CONSTANT_OWED;
+// the bounce's sample pass and the reference tracer — and to none of a scene that states none.
+inline constexpr u32 k_spec_scene_standing_water = 409;
 
 struct StandingWaterParams {
   i32 tile_x0 = 0;
