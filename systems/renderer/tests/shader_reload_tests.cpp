@@ -76,8 +76,9 @@ gfx::PipelineQueueEntryDesc entry_of(u64 key) {
 }  // namespace
 
 // Whichever runner has the job, and until its maker has returned: a region let go does not end the
-// job in flight, which still reads its modules. The reverts: `modules_in_use` without its second
-// runner, the poll before R527, and without its third, the accumulation switch's (R496).
+// job in flight, which still reads its modules. The reverts: `modules_in_use` without its first
+// runner, the fact sets' queue (R402b), without its second, the poll before R527, and without its
+// third, the accumulation switch's (R496).
 TEST_CASE("shader reload: a runner with a job in flight keeps the library's modules in use") {
   HeldCompile compile;
   gfx::PipelineRunner busy(one_job(), gfx::PipelineMaker{&compile, &HeldCompile::make});
@@ -108,8 +109,9 @@ TEST_CASE("shader reload: a runner with a job in flight keeps the library's modu
 
 // The poll itself: a source saved while the settings swap's runner compiles from its shader is not
 // reloaded under the job and is not lost, and the poll returns with the job still held (one that
-// waited for the runner would never return here). The same runner is handed over in the
-// accumulation switch's place as well. The reverts: as above.
+// waited for the runner would never return here). The same runner is handed over alone in the
+// accumulation switch's place and in the queue's as well. The reverts: as above, and
+// `poll_shader_changes` handing on a null in any one place, the queue's, the swap's or the switch's.
 TEST_CASE("shader reload: a source saved during a settings change's compile is reloaded after it") {
   const std::string build_manifest =
       test::data_path(ENGINE_SHADER_MANIFEST, "shaders/manifest.json");
@@ -172,13 +174,16 @@ TEST_CASE("shader reload: a source saved during a settings change's compile is r
   }
   CHECK(renderer::poll_shader_changes(library, nullptr, nullptr, &swap, changed, &error) == 0);
   CHECK(shader->generation == 0);
+  CHECK(renderer::poll_shader_changes(library, &swap, nullptr, nullptr, changed, &error) == 0);
+  CHECK(shader->generation == 0);
 
   compile.open();
   swap.drain();
   CHECK(compile.hash_at_start == first_hash);
   CHECK(compile.hash_at_end == first_hash);  // the job ended on the module it started from
 
-  CHECK(renderer::poll_shader_changes(library, nullptr, &swap, nullptr, changed, &error) == 1);
+  // Idle, it holds the poll back in no place.
+  CHECK(renderer::poll_shader_changes(library, &swap, &swap, &swap, changed, &error) == 1);
   CHECK_MESSAGE(error.empty(), error);
   REQUIRE(changed.size() == 1);
   CHECK(changed[0] == "held");
