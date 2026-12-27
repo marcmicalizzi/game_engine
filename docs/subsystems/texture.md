@@ -926,7 +926,8 @@ ceiling and decides nothing ADR-0063 leaves open.
    every triangle of every level** of its cluster DAG (`texture::least_cluster_density`: a
    simplified level's triangles are drawn too and may stretch further than any source triangle) and
    the sphere round its vertices. One triangle at any level whose UVs have no extent along a
-   direction makes its texture whole at every distance: memory, never a wrong pixel. The upload
+   direction makes its texture whole at every distance: memory, never a wrong pixel (under
+   `renderer.textures.hit_floor` only one whose UVs are a single point does: item 6). The upload
    (`texture_bound_plan`, gpu_scene_texture_bound.cpp)
    holds a key by level only if **every** use of it can be: not an alpha-tested material's base
    colour (the rays' mask tests and the micromap bake read level 0 at any distance), not a mesh an
@@ -1019,6 +1020,47 @@ ceiling and decides nothing ADR-0063 leaves open.
    off); on a device, `mesh_texture_tests.cpp`, "with the bound on a tile mesh shares the load's held
    texture, exactly" and "with the bound on a tile's admission allocates nothing"; and world's
    `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
+6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**,
+   not yet run on a card nor its cost measured). Its lesser singular value is 0, so by item 1 it
+   holds its texture whole. No pixel needs that: a material's sampler takes at most 16 taps along
+   the longer axis, so it reads no finer than that axis over 16.
+   - **The density under the switch** is the larger of the lesser singular value and `D / 16`, `D`
+     the root mean square of the two (`texture::LeastDensity::anisotropic`). A pixel's longer
+     derivative is at least `D` times its footprint, at any turn of the triangle. UVs on a line then
+     have a density, and **UVs on a single point keep 0**: such a pixel's derivatives are nothing and
+     it reads level 0.
+   - **What a ray meets does not sample so.** `shade_hit` and the water's refraction take one width
+     from the triangle's UV area, 0 for UVs on a line: level 0 at any distance, which the density
+     above would have released. So the same switch floors that width at `D / 16`
+     (`hit_density_floor`, hit_shade.slang; `gfx::k_spec_hit_density_floor`), and the density is used
+     only with it. It changes what a reflection or a view through water shows of stretched
+     triangles alone: they read coarser, where they shimmered. The bounce's hit reads the resident
+     top, as before.
+   - **It is measured on the 16-bit grid**, since a sliver's edges on the grid can differ from the
+     float ones by more than the margin covers. A triangle the grid gives no area is drawn by no
+     pixel; a ray that meets it reads the coarsest level, always held, so it is left out, unless its
+     UVs are a point.
+   - **Off, nothing of it is there**: the density is the function it was, no pipeline is given the
+     constant, and the driver drops the test. **Set it before the load**: the density is measured
+     then and the pipelines are made with it, so a change between the two draws hits finer than the
+     levels held.
+   - **What it does not cover.** A texture transform of two unequal scales: a hit's width is one
+     length before the transform, so it can read finer than the density, with the switch or without
+     it. A texture no triangle samples stays at 0.
+   - **What it is worth**, from the count above ("What an asset costs"): of the 16,178 rows at 0,
+     11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
+     triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density to
+     11,062 (71%), but to 953 of their 2,822 textures: a texture one mesh holds whole stays whole.
+     Those 953 are 385 of the 1,126 MiB held whole for this (sizes known for 5,140 of the 5,208
+     textures), given back in full only out of range of every level above the floor: at 4K and scale 1,
+     at most 102 MiB with everything inside a kilometre. By arithmetic from the count, not from a
+     flight; a texture that wind-posed meshes share is whole while one of them is posed.
+   - **Held by** `texel_density_tests.cpp` (the rule by hand, and the grid) and, with no device,
+     `texture_arrival_tests.cpp`: "no pixel and no hit asks for a finer level than the density
+     keeps", over random triangles, whose hit is the shader's formula written again in f64; the
+     sampler's taps; the simplified rocks. On a device `texture_tests.cpp`, a stretched quad seen
+     directly and in a mirror, which is what holds the shader to the density, and
+     `mesh_texture_tests.cpp`, the simplified rocks from 40 km.
 
 **The readers that name level 0**, as above: the alpha-tested base colours are not held by level
 at all; the bounce's hit colour (`gi_update.slang`'s `sample_material`) reads the resident top of

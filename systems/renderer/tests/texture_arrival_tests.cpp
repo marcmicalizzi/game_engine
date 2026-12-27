@@ -12,17 +12,26 @@
 // the bound on as under a ceiling; a projected material's texture is whole on either kind of mesh
 // (W446); and a tile's mesh built with the bound on carries its images' densities and the sphere
 // round it, and built with it off carries neither. The pictures are mesh_texture_tests.cpp's.
-// Beside them, the frame that waits for its reads (T475), which is the same state's.
+// Beside them, the frame that waits for its reads (T475), which is the same state's; and the density
+// under `renderer.textures.hit_floor` (W445): the level kept is never coarser than one a pixel or a
+// ray's hit asks for, on random triangles; the fixture's simplified rocks have a density; and the
+// sampler takes no more taps than that density counts on.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
 #include <core/memory/memory.h>
+#include <domain/geometry/cluster.h>
+#include <domain/geometry/cluster_lod.h>
+#include <domain/geometry/material_sampling.h>
+#include <domain/gfx/bindless.h>
+#include <domain/texture/texel_density.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -31,6 +40,11 @@
 #include <thread>
 #include <tile_mesh_fixture.h>
 #include <utility>
+
+namespace engine::renderer::detail {
+// gpu_scene.cpp's, declared here as gpu_scene_textures.cpp declares it.
+gfx::SamplerDesc material_sampler_desc(const geometry::TextureSampler& sampler, bool mipmapped);
+}  // namespace engine::renderer::detail
 
 using namespace engine;
 using namespace engine::renderer;
@@ -586,4 +600,404 @@ TEST_CASE("texture arrivals: the device case's four rocks are dense enough to be
       CHECK(density > 1.0 / 587.0);
     }
   }
+}
+
+// ---- the density under `renderer.textures.hit_floor` (W445; texture.md, "Stage 1: the bound,
+// built", item 6) ----------------------------------------------------------------------------------
+
+// The density counts on a sampler of at most sixteen taps. One of more would read finer than it says.
+TEST_CASE("texture hit floor: the material sampler takes no more taps than the density counts on") {
+  using geometry::TextureFilter;
+  for (const TextureFilter min : {TextureFilter::linear, TextureFilter::nearest}) {
+    for (const TextureFilter mip : {TextureFilter::linear, TextureFilter::nearest}) {
+      for (const bool mipmapped : {false, true}) {
+        geometry::TextureSampler sampler;
+        sampler.min = min;
+        sampler.mip = mip;
+        const gfx::SamplerDesc desc =
+            engine::renderer::detail::material_sampler_desc(sampler, mipmapped);
+        CHECK(static_cast<f64>(desc.max_anisotropy) <= texture::k_sampler_max_anisotropy);
+      }
+    }
+  }
+}
+
+namespace {
+
+struct V3 {
+  f64 x = 0.0;
+  f64 y = 0.0;
+  f64 z = 0.0;
+};
+V3 operator+(V3 a, V3 b) { return V3{a.x + b.x, a.y + b.y, a.z + b.z}; }
+V3 operator-(V3 a, V3 b) { return V3{a.x - b.x, a.y - b.y, a.z - b.z}; }
+V3 operator*(V3 a, f64 s) { return V3{a.x * s, a.y * s, a.z * s}; }
+f64 dot3(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 cross3(V3 a, V3 b) {
+  return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+f64 length3(V3 a) { return std::sqrt(dot3(a, a)); }
+
+struct V2 {
+  f64 u = 0.0;
+  f64 v = 0.0;
+};
+V2 operator+(V2 a, V2 b) { return V2{a.u + b.u, a.v + b.v}; }
+V2 operator*(V2 a, f64 s) { return V2{a.u * s, a.v * s}; }
+
+// A seeded sequence of its own, so a failure is the same one on every machine.
+struct Dice {
+  u64 state = 0;
+  f64 unit() {
+    state += 0x9e3779b97f4a7c15ull;
+    u64 z = state;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    z ^= z >> 31;
+    return static_cast<f64>(z >> 11) / 9007199254740992.0;
+  }
+  f64 between(f64 lo, f64 hi) { return lo + (hi - lo) * unit(); }
+  // Even over the ratio of its ends.
+  f64 over(f64 lo, f64 hi) { return lo * std::pow(hi / lo, unit()); }
+};
+
+// **The finest level a sample reads**, from its two UV derivatives, as an implementation may answer
+// at its finest: each length from its larger component, and the sample count rounded up, to sixteen
+// at most. It is the feedback's formula (texture_feedback.slang) with both of the specification's
+// freedoms taken. A sample whose derivatives are nothing reads level 0.
+u32 level_asked(V2 dx, V2 dy, u32 width, u32 height) {
+  const auto rho = [&](V2 d) {
+    return std::max(std::fabs(d.u) * static_cast<f64>(width),
+                    std::fabs(d.v) * static_cast<f64>(height));
+  };
+  const f64 longer = std::max(rho(dx), rho(dy));
+  const f64 shorter = std::min(rho(dx), rho(dy));
+  if (!(longer > 0.0)) return 0;
+  const f64 taps = shorter * 16.0 > longer ? std::ceil(longer / shorter) : 16.0;
+  const f64 lambda = std::log2(longer / taps);
+  return lambda <= 0.0 ? 0u : static_cast<u32>(std::floor(lambda));
+}
+
+enum class Kind : u32 { healthy, sliver, line, point };
+constexpr u32 k_kinds = 4;
+
+}  // namespace
+
+// **No sample asks for a finer level than the bound keeps**, by the anisotropic density. A triangle
+// a trial, on the 16-bit grid of a mesh sixteen metres across (a step of a quarter of a millimetre),
+// placed by a random turn and three scales, seen through a random pixel of a 320 x 200 view. The
+// pixel's derivatives are exact, those of the plane through the grid's corners. The hit is
+// hit_shade.slang's width in f64, with `hit_density_floor`, along a path at least as long as the eye
+// is far. Not held here: the shader's own f32 arithmetic (the device's reflected quad is), and a
+// texture transform of two unequal scales at a hit, where the width without the floor already
+// disagrees with the density (texture.md, item 6).
+TEST_CASE("texture hit floor: no pixel and no hit asks for a finer level than the density keeps") {
+  constexpr u32 k_trials = 20'000;
+  constexpr f64 k_focal = 192.1;  // 200 rows over 55 degrees
+  constexpr f64 k_half_w = 160.0;
+  constexpr f64 k_half_h = 100.0;
+  const f64 corner2 = (k_half_w * k_half_w + k_half_h * k_half_h) / (k_focal * k_focal);
+  TextureView view;
+  view.eye = WorldPos{0.0, 0.0, 0.0};
+  view.log2_c2_over_f = std::log2(1.0 / ((1.0 + corner2) * k_focal));
+  view.near_m = 0.01;
+
+  geometry::ClusterFileMaterial material;
+  material.base_color_image = 0;
+  Dice dice{0x445};
+  u32 finer_seen = 0;
+  u32 finer_met = 0;
+  u32 closed = 0;                      // the grid left it no area: no pixel, and in no density
+  u32 trials[k_kinds] = {};
+  u32 coarse[k_kinds] = {};            // kept past level 0
+  u32 unbounded[k_kinds] = {};         // a density of 0
+  u32 minor_unbounded[k_kinds] = {};   // and by the rule the bound has without the switch
+  u32 finer_without_floor[k_kinds] = {};
+  for (u32 trial = 0; trial < k_trials; ++trial) {
+    const Kind kind = static_cast<Kind>(trial % k_kinds);
+    const u32 slot = static_cast<u32>(kind);
+    // The mesh: a wide triangle that gives the grid its step, its UVs too dense to decide; and the
+    // triangle of the trial.
+    const f64 size = dice.over(0.05, 4.0);
+    const V3 origin{dice.between(4.0, 12.0), dice.between(4.0, 12.0), dice.between(4.0, 12.0)};
+    const auto away = [&] {
+      return V3{dice.between(-1.0, 1.0), dice.between(-1.0, 1.0), dice.between(-1.0, 1.0)} * size;
+    };
+    const V3 first = away();
+    V3 second = away();
+    if (kind == Kind::sliver) {
+      const f64 along_first = dice.between(0.2, 0.8);  // drawn in this order on every compiler
+      const f64 aside_m = dice.over(1e-4, 1e-2);
+      second = first * along_first + second * (aside_m / size);
+    }
+    const V3 corners[3] = {origin, origin + first, origin + second};
+    const auto eighths = [&](u32 most) {
+      return std::floor(dice.between(0.0, static_cast<f64>(most) + 1.0)) / 8.0;
+    };
+    V2 uvs[3];
+    const V2 along{eighths(7), eighths(7) + 0.125};
+    for (u32 k = 0; k < 3; ++k) {
+      if (kind == Kind::line) {
+        uvs[k] = along * (static_cast<f64>(k) + std::floor(dice.between(0.0, 2.0)) * 2.0);
+      } else if (kind == Kind::point) {
+        uvs[k] = along;
+      } else {
+        uvs[k] = V2{eighths(63), eighths(63)};
+      }
+    }
+    geometry::ClusterLodMesh lod;
+    const Vec3 wide[3] = {Vec3{0.0f, 0.0f, 0.0f}, Vec3{16.0f, 0.0f, 0.0f},
+                          Vec3{0.0f, 16.0f, 16.0f}};
+    const Vec2 wide_uv[3] = {Vec2{0.0f, 0.0f}, Vec2{32768.0f, 0.0f}, Vec2{0.0f, 32768.0f}};
+    for (u32 v = 0; v < 6; ++v) {
+      const V3 c = corners[v % 3];
+      lod.mesh.vertices.push_back(v < 3 ? wide[v]
+                                        : Vec3{static_cast<f32>(c.x), static_cast<f32>(c.y),
+                                               static_cast<f32>(c.z)});
+      geometry::VertexAttributes attributes;
+      attributes.uv_half2 = geometry::encode_half2(
+          v < 3 ? wide_uv[v]
+                : Vec2{static_cast<f32>(uvs[v - 3].u), static_cast<f32>(uvs[v - 3].v)});
+      lod.mesh.attributes.push_back(attributes);
+    }
+    for (u32 t = 0; t < 2; ++t) {
+      geometry::ClusterDesc cluster;
+      cluster.vertex_offset = t * 3;
+      cluster.triangle_offset = t;
+      cluster.vertex_count = 3;
+      cluster.triangle_count = 1;
+      lod.mesh.clusters.push_back(cluster);
+      lod.mesh.triangles.push_back(geometry::ClusterMesh::pack(0, 1, 2));
+      lod.lod.push_back(geometry::ClusterLodDesc{});
+    }
+    geometry::quantize_positions(lod.mesh);
+
+    // A texture transform of one scale both ways and a turn, and a map of two unequal sides. The
+    // scale is a whole number of sixteenths, so that UVs on a line stay on it to the bit.
+    geometry::TextureSlotSampling slots[geometry::k_material_slots];
+    const f32 uv_scale = static_cast<f32>(std::floor(dice.over(4.0, 64.0)) / 16.0);
+    const f32 uv_turn = static_cast<f32>(dice.between(0.0, 6.28));
+    slots[geometry::k_slot_base_color].transform.scale = Vec2{uv_scale, uv_scale};
+    slots[geometry::k_slot_base_color].transform.rotation = uv_turn;
+    const geometry::ClusterFileMaterialSampling sampling =
+        geometry::encode_material_sampling(slots, 1.0f);
+    const u32 width = 256u << static_cast<u32>(dice.between(0.0, 4.0));
+    const u32 height = 256u << static_cast<u32>(dice.between(0.0, 4.0));
+
+    Vector<f64> least;
+    texture::least_cluster_density(lod, {}, {&material, 1}, {&sampling, 1}, 1, least);
+    REQUIRE(least.size() == 1);
+    minor_unbounded[slot] += least[0] > 0.0 ? 0u : 1u;
+    texture::least_cluster_density(lod, {}, {&material, 1}, {&sampling, 1}, 1, least,
+                                   texture::LeastDensity::anisotropic);
+    const f64 density = least[0];
+
+    // Placed so that a point of the triangle is under the pixel, `reach` metres off.
+    const f64 q[4] = {dice.between(-1.0, 1.0), dice.between(-1.0, 1.0), dice.between(-1.0, 1.0),
+                      dice.between(-1.0, 1.0)};
+    const f64 norm = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    REQUIRE(norm > 0.0);
+    const f64 x = q[0] / norm, y = q[1] / norm, z = q[2] / norm, w = q[3] / norm;
+    const f64 scale[3] = {dice.over(0.25, 4.0), dice.over(0.25, 4.0), dice.over(0.25, 4.0)};
+    gfx::InstanceDesc instance;
+    instance.rows[0] = Vec4{static_cast<f32>((1.0 - 2.0 * (y * y + z * z)) * scale[0]),
+                            static_cast<f32>(2.0 * (x * y - z * w) * scale[1]),
+                            static_cast<f32>(2.0 * (x * z + y * w) * scale[2]), 0.0f};
+    instance.rows[1] = Vec4{static_cast<f32>(2.0 * (x * y + z * w) * scale[0]),
+                            static_cast<f32>((1.0 - 2.0 * (x * x + z * z)) * scale[1]),
+                            static_cast<f32>(2.0 * (y * z - x * w) * scale[2]), 0.0f};
+    instance.rows[2] = Vec4{static_cast<f32>(2.0 * (x * z - y * w) * scale[0]),
+                            static_cast<f32>(2.0 * (y * z + x * w) * scale[1]),
+                            static_cast<f32>((1.0 - 2.0 * (x * x + y * y)) * scale[2]), 0.0f};
+    const auto turned = [&](V3 p) {
+      const auto row = [&](const Vec4& r) {
+        return static_cast<f64>(r.x) * p.x + static_cast<f64>(r.y) * p.y +
+               static_cast<f64>(r.z) * p.z;
+      };
+      return V3{row(instance.rows[0]), row(instance.rows[1]), row(instance.rows[2])};
+    };
+    const auto on_grid = [&](u32 vertex) {
+      const auto axis = [&](u32 k, f32 from) {
+        return static_cast<f64>(from) +
+               static_cast<f64>(lod.mesh.quantized[vertex * 3 + k]) *
+                   static_cast<f64>(lod.mesh.quant_scale);
+      };
+      return V3{axis(0, lod.mesh.quant_origin.x), axis(1, lod.mesh.quant_origin.y),
+                axis(2, lod.mesh.quant_origin.z)};
+    };
+    const f64 s = dice.unit();
+    const f64 t = dice.unit() * (1.0 - s);
+    const V3 seen_local =
+        on_grid(3) + (on_grid(4) - on_grid(3)) * s + (on_grid(5) - on_grid(3)) * t;
+    const V3 ray{dice.between(-0.99, 0.99) * k_half_w / k_focal,
+                 dice.between(-0.99, 0.99) * k_half_h / k_focal, 1.0};
+    const f64 reach_m = dice.over(100.0, 100'000.0);
+    const V3 origin_m = ray * (reach_m / length3(ray)) - turned(seen_local);
+    const auto cell_of = [](f64 m) { return static_cast<i32>(std::floor(m / k_world_cell_m)); };
+    instance.cell = Vec3i{cell_of(origin_m.x), cell_of(origin_m.y), cell_of(origin_m.z)};
+    instance.rows[0].w = static_cast<f32>(origin_m.x - instance.cell.x * k_world_cell_m);
+    instance.rows[1].w = static_cast<f32>(origin_m.y - instance.cell.y * k_world_cell_m);
+    instance.rows[2].w = static_cast<f32>(origin_m.z - instance.cell.z * k_world_cell_m);
+    const auto world = [&](V3 p) {
+      return turned(p) +
+             V3{instance.cell.x * k_world_cell_m + static_cast<f64>(instance.rows[0].w),
+                instance.cell.y * k_world_cell_m + static_cast<f64>(instance.rows[1].w),
+                instance.cell.z * k_world_cell_m + static_cast<f64>(instance.rows[2].w)};
+    };
+
+    // The edges in whole steps of the grid, then in metres in the world.
+    const auto steps = [&](u32 vertex) {
+      const u16* to = &lod.mesh.quantized[vertex * 3];
+      const u16* from = &lod.mesh.quantized[9];
+      return V3{static_cast<f64>(to[0]) - static_cast<f64>(from[0]),
+                static_cast<f64>(to[1]) - static_cast<f64>(from[1]),
+                static_cast<f64>(to[2]) - static_cast<f64>(from[2])};
+    };
+    if (!(length3(cross3(steps(4), steps(5))) > 0.0)) {
+      ++closed;
+      continue;
+    }
+    const V3 a = turned(steps(4) * static_cast<f64>(lod.mesh.quant_scale));
+    const V3 b = turned(steps(5) * static_cast<f64>(lod.mesh.quant_scale));
+    const V3 normal = cross3(a, b);
+    const f64 area_m = length3(normal);  // twice the triangle's
+    ++trials[slot];
+    unbounded[slot] += density > 0.0 ? 0u : 1u;
+
+    // The level the bound keeps: the engine's own functions.
+    const Vec4 sphere{8.0f, 8.0f, 8.0f, 13.9f};  // round the sixteen metre cube
+    const TextureReach reach = texture_instance_reach(instance, sphere, view.eye);
+    REQUIRE(reach.drawn);
+    const f64 log2_density = density > 0.0 ? std::log2(density) : -k_texture_never;
+    const u32 kept = texture_level(log2_density, texture_log2_side(width, height),
+                                   texture_footprint(reach, view, 0.0), k_margin);
+    coarse[slot] += kept > 0 ? 1u : 0u;
+
+    // The UVs as the sampler gets them: turned and scaled.
+    const f64 co = std::cos(static_cast<f64>(uv_turn)) * static_cast<f64>(uv_scale);
+    const f64 si = std::sin(static_cast<f64>(uv_turn)) * static_cast<f64>(uv_scale);
+    const auto sampled = [&](V2 d) { return V2{d.u * co + d.v * si, d.v * co - d.u * si}; };
+    const V2 e1{uvs[1].u - uvs[0].u, uvs[1].v - uvs[0].v};
+    const V2 e2{uvs[2].u - uvs[0].u, uvs[2].v - uvs[0].v};
+    const V2 h1 = sampled(e1);
+    const V2 h2 = sampled(e2);
+
+    // The pixel: the plane's point under it moves by the ray's own change and along the ray.
+    const V3 at = world(seen_local);
+    const V3 through = at * (1.0 / at.z);
+    const f64 facing = dot3(normal, through);
+    if (facing != 0.0) {
+      const auto moved = [&](V3 step) {
+        const V3 dp = (step - through * (dot3(normal, step) / facing)) * at.z;
+        const f64 alpha = dot3(cross3(dp, b), normal) / (area_m * area_m);
+        const f64 beta = dot3(cross3(a, dp), normal) / (area_m * area_m);
+        return h1 * alpha + h2 * beta;
+      };
+      const u32 asked = level_asked(moved(V3{1.0 / k_focal, 0.0, 0.0}),
+                                    moved(V3{0.0, 1.0 / k_focal, 0.0}), width, height);
+      finer_seen += asked < kept ? 1u : 0u;
+    }
+
+    // The hit: shade_hit's width, then the floor.
+    const f64 path = length3(at) * dice.between(1.0, 3.0);
+    const f64 footprint_m = path / k_focal;
+    const f64 area_uv = std::fabs(e1.u * e2.v - e1.v * e2.u);
+    const f64 spread = footprint_m * std::sqrt(area_uv / area_m);
+    V2 dx = sampled(V2{spread, 0.0});
+    V2 dy = sampled(V2{0.0, spread});
+    finer_without_floor[slot] += level_asked(dx, dy, width, height) < kept ? 1u : 0u;
+    if (h1.u != 0.0 || h1.v != 0.0 || h2.u != 0.0 || h2.v != 0.0) {
+      const V3 along_u = b * h1.u - a * h2.u;
+      const V3 along_v = b * h1.v - a * h2.v;
+      const f64 floor_uv =
+          footprint_m * std::sqrt((dot3(along_u, along_u) + dot3(along_v, along_v)) / 512.0) /
+          area_m;
+      const V2 one_u = sampled(V2{1.0, 0.0}) * (1.0 / static_cast<f64>(uv_scale));
+      const V2 one_v = sampled(V2{0.0, 1.0}) * (1.0 / static_cast<f64>(uv_scale));
+      if (std::hypot(dx.u, dx.v) < floor_uv) dx = one_u * floor_uv;
+      if (std::hypot(dy.u, dy.v) < floor_uv) dy = one_v * floor_uv;
+    }
+    finer_met += level_asked(dx, dy, width, height) < kept ? 1u : 0u;
+  }
+  const u32 healthy = static_cast<u32>(Kind::healthy);
+  const u32 sliver = static_cast<u32>(Kind::sliver);
+  const u32 line = static_cast<u32>(Kind::line);
+  const u32 point = static_cast<u32>(Kind::point);
+  MESSAGE("kept past level 0: healthy " << coarse[healthy] << " of " << trials[healthy]
+                                        << ", slivers " << coarse[sliver] << " of "
+                                        << trials[sliver] << ", UVs on a line " << coarse[line]
+                                        << " of " << trials[line] << "; closed by the grid "
+                                        << closed << "; without the floor a hit asks finer at "
+                                        << finer_without_floor[line] << " on a line and "
+                                        << finer_without_floor[sliver] << " slivers");
+  // What the case is about came up: triangles of three kinds the bound holds past level 0; UVs on a
+  // line that the rule without the switch holds whole; and hits on them that, with no floor, ask for
+  // a level the bound does not keep.
+  REQUIRE(coarse[healthy] > 0);
+  REQUIRE(coarse[sliver] > 0);
+  REQUIRE(coarse[line] > 0);
+  REQUIRE(minor_unbounded[line] >= trials[line]);
+  REQUIRE(trials[point] > 0);
+  REQUIRE(finer_without_floor[line] > 0);
+  // And the rule.
+  CHECK(finer_seen == 0);
+  CHECK(finer_met == 0);
+  CHECK(unbounded[line] == 0);
+  CHECK(unbounded[point] == trials[point]);
+  CHECK(coarse[point] == 0);
+}
+
+// The fixture's rocks as the simplifier leaves them (mesh_texture_tests.cpp builds its four at one
+// level because of this): without the switch one of their levels has a triangle with its UVs on a
+// line. 1/147 is the density at which a 32-texel map drawn at 320 x 200 is held from level 3 at
+// 40 km, which that file's case with the switch asks for.
+TEST_CASE("texture hit floor: the simplified rocks leave level 0 with the switch on") {
+  test::register_tile_rocks();
+  test::TempDir tmp{"engine_renderer_texture_hit_floor_rocks"};
+  PlacementMeshOptions options;
+  options.ddc = tmp.file("ddc");
+  options.cache = true;
+  options.textures = true;
+  tunables::Tunable* const bound = tunables::find("renderer.textures.bound");
+  tunables::Tunable* const hit_floor = tunables::find("renderer.textures.hit_floor");
+  REQUIRE(bound != nullptr);
+  REQUIRE(hit_floor != nullptr);
+  struct Reset {
+    tunables::Tunable* bound;
+    tunables::Tunable* hit_floor;
+    ~Reset() {
+      bound->reset();
+      hit_floor->reset();
+    }
+  } reset{bound, hit_floor};
+  std::string error;
+  REQUIRE_MESSAGE(bound->set_from_text("true", &error), error);
+  u32 whole_without = 0;
+  for (u32 tile = 0; tile < 4; ++tile) {
+    const i32 x = static_cast<i32>(tile % 2);
+    const i32 z = static_cast<i32>(tile / 2);
+    scene_gen::PlacementMesh mesh;
+    mesh.path = test::tile_rock_path(x, z);
+    mesh.name = "rock";
+    mesh.recipe = test::tile_rock_recipe(
+        x, z, 24, test::k_tile_rock_textured | ((tile % 2) << test::k_tile_rock_set_shift));
+    for (const bool on : {false, true}) {
+      REQUIRE_MESSAGE(hit_floor->set_from_text(on ? "true" : "false", &error), error);
+      PlacementMeshData built;
+      REQUIRE_MESSAGE(load_placement_mesh(mesh, options, built, error), error);
+      REQUIRE_MESSAGE(built.textures.size() == 2, built.textures_why);
+      REQUIRE(built.source.texture_least_density.size() == built.source.data.images.size());
+      for (const PlacementTexture& texture : built.textures) {
+        const f64 density = built.source.texture_least_density[texture.image];
+        MESSAGE("rock " << x << " " << z << " image " << texture.image << " with the switch "
+                        << (on ? "on: " : "off: ") << density << " repeats a metre at the least");
+        if (on) {
+          CHECK(density > 1.0 / 147.0);
+        } else {
+          whole_without += density > 0.0 ? 0u : 1u;
+        }
+      }
+    }
+  }
+  REQUIRE_MESSAGE(whole_without > 0, "no rock is held whole without the switch: nothing is shown");
 }

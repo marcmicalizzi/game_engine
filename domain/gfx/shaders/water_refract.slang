@@ -177,6 +177,8 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
       const float width = footprint_m * sqrt(area_uv / max(area_m, 1e-12));
       duv_dx = material_duv(material, float2(width, 0.0) * material.uv_scale);
       duv_dy = material_duv(material, float2(0.0, width) * material.uv_scale);
+      if (k_hit_density_floor)  // W445: hit_shade.slang's, as `shade_hit` floors its own
+        hit_density_floor(material, tri, e1, e2, area_m, footprint_m, duv_dx, duv_dy);
     }
     // R236: a projected material on its planes, at the view's footprint in tiles.
     MaterialSample sampled;

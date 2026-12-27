@@ -79,11 +79,28 @@ void measure_cluster_density(const geometry::ClusterLodMesh& lod,
 // much may blur); this is the floor under every pixel, which is what a residency that may not
 // change a pixel needs. 0 also for an image nothing samples. Same arguments as
 // `measure_cluster_density`.
+//
+// **What a triangle's density is** (`rule`; W445). `minor`, the default: its smaller singular
+// value, on the float vertices. `anisotropic`: the larger of that and D / 16, D the root mean
+// square of its two singular values, on the 16-bit grid where the mesh has one (the positions a
+// pixel and a hit are shaded from). A sampler of at most `k_sampler_max_anisotropy` taps reads no
+// finer than its longer axis over that, and the longer axis is at least D, so a triangle whose UVs
+// lie on a line has a density over 0; one whose UVs are one point keeps 0. It is right only for a
+// reader that samples so: a ray's hit does with `gfx::k_spec_hit_density_floor` and not without
+// (texture.md, "Stage 1: the bound, built", item 6).
+enum class LeastDensity : u8 { minor, anisotropic };
+
+// The most taps the renderer's material samplers take along a footprint's longer axis. A sampler
+// that takes more reads finer than `LeastDensity::anisotropic` says; `texture_arrival_tests.cpp`
+// holds the material sampler to it.
+inline constexpr f64 k_sampler_max_anisotropy = 16.0;
+
 void least_cluster_density(const geometry::ClusterLodMesh& lod,
                            std::span<const u32> cluster_material,
                            std::span<const geometry::ClusterFileMaterial> materials,
                            std::span<const geometry::ClusterFileMaterialSampling> sampling,
-                           u32 image_count, Vector<f64>& out);
+                           u32 image_count, Vector<f64>& out,
+                           LeastDensity rule = LeastDensity::minor);
 
 // The `needed_side` an image measured `uv_per_m` asks for when the mesh is drawn at `scale` (its
 // largest instance's largest axis scale, a fit included) and the closest view resolves

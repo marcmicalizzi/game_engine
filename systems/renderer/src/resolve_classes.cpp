@@ -11,6 +11,7 @@
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_caps.h>
@@ -272,6 +273,11 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           water_shore_fade_specialize_class(folded.specialization, c);
           // R462: the walk's constant, on every class, since each is made from the choice's module.
           water_march_specialize(folded.specialization, water, resolved_.shadows);
+          // W445: the choice's own rule, on every class: a class shades hits if its module does.
+          texture_hit_floor_specialize(
+              folded.specialization,
+              resolved_.shadows ||
+                  water_march_module(water, resolved_.shadows, terrain, stochastic) != nullptr);
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);

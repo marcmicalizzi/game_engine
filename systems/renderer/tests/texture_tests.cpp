@@ -75,14 +75,16 @@ void put_f32(std::vector<u8>& out, f32 v) {
 // at the bottom right, with one white material whose base colour is `image.png` beside it.
 // `sampler` is a glTF sampler object for the texture, or empty for none (the glTF defaults);
 // `transform` is a KHR_texture_transform object for the reference, or empty for none; `image_uri`
-// is what the image names instead of `image.png` — a data URI embeds it.
+// is what the image names instead of `image.png` — a data URI embeds it. `v_max` at zero or more is
+// the bottom's v in place of `uv_max`: at 0 every UV lies on one line.
 bool write_quad(const std::filesystem::path& dir, f32 uv_max = 1.0f,
                 const std::string& sampler = "", const std::string& transform = "",
-                const std::string& image_uri = "image.png") {
+                const std::string& image_uri = "image.png", f32 v_max = -1.0f) {
+  const f32 bottom = v_max >= 0.0f ? v_max : uv_max;
   std::vector<u8> bin;
   const f32 positions[12] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0};
   const f32 normals[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
-  const f32 uvs[8] = {0, uv_max, uv_max, uv_max, uv_max, 0, 0, 0};
+  const f32 uvs[8] = {0, bottom, uv_max, bottom, uv_max, 0, 0, 0};
   for (const f32 v : positions)
     put_f32(bin, v);
   for (const f32 v : normals)
@@ -177,6 +179,10 @@ struct Harness {
   Vector<SceneInstance> instances;
   Vector<SceneProp> props;
   bool dynamic = false;
+  // A second mesh of the scene (its file; mesh 1 of `instances`), and the shaded picture with traced
+  // shadows, which is what traces a smooth surface's reflection.
+  std::string second_mesh;
+  bool traced = false;
 
   // `cache` true reads and fills the derived-data root in the test's scratch directory — which
   // builds the quad's texture there as `engine-content build --cache` would — and false draws the
@@ -191,6 +197,7 @@ struct Harness {
     }
     SceneDesc desc;
     desc.meshes.push_back(mesh);
+    if (!second_mesh.empty()) desc.meshes.push_back(second_mesh);
     desc.cache = cache;  // the records name the texture in this scratch root, and only there
     desc.ddc = ddc;
     desc.texel_density = texel_density;
@@ -203,10 +210,14 @@ struct Harness {
       data.dynamic = true;
     }
     RenderSettings settings;
-    settings.shadows = ShadowMode::Off;
-    settings.view_mode = k_albedo_view;
+    settings.shadows = traced ? ShadowMode::RayTraced : ShadowMode::Off;
+    settings.view_mode = traced ? static_cast<u32>(gfx::ResolveMode::Shaded) : k_albedo_view;
     ResolvedSettings resolved;
     resolve_settings(settings, device.features(), &data, resolved);
+    if (traced && !resolved.shadows) {
+      skip = "this device does not trace";
+      return false;
+    }
     const RenderAvailability availability = check_availability(resolved, device.features());
     if (availability != RenderAvailability::Ok) {
       skip = "unavailable here: " + unavailable_reason(availability, device);
@@ -1248,6 +1259,158 @@ u32 resident_top(const GpuScene& scene) {
 }
 
 }  // namespace
+
+// **A quad whose UVs lie on a line is held by level, and every pixel is the whole scene's** (W445;
+// texture.md, "Stage 1: the bound, built", item 6). Its v is constant and its u repeats 16 times over
+// 2 m: 8 repeats a metre and none, so its density under `renderer.textures.hit_floor` is 8 over the
+// root of 2 over 16, 0.354, and 362 texels a metre of the 1,024-texel map. With a pixel of 1/245.9
+// radian, the corner's cos^2 of 0.649, the sphere's 1.42 m and the lead's 2 m, the levels kept at
+// 11, 20 and 30 m are log2 of 7.24, 15.8 and 25.4 less the margin: 1, 2 and 3. Without the switch
+// the density is 0 and the map is whole at 30 m.
+TEST_CASE("renderer: a quad with its UVs on a line is held by level and draws the whole scene's") {
+  const test::TempDir tmp("renderer_texture_line");
+  const std::filesystem::path dir = tmp.native();
+  REQUIRE(write_quad(dir, 16.0f, "", "", "image.png", 0.0f));
+  Vector<u8> png;
+  REQUIRE(write_image(dir, k_bound_image, smooth_image(k_bound_image), png));
+  const std::string mesh = (dir / "quad.gltf").string();
+  const std::string ddc = (dir / "ddc").string();
+  {
+    const TunableScope without("renderer.textures.hit_floor", "false");
+    BoundSwitch on(true);
+    Harness held;
+    if (!held.build(mesh, ddc)) {
+      MESSAGE("skipped: " << held.skip);
+      return;
+    }
+    REQUIRE(held.scene.texture_bound_active());
+    (void)held.shot(30.0f);
+    REQUIRE_MESSAGE(resident_top(held.scene) == 0, "without the switch the map is whole");
+  }
+  const TunableScope with("renderer.textures.hit_floor", "true");
+  struct At {
+    f32 distance;
+    u32 top;
+  };
+  for (const At at : {At{1.5f, 0u}, At{11.0f, 1u}, At{20.0f, 2u}, At{30.0f, 3u}}) {
+    INFO("distance " << at.distance << " m");
+    CapturedFrame whole_frame;
+    {
+      BoundSwitch off(false);
+      Harness whole;
+      REQUIRE(whole.build(mesh, ddc));
+      REQUIRE(!whole.scene.texture_bound_active());
+      whole_frame = whole.shot(at.distance, true);
+      REQUIRE(whole_frame.covered > 0);
+    }
+    BoundSwitch on(true);
+    Harness held;
+    REQUIRE(held.build(mesh, ddc));
+    const CapturedFrame frame = held.shot(at.distance, true);
+    CHECK(resident_top(held.scene) == at.top);
+    CHECK(held.scene.texture_bound_use().late == 0);
+    CHECK(differing_pixels(whole_frame, frame) == 0);
+  }
+}
+
+namespace {
+
+// A quad as `write_quad`'s with no texture, of polished metal: `mirror.gltf`, over the same buffer.
+bool write_mirror(const std::filesystem::path& dir) {
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],"
+      "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},"
+      "\"indices\":2,\"material\":0}]}],"
+      "\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":1,\"roughnessFactor\":0.05}}],"
+      "\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
+      "\"min\":[-1,-1,0],\"max\":[1,1,0]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
+      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12}],"
+      "\"buffers\":[{\"uri\":\"quad.bin\",\"byteLength\":140}]}";
+  return write_file((dir / "mirror.gltf").string(), json.data(), json.size());
+}
+
+}  // namespace
+
+// **And seen in a mirror** (W445): this is the case that holds hit_shade.slang's `hit_density_floor`
+// to the density the CPU measures. The mirror stands 4 m before the eye and the quad of the case
+// above 14 m behind it, so the quad is on the screen by its reflection alone, about 22 pixels across
+// at 22 m of path. The bound keeps level 1 there (log2 of 10.1 less the margin, 1.8). A hit without
+// the floor reads level 0 at any distance, and the picture would differ from the whole scene's; with
+// it a hit asks for level 5. Both scenes draw with the switch on.
+TEST_CASE("renderer: a quad with its UVs on a line reads the same in a mirror with the bound on") {
+  const test::TempDir tmp("renderer_texture_line_mirror");
+  const std::filesystem::path dir = tmp.native();
+  REQUIRE(write_quad(dir, 16.0f, "", "", "image.png", 0.0f));
+  REQUIRE(write_mirror(dir));
+  Vector<u8> png;
+  REQUIRE(write_image(dir, k_bound_image, smooth_image(k_bound_image), png));
+  const std::string mesh = (dir / "quad.gltf").string();
+  const std::string ddc = (dir / "ddc").string();
+  const auto build = [&](Harness& h) {
+    h.second_mesh = (dir / "mirror.gltf").string();
+    h.traced = true;
+    SceneInstance quad;
+    quad.origin = WorldPos{0.0, 0.0, 14.0};
+    quad.transform.rotation = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 3.14159265f);
+    SceneInstance mirror;
+    mirror.mesh = 1;
+    mirror.origin = WorldPos{0.0, 0.0, -4.0};
+    h.instances.push_back(quad);
+    h.instances.push_back(mirror);
+    return h.build(mesh, ddc);
+  };
+  const auto capture_mirror = [](Harness& h) {
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0.0, 0.0, 0.0};
+    frame.camera.target = WorldPos{0.0, 0.0, -4.0};
+    frame.camera.fov_y = k_fov;
+    CaptureChannels channels;
+    channels.ids = true;
+    channels.depth = true;
+    CapturedFrame out;
+    std::string error;
+    // Twice, so that the frame drawn has the frames before it settled.
+    REQUIRE_MESSAGE(h.renderer.capture(frame, channels, out, &error), error);
+    REQUIRE_MESSAGE(h.renderer.capture(frame, channels, out, &error), error);
+    return out;
+  };
+  CapturedFrame whole_frame;
+  {
+    BoundSwitch off(false);
+    const TunableScope with("renderer.textures.hit_floor", "true");
+    Harness whole;
+    if (!build(whole)) {
+      MESSAGE("skipped: " << whole.skip);
+      return;
+    }
+    whole_frame = capture_mirror(whole);
+  }
+  {
+    // The premise: hits on the quad are in the picture and the floor decides what they read. The
+    // whole scene with the switch off reads level 0 at them, over the reflection's 480 pixels or so.
+    BoundSwitch off(false);
+    const TunableScope without("renderer.textures.hit_floor", "false");
+    Harness sharp;
+    REQUIRE_MESSAGE(build(sharp), sharp.skip);
+    REQUIRE_MESSAGE(differing_pixels(whole_frame, capture_mirror(sharp)) > 100,
+                    "the mirror shows no hit the floor moves");
+  }
+  BoundSwitch on(true);
+  const TunableScope with("renderer.textures.hit_floor", "true");
+  Harness held;
+  REQUIRE_MESSAGE(build(held), held.skip);
+  REQUIRE(held.scene.texture_bound_active());
+  const CapturedFrame frame = capture_mirror(held);
+  REQUIRE_MESSAGE(resident_top(held.scene) == 1, "a level a hit could ask for is not resident");
+  CHECK(held.scene.texture_bound_use().late == 0);
+  CHECK(differing_pixels(whole_frame, frame) == 0);
+}
 
 // **The trim releases nothing asked within the hold and nothing below the floor** (R172 stage 2;
 // texture.md, "Stage 2: the trim under a ceiling"). The quad's 1,024-texel map, loaded whole under

@@ -50,6 +50,7 @@
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
@@ -1827,7 +1828,7 @@ void bound_mesh_textures(const geometry::ClusterLodMesh& dag, SourceMesh& mesh) 
   texture::least_cluster_density(
       dag, {cluster_material.data(), cluster_material.size()}, {materials.data(), materials.size()},
       {sampling.data(), sampling.size()}, static_cast<u32>(mesh.textures.size()),
-      mesh.texture_least_density);
+      mesh.texture_least_density, texture_bound_density_rule());
   Vec3 lo = dag.mesh.vertices[0];
   Vec3 hi = lo;
   for (const Vec3& v : dag.mesh.vertices) {

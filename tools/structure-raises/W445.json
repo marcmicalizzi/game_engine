@@ -1,11 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W445",
-  "reason": "info's least density per image, how many images are at 0, --no-image-files, what the count over one world found and what it does not say",
+  "reason": "The least density of a triangle whose UVs lie on a line, the floor under a hit's texture width that goes with it, its switch and constant, and what the count over one world says it is worth",
   "date": "2026-12-27",
   "by": "Marc Micalizzi",
   "deltas": {
+    "page:docs/subsystems/renderer.md": 535,
     "page:docs/subsystems/apps.md": 75,
-    "page:docs/subsystems/texture.md": 1316
+    "page:docs/subsystems/gfx.md": 399,
+    "page:docs/subsystems/water.md": 165,
+    "page:docs/subsystems/texture.md": 4980
   }
 }

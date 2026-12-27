@@ -281,6 +281,42 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
   return max(sum - chosen_lit * (total / chosen_w), float3(0.0));
 }
 
+// **The least a hit's width in UV is** (roadmap W445; docs/subsystems/texture.md, "Stage 1: the
+// bound, built", item 6; `renderer.textures.hit_floor`, off). The width below is the root of the
+// triangle's UV area over its area: 0 where its UVs lie on a line, so such a hit reads level 0 at
+// any distance. The texture bound's density for that triangle is not 0
+// (`texture::LeastDensity::anisotropic`: a sixteenth of the root mean square of the two singular
+// values), so a hit has to ask for no finer than that density does. Unset, the test folds out and a
+// hit reads what it read. gfx::k_spec_hit_density_floor
+[vk::constant_id(HIT_DENSITY_FLOOR_SPEC_ID)] const bool k_hit_density_floor = false;
+// 1 / (2 * 16^2): `texture::k_sampler_max_anisotropy`, squared, and the mean of two squares.
+static const float k_hit_density_share = 1.0 / 512.0;
+
+// Lengthens the two UV derivatives of a hit to the floor above, each along its own direction; one
+// already as long is left to the bit. `e1` and `e2` are the triangle's UV edges as stored, `area_m`
+// twice its area. A triangle with no area on the grid is met by a ray alone and is in no density:
+// it reads the coarsest level, which is always held, unless its UVs are one point.
+void hit_density_floor(ResolveMaterial material, TriangleFetch tri, float2 e1, float2 e2,
+                       float area_m, float footprint_m, inout float2 duv_dx, inout float2 duv_dy) {
+  const float2 h1 = material_duv(material, e1 * material.uv_scale);
+  const float2 h2 = material_duv(material, e2 * material.uv_scale);
+  if (all(h1 == float2(0.0, 0.0)) && all(h2 == float2(0.0, 0.0))) return;
+  float least = 1.0;
+  if (area_m > 0.0) {
+    const float3 a = tri.p[1] - tri.p[0];
+    const float3 b = tri.p[2] - tri.p[0];
+    const float3 u = h1.x * b - h2.x * a;
+    const float3 v = h1.y * b - h2.y * a;
+    least = footprint_m * sqrt((dot(u, u) + dot(v, v)) * k_hit_density_share) / area_m;
+  }
+  const float2 along_u = material_duv(material, float2(1.0, 0.0));
+  const float2 along_v = material_duv(material, float2(0.0, 1.0));
+  const float su = length(along_u);
+  const float sv = length(along_v);
+  if (length(duv_dx) < least) duv_dx = (su > 0.0 ? along_u / su : float2(1.0, 0.0)) * least;
+  if (length(duv_dy) < least) duv_dy = (sv > 0.0 ? along_v / sv : float2(0.0, 1.0)) * least;
+}
+
 // The hit's radiance towards the ray's origin (above). `footprint_m` is the ray's width at the hit,
 // metres, which picks the base colour's mip; `shadow` asks one shadow ray towards the sun from the
 // hit, and without it the sun reaches the hit unshadowed (the caller's half rate). `lite` (R325's
@@ -359,6 +395,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       const float width = footprint_m * sqrt(area_uv / max(area_m, 1e-12));
       duv_dx = material_duv(material, float2(width, 0.0) * material.uv_scale);
       duv_dy = material_duv(material, float2(0.0, width) * material.uv_scale);
+      if (k_hit_density_floor)
+        hit_density_floor(material, tri, e1, e2, area_m, footprint_m, duv_dx, duv_dy);
     }
     // R236: a projected material on its planes, at the ray's footprint in tiles.
     MaterialSample sampled;

@@ -171,6 +171,117 @@ void begin(Accumulator& acc, std::span<const geometry::ClusterFileMaterial> mate
   acc.density.assign(image_count, ImageDensity{});
 }
 
+// ---- LeastDensity::anisotropic -------------------------------------------------------------------
+// A path of its own beside `add_triangle`, whose figures a cap and a cache key hold to the bit.
+
+struct F3 {
+  f64 x = 0.0;
+  f64 y = 0.0;
+  f64 z = 0.0;
+};
+
+f64 squared_length(const F3& a) noexcept { return a.x * a.x + a.y * a.y + a.z * a.z; }
+
+F3 cross_of(const F3& a, const F3& b) noexcept {
+  return F3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+F3 float_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
+  const Vec3 p = mesh.vertices[from];
+  const Vec3 q = mesh.vertices[to];
+  return F3{static_cast<f64>(q.x) - static_cast<f64>(p.x),
+            static_cast<f64>(q.y) - static_cast<f64>(p.y),
+            static_cast<f64>(q.z) - static_cast<f64>(p.z)};
+}
+
+// In steps of the mesh's grid: whole numbers under 2^16, so their products are exact and a triangle
+// has an area here exactly when it has one on the grid.
+F3 grid_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
+  const u16* p = &mesh.quantized[from * 3];
+  const u16* q = &mesh.quantized[to * 3];
+  return F3{static_cast<f64>(q[0]) - static_cast<f64>(p[0]),
+            static_cast<f64>(q[1]) - static_cast<f64>(p[1]),
+            static_cast<f64>(q[2]) - static_cast<f64>(p[2])};
+}
+
+// The density of one triangle for one slot, per unit of its edges a and b, `area2` the squared
+// length of their cross product (over 0): max(lesser singular value, D / 16), D the root mean square
+// of the two. `add_triangle`'s terms, but each taken as the squares it is made of, so none cancels:
+// B is |h1.x b - h2.x a|^2 + |h1.y b - h2.y a|^2 for the scaled UV edges h1, h2, and over `area2` is
+// the sum of the squared singular values. The hit's floor (hit_shade.slang, `hit_density_floor`) is
+// the same expression.
+f64 anisotropic_density(const F3& a, const F3& b, f64 area2, Vec2 e1, Vec2 e2, f64 scale_u,
+                        f64 scale_v) noexcept {
+  const f64 u1 = static_cast<f64>(e1.x) * scale_u, v1 = static_cast<f64>(e1.y) * scale_v;
+  const f64 u2 = static_cast<f64>(e2.x) * scale_u, v2 = static_cast<f64>(e2.y) * scale_v;
+  const F3 along_u{u1 * b.x - u2 * a.x, u1 * b.y - u2 * a.y, u1 * b.z - u2 * a.z};
+  const F3 along_v{v1 * b.x - v2 * a.x, v1 * b.y - v2 * a.y, v1 * b.z - v2 * a.z};
+  const f64 sum = squared_length(along_u) + squared_length(along_v);
+  const f64 uv_area = u1 * v2 - v1 * u2;
+  const f64 uv_area2 = uv_area * uv_area;
+  f64 disc = sum * sum - 4.0 * area2 * uv_area2;
+  disc = disc > 0.0 ? disc : 0.0;
+  const f64 denominator = sum + std::sqrt(disc);
+  const f64 lesser = denominator > 0.0 ? 2.0 * uv_area2 / denominator : 0.0;
+  const f64 share = sum / (2.0 * k_sampler_max_anisotropy * k_sampler_max_anisotropy * area2);
+  return std::sqrt(share > lesser ? share : lesser);
+}
+
+// **On the 16-bit grid** where the mesh has one, which is where a pixel and a ray's hit read a
+// triangle's corners. A triangle with no area there is drawn by no pixel, but a ray meets the float
+// one: with its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it reads the
+// coarsest level (`hit_density_floor`), so it is left out.
+void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32> cluster_material,
+                       std::span<const MaterialSlots> materials, Vector<f64>& out) {
+  Vector<u8> sampled;
+  sampled.assign(out.size(), u8{0});
+  const geometry::ClusterMesh& mesh = lod.mesh;
+  if (mesh.attributes.size() != mesh.vertices.size()) return;
+  const bool on_grid = u64{mesh.quantized.size()} >= u64{mesh.vertices.size()} * 3;
+  const f64 step = on_grid ? static_cast<f64>(mesh.quant_scale) : 1.0;
+  for (u32 c = 0; c < mesh.clusters.size(); ++c) {
+    const geometry::ClusterDesc& cluster = mesh.clusters[c];
+    const u32 material = c < cluster_material.size() ? cluster_material[c] : 0u;
+    if (material >= materials.size()) continue;
+    const MaterialSlots& slots = materials[material];
+    for (u32 t = 0; t < cluster.triangle_count; ++t) {
+      const u32 packed = mesh.triangles[cluster.triangle_offset + t];
+      u32 v[3];
+      bool inside = true;
+      for (u32 k = 0; k < 3; ++k) {
+        v[k] = cluster.vertex_offset + geometry::ClusterMesh::unpack(packed, k);
+        inside = inside && v[k] < mesh.vertices.size();
+      }
+      if (!inside) continue;
+      const Vec2 t0 = geometry::decode_half2(mesh.attributes[v[0]].uv_half2);
+      const Vec2 t1 = geometry::decode_half2(mesh.attributes[v[1]].uv_half2);
+      const Vec2 t2 = geometry::decode_half2(mesh.attributes[v[2]].uv_half2);
+      const Vec2 e1{t1.x - t0.x, t1.y - t0.y};
+      const Vec2 e2{t2.x - t0.x, t2.y - t0.y};
+      const F3 a = on_grid ? grid_edge(mesh, v[0], v[1]) : float_edge(mesh, v[0], v[1]);
+      const F3 b = on_grid ? grid_edge(mesh, v[0], v[2]) : float_edge(mesh, v[0], v[2]);
+      const f64 area2 = squared_length(cross_of(a, b));
+      if (!(area2 > 0.0)) {
+        const bool point = e1.x == 0.0f && e1.y == 0.0f && e2.x == 0.0f && e2.y == 0.0f;
+        if (!on_grid || !point) continue;
+        const F3 met = cross_of(float_edge(mesh, v[0], v[1]), float_edge(mesh, v[0], v[2]));
+        if (!(squared_length(met) > 0.0)) continue;
+      }
+      for (u32 s = 0; s < geometry::k_material_slots; ++s) {
+        const i32 image = slots.image[s];
+        if (image < 0 || static_cast<u32>(image) >= out.size()) continue;
+        const u32 i = static_cast<u32>(image);
+        const f64 density = area2 > 0.0 ? anisotropic_density(a, b, area2, e1, e2,
+                                                              slots.scale_u[s], slots.scale_v[s]) /
+                                              step
+                                        : 0.0;
+        if (sampled[i] == 0 || density < out[i]) out[i] = density;
+        sampled[i] = 1;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 void measure_image_density(std::span<const Vec3> positions, std::span<const Vec2> uvs,
@@ -233,7 +344,14 @@ void least_cluster_density(const geometry::ClusterLodMesh& lod,
                            std::span<const u32> cluster_material,
                            std::span<const geometry::ClusterFileMaterial> materials,
                            std::span<const geometry::ClusterFileMaterialSampling> sampling,
-                           u32 image_count, Vector<f64>& out) {
+                           u32 image_count, Vector<f64>& out, LeastDensity rule) {
+  if (rule == LeastDensity::anisotropic) {
+    Vector<MaterialSlots> slots;
+    material_slots(materials, sampling, slots);
+    out.assign(image_count, 0.0);
+    least_anisotropic(lod, cluster_material, {slots.data(), slots.size()}, out);
+    return;
+  }
   // The triangles go through the quantile's own accumulator, one triangle at a time, so the
   // singular value is the measure's to the bit; only the reduction differs (a minimum, every
   // level).
