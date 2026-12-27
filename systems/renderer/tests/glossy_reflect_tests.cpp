@@ -116,6 +116,7 @@ struct Drawn {
     SceneRenderer::Desc rd;
     rd.width = 480;
     rd.height = 270;
+    rd.accumulation_budget = renderer_test::unstated_budget();
     return renderer.create(device, scene, resolved, rd, &error);
   }
 
