@@ -500,8 +500,13 @@ and by a fifth at the sixth).
   where it was removed before, the group's one error counts the closed parts' sums, and a group that
   leaves too many pairs goes on as step 2 says, open parts and all.
 
-What it does not do. A building of single sheets is open and still grows; a sheet whose two faces
-are cut along different diagonals reads as closed. One mesh holding several buildings is held to
+What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
+quarter less than its pair did, again at every level that squeezes it, and no error counts that. It
+covers the vertices' own moves and not a simplifier's: a level that collapses edges after one that
+grew keeps the larger of the two errors, as every mesh's levels do. A building of single sheets is
+open and still grows, and so does an unlocked piece of a box cut between two materials, each
+primitive being read alone; a sheet whose two faces are cut along different diagonals reads as
+closed. One mesh holding several buildings is held to
 each group's box, which may span the gap between two. A closed part beside grown open ones is held
 to a box those have widened. A removed part is still scored by what it covered and not by how far
 away the rest is. A far tile still stores an error of 0 for the form it takes. **Left for a second
