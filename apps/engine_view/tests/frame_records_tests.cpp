@@ -17,6 +17,7 @@
 #include <systems/renderer/scene_renderer.h>
 
 #include <doctest/doctest.h>
+#include <test_clocks.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -634,11 +635,28 @@ TEST_CASE("engine-view: a session's report names its frames' window on the wall 
   CHECK(replay.end_unix_ms() == 2'000'000);
   CHECK(replay.json().size() == 1);
   // On the real clock: the first frame's window starts its own milliseconds before the read.
-  const i64 before = view::SessionWindow::wall_now_ms();
+  const test::ClockReading before = test::read_clocks();
   view::SessionWindow clocked;
   clocked.add(10.0);
-  const i64 after = view::SessionWindow::wall_now_ms();
-  CHECK(clocked.start_unix_ms() >= before - 10);
-  CHECK(clocked.start_unix_ms() <= after - 10);
-  CHECK(clocked.end_unix_ms() == clocked.start_unix_ms() + 10);
+  const test::ClockReading after = test::read_clocks();
+  const i64 start = clocked.start_unix_ms();
+  CHECK(clocked.end_unix_ms() == start + 10);
+  // The system clock may step between the case's two readings, microseconds apart as they are, and
+  // the window's one reading then lies between them by the clock before the step or after it
+  // (test_clocks.h; T504). The millisecond in each sum is the steady span's rounding.
+  const i64 step_ms = test::clock_step_ms(before, after);
+  if (step_ms == 0) {
+    CHECK(start >= before.wall_ms - 10);
+    CHECK(start <= after.wall_ms - 10);
+    return;
+  }
+  const i64 span_ms = test::outer_span_ms(before, after);
+  const bool by_the_first =
+      start >= before.wall_ms - 10 && start <= before.wall_ms + span_ms + 1 - 10;
+  const bool by_the_last = start >= after.wall_ms - span_ms - 1 - 10 && start <= after.wall_ms - 10;
+  MESSAGE("the system clock stepped against the steady clock by at least "
+          << step_ms << " ms between the case's two readings");
+  CHECK_MESSAGE((by_the_first || by_the_last),
+                "the window starts at " << start << ", the wall clock read " << before.wall_ms
+                                        << " before it and " << after.wall_ms << " after it");
 }
