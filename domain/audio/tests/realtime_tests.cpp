@@ -286,7 +286,9 @@ TEST_CASE("a mix through submixes allocates nothing and logs nothing on the audi
   Counted total;
   for (u32 block = 0; block < 40; ++block) {
     mixer.update();
-    // One-shots shorter than a long call, and none in half the rounds: both submixes run dry.
+    // One-shots shorter than a long call, and none in half the rounds, so both submixes run dry.
+    // That is by construction and not checked: 700 frames a clip, and the last of a run of four is
+    // played before a call of 4000.
     if (block % 8u < 4u) {
       PlayParams p;
       p.clip = clip;

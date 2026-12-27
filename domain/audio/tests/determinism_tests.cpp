@@ -499,7 +499,9 @@ Vector<f32> run_submix_session(ChannelLayout layout, std::span<const u32> calls 
     all.append(std::span<const f32>(block.data(), block.size()));
   }
 
-  // The session has to have done what it says.
+  // The session has to have done what it says, as far as the counts tell. The tail and the mute
+  // are by construction and not checked: nothing is played on ambient after its voices stop at
+  // block 22 with its corner at 60 Hz, and steps is at 0 from block 28 to 33 with a loop on it.
   const MixerStats stats = mixer.stats();
   const ControlStats& control = mixer.control_stats();
   CHECK(control.plays == 6u);
