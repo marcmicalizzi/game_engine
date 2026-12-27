@@ -274,6 +274,8 @@ TEST_CASE("water_live: a slow tile's run is held to the ghosts of its seam with 
   for (u32 k = 0; k < 120; ++k) {
     INFO("tick " << k);
     CHECK(tiles.advance(k_tick_s) == 1u);
+    // Nothing wakes the second: awake, its seam would be another's and every figure below too.
+    REQUIRE_FALSE(tiles.awake(1));
     // A run left open has room for one more tick.
     const f64 next = tiles.behind_s() > 0.0 ? tiles.behind_s() + k_tick_s : 0.0;
     CHECK(next <= limit);
