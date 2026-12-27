@@ -577,8 +577,8 @@ different diagonals reads as closed. One mesh holding several buildings is held 
 which may span the gap between two. A closed part beside grown open ones is held to a box those have
 widened. A removed part is still scored by what it covered and not by how far away the rest is. A
 far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the
-row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside its house and not inside its own side of it, and
-the sum for open islands, whose errors have the same fault and would move every bought tree;
+row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside
+its house and not inside its own side of it, and the sum for open islands, whose errors have the same fault and would move every bought tree;
 `open_short`, below, counts the groups it would touch. With it go the measured cost in triangles of a
 real building and a pile, and pictures of both.
 
@@ -647,7 +647,7 @@ before it reads in `stats` how far it had gone.
 
 **What is not established** (2026-12-27): it is written, and not built or run. The figures of the
 tests are by hand: the edge slab of a 1,024 m tile of 60 m slabs would stand 12.4 m outside after
-one pairing and 30 after two, and a sheet of 60 m in a box of 70 grows to 70 of the 84.9 it asks
+one pairing and 30 after two, and a sheet of 60 m in a box 70 by 80 grows to 70 of the 84.9 it asks
 for. Whether real imports hold such corners, and how far out, is not measured (`stats` says it of
 those already built); nor which of the tests' golden bytes move; nor what it does to the coarse
 levels of an imported tree, whose outermost leaves are the parts it moves in; nor the build time.

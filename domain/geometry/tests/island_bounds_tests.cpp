@@ -22,10 +22,11 @@
 // and the slab at the tile's low corner comes before every other.
 //
 // **The sheets, by hand.** 64 square sheets 60 m wide lie one over another, 4 m apart, every other
-// one 10 m farther along x and along z, so the source's box is 0 to 70 m on both. A pairing asks
-// for 60 sqrt(2) = 84.85 m where there are 70: the share of the growth that fits is
+// one 10 m farther along x and 20 m along z, so the source's box is 70 m by 80. A pairing asks for
+// 60 sqrt(2) = 84.85 m where x has 70: the share of the growth that fits is
 // (70 - 60) / (84.85 - 60) = 0.402, the scale 1 + 0.402 (sqrt(2) - 1) = 7/6, and the sheet a
-// square of 70 m, 4,900 m2 of the pair's 7,200. At the next level it has no room at all.
+// square of 70 m on both axes, 4,900 m2 of the pair's 7,200, where corners held to the box one by
+// one would make it 70 by 80. At the next level it has no room on x, and grows no more.
 #include <domain/geometry/cluster_lod.h>
 
 #include <doctest/doctest.h>
@@ -73,8 +74,8 @@ Source make_slabs() {
 Source make_sheets() {
   Source out;
   for (u32 i = 0; i < 64; ++i) {
-    const f32 at = i % 2 == 0 ? 0.0f : 10.0f;
-    out.square(at, static_cast<f32>(i) * 4.0f, at, k_side);
+    const bool shifted = i % 2 != 0;
+    out.square(shifted ? 10.0f : 0.0f, static_cast<f32>(i) * 4.0f, shifted ? 20.0f : 0.0f, k_side);
   }
   return out;
 }
