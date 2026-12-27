@@ -1345,8 +1345,7 @@ void Mixer::compose_bus_gains() noexcept {
 
 f32* Mixer::submix_signal(u32 index, u32 frames) noexcept {
   const u32 channels = layout_->channels;
-  f32* signal =
-      submix_signals_.data() + static_cast<usize>(index) * k_max_block_frames * channels;
+  f32* signal = submix_signals_.data() + static_cast<usize>(index) * k_max_block_frames * channels;
   Submix& s = submixes_[index];
   if (s.fed == 0) {
     std::memset(signal, 0, static_cast<usize>(frames) * channels * sizeof(f32));
@@ -1366,8 +1365,7 @@ void Mixer::fold_submix(u32 index, f32* out, u32 frames) noexcept {
   Submix& s = submixes_[index];
   const u32 channels = layout_->channels;
   // Ramp frames elapsed + 1 .. ramp - 1 of this block; frame `ramp` is the target itself.
-  const u32 left =
-      s.gain_elapsed + 1u < ramp_frames_ ? ramp_frames_ - 1u - s.gain_elapsed : 0u;
+  const u32 left = s.gain_elapsed + 1u < ramp_frames_ ? ramp_frames_ - 1u - s.gain_elapsed : 0u;
   const u32 ramped = left < frames ? left : frames;
   const u32 k0 = s.gain_elapsed;
   s.gain_elapsed = k0 + frames < ramp_frames_ ? k0 + frames : ramp_frames_;
