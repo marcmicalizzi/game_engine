@@ -287,9 +287,9 @@ bench::MachineState clocked(bench::MachineState s, u32 mhz) {
 
 }  // namespace
 
-// T275: the clock at a flight's end is the clock it was flown at only while the second look, which
-// may find the card idling down, never replaces it, and an end with no clock says null and never the
-// other end's figure.
+// T275: the end reading is taken after the 250 ms CPU window behind the last frame, so its clock is
+// near the run's. The second look, a period later, may find the card idling down and never replaces
+// it, and an end with no clock says null, never the other end's figure.
 TEST_CASE("machine state: a run's end sample carries the clock it read first") {
   FakeSampler idling({clocked(gpu_at(97.0), 2670), clocked(gpu_at(2.0), 210)});
   const bench::MachineState end =
