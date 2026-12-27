@@ -207,8 +207,8 @@ struct MeshMaterialSnow @version(1) {
 /// Version 6: `caster_policy` (roadmap T151).
 /// Version 7: `wetting` (roadmap W408).
 /// Version 8: `snow` (roadmap W410).
-/// The version after it: `detail` (roadmap R468).
-struct Mesh @version(8) @additive(3, 4, 5, 6, 7, 8) @R468_MESH_VERSION_OWED(version, additive) {
+/// Version 9: `detail` (roadmap R468).
+struct Mesh @version(9) @additive(3, 4, 5, 6, 7, 8, 9) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -249,7 +249,7 @@ struct Mesh @version(8) @additive(3, 4, 5, 6, 7, 8) @R468_MESH_VERSION_OWED(vers
   snow: MeshMaterialSnow[] @since(8)
   /// The detail maps laid over its materials, in order, a later entry over an earlier one for the
   /// same material (R468). Empty: none.
-  detail: MeshMaterialDetail[] @R468_MESH_VERSION_OWED(since)
+  detail: MeshMaterialDetail[] @since(9)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
