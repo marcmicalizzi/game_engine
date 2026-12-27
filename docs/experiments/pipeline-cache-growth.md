@@ -9,9 +9,10 @@ entry's bytes are the driver's.
 
 ## The answer
 
-- **The material resolve grew it.** Each new specialisation of the forest's resolve adds 9 to 13 MB;
-  every other pipeline the load makes adds about 0.15 MB. In the runs that can be counted, 43 resolves
-  are about 94% of the growth.
+- **The material resolve grew it, in the runs that kept a log.** Each new specialisation of the
+  forest's resolve adds 9 to 13 MB; every other pipeline the load makes adds about 0.15 MB. By that
+  estimate 43 resolves are about 94% of what those runs added. **About 55% of the whole growth is
+  from runs with no kept log**, and that they grew it the same way is assumed.
 - **Almost none of the file is what the newest build asks for**: by the estimate below, 20 to 25 MB of
   1,287 for one load of the forest at one setting, about 2%.
 - **A write cannot drop the rest.** Vulkan gives a pipeline cache no way to list its entries or remove
@@ -33,8 +34,10 @@ They are not every run that touched the file.
 ## What the code does with an entry
 
 - A device opens the whole file into its one cache, and checks its header and nothing else.
-- As it ends, a device whose cache grew merges the published file into its own, so that two processes
-  do not lose each other's work, and writes the union. **Nothing drops an entry.**
+- As it ends, a device whose cache grew (`Device::save_pipeline_cache`) merges the published file into
+  its own (`merge_published_pipeline_cache`, over `vkMergePipelineCaches`), so that two processes do
+  not lose each other's work, and writes the union, whole as the driver gives it
+  (`Device::pipeline_cache_data`, over `vkGetPipelineCacheData`). **Nothing drops an entry.**
 - One file serves every scene, setting and build under that root, and engine-view, engine-host and
   engine-editor alike. A shader that changes, a setting that specialises one, a new device-made table:
   each is new entries beside the old ones, for good.
@@ -53,7 +56,7 @@ directory, and none lay in this directory or in the others looked at.
 | added by runs with no log kept (the difference) | 622,554,554 |
 | the file after the last, 2026-12-26 | 1,287,332,368 |
 
-So **about half the growth has no log**: walks, flights and other sessions on the same root. What
+So **about 55% of the growth has no log**: walks, flights and other sessions on the same root. What
 follows is counted on the 48 writing loads whose logs name each pipeline, 501,831,777 bytes between
 them, and is assumed, not shown, to hold for the rest.
 
@@ -66,8 +69,9 @@ them, and is assumed, not shown, to hold for the rest.
 | one other pipeline, 2026-12-10 and 12-13 | 2 | 1 each | 0.06 and 0.03 MB |
 
 At those sizes the 195 other misses of the 48 loads come to about 29 MB and their 43 resolves to about
-473 MB, 11 MB each. The resolve's module is 5.5 to 8.6 MB of SPIR-V over these weeks, and an entry is
-larger than its module every time.
+473 MB, 11 MB each, about 94% of the 502 MB. **This is an estimate**: the runs that missed both are
+split by the 0.15 MB of the runs that missed no resolve. The resolve's module is 5.5 to 8.6 MB of
+SPIR-V over these weeks, and an entry is larger than its module every time.
 
 **An experiment is as heavy as a month of merges.** On the evening of 2026-12-10 a series of flights
 switched the resolve's terms off one at a time (`renderer.resolve.diagnose`). It is a specialisation
@@ -116,8 +120,10 @@ keeping.
 
 ## Can a write drop what no build asks for?
 
-**Not from this file.** A cache can be made from bytes, merged into another and read back as bytes;
-nothing names or removes an entry. Three ways round it, none built or measured here:
+**Not from this file.** A cache can be made from bytes (`vkCreatePipelineCache`), merged into another
+(`vkMergePipelineCaches`) and read back as bytes (`vkGetPipelineCacheData`), which is all that
+`Device::save_pipeline_cache` has to write with; nothing names or removes an entry. Three ways round
+it, none built or measured here:
 
 | way | what it costs |
 |---|---|
