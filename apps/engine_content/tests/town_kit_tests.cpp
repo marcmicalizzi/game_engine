@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <span>
@@ -110,8 +111,8 @@ std::vector<PartRead> read_parts(const std::string& dir, u32 index) {
   const JsonValue& accessors = *gltf.find("accessors");
   const JsonValue& views = *gltf.find("bufferViews");
   auto copy = [&](u64 accessor, void* out, usize bytes) {
-    const JsonValue& view = views[static_cast<usize>(
-        number(accessors[static_cast<usize>(accessor)], "bufferView"))];
+    const JsonValue& view =
+        views[static_cast<usize>(number(accessors[static_cast<usize>(accessor)], "bufferView"))];
     const usize offset = static_cast<usize>(number(view, "byteOffset"));
     if (number(view, "byteLength") != bytes || offset + bytes > bin.size()) {
       FAIL("mesh " << index << " has a view outside its buffer");
@@ -148,10 +149,76 @@ constexpr Expected k_expected[] = {{"shell", 7, 8192, 32768},
                                    {"element", 30, 1024, 4096},
                                    {"fitting", 45, 256, 1024}};
 
+// The town's: its shares of thirty meshes, the triangles aimed at, how often each mesh is placed,
+// and the parts one may have.
+struct ExpectedTown {
+  Expected spread;
+  u32 copies;
+  u64 fewest_parts;
+  u64 most_parts;
+};
+constexpr ExpectedTown k_expected_town[] = {{{"house", 23, 5300, 21200}, 13, 10, 14},
+                                            {{"landmark", 1, 18750, 150000}, 1, 10, 14},
+                                            {{"small", 6, 150, 600}, 117, 2, 4}};
+
+// A small town: `n` meshes, its pictures no larger than a test needs.
+std::vector<std::string> town(const std::string& dir, u32 n) {
+  return {"town-kit",       dir, "--setting", "town", "--meshes", std::to_string(n),
+          "--picture-side", "16"};
+}
+
+// A mesh is closed and wound one way over all its parts, and every part shares a border with
+// another.
+void check_closed(const std::vector<PartRead>& parts) {
+  // A directed edge by its two positions, bit for bit, to the part that has it. Closed and wound
+  // one way: each is there once, and its opposite too.
+  std::map<Point, u32> ids;
+  std::map<std::pair<u32, u32>, u32> edges;
+  u32 repeated = 0;
+  for (u32 part = 0; part < parts.size(); ++part) {
+    const PartRead& read = parts[part];
+    REQUIRE(read.indices.size() % 3 == 0);
+    for (usize t = 0; t < read.indices.size(); t += 3) {
+      u32 corner[3] = {0, 0, 0};
+      for (usize k = 0; k < 3; ++k) {
+        REQUIRE(read.indices[t + k] < read.positions.size());
+        const Point& at = read.positions[read.indices[t + k]];
+        corner[k] = ids.emplace(at, static_cast<u32>(ids.size())).first->second;
+      }
+      for (usize k = 0; k < 3; ++k)
+        repeated +=
+            edges.emplace(std::make_pair(corner[k], corner[(k + 1) % 3]), part).second ? 0u : 1u;
+    }
+  }
+  u32 open = 0;
+  std::vector<u32> borders(parts.size(), 0u);
+  for (const auto& [edge, part] : edges) {
+    const auto opposite = edges.find(std::make_pair(edge.second, edge.first));
+    if (opposite == edges.end())
+      ++open;
+    else if (opposite->second != part)
+      ++borders[part];
+  }
+  CHECK(repeated == 0);
+  CHECK(open == 0);
+  for (u32 part = 0; part < parts.size(); ++part) {
+    CAPTURE(part);
+    CHECK(borders[part] >= 3);
+  }
+}
+
+std::string kit_hash(const std::string& dir) {
+  JsonValue record;
+  REQUIRE(parse_json(file_text(dir + "/kit.json"), record).ok);
+  REQUIRE(record.find("hash") != nullptr);
+  return std::string(record.find("hash")->as_string());
+}
+
 }  // namespace
 
-TEST_CASE("engine-content town-kit: a seed's files are the same files, and a small kit starts a "
-          "larger one") {
+TEST_CASE(
+    "engine-content town-kit: a seed's files are the same files, and a small kit starts a "
+    "larger one") {
   const test::TempDir tmp("engine_content_town_kit_same");
   const std::string first = tmp.file("first");
   const std::string again = tmp.file("again");
@@ -188,8 +255,9 @@ TEST_CASE("engine-content town-kit: a seed's files are the same files, and a sma
   CHECK(number(record, "meshes") == 12u);
 }
 
-TEST_CASE("engine-content town-kit: every mesh is closed over its parts, and every part shares a "
-          "border") {
+TEST_CASE(
+    "engine-content town-kit: every mesh is closed over its parts, and every part shares a "
+    "border") {
   const test::TempDir tmp("engine_content_town_kit_parts");
   const std::string dir = tmp.file("kit");
   constexpr u32 k_meshes = 24;
@@ -199,41 +267,137 @@ TEST_CASE("engine-content town-kit: every mesh is closed over its parts, and eve
     const std::vector<PartRead> parts = read_parts(dir, i);
     CHECK(parts.size() >= 2);
     CHECK(parts.size() <= 5);
-    // A directed edge by its two positions, bit for bit, to the part that has it. Closed and wound
-    // one way: each is there once, and its opposite too.
-    std::map<Point, u32> ids;
-    std::map<std::pair<u32, u32>, u32> edges;
-    u32 repeated = 0;
-    for (u32 part = 0; part < parts.size(); ++part) {
-      const PartRead& read = parts[part];
-      REQUIRE(read.indices.size() % 3 == 0);
-      for (usize t = 0; t < read.indices.size(); t += 3) {
-        u32 corner[3] = {0, 0, 0};
-        for (usize k = 0; k < 3; ++k) {
-          REQUIRE(read.indices[t + k] < read.positions.size());
-          const Point& at = read.positions[read.indices[t + k]];
-          corner[k] = ids.emplace(at, static_cast<u32>(ids.size())).first->second;
-        }
-        for (usize k = 0; k < 3; ++k)
-          repeated +=
-              edges.emplace(std::make_pair(corner[k], corner[(k + 1) % 3]), part).second ? 0u : 1u;
-      }
+    check_closed(parts);
+  }
+}
+
+// Twelve meshes: nine houses, two small pieces and, last, the landmark.
+TEST_CASE(
+    "engine-content town-kit: the town's houses are closed over ten to fourteen parts, and "
+    "the same bytes from every toolchain") {
+  const test::TempDir tmp("engine_content_town_kit_houses");
+  const std::string dir = tmp.file("kit");
+  const std::string fewer = tmp.file("fewer");
+  REQUIRE(run(town(dir, 12)).exit_code == 0);
+  REQUIRE(run(town(fewer, 3)).exit_code == 0);
+  std::set<std::string> buffers;
+  for (u32 i = 0; i < 12; ++i) {
+    CAPTURE(i);
+    const std::string bin = file_text(mesh_file(dir, i, ".bin"));
+    CHECK_MESSAGE(buffers.insert(bin).second, "a mesh repeats another's geometry");
+    if (i < 3) {
+      CHECK(bin == file_text(mesh_file(fewer, i, ".bin")));
+      CHECK(file_text(mesh_file(dir, i, ".gltf")) == file_text(mesh_file(fewer, i, ".gltf")));
     }
-    u32 open = 0;
-    std::vector<u32> borders(parts.size(), 0u);
-    for (const auto& [edge, part] : edges) {
-      const auto opposite = edges.find(std::make_pair(edge.second, edge.first));
-      if (opposite == edges.end())
-        ++open;
-      else if (opposite->second != part)
-        ++borders[part];
+    const std::vector<PartRead> parts = read_parts(dir, i);
+    const bool small_piece = i == 2 || i == 9;
+    CHECK(parts.size() >= (small_piece ? 2u : 10u));
+    CHECK(parts.size() <= (small_piece ? 4u : 14u));
+    check_closed(parts);
+  }
+  // Moving this moves `k_town_kit_version` (town_kit_commands.cpp).
+  CHECK(kit_hash(dir) == "ebf4e8f7c107f1cd");
+}
+
+TEST_CASE(
+    "engine-content town-kit: thirty of the town's meshes hold its spread, placed as often as "
+    "a town has them") {
+  const test::TempDir tmp("engine_content_town_kit_town");
+  const std::string dir = tmp.file("kit");
+  REQUIRE(run(town(dir, 30)).exit_code == 0);
+  JsonValue record;
+  REQUIRE(parse_json(file_text(dir + "/kit.json"), record).ok);
+  CHECK(record.find("setting")->as_string() == "town");
+  CHECK(number(record, "picture_side") == 16);
+  // Sixty to a hundred pictures, in fifteen to twenty-five families.
+  const u64 pictures = number(record, "pictures");
+  CHECK(pictures >= 60);
+  CHECK(pictures <= 100);
+  CHECK(number(record, "pictures_named") <= pictures);
+  const JsonValue* classes = record.find("classes");
+  REQUIRE(classes != nullptr);
+  u64 placed = 0;
+  for (const ExpectedTown& e : k_expected_town) {
+    CAPTURE(e.spread.name);
+    const JsonValue* c = classes->find(e.spread.name);
+    REQUIRE(c != nullptr);
+    CHECK(number(*c, "meshes") == e.spread.share);
+    CHECK(number(*c, "placed") == u64{e.spread.share} * e.copies);
+    // Rounding to whole cells, twelve an axis or more, moves a house by less than a tenth, and a
+    // small piece by less than a factor of two, as above.
+    const u64 slack = e.spread.fewest > 1000 ? 1 : 10;  // tenths
+    CHECK((10 + slack) * number(*c, "fewest") >= 10 * e.spread.fewest);
+    CHECK(10 * number(*c, "most") <= (10 + slack) * e.spread.most);
+    CHECK(number(*c, "fewest_parts") >= e.fewest_parts);
+    CHECK(number(*c, "most_parts") <= e.most_parts);
+    placed += number(*c, "placed");
+  }
+  CHECK(number(record, "placed") == placed);
+  CHECK(5 * placed == 5010);  // of the 150 meshes the setting stands for
+  CHECK(number(*classes->find("house"), "triangles") * 2 > number(record, "triangles"));
+
+  // A house's materials are its own library's: each part another one, and a family's colours share
+  // its normal and its surface picture. Most houses have thirteen parts.
+  std::set<std::string> families;
+  std::map<usize, u32> houses_with;
+  for (u32 i = 0; i < 30; ++i) {
+    CAPTURE(i);
+    JsonValue gltf;
+    REQUIRE(parse_json(file_text(mesh_file(dir, i, ".gltf")), gltf).ok);
+    const JsonValue& materials = *gltf.find("materials");
+    const JsonValue& images = *gltf.find("images");
+    const JsonValue& textures = *gltf.find("textures");
+    auto picture = [&](const JsonValue* reference) {
+      REQUIRE(reference != nullptr);
+      const JsonValue& texture = textures[static_cast<usize>(number(*reference, "index"))];
+      const usize source = static_cast<usize>(number(texture, "source"));
+      return std::string(images[source].find("uri")->as_string());
+    };
+    std::set<std::string> names;
+    std::set<std::string> uris;
+    for (usize m = 0; m < materials.size(); ++m) {
+      const std::string name(materials[m].find("name")->as_string());
+      const std::string family = name.substr(0, name.find('-'));
+      families.insert(family);
+      CHECK_MESSAGE(names.insert(name).second, "two parts share " << name);
+      const JsonValue& pbr = *materials[m].find("pbrMetallicRoughness");
+      CHECK(picture(pbr.find("baseColorTexture")) == name + ".png");
+      CHECK(picture(pbr.find("metallicRoughnessTexture")) == family + "-surface.png");
+      CHECK(picture(materials[m].find("occlusionTexture")) == family + "-surface.png");
+      CHECK(picture(materials[m].find("normalTexture")) == family + "-normal.png");
     }
-    CHECK(repeated == 0);
-    CHECK(open == 0);
-    for (u32 part = 0; part < parts.size(); ++part) {
-      CAPTURE(part);
-      CHECK(borders[part] >= 3);
-    }
+    for (usize k = 0; k < images.size(); ++k)
+      CHECK(uris.insert(std::string(images[k].find("uri")->as_string())).second);
+    if (materials.size() >= 10) ++houses_with[materials.size()];
+  }
+  CHECK(families.size() >= 15);
+  CHECK(families.size() <= 25);
+  const u32 with_thirteen = houses_with[13];
+  for (const auto& [parts, count] : houses_with)
+    CHECK_MESSAGE((parts == 13 || count < with_thirteen), count << " houses have " << parts);
+
+  // The scene: every instance under a name of its own, each mesh as often as its class says, and
+  // no two houses on a plot.
+  JsonValue scene;
+  REQUIRE(parse_json(file_text(dir + "/scene.json"), scene).ok);
+  const JsonValue& instances = *scene.find("instances");
+  REQUIRE(instances.size() == placed + 1);
+  std::set<std::string> names;
+  std::set<std::pair<f64, f64>> spots;
+  std::vector<u32> times(31, 0u);
+  for (usize i = 0; i < instances.size(); ++i) {
+    CHECK(names.insert(std::string(instances[i].find("name")->as_string())).second);
+    ++times[static_cast<usize>(number(instances[i], "mesh"))];
+    f64 x = 0.0;
+    f64 z = 0.0;
+    REQUIRE((*instances[i].find("translation"))[0].get_f64(x));
+    REQUIRE((*instances[i].find("translation"))[2].get_f64(z));
+    if (i > 0) CHECK_MESSAGE(spots.insert({x, z}).second, "two pieces stand on one spot");
+  }
+  CHECK(times[0] == 1);
+  for (u32 i = 0; i < 30; ++i) {
+    CAPTURE(i);
+    CHECK((times[i + 1] == 13 || times[i + 1] == 1 || times[i + 1] == 117));
   }
 }
 
@@ -271,21 +435,27 @@ TEST_CASE("engine-content town-kit: a hundred meshes hold the page's spread, eac
   REQUIRE(meshes.size() == 101);
   REQUIRE(sources.size() == 101);
   REQUIRE(instances.size() == 101);
+  std::set<usize> geometry;
   for (usize i = 0; i < 101; ++i) {
     CAPTURE(i);
     CHECK(meshes[i].find("path")->as_string() == sources[i].find("source")->as_string());
     CHECK(number(instances[i], "mesh") == i);
+    if (i == 0) continue;
+    const std::string bin = file_text(mesh_file(dir, static_cast<u32>(i - 1), ".bin"));
+    CHECK_MESSAGE(geometry.insert(std::hash<std::string>{}(bin)).second,
+                  "a mesh repeats another's geometry");
   }
 }
 
-TEST_CASE("engine-content town-kit: build-all gives every mesh a cache entry of its own, then has "
-          "nothing to do") {
+TEST_CASE(
+    "engine-content town-kit: build-all gives every mesh a cache entry of its own, then has "
+    "nothing to do") {
   const test::TempDir tmp("engine_content_town_kit_build");
   const std::string dir = tmp.file("kit");
   const std::string ddc = tmp.file("ddc");
   REQUIRE(run({"town-kit", dir, "--meshes", "6"}).exit_code == 0);
-  const std::vector<std::string> build = {"build-all", dir + "/manifest.json", "--cache",
-                                          "--ddc",     ddc,                    "--no-textures"};
+  const std::vector<std::string> build = {"build-all", dir + "/manifest.json", "--cache", "--ddc",
+                                          ddc,         "--no-textures"};
   const Output built = run(build);
   REQUIRE_MESSAGE(built.exit_code == 0, built.text);
   const std::vector<JsonValue> lines = json_lines(built.text);
@@ -310,16 +480,31 @@ TEST_CASE("engine-content town-kit: build-all gives every mesh a cache entry of 
   CHECK(number(second.back(), "skipped") == 7);
 }
 
+TEST_CASE(
+    "engine-content town-kit: the town's houses build with their pictures, a material a "
+    "part") {
+  const test::TempDir tmp("engine_content_town_kit_town_build");
+  const std::string dir = tmp.file("kit");
+  REQUIRE(run(town(dir, 2)).exit_code == 0);
+  const Output built =
+      run({"build-all", dir + "/manifest.json", "--cache", "--ddc", tmp.file("ddc")});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  const std::vector<JsonValue> lines = json_lines(built.text);
+  REQUIRE(lines.size() == 4);  // the ground, two houses and the summary
+  for (u32 i = 0; i < 2; ++i) {
+    CAPTURE(i);
+    CHECK(number(lines[i + 1], "materials") == read_parts(dir, i).size());
+  }
+  CHECK(number(lines.back(), "built") == 3);
+  CHECK(number(lines.back(), "failed") == 0);
+}
+
 TEST_CASE("engine-content town-kit: the same bytes from every toolchain") {
   const test::TempDir tmp("engine_content_town_kit_golden");
   const std::string dir = tmp.file("kit");
   REQUIRE(run({"town-kit", dir, "--meshes", "12"}).exit_code == 0);
-  JsonValue record;
-  REQUIRE(parse_json(file_text(dir + "/kit.json"), record).ok);
-  REQUIRE(record.find("hash") != nullptr);
-  const std::string hash(record.find("hash")->as_string());
-  CHECK(hash.size() == 16);
-  FAIL("pin owed: kit.json's hash for 12 meshes at the default seed; this build says " << hash);
+  // Moving this moves `k_town_kit_version` (town_kit_commands.cpp).
+  CHECK(kit_hash(dir) == "ab1989de2f8b521b");
 }
 
 TEST_CASE("engine-content town-kit: a whole kit is left alone, an unfinished one is made again") {
@@ -347,8 +532,11 @@ TEST_CASE("engine-content town-kit: a whole kit is left alone, an unfinished one
   REQUIRE(io::write_file(dir + "/kit.json", write_json(record)) == io::Status::Ok);
   CHECK_FALSE(kept(run({"town-kit", dir, "--meshes", "3"})));
   CHECK(file_text(touched) == whole);
-  // Another count is another kit.
+  // Another count is another kit, and so are another setting and pictures of another size.
   CHECK_FALSE(kept(run({"town-kit", dir, "--meshes", "4"})));
+  CHECK_FALSE(kept(run({"town-kit", dir, "--meshes", "4", "--picture-side", "16"})));
+  CHECK_FALSE(kept(run(town(dir, 4))));
+  CHECK(kept(run(town(dir, 4))));
 }
 
 TEST_CASE("engine-content town-kit: what it refuses") {
@@ -360,4 +548,9 @@ TEST_CASE("engine-content town-kit: what it refuses") {
   CHECK(run({"town-kit", dir, "--meshes", "0"}).exit_code == 2);
   CHECK(run({"town-kit", dir, "--meshes", "12x"}).exit_code == 2);
   CHECK(run({"town-kit", dir, tmp.file("another")}).exit_code == 2);
+  CHECK(run({"town-kit", dir, "--setting"}).exit_code == 2);
+  CHECK(run({"town-kit", dir, "--setting", "village"}).exit_code == 2);
+  CHECK(run({"town-kit", dir, "--picture-side", "100"}).exit_code == 2);
+  CHECK(run({"town-kit", dir, "--picture-side", "8"}).exit_code == 2);
+  CHECK(run({"town-kit", dir, "--picture-side", "8192"}).exit_code == 2);
 }

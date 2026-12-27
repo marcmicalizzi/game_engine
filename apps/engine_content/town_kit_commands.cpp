@@ -1,8 +1,12 @@
-// engine-content town-kit: several thousand distinct static meshes as files, and a scene that
-// places each once (docs/experiments/static-town.md; docs/subsystems/apps.md, "engine-content";
-// roadmap W433).
+// engine-content town-kit: a town's static meshes as files, and a scene that places them
+// (docs/experiments/static-town.md; docs/subsystems/apps.md, "engine-content"; roadmap W433).
 //
-//   town-kit <directory> [--meshes <n>] [--seed <n>]
+//   town-kit <directory> [--setting ceiling|town] [--meshes <n>] [--seed <n>] [--picture-side <n>]
+//
+// **Two settings.** `ceiling`, the default, is several thousand distinct meshes of a few parts,
+// each placed once: more files than a town has. `town` is a town's shape: about 150 meshes placed
+// about 5,000 times, most of them houses of ten to fourteen material parts, over a library of
+// pictures they share (town_kit_pictures.h).
 //
 // **Why files, and why distinct.** What a town of bought pieces costs before its first frame is
 // the import path's: a glTF read, a content build and a cache entry a mesh, then a container read,
@@ -15,9 +19,10 @@
 // so two material parts that meet at a point write the same three floats there, and the whole is
 // watertight however its cells are dealt to parts. The parts are what a building piece has: a
 // body, a plinth (whose top edge is straight or stepped, as quoins are), a cap that may turn over
-// the top edge, and panels, with or without a trim round them. So borders run straight, in steps
-// and in closed loops, across a smooth face and along a hard edge: the cases a simplifier must
-// hold between two materials.
+// the top edge, and panels, with or without a trim round them; a town's house has beside them a
+// ground storey, a door, corner stones, a band, eaves and up to four more. So borders run straight,
+// in steps and in closed loops, across a smooth face and along a hard edge: the cases a simplifier
+// must hold between two materials.
 //
 // **The same bytes everywhere**: kit_gltf.h's rule. Mesh `i` is a function of the seed and `i`,
 // so a kit of n is the first n of a larger one and a test can hold a small one.
@@ -25,6 +30,7 @@
 // The folder is whole when kit.json says `complete`: it is written first without and last with it.
 #include "content_commands.h"
 #include "kit_gltf.h"
+#include "town_kit_pictures.h"
 
 #include <core/base/types.h>
 #include <core/hash/hash.h>
@@ -50,65 +56,127 @@ constexpr int k_exit_ok = 0;
 constexpr int k_exit_error = 1;
 constexpr int k_exit_usage = 2;
 
-// Raised when a change moves any byte of the kit: a folder made before it is made again.
+// Raised when a change moves any byte of a kit, of either setting: a folder made before it is made
+// again. A kit on disk is taken for the one asked for by its record's version, setting, counts and
+// seed alone (`standing_kit`), so this number is all that tells an old build's kit from a new
+// one's.
 constexpr u32 k_town_kit_version = 1;
-constexpr u32 k_default_meshes = 4000;
 constexpr u32 k_default_seed = 433;
+constexpr u32 k_default_side = 256;
 
-// --- the spread -------------------------------------------------------------------------------
+// --- the two settings -------------------------------------------------------------------------
 
 struct Range {
   f64 lo = 0.0;
   f64 hi = 0.0;
 };
 
-// A class of piece: its share of every hundred meshes, the triangles aimed at (`triangles` doubled
-// up to `octaves - 1` times, then up to twice that: each octave as likely as the next), its size in
-// metres, and where a hundred's pieces of it stand in their block. Chosen, not surveyed
-// (docs/experiments/static-town.md, "The spread").
+// What a piece is built as: which parts it has and where they lie.
+enum class Form : u32 { Shell, Bay, Element, Fitting, House, Small };
+
+// A class of piece: its share of a setting's group of meshes, how often each of them is placed, the
+// triangles aimed at (`triangles` doubled up to `octaves - 1` times, then up to twice that: each
+// octave as likely as the next), and its size in metres.
 struct PieceClass {
   const char* name;
-  u32 first;  // of the hundred
+  Form form;
+  u32 first;  // of the group
   u32 share;
+  u32 copies;
   f64 triangles;
   u32 octaves;
   Range width, height, depth;
-  u32 columns;
-  f64 row_first, row_step;
 };
 
-constexpr PieceClass k_classes[] = {
-    {"shell", 0, 7, 8192.0, 2, {6.0, 12.0}, {4.0, 12.0}, {6.0, 12.0}, 7, 7.0, 0.0},
-    {"bay", 7, 18, 4096.0, 1, {3.0, 6.0}, {2.5, 4.0}, {0.3, 0.6}, 9, 17.0, 4.0},
-    {"element", 25, 30, 1024.0, 2, {0.8, 2.0}, {1.0, 2.6}, {0.4, 1.0}, 15, 26.0, 4.0},
-    {"fitting", 55, 45, 256.0, 2, {0.3, 1.2}, {0.3, 1.2}, {0.2, 0.8}, 15, 35.0, 4.0},
+// Chosen, not surveyed (docs/experiments/static-town.md, "The ceiling's spread").
+constexpr PieceClass k_ceiling_classes[] = {
+    {"shell", Form::Shell, 0, 7, 1, 8192.0, 2, {6.0, 12.0}, {4.0, 12.0}, {6.0, 12.0}},
+    {"bay", Form::Bay, 7, 18, 1, 4096.0, 1, {3.0, 6.0}, {2.5, 4.0}, {0.3, 0.6}},
+    {"element", Form::Element, 25, 30, 1, 1024.0, 2, {0.8, 2.0}, {1.0, 2.6}, {0.4, 1.0}},
+    {"fitting", Form::Fitting, 55, 45, 1, 256.0, 2, {0.3, 1.2}, {0.3, 1.2}, {0.2, 0.8}},
 };
-constexpr u32 k_shell = 0;
-constexpr u32 k_bay = 1;
-constexpr u32 k_element = 2;
-constexpr u32 k_class_count = 4;
+// From figures counted on one town's corner and planned for the whole of it (the same page, "The
+// town's spread"): 115 houses, 5 landmarks and 30 small pieces in 150, placed 5,010 times.
+constexpr PieceClass k_town_classes[] = {
+    {"house", Form::House, 0, 23, 13, 5300.0, 2, {6.0, 12.0}, {6.0, 11.0}, {7.0, 12.0}},
+    {"landmark", Form::House, 23, 1, 1, 18750.0, 3, {14.0, 30.0}, {10.0, 28.0}, {14.0, 30.0}},
+    {"small", Form::Small, 24, 6, 117, 150.0, 2, {0.3, 3.0}, {0.4, 2.4}, {0.3, 1.2}},
+};
+constexpr u32 k_most_classes = 4;
 
-constexpr f64 k_block_width = 96.0;
-constexpr f64 k_block_depth = 48.0;
-constexpr f64 k_street = 12.0;
+struct Setting {
+  const char* name;
+  const PieceClass* classes;
+  u32 class_count;
+  u32 group;     // the shares are of this many meshes
+  u32 stride;    // shares no factor with it, so a group of meshes holds each place once
+  u32 meshes;    // when none is asked for
+  bool library;  // the town's pictures (town_kit_pictures.h), or the eight below
+};
 
-// Mesh i's place in its hundred: 37 and 100 share no factor, so every hundred meshes hold each
-// place once, and the first four already hold every class.
-u32 place_of(u32 index) { return (index * 37u) % 100u; }
+constexpr Setting k_settings[] = {
+    // The first four meshes already hold every class.
+    {"ceiling", k_ceiling_classes, 4, 100, 37, 4000, false},
+    // The first twelve do; the first three are two houses and a small piece.
+    {"town", k_town_classes, 3, 30, 13, 150, true},
+};
 
-u32 class_of(u32 place) {
+// Mesh i's place in its group, whatever the seed.
+u32 place_of(const Setting& setting, u32 index) {
+  return (index % setting.group) * setting.stride % setting.group;
+}
+
+u32 class_of(const Setting& setting, u32 place) {
   u32 c = 0;
-  while (c + 1 < k_class_count && place >= k_classes[c + 1].first)
+  while (c + 1 < setting.class_count && place >= setting.classes[c + 1].first)
     ++c;
   return c;
 }
 
 // --- a piece ----------------------------------------------------------------------------------
 
-enum Part : u32 { k_body, k_plinth, k_cap, k_panel, k_trim, k_part_count };
+// The first five are every form's; the others a house's.
+enum Part : u32 {
+  k_body,
+  k_plinth,
+  k_cap,
+  k_panel,
+  k_trim,
+  k_ground_wall,
+  k_eaves,
+  k_door,
+  k_corner,
+  k_band,
+  k_surround,
+  k_gable,
+  k_ridge,
+  k_damp,
+  k_part_count
+};
+constexpr u32 k_optional_parts[] = {k_surround, k_gable, k_ridge, k_damp};
+constexpr u32 k_optional_count = 4;
+
+// The choices drawn from a seed and a mesh's index, a number each (`dice`). A block of them starts
+// where the one before it ends, so no two choices are one draw.
+enum Draw : u32 {
+  k_draw_seed = 1,
+  k_draw_width,
+  k_draw_height,
+  k_draw_depth,
+  k_draw_triangles,
+  k_draw_octave,
+  k_draw_variant,
+  k_draw_omitted,                                 // how many of a house's optional parts it lacks
+  k_draw_first_omitted,                           // and from which
+  k_draw_look = 20,                               // a part each: which picture, or which family
+  k_draw_variety = k_draw_look + k_part_count,    // a part each: which of a family's colours
+  k_draw_factor = k_draw_variety + k_part_count,  // four a part: the colour's three, the roughness
+  k_draw_turn = k_draw_factor + 4 * k_part_count  // a copy each, so nothing comes after it
+};
 
 struct Piece {
-  u32 kind = 0;
+  u32 kind = 0;  // its class in the setting
+  Form form = Form::Shell;
   u32 seed = 0;
   f64 size[3] = {1.0, 1.0, 1.0};
   u32 cells[3] = {4, 4, 2};
@@ -122,6 +190,11 @@ struct Piece {
   u32 storeys = 1;     // rows of panels
   bool trim = false;
   u32 course = 0;  // rows between two joints; 0: none
+  // A house's own.
+  u32 band = 0;                 // the row where the ground storey ends and the band starts
+  u32 band_rows = 0;            // and its height
+  u32 corner = 0;               // cells of the corner stones; every other pair of rows is one wider
+  bool has[k_part_count] = {};  // of the optional parts
 };
 
 // `what` names the choice, so a choice added later moves no other.
@@ -134,29 +207,72 @@ u32 cells_along(f64 length, f64 cell, u32 least) {
   return n < least ? least : n;
 }
 
-Piece make_piece(u32 seed, u32 index) {
+// As many openings along `length` metres of `cells` cells as stand a storey apart, each with the
+// five cells a panel in its trim takes, and at least one.
+u32 openings_along(f64 length, u32 cells) {
+  const u32 wanted = static_cast<u32>(length / 3.2);
+  return std::max(1u, std::min(wanted, cells / 5u));
+}
+
+// A house of ten to fourteen parts, most of them thirteen. Every row and column below is there from
+// twelve cells an axis up, which `make_piece` gives a house at least, so no part it has is empty:
+// a plinth and its step, the damp row over them, two rows or more of ground storey, the band, five
+// rows or more of upper storey and the eaves.
+void make_house(Piece& p, u32 seed, u32 index) {
+  const u32 rows = p.cells[1];
+  p.plinth = rows / 12u;
+  p.step = 2;
+  p.cap = p.lip = true;
+  p.trim = true;
+  p.band = std::max(p.plinth + 4u, rows * 2u / 5u);
+  p.band_rows = std::max(1u, rows / 24u);
+  p.corner = std::max(1u, std::min(p.cells[0], p.cells[2]) / 16u);
+  const u32 edges = 2u * (p.corner + 1u);
+  const u32 upper = rows - 1u - p.band - p.band_rows;
+  p.openings_x = openings_along(p.size[0], p.cells[0] - edges);
+  p.openings_z = openings_along(p.size[2], p.cells[2] - edges);
+  p.storeys = openings_along(static_cast<f64>(upper) * p.cell, upper);
+  const f64 t = dice(seed, index, k_draw_omitted);
+  const u32 omitted = t < 0.15 ? 0u : (t < 0.75 ? 1u : (t < 0.87 ? 2u : (t < 0.95 ? 3u : 4u)));
+  const u32 first = hash3(index, k_draw_first_omitted, seed) % k_optional_count;
+  for (u32 i = 0; i < k_optional_count; ++i)
+    p.has[k_optional_parts[(first + i) % k_optional_count]] = i >= omitted;
+}
+
+Piece make_piece(const Setting& setting, u32 seed, u32 index) {
   Piece p;
-  p.kind = class_of(place_of(index));
-  p.seed = hash3(index, 1u, seed);
-  const PieceClass& c = k_classes[p.kind];
-  p.size[0] = within(c.width, dice(seed, index, 2u));
-  p.size[1] = within(c.height, dice(seed, index, 3u));
-  p.size[2] = within(c.depth, dice(seed, index, 4u));
-  f64 triangles = c.triangles * (1.0 + dice(seed, index, 5u));
-  const u32 octave = static_cast<u32>(dice(seed, index, 6u) * static_cast<f64>(c.octaves));
+  p.kind = class_of(setting, place_of(setting, index));
+  p.seed = hash3(index, k_draw_seed, seed);
+  const PieceClass& c = setting.classes[p.kind];
+  p.form = c.form;
+  p.size[0] = within(c.width, dice(seed, index, k_draw_width));
+  p.size[1] = within(c.height, dice(seed, index, k_draw_height));
+  p.size[2] = within(c.depth, dice(seed, index, k_draw_depth));
+  f64 triangles = c.triangles * (1.0 + dice(seed, index, k_draw_triangles));
+  const u32 octave =
+      static_cast<u32>(dice(seed, index, k_draw_octave) * static_cast<f64>(c.octaves));
   for (u32 o = 0; o < octave; ++o)
     triangles *= 2.0;
   // The surface over half the triangles is a cell's area.
   const f64 half = p.size[0] * p.size[1] + p.size[1] * p.size[2] + p.size[2] * p.size[0];
   p.cell = std::sqrt(4.0 * half / triangles);
-  p.cells[0] = cells_along(p.size[0], p.cell, 4);
-  p.cells[1] = cells_along(p.size[1], p.cell, 4);
-  p.cells[2] = cells_along(p.size[2], p.cell, 2);
+  const bool house = p.form == Form::House;
+  p.cells[0] = cells_along(p.size[0], p.cell, house ? 12u : 4u);
+  p.cells[1] = cells_along(p.size[1], p.cell, house ? 12u : 4u);
+  p.cells[2] = cells_along(p.size[2], p.cell, house ? 12u : 2u);
 
-  const u32 variant = hash3(index, 7u, seed) % 4u;
+  const u32 variant = hash3(index, k_draw_variant, seed) % 4u;
   const u32 rows = p.cells[1];
   p.course = std::max(3u, rows / 6u);
-  if (p.kind == k_shell) {
+  if (house) {
+    make_house(p, seed, index);
+  } else if (p.form == Form::Small) {
+    p.plinth = 1;
+    p.step = variant == 2u ? 1u : 0u;
+    p.cap = variant != 1u;
+    p.lip = variant == 3u;
+    p.openings_x = variant >= 2u ? 1u : 0u;
+  } else if (p.form == Form::Shell) {
     p.plinth = std::max(1u, rows / 8u);
     p.step = 2;
     p.cap = p.lip = true;
@@ -164,13 +280,13 @@ Piece make_piece(u32 seed, u32 index) {
     p.openings_x = std::max(1u, static_cast<u32>(p.size[0] / 3.2));
     p.openings_z = std::max(1u, static_cast<u32>(p.size[2] / 3.2));
     p.storeys = std::max(1u, static_cast<u32>(p.size[1] / 3.2));
-  } else if (p.kind == k_bay) {
+  } else if (p.form == Form::Bay) {
     p.plinth = std::max(1u, rows / 6u);
     p.step = variant < 2u ? 0u : 2u;
     p.cap = p.lip = (variant & 1u) != 0;
     p.trim = true;
     p.openings_x = 1;
-  } else if (p.kind == k_element) {
+  } else if (p.form == Form::Element) {
     p.plinth = std::max(1u, rows / 6u);
     p.step = variant < 2u ? 0u : 1u;
     p.cap = true;
@@ -205,9 +321,52 @@ Along along(u32 at, u32 count, u32 openings, bool trim) {
   return r;
 }
 
+// `side_part` of a house. From the ground: a door in the front, in a surround of a cell; the
+// plinth; the corner stones up to the eaves; the ground storey, its lowest rows damp on the back;
+// the band; the upper storeys with their windows, a material of its own on the two ends; the eaves.
+u32 house_part(const Piece& p, u32 axis, bool positive, u32 across, u32 row) {
+  const u32 rows = p.cells[1];
+  const u32 n = p.cells[axis == 2 ? 0 : 2];
+  if (row + 1 == rows) return k_eaves;
+  if (axis == 2 && positive && row < p.band) {
+    const u32 half = std::max(1u, n / 12u);
+    const u32 from = n / 2u - half;
+    const u32 to = n / 2u + half;
+    if (row + 1 < p.band && across >= from && across < to) return k_door;
+    if (p.has[k_surround] && across + 1 >= from && across < to + 1) return k_surround;
+  }
+  if (row < p.plinth + ((across / p.step) % 2u == 0 ? 1u : 0u)) return k_plinth;
+  const u32 stone = p.corner + ((row - p.plinth) / 2u) % 2u;
+  if (across < stone || across + stone >= n) return k_corner;
+  if (row < p.band) {
+    if (p.has[k_damp] && axis == 2 && !positive && row < p.plinth + 2) return k_damp;
+    return k_ground_wall;
+  }
+  const u32 upper = p.band + p.band_rows;
+  if (row < upper) return k_band;
+  const u32 edge = p.corner + 1;
+  if (across >= edge && across + edge < n) {
+    const Along h =
+        along(across - edge, n - 2 * edge, axis == 2 ? p.openings_x : p.openings_z, p.trim);
+    const Along v = along(row - upper, rows - 1 - upper, p.storeys, p.trim);
+    if (h.panel && v.panel) return k_panel;
+    if (h.ring && v.ring) return k_trim;
+  }
+  return axis == 0 && p.has[k_gable] ? k_gable : k_body;
+}
+
+// The part of cell (z, x) of a house's top: the eaves turn over its rim, and a ridge runs along it.
+u32 roof_part(const Piece& p, u32 z, u32 x) {
+  const u32 nz = p.cells[2];
+  if (z == 0 || x == 0 || z + 1 == nz || x + 1 == p.cells[0]) return k_eaves;
+  const u32 half = std::max(1u, nz / 24u);
+  return p.has[k_ridge] && z + half >= nz / 2u && z < nz / 2u + half ? k_ridge : k_cap;
+}
+
 // The part a cell of an upright face belongs to: axis 0 for the two ends, 2 for the front and back,
 // `across` counted along the face's other horizontal axis and `row` from the ground.
 u32 side_part(const Piece& p, u32 axis, bool positive, u32 across, u32 row) {
+  if (p.form == Form::House) return house_part(p, axis, positive, across, row);
   const u32 rows = p.cells[1];
   if (p.lip && row + 1 == rows) return k_cap;
   const u32 plinth_top = p.plinth + (p.step != 0 ? 1u : 0u);
@@ -217,7 +376,7 @@ u32 side_part(const Piece& p, u32 axis, bool positive, u32 across, u32 row) {
   }
   u32 openings = 0;
   if (axis == 2)
-    openings = positive || p.kind == k_shell ? p.openings_x : 0u;
+    openings = positive || p.form == Form::Shell ? p.openings_x : 0u;
   else
     openings = p.openings_z;
   const u32 top = rows - (p.lip ? 1u : 0u);
@@ -231,6 +390,7 @@ u32 side_part(const Piece& p, u32 axis, bool positive, u32 across, u32 row) {
 // The part of cell (a, b) of a face, a along axis + 1 and b along axis + 2.
 u32 face_part(const Piece& p, u32 axis, bool positive, u32 a, u32 b) {
   if (axis == 1) {
+    if (positive && p.form == Form::House) return roof_part(p, a, b);
     if (positive) return p.cap ? k_cap : k_body;
     return p.plinth != 0 ? k_plinth : k_body;
   }
@@ -305,8 +465,8 @@ struct Look {
   f64 grain;
 };
 
-// Eight pictures shared by every mesh. A town's pieces share their sets, and a picture a mesh would
-// make this a test of texture bytes instead.
+// The ceiling's: eight pictures shared by every mesh. A town's pieces share their sets, and a
+// picture a mesh would make this a test of texture bytes instead.
 constexpr Look k_looks[] = {
     {"ashlar.png", 0.62, 0.58, 0.50, 4, 2, true, 0.04, 0.25},
     {"brick.png", 0.50, 0.24, 0.18, 16, 6, true, 0.10, 0.30},
@@ -318,20 +478,40 @@ constexpr Look k_looks[] = {
     {"paving.png", 0.48, 0.46, 0.42, 6, 4, true, 0.05, 0.25},
 };
 constexpr u32 k_look_count = sizeof(k_looks) / sizeof(k_looks[0]);
-constexpr u32 k_paving = 7;
+constexpr u32 k_paving_look = 7;
 
-constexpr u32 k_part_looks[k_part_count][3] = {
+// Of the parts a ceiling mesh may have.
+constexpr u32 k_part_looks[][3] = {
     {0, 1, 2},  // body
     {0, 6, 1},  // plinth
     {4, 5, 7},  // cap
     {3, 2, 5},  // panel
     {3, 0, 5},  // trim
 };
-constexpr const char* k_part_names[k_part_count] = {"body", "plinth", "cap", "panel", "trim"};
+constexpr const char* k_part_names[] = {"body", "plinth", "cap", "panel", "trim"};
+static_assert(sizeof(k_part_looks) / sizeof(k_part_looks[0]) == k_ground_wall);
 
-void draw_look(Image& image, u32 index) {
+// What a town's part may be made of. Three families hold more colours together than a house has
+// other parts that could take one of them, so every part finds a material none of the others has.
+constexpr u32 k_part_families[k_part_count][3] = {
+    {k_plaster, k_render, k_brick},   // body
+    {k_rubble, k_ashlar, k_cobble},   // plinth
+    {k_tile, k_slate, k_thatch},      // cap
+    {k_shutter, k_glass, k_plank},    // panel
+    {k_timber, k_ashlar, k_plank},    // trim
+    {k_ashlar, k_rubble, k_brick},    // ground wall
+    {k_timber, k_plank, k_lead},      // eaves
+    {k_plank, k_timber, k_iron},      // door
+    {k_ashlar, k_brick, k_timber},    // corner
+    {k_timber, k_ashlar, k_plank},    // band
+    {k_ashlar, k_timber, k_brick},    // surround
+    {k_shingle, k_plaster, k_slate},  // gable
+    {k_tile, k_lead, k_thatch},       // ridge
+    {k_moss, k_render, k_plaster},    // damp
+};
+
+void draw_look(Image& image, u32 index, u32 n) {
   const Look& look = k_looks[index];
-  const u32 n = 256;
   image.resize(n, n);
   for (u32 y = 0; y < n; ++y)
     for (u32 x = 0; x < n; ++x) {
@@ -353,19 +533,35 @@ void draw_look(Image& image, u32 index) {
 }
 
 Material part_material(u32 seed, u32 index, u32 part) {
-  const u32 look = k_part_looks[part][hash3(index, 20u + part, seed) % 3u];
+  const u32 look = k_part_looks[part][hash3(index, k_draw_look + part, seed) % 3u];
   Material m;
   m.name = k_part_names[part];
   m.image = k_looks[look].file;
   for (u32 k = 0; k < 3; ++k)
-    m.color[k] = 0.7 + 0.3 * dice(seed, index, 30u + part * 4u + k);
-  m.roughness = 0.6 + 0.35 * dice(seed, index, 33u + part * 4u);
+    m.color[k] = 0.7 + 0.3 * dice(seed, index, k_draw_factor + part * 4u + k);
+  m.roughness = 0.6 + 0.35 * dice(seed, index, k_draw_factor + part * 4u + 3u);
+  return m;
+}
+
+// The library's material for a town's part, by its number: the family and the colour drawn, or the
+// next of the part's families' colours that no part of this mesh has yet.
+u32 library_material(u32 seed, u32 index, u32 part, const std::vector<u32>& taken) {
+  const u32 family = hash3(index, k_draw_look + part, seed) % 3u;
+  const u32 color = hash3(index, k_draw_variety + part, seed);
+  u32 m = 0;
+  for (u32 f = 0; f < 3; ++f) {
+    const u32 of = k_part_families[part][(family + f) % 3u];
+    for (u32 c = 0; c < family_colors(of); ++c) {
+      m = first_material(of) + (color + c) % family_colors(of);
+      if (std::find(taken.begin(), taken.end(), m) == taken.end()) return m;
+    }
+  }
   return m;
 }
 
 // --- the mesh ---------------------------------------------------------------------------------
 
-void make_mesh(u32 seed, u32 index, const Piece& piece, Mesh& mesh) {
+void make_mesh(const Setting& setting, u32 seed, u32 index, const Piece& piece, Mesh& mesh) {
   constexpr u32 k_none = 0xffffffffu;
   constexpr f64 k_tile_metres = 2.0;
   std::vector<Primitive> parts(k_part_count);
@@ -420,25 +616,37 @@ void make_mesh(u32 seed, u32 index, const Piece& piece, Mesh& mesh) {
         }
     }
   }
+  std::vector<u32> taken;
   for (u32 part = 0; part < k_part_count; ++part) {
     if (parts[part].indices.empty()) continue;
     parts[part].material = static_cast<u32>(mesh.materials.size());
-    mesh.materials.push_back(part_material(seed, index, part));
+    if (setting.library) {
+      taken.push_back(library_material(seed, index, part, taken));
+      mesh.materials.push_back(town_material(taken.back()));
+    } else {
+      mesh.materials.push_back(part_material(seed, index, part));
+    }
     mesh.primitives.push_back(std::move(parts[part]));
   }
 }
 
-// A flat ground under every block, a quad every four metres, so it culls and refines as a mesh.
-void make_ground(f64 width, f64 depth, Mesh& mesh) {
+// A flat ground under every block, a quad every `pitch` metres, so it culls and refines as a mesh.
+void make_ground(const Setting& setting, f64 width, f64 depth, Mesh& mesh) {
   Material m;
-  m.name = "ground";
-  m.image = k_looks[k_paving].file;
-  m.roughness = 0.95;
+  if (setting.library) {
+    m = town_material(first_material(k_cobble));
+  } else {
+    m.name = "ground";
+    m.image = k_looks[k_paving_look].file;
+    m.roughness = 0.95;
+  }
   mesh.materials = {m};
   mesh.primitives.resize(1);
   Primitive& prim = mesh.primitives[0];
-  const u32 nx = cells_along(width, 4.0, 1);
-  const u32 nz = cells_along(depth, 4.0, 1);
+  // The town's covers half a square kilometre, and is not what the scene is loaded for.
+  const f64 pitch = setting.library ? 8.0 : 4.0;
+  const u32 nx = cells_along(width, pitch, 1);
+  const u32 nz = cells_along(depth, pitch, 1);
   for (u32 j = 0; j <= nz; ++j)
     for (u32 i = 0; i <= nx; ++i) {
       const f64 x = (static_cast<f64>(i) / static_cast<f64>(nx) - 0.5) * width;
@@ -454,22 +662,62 @@ void make_ground(f64 width, f64 depth, Mesh& mesh) {
 
 // --- the scene --------------------------------------------------------------------------------
 
+// A block of buildings and the street on two sides of it, in metres.
+struct Block {
+  f64 width, depth, street;
+};
+// A hundred meshes of the ceiling's, each class in rows of its own.
+constexpr Block k_ceiling_block{96.0, 48.0, 12.0};
+struct ClassRows {
+  u32 columns;
+  f64 first, step;
+};
+constexpr ClassRows k_ceiling_rows[] = {
+    {7, 7.0, 0.0}, {9, 17.0, 4.0}, {15, 26.0, 4.0}, {15, 35.0, 4.0}};
+// Two rows of eight houses of the town's, back to back, a plot each; the small pieces stand in the
+// street before them, and the landmarks in lots behind the last block.
+constexpr f64 k_plot = 16.0;
+constexpr u32 k_plots_across = 8;
+constexpr Block k_town_block{8.0 * k_plot, 2.0 * k_plot, 8.0};
+constexpr f64 k_lot = 40.0;
+// The town's classes by their place in the setting's table.
+constexpr u32 k_house = 0;
+constexpr u32 k_landmark = 1;
+
 struct Plan {
+  Block block = k_ceiling_block;
   u32 columns = 1;
   u32 rows = 1;
   f64 width = 0.0;
   f64 depth = 0.0;
+  u32 placed[k_most_classes] = {};  // instances of each class
+  u32 lots_across = 1;              // the town's landmarks, and where their rows start
+  f64 lots_front = 0.0;
 };
 
-// Blocks of a hundred in a grid about as deep as it is wide, a block being twice as wide as deep.
-Plan plan_of(u32 meshes) {
-  const u32 blocks = (meshes + 99u) / 100u;
+// The blocks in a grid about as deep as it is wide: a block and its streets are about twice as wide
+// as deep in the ceiling, and more than three times in the town.
+Plan plan_of(const Setting& setting, u32 meshes) {
   Plan p;
-  while (2u * p.columns * p.columns < blocks)
+  for (u32 i = 0; i < meshes; ++i) {
+    const u32 kind = class_of(setting, place_of(setting, i));
+    p.placed[kind] += setting.classes[kind].copies;
+  }
+  const bool town = setting.library;
+  if (town) p.block = k_town_block;
+  const u32 each = town ? 2u * k_plots_across : 100u;
+  const u32 blocks = ((town ? p.placed[k_house] : meshes) + each - 1u) / each;
+  const u32 wide = town ? 3u : 2u;
+  while (wide * p.columns * p.columns < blocks)
     ++p.columns;
   p.rows = (blocks + p.columns - 1) / p.columns;
-  p.width = static_cast<f64>(p.columns) * (k_block_width + k_street) + k_street;
-  p.depth = static_cast<f64>(p.rows) * (k_block_depth + k_street) + k_street;
+  p.width = static_cast<f64>(p.columns) * (p.block.width + p.block.street) + p.block.street;
+  p.depth = static_cast<f64>(p.rows) * (p.block.depth + p.block.street) + p.block.street;
+  if (town) {
+    p.lots_front = p.depth;
+    p.lots_across = static_cast<u32>(p.width / k_lot);
+    p.depth += k_lot * static_cast<f64>((p.placed[k_landmark] + p.lots_across - 1) / p.lots_across);
+  }
   return p;
 }
 
@@ -481,26 +729,73 @@ JsonValue triple(f64 x, f64 y, f64 z) {
   return a;
 }
 
-JsonValue place_piece(const Plan& plan, u32 seed, u32 index, const std::string& name) {
-  const u32 place = place_of(index);
-  const u32 kind = class_of(place);
-  const PieceClass& c = k_classes[kind];
-  const u32 slot = place - c.first;
-  const u32 block = index / 100u;
-  const f64 left = static_cast<f64>(block % plan.columns) * (k_block_width + k_street) + k_street;
-  const f64 front = static_cast<f64>(block / plan.columns) * (k_block_depth + k_street) + k_street;
-  const f64 across =
-      (static_cast<f64>(slot % c.columns) + 0.5) * k_block_width / static_cast<f64>(c.columns);
-  const f64 in = c.row_first + static_cast<f64>(slot / c.columns) * c.row_step;
+// Where a piece stands on the plan, from its corner, and how it is turned.
+struct Spot {
+  f64 x = 0.0;
+  f64 z = 0.0;
+  f64 yaw_deg = 0.0;
+};
+
+// A block's corner nearest the plan's.
+Spot block_corner(const Plan& plan, u32 block) {
+  const Block& b = plan.block;
+  Spot s;
+  s.x = static_cast<f64>(block % plan.columns) * (b.width + b.street) + b.street;
+  s.z = static_cast<f64>(block / plan.columns) * (b.depth + b.street) + b.street;
+  return s;
+}
+
+Spot ceiling_spot(const Setting& setting, const Plan& plan, u32 seed, u32 index) {
+  const u32 place = place_of(setting, index);
+  const u32 kind = class_of(setting, place);
+  const ClassRows& rows = k_ceiling_rows[kind];
+  const u32 slot = place - setting.classes[kind].first;
+  Spot s = block_corner(plan, index / 100u);
+  s.x += (static_cast<f64>(slot % rows.columns) + 0.5) * plan.block.width /
+         static_cast<f64>(rows.columns);
+  s.z += rows.first + static_cast<f64>(slot / rows.columns) * rows.step;
   // A bay is wider than its column is deep, so it is turned by halves; the rest by quarters.
-  const u32 turn = hash3(index, 40u, seed) % 4u;
-  const f64 yaw = 90.0 * static_cast<f64>(kind == k_bay ? turn & 2u : turn);
+  const u32 turn = hash3(index, k_draw_turn, seed) % 4u;
+  s.yaw_deg = 90.0 * static_cast<f64>(setting.classes[kind].form == Form::Bay ? turn & 2u : turn);
+  return s;
+}
+
+// The `at`-th instance of its class. Houses face the street they stand on.
+Spot town_spot(const Plan& plan, u32 kind, u32 at, u32 turn) {
+  if (kind == k_landmark) {
+    Spot s;
+    s.x = (static_cast<f64>(at % plan.lots_across) + 0.5) * k_lot;
+    s.z = plan.lots_front + (static_cast<f64>(at / plan.lots_across) + 0.5) * k_lot;
+    s.yaw_deg = 90.0 * static_cast<f64>(turn);
+    return s;
+  }
+  // A small piece stands before house `at` of the houses, four to a plot's front and then a row
+  // further out.
+  const u32 houses = std::max(1u, plan.placed[k_house]);
+  const u32 house = at % houses;
+  const u32 each = 2u * k_plots_across;
+  Spot s = block_corner(plan, house / each);
+  const bool back = house % each >= k_plots_across;
+  s.x += (static_cast<f64>(house % k_plots_across) + 0.5) * k_plot;
+  if (kind == k_house) {
+    s.z += back ? 1.5 * k_plot : 0.5 * k_plot;
+    s.yaw_deg = back ? 0.0 : 180.0;
+    return s;
+  }
+  const u32 slot = at / houses;
+  const f64 out = 1.0 + 1.5 * static_cast<f64>(slot / 4u);
+  s.x += 4.0 * (static_cast<f64>(slot % 4u) - 1.5);
+  s.z += back ? 2.0 * k_plot + out : -out;
+  s.yaw_deg = 90.0 * static_cast<f64>(turn & 2u);
+  return s;
+}
+
+JsonValue place_piece(const Plan& plan, u32 index, const std::string& name, const Spot& spot) {
   JsonValue instance = JsonValue::object();
   instance.set("mesh", JsonValue(index + 1u));  // 0 is the ground
   instance.set("name", JsonValue(name));
-  instance.set("translation",
-               triple(left + across - 0.5 * plan.width, 0.0, front + in - 0.5 * plan.depth));
-  instance.set("yaw_deg", JsonValue(yaw));
+  instance.set("translation", triple(spot.x - 0.5 * plan.width, 0.0, spot.z - 0.5 * plan.depth));
+  instance.set("yaw_deg", JsonValue(spot.yaw_deg));
   return instance;
 }
 
@@ -514,8 +809,8 @@ JsonValue camera_key(f64 time, JsonValue position, JsonValue target) {
 
 // Twelve seconds: along the middle street at eye height, then up and back over the whole town.
 JsonValue camera_path(const Plan& plan) {
-  const f64 street = static_cast<f64>(plan.rows / 2u) * (k_block_depth + k_street) +
-                     0.5 * k_street - 0.5 * plan.depth;
+  const f64 street = static_cast<f64>(plan.rows / 2u) * (plan.block.depth + plan.block.street) +
+                     0.5 * plan.block.street - 0.5 * plan.depth;
   const f64 half = 0.5 * plan.width;
   JsonValue keys = JsonValue::array();
   keys.push_back(camera_key(0.0, triple(4.0 - half, 1.7, street), triple(0.0, 3.0, street)));
@@ -565,13 +860,18 @@ bool whole_number(std::string_view text, u32& out) {
 }
 
 int usage(const char* why) {
-  std::fprintf(stderr,
-               "engine-content town-kit: %s\n"
-               "usage: engine-content town-kit <directory> [--meshes <n>] [--seed <n>]\n"
-               "  writes n distinct static meshes (.gltf + .bin, default %u) of two to five\n"
-               "  material parts, their PNGs, manifest.json for build-all, and scene.json and\n"
-               "  camera-path.json placing each once; kit.json says what was made\n",
-               why, k_default_meshes);
+  std::fprintf(
+      stderr,
+      "engine-content town-kit: %s\n"
+      "usage: engine-content town-kit <directory> [--setting ceiling|town] [--meshes <n>]\n"
+      "                               [--seed <n>] [--picture-side <n>]\n"
+      "  writes n distinct static meshes (.gltf + .bin), their PNGs, manifest.json for\n"
+      "  build-all, and scene.json and camera-path.json placing them; kit.json says what\n"
+      "  was made. ceiling, the default: %u meshes of two to five material parts, each\n"
+      "  placed once. town: %u meshes, most of them houses of ten to fourteen parts, each\n"
+      "  placed as often as a town has it. The pictures are %u texels a side; a power of\n"
+      "  two from 16 to 4096 is taken\n",
+      why, k_settings[0].meshes, k_settings[1].meshes, k_default_side);
   return k_exit_usage;
 }
 
@@ -583,7 +883,8 @@ int fail(const std::string& error) {
 // The record of the kit in `dir`, when that is the kit asked for and it is whole. A kit of
 // thousands is hundreds of megabytes of writing, so a second call leaves it: kit.json deleted, it
 // is remade.
-bool standing_kit(const std::string& dir, u32 meshes, u32 seed, JsonValue& record) {
+bool standing_kit(const std::string& dir, const Setting& setting, u32 meshes, u32 seed, u32 side,
+                  JsonValue& record) {
   std::string text;
   if (io::read_file(io::join_path(dir, "kit.json"), text) != io::Status::Ok) return false;
   if (!parse_json(text, record).ok) return false;
@@ -593,10 +894,42 @@ bool standing_kit(const std::string& dir, u32 meshes, u32 seed, JsonValue& recor
     return value != nullptr && value->get_u64(v) && v == wanted;
   };
   const JsonValue* complete = record.find("complete");
+  const JsonValue* made_as = record.find("setting");
   bool whole = false;
-  return complete != nullptr && complete->get_bool(whole) && whole &&
-         holds("version", k_town_kit_version) && holds("meshes", meshes) && holds("seed", seed);
+  return complete != nullptr && complete->get_bool(whole) && whole && made_as != nullptr &&
+         made_as->as_string() == setting.name && holds("version", k_town_kit_version) &&
+         holds("meshes", meshes) && holds("seed", seed) && holds("picture_side", side);
 }
+
+// Writes the setting's pictures, `side` texels each way, and folds their pixels into `hash`.
+bool write_pictures(const std::string& dir, const Setting& setting, u32 side, u64& hash,
+                    std::string& error) {
+  if (setting.library) return write_town_pictures(dir, side, hash, error);
+  for (u32 i = 0; i < k_look_count; ++i) {
+    Image image;
+    draw_look(image, i, side);
+    hash = hash_bytes(image.rgba.data(), image.rgba.size(), hash);
+    if (!write_image(dir, k_looks[i].file, image, error)) return false;
+  }
+  return true;
+}
+
+// The pictures a kit's meshes name, each once.
+struct Named {
+  std::vector<std::string> pictures;
+
+  void add(const std::string& name) {
+    if (!name.empty() && std::find(pictures.begin(), pictures.end(), name) == pictures.end())
+      pictures.push_back(name);
+  }
+  void add(const Mesh& mesh) {
+    for (const Material& m : mesh.materials) {
+      add(m.image);
+      add(m.normal);
+      add(m.surface);
+    }
+  }
+};
 
 int report(JsonValue& record, bool kept) {
   record.set("kept", JsonValue(kept));
@@ -610,14 +943,25 @@ int report(JsonValue& record, bool kept) {
 
 int town_kit_command(int argc, char** argv) {
   std::string dir;
-  u32 meshes = k_default_meshes;
+  const Setting* setting = &k_settings[0];
+  bool counted = false;
+  u32 meshes = 0;
   u32 seed = k_default_seed;
+  u32 side = k_default_side;
   for (int i = 2; i < argc; ++i) {
     const std::string_view a = argv[i];
-    if (a == "--meshes" || a == "--seed") {
+    if (a == "--meshes" || a == "--seed" || a == "--picture-side") {
       if (i + 1 >= argc) return usage("an option is missing its value");
-      u32& value = a == "--meshes" ? meshes : seed;
+      u32& value = a == "--meshes" ? meshes : (a == "--seed" ? seed : side);
       if (!whole_number(argv[++i], value)) return usage("an option takes a whole number");
+      counted = counted || a == "--meshes";
+    } else if (a == "--setting") {
+      if (i + 1 >= argc) return usage("an option is missing its value");
+      const std::string_view name = argv[++i];
+      setting = nullptr;
+      for (const Setting& s : k_settings)
+        if (name == s.name) setting = &s;
+      if (setting == nullptr) return usage("--setting takes ceiling or town");
     } else if (!a.empty() && a[0] == '-') {
       return usage("unknown option");
     } else if (!dir.empty()) {
@@ -627,30 +971,31 @@ int town_kit_command(int argc, char** argv) {
     }
   }
   if (dir.empty()) return usage("town-kit takes one directory");
+  if (!counted) meshes = setting->meshes;
   if (meshes == 0) return usage("--meshes is at least 1");
+  if (side < 16 || side > 4096 || (side & (side - 1)) != 0)
+    return usage("--picture-side is a power of two from 16 to 4096");
   JsonValue standing;
-  if (standing_kit(dir, meshes, seed, standing)) return report(standing, true);
+  if (standing_kit(dir, *setting, meshes, seed, side, standing)) return report(standing, true);
   const std::string mesh_dir = io::join_path(dir, "meshes");
   if (io::make_directories(mesh_dir) != io::Status::Ok) return fail("cannot make " + mesh_dir);
 
   JsonValue record = JsonValue::object();
   record.set("format", JsonValue("engine.town-kit.v1"));
   record.set("version", JsonValue(k_town_kit_version));
+  record.set("setting", JsonValue(setting->name));
   record.set("meshes", JsonValue(meshes));
   record.set("seed", JsonValue(seed));
+  record.set("picture_side", JsonValue(side));
   record.set("complete", JsonValue(false));
   std::string error;
   if (!write_text(dir, "kit.json", record, nullptr, error)) return fail(error);
 
   u64 hash = k_hash_seed;
-  for (u32 i = 0; i < k_look_count; ++i) {
-    Image image;
-    draw_look(image, i);
-    hash = hash_bytes(image.rgba.data(), image.rgba.size(), hash);
-    if (!write_image(mesh_dir, k_looks[i].file, image, error)) return fail(error);
-  }
+  if (!write_pictures(mesh_dir, *setting, side, hash, error)) return fail(error);
 
-  const Plan plan = plan_of(meshes);
+  const Plan plan = plan_of(*setting, meshes);
+  Named named;
   JsonValue sources = JsonValue::array();
   JsonValue scene_meshes = JsonValue::array();
   JsonValue instances = JsonValue::array();
@@ -666,8 +1011,9 @@ int town_kit_command(int argc, char** argv) {
   };
   {
     Mesh ground;
-    make_ground(plan.width, plan.depth, ground);
+    make_ground(*setting, plan.width, plan.depth, ground);
     if (!write_mesh(mesh_dir, "ground", "town-kit", ground, error, &hash)) return fail(error);
+    named.add(ground);
     name_mesh("ground");
     JsonValue instance = JsonValue::object();
     instance.set("mesh", JsonValue(u64{0}));
@@ -680,27 +1026,54 @@ int town_kit_command(int argc, char** argv) {
     u64 triangles = 0;
     u32 fewest = 0xffffffffu;
     u32 most = 0;
+    u32 fewest_parts = 0xffffffffu;
+    u32 most_parts = 0;
   };
-  Tally by_class[k_class_count];
+  Tally by_class[k_most_classes];
   u64 triangles = 0;
+  u64 placed_triangles = 0;
   u64 parts = 0;
   for (u32 i = 0; i < meshes; ++i) {
-    const Piece piece = make_piece(seed, i);
+    const Piece piece = make_piece(*setting, seed, i);
     Mesh mesh;
-    make_mesh(seed, i, piece, mesh);
+    make_mesh(*setting, seed, i, piece, mesh);
     const std::string stem = town_stem(i);
     if (!write_mesh(mesh_dir, stem, "town-kit", mesh, error, &hash)) return fail(error);
+    named.add(mesh);
     name_mesh(stem);
-    instances.push_back(place_piece(plan, seed, i, stem));
     const u32 t = mesh.triangles();
+    const u32 mesh_parts = static_cast<u32>(mesh.primitives.size());
     Tally& tally = by_class[piece.kind];
     ++tally.meshes;
     tally.triangles += t;
     tally.fewest = std::min(tally.fewest, t);
     tally.most = std::max(tally.most, t);
+    tally.fewest_parts = std::min(tally.fewest_parts, mesh_parts);
+    tally.most_parts = std::max(tally.most_parts, mesh_parts);
     triangles += t;
-    parts += mesh.primitives.size();
+    placed_triangles += static_cast<u64>(t) * setting->classes[piece.kind].copies;
+    parts += mesh_parts;
   }
+  // The town's copies go round the meshes, so a neighbourhood holds as many different ones as it
+  // has room for.
+  u32 rounds = 0;
+  for (u32 c = 0; c < setting->class_count; ++c)
+    rounds = std::max(rounds, setting->classes[c].copies);
+  u32 stood[k_most_classes] = {};
+  for (u32 copy = 0; copy < rounds; ++copy)
+    for (u32 i = 0; i < meshes; ++i) {
+      const u32 kind = class_of(*setting, place_of(*setting, i));
+      if (copy >= setting->classes[kind].copies) continue;
+      if (setting->library) {
+        const u32 turn = hash3(i, k_draw_turn + copy, seed) % 4u;
+        instances.push_back(place_piece(plan, i, town_stem(i) + "-" + std::to_string(copy),
+                                        town_spot(plan, kind, stood[kind]++, turn)));
+      } else {
+        instances.push_back(
+            place_piece(plan, i, town_stem(i), ceiling_spot(*setting, plan, seed, i)));
+      }
+    }
+  const u64 placed = instances.size() - 1;  // but for the ground
 
   JsonValue manifest = JsonValue::object();
   manifest.set("meshes", std::move(sources));
@@ -709,8 +1082,13 @@ int town_kit_command(int argc, char** argv) {
   scene.set("name", JsonValue("static-town"));
   scene.set("camera_path", JsonValue("camera-path.json"));
   scene.set("description",
-            JsonValue("Distinct static meshes, each placed once in blocks of a hundred, written by "
-                      "`engine-content town-kit` (docs/experiments/static-town.md)."));
+            JsonValue(setting->library
+                          ? "Houses of many material parts, a few landmarks and small pieces, each "
+                            "placed as often as a town has it, written by `engine-content town-kit "
+                            "--setting town` (docs/experiments/static-town.md)."
+                          : "Distinct static meshes, each placed once in blocks of a hundred, "
+                            "written by `engine-content town-kit` "
+                            "(docs/experiments/static-town.md)."));
   scene.set("meshes", std::move(scene_meshes));
   scene.set("instances", std::move(instances));
   if (!write_text(dir, "manifest.json", manifest, &hash, error) ||
@@ -719,17 +1097,24 @@ int town_kit_command(int argc, char** argv) {
     return fail(error);
 
   JsonValue classes = JsonValue::object();
-  for (u32 c = 0; c < k_class_count; ++c) {
+  for (u32 c = 0; c < setting->class_count; ++c) {
     if (by_class[c].meshes == 0) continue;
     JsonValue tally = JsonValue::object();
     tally.set("meshes", JsonValue(by_class[c].meshes));
     tally.set("triangles", JsonValue(by_class[c].triangles));
     tally.set("fewest", JsonValue(by_class[c].fewest));
     tally.set("most", JsonValue(by_class[c].most));
-    classes.set(k_classes[c].name, std::move(tally));
+    tally.set("fewest_parts", JsonValue(by_class[c].fewest_parts));
+    tally.set("most_parts", JsonValue(by_class[c].most_parts));
+    tally.set("placed", JsonValue(plan.placed[c]));
+    classes.set(setting->classes[c].name, std::move(tally));
   }
   record.set("triangles", JsonValue(triangles));
   record.set("parts", JsonValue(parts));
+  record.set("placed", JsonValue(placed));
+  record.set("placed_triangles", JsonValue(placed_triangles));
+  record.set("pictures", JsonValue(setting->library ? town_picture_count() : k_look_count));
+  record.set("pictures_named", JsonValue(static_cast<u64>(named.pictures.size())));
   record.set("classes", std::move(classes));
   record.set("hash", JsonValue(hex(hash)));
   record.set("complete", JsonValue(true));

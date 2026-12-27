@@ -1,6 +1,6 @@
 // The written kits' shared parts (kit_gltf.h): moved out of static_kit_commands.cpp when a second
-// kit wanted the same writer (roadmap W433), unchanged but for the generator's name, which is the
-// caller's.
+// kit wanted the same writer (roadmap W433). What a kit does not ask for (a normal or a surface
+// picture) leaves no mark in its files.
 #include "kit_gltf.h"
 
 #include <core/hash/hash.h>
@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace engine::content::kit {
 
@@ -168,26 +169,44 @@ bool write_mesh(const std::string& dir, const std::string& stem, const char* com
   JsonValue materials = JsonValue::array();
   JsonValue images = JsonValue::array();
   JsonValue textures = JsonValue::array();
+  auto add_texture = [&](const std::string& uri, bool clamp) {
+    JsonValue image = JsonValue::object();
+    image.set("uri", JsonValue(uri));
+    images.push_back(std::move(image));
+    JsonValue texture = JsonValue::object();
+    texture.set("source", JsonValue(static_cast<u64>(images.size() - 1)));
+    texture.set("sampler", JsonValue(static_cast<u64>(clamp ? 1 : 0)));
+    textures.push_back(std::move(texture));
+    return static_cast<u64>(textures.size() - 1);
+  };
+  auto reference = [](u64 index) {
+    JsonValue info = JsonValue::object();
+    info.set("index", JsonValue(index));
+    return info;
+  };
+  // Two materials of a file that name one normal or surface picture share its texture.
+  std::vector<std::pair<std::string, u64>> named;
+  auto shared_texture = [&](const std::string& uri, bool clamp) {
+    for (const auto& [name, index] : named)
+      if (name == uri) return index;
+    const u64 made = add_texture(uri, clamp);
+    named.emplace_back(uri, made);
+    return made;
+  };
   for (const Material& m : mesh.materials) {
     JsonValue pbr = JsonValue::object();
     pbr.set("baseColorFactor", numbers({m.color[0], m.color[1], m.color[2], m.color[3]}));
     pbr.set("metallicFactor", JsonValue(0.0));
     pbr.set("roughnessFactor", JsonValue(m.roughness));
-    if (!m.image.empty()) {
-      JsonValue image = JsonValue::object();
-      image.set("uri", JsonValue(m.image));
-      images.push_back(std::move(image));
-      JsonValue texture = JsonValue::object();
-      texture.set("source", JsonValue(static_cast<u64>(images.size() - 1)));
-      texture.set("sampler", JsonValue(static_cast<u64>(m.clamp ? 1 : 0)));
-      textures.push_back(std::move(texture));
-      JsonValue info = JsonValue::object();
-      info.set("index", JsonValue(static_cast<u64>(textures.size() - 1)));
-      pbr.set("baseColorTexture", std::move(info));
-    }
+    if (!m.image.empty()) pbr.set("baseColorTexture", reference(add_texture(m.image, m.clamp)));
+    const u64 surface = m.surface.empty() ? 0 : shared_texture(m.surface, m.clamp);
+    if (!m.surface.empty()) pbr.set("metallicRoughnessTexture", reference(surface));
     JsonValue material = JsonValue::object();
     material.set("name", JsonValue(m.name));
     material.set("pbrMetallicRoughness", std::move(pbr));
+    if (!m.normal.empty())
+      material.set("normalTexture", reference(shared_texture(m.normal, m.clamp)));
+    if (!m.surface.empty()) material.set("occlusionTexture", reference(surface));
     if (m.masked) {
       material.set("alphaMode", JsonValue("MASK"));
       material.set("alphaCutoff", JsonValue(0.5));

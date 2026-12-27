@@ -75,9 +75,9 @@ int ruins_block_kit_command(int argc, char** argv);
 // The static world's kit: plain glTF meshes and PNGs carrying nothing a generator adds
 // (static_kit_commands.cpp; content/test-scenes/static-world/). Present in every configuration.
 int static_kit_command(int argc, char** argv);
-// Several thousand distinct static meshes and the scene that places them, for the import path's
-// cost (town_kit_commands.cpp; docs/experiments/static-town.md; W433). Present in every
-// configuration.
+// Several thousand distinct static meshes, or a town's few placed often, and the scene that places
+// them, for the import path's cost (town_kit_commands.cpp; docs/experiments/static-town.md; W433).
+// Present in every configuration.
 int town_kit_command(int argc, char** argv);
 
 // engine-content alpha-merge: a base colour and a separate opacity map made one RGBA PNG, for

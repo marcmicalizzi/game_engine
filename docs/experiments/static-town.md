@@ -1,4 +1,4 @@
-# The static town: what several thousand distinct static meshes cost to load
+# The static town: what a town of static meshes costs to load
 
 Roadmap W433, 2026-12-25. The scenes the tree flies are a generator's or a handful of files
 ([the static-asset world](static-asset-world.md) places five meshes sixty times). What a town of
@@ -6,20 +6,32 @@ authored pieces costs before its first frame is another thing: a file read, a co
 entry and an upload **a mesh**, thousands of times. Two open rows rest on such scenes and none was the
 tree's own: launch memory ([the residency design](residency-manager-design.md), W47) and geometry
 streaming over thousands of authored meshes (W202). This page is the scene, the script that measures
-it, and the place its figures go. **Nothing on it has been measured yet (2026-12-25).**
+it, and the place its figures go. **Nothing on it has been measured yet (2026-12-27).**
+
+**Two settings**, because a town's shape and the import path's ceiling are not one scene:
+
+| Setting | Distinct meshes | Placed | Parts a mesh | Pictures | What it presses on |
+|---|---:|---:|---|---|---|
+| `ceiling`, the default | 4,000 | 4,000 | 2 to 5 | 8, 256 texels | files, builds, cache entries, records: 20 to 40 times the distinct meshes a town plans |
+| `town` | 150 | 5,010 | 10 to 14 in a house | 83, 2,048 texels | placed copies, material parts, texture bytes |
+
+A mesh, its parts and its materials depend on the setting, the seed and the mesh's index alone, so in
+either a small kit is the start of a larger one.
 
 ## Running it
 
 ```powershell
 pwsh tools/static-town.ps1                      # 4,000 meshes, three timed loads at 4K, traced
+pwsh tools/static-town.ps1 -Setting town        # a town's shape: 150 meshes placed 5,010 times
 pwsh tools/static-town.ps1 -PageBudgetPct 25    # the same scene with its geometry streamed
 ```
 
 The script writes the kit, builds it into a derived-data root of its own, and loads the scene offscreen
-under one GPU lock; its header has every step and flag. The kit goes to `town-kit\<meshes>-<seed>` in
-the local folder ([machine paths](../ci/machine-paths.md)) and is refused inside the repository. By
-arithmetic 4,000 meshes are about 400 MB of glTF, so a whole kit is left as it is on the next run.
-Each run leaves a `result.json`:
+under one GPU lock; its header has every step and flag. The kit goes to
+`town-kit\<setting>-<meshes>-<seed>` in the local folder ([machine paths](../ci/machine-paths.md)) and
+is refused inside the repository. By arithmetic 4,000 meshes are about 400 MB of glTF, so a whole kit
+is left as it is on the next run: one whose `kit.json` has the version, setting, count, seed and
+picture side asked for. Each run leaves a `result.json`:
 
 | Figure | Field | Read from |
 |---|---|---|
@@ -27,17 +39,26 @@ Each run leaves a `result.json`:
 | Peak commit | `memory.peak_commit_mib` | the memory report's `exit`, the process's own peak; Windows, null elsewhere |
 | Standing device bytes | `memory.scene_device_mib`, by kind in `place` | the memory report's `exit`, the scene's count |
 | The allocator's blocks | `memory.device_blocks_mib` | the same, `device-local blocks` |
+| The machine beside a load | `state_before`, `state_after` and `quiet`, each in `loads` | the runs' `machine_state` |
+| Whether the kit was there already | `kit_kept` | `town-kit`'s own line |
 
 The time and the memory come from different runs, because the memory report logs large blocks with
-their stacks as the load makes them. The load timed is a second start: the pipelines are cached and
-the files have been read. A path flight has no `first_frame` milestone, so the first picture is not
-in the time.
+their stacks as the load makes them. The load timed is a second start, which the record says
+(`loads_are`): the pipelines are cached and the files have been read. A path flight has no
+`first_frame` milestone, so the first picture is not in the time.
+
+**The states bracket a load; they are not taken in it.** `engine-view` waits for a quiet machine and
+samples it after the scene is on the device, so a run's own `quiet` is of the flight that follows its
+load. The runs go one after another, so a load stands between the end of the run before it and the
+start of its own flight: those two samples are recorded, and the load counts as quiet only when both
+runs say so. Work that came and went inside one load is seen by neither.
 
 ## A mesh
 
 `engine-content town-kit` writes them, by the rule `static-kit` follows (products, sums, `floor` and
 square roots alone), so a seed is the same files from every toolchain. Mesh `i` depends on the seed
-and on `i` only: a kit of 12 is the first 12 of the kit of 4,000, which is what the tests hold.
+and on `i` only, so a kit of 12 starts the kit of 4,000; the tests hold it by comparing a kit of 5 with
+the first 5 of a kit of 12, and in the town setting a kit of 3 with one of 12.
 
 Each is the closed surface of a box on a lattice of whole cells, with courses, a slow noise and
 recessed panels, dealt to two to five material parts: a body, a plinth with a straight or a stepped
@@ -46,10 +67,18 @@ function of its lattice point alone**, so parts that meet write the same floats,
 that the whole be closed, whatever the parts are. The borders are straight, stepped and closed loops,
 inside a smooth face and along hard edges.
 
-Every mesh has its own geometry and its own material factors. Eight 256-texel pictures are shared by
-all of them: a town's pieces share their sets, and a picture a mesh would measure texture bytes.
+In the ceiling every mesh has its own geometry and its own material factors, and eight 256-texel
+pictures are shared by all of them: a town's pieces share their sets, and a picture a mesh would
+measure texture bytes.
 
-## The spread
+**A house of the town** has ten parts always: the upper wall, the plinth, the roof, the windows and
+their frames, the ground storey, the eaves, the door, the corner stones and the band between the
+storeys. Four more are drawn: the door's surround, another wall on the two ends, a ridge and a damp
+foot along the back. All four stand in 15 % of the houses and three of them in 60 %, so most houses
+have 13 parts. It is still the box on its lattice, a flat roof included: what is asked of it is its
+parts, their borders and its triangles, not its looks.
+
+## The ceiling's spread
 
 Chosen, with no survey behind it: many small pieces and few large ones, with most of the triangles in
 the large. The small half costs records, files and lookups; the large tenth costs bytes. An octave of
@@ -66,12 +95,46 @@ The mean aimed at is about 3,350 triangles, 13 million for 4,000 meshes. The for
 13,064 meshes of 3,760 on average ([the residency design](residency-manager-design.md)), so the mean is
 of a real load's size.
 
+## The town's spread
+
+From one town in the making, the forest proof of concept's, as its author gave the figures
+(2026-12-25). **Counted** on its finished street corner, 18 meshes placed 86 times: houses of 5,306 to 21,631
+triangles, the middle one about 10,400, holding 93 % of the distinct triangles and 94 % of the placed
+ones; 10 to 14 material parts a house, most of them 13; the smallest piece, a lantern, 146 triangles;
+28 materials from 50 pictures of 2,048 texels, in 12 families whose colours share a normal and a
+surface picture. **Planned** for the whole of it, an estimate and no survey: 100 to 200 distinct
+meshes, of them 40 to 120 house designs, 10 to 20 landmark pieces and 20 to 40 small ones; 1,503
+ordinary buildings, and 3,000 to 6,000 instances with the street's furniture; landmarks of up to
+50,000 to 150,000 triangles; 1 to 2 million distinct triangles; 15 to 25 families and 60 to 100
+pictures. The spread below is chosen from those figures.
+
+| Class | Of 150 | Placed, each | Placed | Triangles aimed at | Size | Parts |
+|---|---:|---:|---:|---:|---|---|
+| house | 115 | 13 | 1,495 | 5,300 to 21,200 | 6 to 12 m | 10 to 14 |
+| landmark | 5 | 1 | 5 | 18,750 to 150,000 | 10 to 30 m | 10 to 14 |
+| small | 30 | 117 | 3,510 | 150 to 600 | 0.3 to 3 m | 2 to 4 |
+
+As the default seed writes it, that is 1.81 million distinct triangles, 81 % of them the houses', and
+20.6 million placed, 92 % the houses'; the houses run from 5,420 to 20,960, and 92 of the 120 houses
+and landmarks have 13 or 14 parts. The landmarks are fewer than planned: at this
+size each is worth five houses, and ten of them would take a third of the distinct triangles, which
+the corner's figures give to the houses.
+
+**The town's pictures** are 18 families in 47 colours: a picture a colour, and a normal and a surface
+picture (occlusion and roughness) a family, 83 in all, each drawn in code. A material has no factor of
+its own, so two houses that draw one colour of one family name the same material and the same three
+files. A house's parts take a material each, no two the same.
+
 ## The scene
 
-Every mesh is placed once, on a flat ground mesh, in blocks of a hundred 96 m by 48 m with streets of
+In the ceiling every mesh is placed once, on a flat ground mesh, in blocks of a hundred 96 m by 48 m with streets of
 12 m between. A hundred meshes hold the shares exactly, so every block has every class and a
 neighbourhood costs what any other does, which is what a stage that loads by neighbourhood needs. The
 path runs along the middle street at eye height and then rises over the whole.
 
-What it does not have: instancing, distinct textures, alpha-tested parts, tiles, bodies. Each would be
-a figure of its own beside this one.
+In the town the houses stand on plots of 16 m, two rows of eight back to back to a block, with streets
+of 8 m; the small pieces stand before them, and the landmarks in lots behind the last block. The copies
+go round the meshes, so 115 plots in a row hold every design once. The path is the same.
+
+What neither has: alpha-tested parts, tiles, bodies. Each would be a figure of its own beside these.
+The ceiling has no instancing and no texture bytes to speak of, which is what the town is for.

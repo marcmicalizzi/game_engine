@@ -81,7 +81,9 @@ struct Primitive {
 
 struct Material {
   std::string name;
-  std::string image;  // PNG beside the file; empty: the factor alone
+  std::string image;    // PNG beside the file; empty: the factor alone
+  std::string normal;   // the same, a tangent-space normal picture
+  std::string surface;  // the same, occlusion, roughness and metalness in red, green and blue
   f64 color[4] = {1.0, 1.0, 1.0, 1.0};
   f64 roughness = 0.9;
   bool masked = false;
