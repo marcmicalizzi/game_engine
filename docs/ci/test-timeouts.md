@@ -81,8 +81,8 @@ number `ctest -N` gives there, in under a second). Until then it read `ctest
 --show-only=json-v1`, which took it 1 to 32 s. It runs inside a CTest run of the same build directory,
 and CTest opens a log for a listing too: it writes `LastTest.log.tmp`, removing one that is there, and
 renames it to `LastTest.log` when it closes. The run around it is still writing a file of that name. No
-damaged log was seen on Windows; by CMake's source (3.28), a run on Linux would lose its log to the
-listing's. Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
+damaged log was seen on Windows; on Linux a run loses its log to the listing's ([below](#on-linux)).
+Now `cmake/ReadCTestFiles.cmake`, which `build.chain_order` and `tools.no_driver` share, evaluates
 the files as CTest does: subdirectories, included scripts, a property for every test of its name.
 The seconds print as the files hold them, `30 s` and not `30.0 s`.
 
@@ -99,6 +99,54 @@ its own. A plain `ctest -V` printed `Test timeout computed to be: 5` for all thr
 sleeper at 5.10 s with `***Timeout`: the file's `TimeOut` reaches a run that names no `--timeout`.
 The child the killed test had started was gone when CTest returned, so a timed-out test does not
 leave its own children running on Windows.
+
+### On Linux
+
+**`cmake/ReadCTestFiles.cmake` sees every test CTest lists** (T403, 2026-12-23; Ubuntu 24.04, CMake
+3.28.3, Ninja 1.11.1, Clang 18.1.3 for the two Clang presets and GCC 13.3.0 for the other; taken
+natively on a machine with no driver, not in the project's container). One tree a preset, configured
+and with no target built:
+
+| Preset | registered by the configure | read by `build.test_timeouts` | listed by `ctest -N` |
+|---|---|---|---|
+| `linux-clang-debug` | 220 | 220 | 220 |
+| `linux-gcc-release` | 220 | 220 | 220 |
+| `linux-clang-asan` | 220 | 220 | 220 |
+
+The names agree too, not only the counts. `build.chain_order` reads the same tests: 38 in the two
+chains and 182 outside them. All 220 are registered before the finalize counts, because
+`tools.gate_scenarios`, the one a deferred call adds, is `msvc-debug`'s alone. `linux-clang-minimal` and
+`linux-clang-no-ecs` register other sets and were not counted.
+
+**Windows has four more.** The merge gate of 2026-12-23 ran the same registrations: on `msvc-debug` the
+check read 224 of 224 (the 221 above is the day before's tree), and in the project's container
+`linux-clang-debug` and `linux-gcc-release` each ran 220 tests, the same names. The four are
+`tools.gate_scenarios`, `platform.error_mode`, `tools.check_no_listeners` and `webview`, each registered
+on Windows alone. Both build checks passed in the container, but its log does not hold the number they
+read.
+
+The three commands, the last two only while no `ctest` runs in that tree, since each replaces the tree's
+log:
+
+```
+grep -o 'ENGINE_TEST_REGISTERED=[0-9]*' build/<preset>/CTestTestfile.cmake
+ctest --test-dir build/<preset> -R '^build\.(test_timeouts|chain_order)$' -V
+ctest --test-dir build/<preset> -N
+```
+
+What carries over is that the three numbers agree, not 220: another tree registers another count. The
+files are a function of the tree, the preset, the generator, the CMake version and which tools the
+configure finds (`pwsh`, `git`, `bash`). The container of `tools/linux-build.ps1` is the same Ubuntu with
+the same CMake and has all three, so the agreement should hold there, and the same commands in it
+confirm it.
+
+**A run keeps its log, and with a listing inside it would not.** Shown on `linux-clang-debug` the same
+day: a whole `ctest -j 2` run, with 176 tests not run and 4 failed for want of the binaries nothing had
+built, left a `LastTest.log` of 5,985 lines that names all 220 tests, `build.test_timeouts` with its
+count among them. The checks run by hand over the three trees wrote no file in any, nor a `Testing`
+directory where they were started. A scratch project of three tests, the middle one `ctest
+--show-only=json-v1` over its own build directory, shows what T403 took away: all three passed, and
+`LastTest.log` held three lines and none of the tests, the listing's.
 
 ## How a timed-out test reads
 
