@@ -23,6 +23,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/far_forest_handoff.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/scene.h>
@@ -1319,3 +1320,186 @@ TEST_CASE("far forest: past an omitted instance a hand-off takes its far instanc
     scene.destroy();
   }
 }
+
+#if ENGINE_RENDERER_TESTS_FLORA
+
+namespace {
+
+constexpr u32 k_leaning_tiles = 3;
+
+// Three spruces, each on a world tile of its own and its foot a metre higher than the one before,
+// behind `omitted` instances left out for their class.
+bool write_leaning_scene(const test::TempDir& tmp, u32 omitted) {
+  std::string text = R"({"format":"engine.scene.v1","name":"far-omitted-lean",)"
+                     R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
+                     R"("meshes":[{"name":"spruce","path":"spruce.flora.json"},)"
+                     R"({"name":"classified","path":"classified.clusters"}],"instances":[)";
+  for (u32 i = 0; i < omitted; ++i)
+    text += R"({"mesh":1,"translation":[-20,0,)" + std::to_string(20 * i) + "]},";
+  text += R"({"mesh":0,"translation":[10,1,10]},{"mesh":0,"translation":[40,2,10]},)"
+          R"({"mesh":0,"translation":[70,3,10]}],)"
+          R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
+  return write_text(tmp.file("scene.json"), text);
+}
+
+// Force 12, as tail_budget_tests.cpp's: 34.8 m/s.
+f32 storm_strength() { return static_cast<f32>(34.8 / k_flora_wind_mean_m_s); }
+
+// What a far tile of one tree leans by at `strength`, metres a metre: its mesh's posed curve, held.
+f32 lean_wanted(const SceneData& data, const FarForestTile& tile, f32 strength) {
+  const u32 mesh = data.far_forest.mix[tile.mix_begin].mesh;
+  const std::span<const f32> curve(data.lean_curve.data() + mesh * k_flora_lean_curve_points,
+                                   k_flora_lean_curve_points);
+  return std::min(flora_lean_on_curve(curve, strength), k_flora_lean_most);
+}
+
+// What the case rests on, each by name: `omitted` left out, and three far tiles of one swaying tree
+// whose lean in the storm is past the dead band.
+void require_leaning_scene(const SceneData& data, u32 omitted) {
+  REQUIRE_MESSAGE(left_out_of(data) == omitted, "the classified instances were left out");
+  REQUIRE_MESSAGE(data.authored.kept_actors == omitted, "and stood in the prefix");
+  const FarForestData& far = data.far_forest;
+  REQUIRE_MESSAGE(far.tiles.size() == k_leaning_tiles, "a far tile a tree");
+  for (u32 t = 0; t < k_leaning_tiles; ++t) {
+    CAPTURE(t);
+    const FarForestTile& tile = far.tiles[t];
+    REQUIRE_MESSAGE(tile.mix_count == 1u, "of one mesh");
+    REQUIRE(tile.mix_begin < far.mix.size());
+    const FarTileMix& share = far.mix[tile.mix_begin];
+    REQUIRE_MESSAGE(share.weight == 1.0f, "which has the whole of its lean");
+    REQUIRE(share.mesh < far.mesh_lean.size());
+    REQUIRE_MESSAGE(far.mesh_lean[share.mesh] > 0.0f, "the tree sways");
+    REQUIRE((share.mesh + 1) * k_flora_lean_curve_points <= data.lean_curve.size());
+    REQUIRE_MESSAGE(tile.foot_y == static_cast<f32>(t + 1), "its foot is its own");
+    REQUIRE_MESSAGE(tile.foot_spread == 0.0f, "and holds its lean by no slope");
+    REQUIRE_MESSAGE(lean_wanted(data, tile, storm_strength()) > k_flora_lean_dead,
+                    "the storm is past the dead band");
+  }
+}
+
+}  // namespace
+
+// The lean's premises, with no device.
+TEST_CASE("far forest: past an omitted instance the far tiles have a lean to take") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_lean");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  write_omitted_blocks(tmp);
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    REQUIRE(write_leaning_scene(tmp, omitted));
+    std::string error;
+    SceneDesc desc;
+    SceneData data;
+    REQUIRE_MESSAGE(load(tmp, tmp.file("ddc"), true, 2, desc, data, error), error);
+    require_leaning_scene(data, omitted);
+    MESSAGE("a far tile leans " << lean_wanted(data, data.far_forest.tiles[0], storm_strength())
+                                << " m a metre at force 12");
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gfx::DeviceFeatures{}, &data, resolved);
+    CHECK(resolved.flora_motion);
+  }
+}
+
+// R538's other reader on a card: the lean writes the record a far tile's index names and asks
+// nothing of it, so an index one off for each instance left out leans a neighbour about the wrong
+// foot, leaves the first tile standing and says nothing.
+TEST_CASE("far forest: past an omitted instance a storm leans each far tile's own record") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  shadow_fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_storm");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  write_omitted_blocks(tmp);
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    REQUIRE(write_leaning_scene(tmp, omitted));
+    std::string error;
+    SceneDesc desc;
+    SceneData data;
+    REQUIRE_MESSAGE(load(tmp, tmp.file("ddc"), true, 2, desc, data, error), error);
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gpu.device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, gpu.device.features());
+    if (availability != RenderAvailability::Ok) {
+      const std::string why = unavailable_reason(availability, gpu.device);
+      MESSAGE("the hardware raster path is unavailable here: " << why);
+      return;
+    }
+    require_leaning_scene(data, omitted);
+    REQUIRE_MESSAGE(resolved.flora_motion, "the trees sway");
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    REQUIRE_MESSAGE(scene.flora_tail(), "and the scene poses a tail's");
+    Vector<gfx::InstanceDesc> rest;
+    for (u32 i = 0; i < data.instances.size(); ++i) {
+      REQUIRE(scene.instance_record(i) != nullptr);
+      rest.push_back(*scene.instance_record(i));
+    }
+    // Which far tile each record draws, by its mesh, which is the tile's own: never by the index.
+    Vector<u32> tile_of(rest.size(), k_leaning_tiles);
+    u32 drawing = 0;
+    for (u32 i = 0; i < rest.size(); ++i) {
+      for (u32 t = 0; t < k_leaning_tiles; ++t) {
+        if (rest[i].mesh != data.far_forest.tiles[t].mesh) continue;
+        tile_of[i] = t;
+        ++drawing;
+      }
+    }
+    REQUIRE_MESSAGE(drawing == k_leaning_tiles, "one record draws each far tile");
+    REQUIRE_MESSAGE(rest.size() > k_leaning_tiles, "and the ground has one");
+    u32 frame = 0;
+    const auto blow = [&](f32 strength) {
+      FrameFlora wind;
+      wind.wind_set = true;
+      wind.wind_strength = strength;
+      for (u32 f = 0; f < 4; ++f) {
+        scene.flora_padding_frame(wind, 0.0, gfx::WindLive{}, 0.0);
+        GpuScene::TableUpdate update;
+        REQUIRE_MESSAGE(scene.prepare_tables(frame++ % 2, update, &error), error);
+      }
+    };
+    blow(storm_strength());
+    CHECK(scene.flora_stats().far_tiles == k_leaning_tiles);
+    CHECK(scene.flora_stats().far_writes == k_leaning_tiles);
+    for (u32 i = 0; i < rest.size(); ++i) {
+      CAPTURE(i);
+      const gfx::InstanceDesc& was = rest[i];
+      const gfx::InstanceDesc now = *scene.instance_record(i);
+      if (tile_of[i] == k_leaning_tiles) {
+        CHECK(std::memcmp(&now, &was, sizeof(was)) == 0);  // the ground's, at rest to the bit
+        continue;
+      }
+      const FarForestTile& tile = data.far_forest.tiles[tile_of[i]];
+      const f32 up = was.rows[1].y;
+      const f32 x = (now.rows[0].y - was.rows[0].y) / up;
+      const f32 z = (now.rows[2].y - was.rows[2].y) / up;
+      const f32 want = lean_wanted(data, tile, storm_strength());
+      CHECK(std::sqrt(x * x + z * z) == doctest::Approx(want).epsilon(1e-3));
+      // About its own foot: the origin moves back by the lean of the foot's height.
+      CHECK(now.rows[0].w - was.rows[0].w == doctest::Approx(-x * up * tile.foot_y).epsilon(1e-3));
+      CHECK(now.rows[2].w - was.rows[2].w == doctest::Approx(-z * up * tile.foot_y).epsilon(1e-3));
+    }
+    blow(0.0f);  // calm: every record's rows are its rest again
+    for (u32 i = 0; i < rest.size(); ++i) {
+      CAPTURE(i);
+      const gfx::InstanceDesc now = *scene.instance_record(i);
+      CHECK(std::memcmp(now.rows, rest[i].rows, sizeof(now.rows)) == 0);
+    }
+    CHECK_MESSAGE(scene.validate_tables(&error), error);
+    scene.destroy();
+  }
+}
+
+#endif
