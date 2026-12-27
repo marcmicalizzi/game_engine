@@ -1054,18 +1054,19 @@ ceiling and decides nothing ADR-0063 leaves open.
      11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
      triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density
      to 11,062 (71%), but to 953 of their 2,822 textures: a texture one mesh holds whole stays
-     whole. Those 953 are 385 of the 1,126 MiB held whole for this (sizes known for 5,140 of the 5,208
-     textures), given back in full only out of range of every level above the floor: at 4K and scale
-     1, at most 102 MiB with everything inside a kilometre. Those figures are of the float vertices;
-     on the grid, as the switch measures, they are 11,071 rows, 958 textures and 386 MiB. By
-     arithmetic from the count and the meshes' files, not from a flight; a texture that wind-posed
-     meshes share is whole while one of them is posed.
+     whole. Those 953 are 385 of the 1,126 MiB held whole for this (sizes known for 5,140 of the
+     5,208 textures), given back in full only out of range of every level above the floor: at 4K
+     and scale 1, at most 102 MiB with everything inside a kilometre. Those figures are of the float
+     vertices; on the grid, as the switch measures, they are 11,071 rows, 958 textures and 386 MiB.
+     By arithmetic from the count and the meshes' files, not from a flight; a texture that
+     wind-posed meshes share is whole while one of them is posed.
    - **Held by** `texel_density_tests.cpp` (the rule by hand, and the grid) and, with no device,
      `texture_arrival_tests.cpp`: "no pixel and no hit asks for a finer level than the density
      keeps", over random triangles, whose hit is the shader's formula written again in f64; the
      sampler's taps; the simplified rocks. On a device `texture_tests.cpp`, a stretched quad seen
-     directly and in a mirror, which is what holds the shader to the density, and
-     `mesh_texture_tests.cpp`, the simplified rocks from 40 km.
+     directly and in a mirror, which holds that the shader has the floor and not its size (the hit
+     asks for level 5 where level 1 is kept), and `mesh_texture_tests.cpp`, the simplified rocks
+     from 40 km.
 
 **The readers that name level 0**, as above: the alpha-tested base colours are not held by level
 at all; the bounce's hit colour (`gi_update.slang`'s `sample_material`) reads the resident top of

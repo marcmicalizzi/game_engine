@@ -1337,12 +1337,13 @@ bool write_mirror(const std::filesystem::path& dir) {
 
 }  // namespace
 
-// **And seen in a mirror** (W445): this is the case that holds hit_shade.slang's
-// `hit_density_floor` to the density the CPU measures. The mirror stands 4 m before the eye and the
-// quad of the case above 14 m behind it, so the quad is on the screen by its reflection alone,
-// about 22 pixels across at 22 m of path. The bound keeps level 1 there (log2 of 10.1 less the
-// margin, 1.8). A hit without the floor reads level 0 at any distance, and the picture would differ
-// from the whole scene's; with it a hit asks for level 5. Both scenes draw with the switch on.
+// **And seen in a mirror** (W445): this is the case that holds that hit_shade.slang has
+// `hit_density_floor`; it leaves the floor's size four levels of room. The mirror stands 4 m before
+// the eye and the quad of the case above 14 m behind it, so the quad is on the screen by its
+// reflection alone, about 22 pixels across at 22 m of path. The bound keeps level 1 there (log2 of
+// 10.1 less the margin, 1.8). A hit without the floor reads level 0 at any distance, and the
+// picture would differ from the whole scene's; with it a hit asks for level 5. Both scenes draw
+// with the switch on.
 TEST_CASE("renderer: a quad with its UVs on a line reads the same in a mirror with the bound on") {
   const test::TempDir tmp("renderer_texture_line_mirror");
   const std::filesystem::path dir = tmp.native();
