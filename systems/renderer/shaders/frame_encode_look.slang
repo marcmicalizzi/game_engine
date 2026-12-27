@@ -5,8 +5,8 @@
 // toned; then the one transfer, dither and quantization (ADR-0052).
 //
 // **A module of its own**, so that a frame without a look runs the encode it always ran, to the
-// instruction: `SceneRenderer::create_frame_pass_pipelines` makes the one pipeline of the two that
-// the load's settings name, with frame_encode.slang's vertex stage under either.
+// instruction: `SceneRenderer::describe_frame_pass_pipelines` names the one of the four modules
+// the settings ask for, and with a look the vertex stage stays frame_encode.slang's.
 //
 // **Compiled twice** (R478): frame_encode_look_edges.slang defines ENCODE_EDGE_FILTER and includes
 // this file, for a load with a look and `renderer.edge_filter` both. Everything the filter adds is

@@ -107,8 +107,9 @@ void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noe
 // as it was otherwise; taken in the same four places, since each reads a lamp's light.
 void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) noexcept;
 
-// The output encode's module (`create_frame_pass_pipelines` and the list alike): the one with the
-// edge filter in it where the filter is on (R478; renderer.md, "The edge filter").
+// The output encode's module where the frame has no look (`describe_frame_pass_pipelines` and the
+// list alike): the one with the edge filter in it where the filter is on (R478; renderer.md,
+// "The edge filter").
 constexpr const char* frame_encode_module(const ResolvedSettings& resolved) noexcept {
   return resolved.edge_filter ? "frame_encode_edges" : "frame_encode";
 }
