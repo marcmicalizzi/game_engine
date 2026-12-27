@@ -619,7 +619,7 @@ bool Materializer::materialize_one(const doc::Document& document, const Candidat
 LeaveReason Materializer::leave_reason(const Id128& id, bool by_pass) const {
   if (document_ == nullptr) return LeaveReason::Unloaded;
   if (!document_->exists(id)) return LeaveReason::Removed;
-  // One its gate refuses is not where it was, as far as the world goes: whatever rested on it falls.
+  // One its gate refuses is not where it was, as far as the world goes: what rested on it falls.
   if (switched_off(*document_, id)) return LeaveReason::Removed;
   // A caller's let-go of a record the document has: it is where it was, and nobody simulates it.
   if (!by_pass) return LeaveReason::Unloaded;

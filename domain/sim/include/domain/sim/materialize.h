@@ -425,8 +425,8 @@ class Materializer {
   // refuses is let go, as `Removed`, and one it now admits is brought in where `scope` covers it
   // (`Live` for a streamed world, so that a record of a tile nobody simulates waits for that tile's
   // pass; `Whole` otherwise). What goes goes first, deepest first, and only then does anything
-  // come, parents before children, so two records that stand in for each other are never both in the
-  // world. A held record it still admits is left as it is, edited since or not: the feed is a
+  // come, parents before children, so two records that stand in for each other are never both in
+  // the world. A held record it still admits is left as it is, edited since or not: the feed is a
   // pass's. An id the document no longer has is ignored. Between ticks.
   MaterializeReport regate(const doc::Document& document, std::span<const Id128> ids,
                            const MaterializeScope& scope = MaterializeScope::whole());
