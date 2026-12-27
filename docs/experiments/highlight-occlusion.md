@@ -176,8 +176,10 @@ met a card.
 - **The ambient is a cosine's.** Every read is of light already spread over a cosine lobe, wider than
   the highlight's below full roughness, so a sharp horizon in a smooth highlight is too soft. This is
   most of what is left in the last table. The lobe's mean vector, at n·v 0.5, is 0.97 long at roughness
-  0.3, 0.84 at 0.5 and 0.61 at 1, where a cosine lobe's is ⅔; the same harmonics convolved with a
-  narrower lobe would sharpen it, and need a second set.
+  0.3, 0.84 at 0.5 and 0.61 at 1, where a cosine lobe's is ⅔. The same harmonics would sharpen with a
+  narrower lobe's constants, and no second set as this said before 2026-12-27, but the engine keeps too
+  few orders of them for these widths ([R539's page](highlight-horizon.md#what-is-known)), whose stage
+  takes the horizon in closed form.
 - **The bounce's share is the normal's.** The cache is read once, at the normal, and its ratio scales
   the light along D. A wall's bounce on the reflected side is not seen. Where the bounce lifts a dark
   side, the ratio is over one, and a lobe that leans to the sky takes the sky times that: an underside

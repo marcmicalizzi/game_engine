@@ -3522,6 +3522,13 @@ occlusion map or a coat left less of it and a ray may have brought another; the 
 `wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
 to move, on a card, and first with no device that what it would move could be seen.
 
+**The horizon in a rough highlight** (roadmap R539, stage 1a, 2026-12-27; no shader changed). The light
+along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a horizon far
+too soft. The answer is the share of the lobe above the world's horizon in closed form, and it is not
+chosen yet: `highlight_horizon_tests.cpp` prints each candidate against the lobe summed, and the form
+that goes in, as a third value of this switch, is picked from that table
+([the page](../experiments/highlight-horizon.md)).
+
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
 `brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either

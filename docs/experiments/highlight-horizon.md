@@ -1,0 +1,199 @@
+# A rough metal in shade: the horizon in its highlight
+
+Roadmap R539, stage 1a (2026-12-27). **Read, derived and written, nothing compiled, run or drawn.** A
+sum of the engine's own lobe and three closed forms, with two treatments of the rough end, are in
+`domain/gfx/tests`. Their case prints how far each form is from the sum, and the form the resolve will
+draw is chosen from that table. No shader has changed.
+
+## The question
+
+A proof of concept's report of 2026-12-27 has metals of roughness about 0.2 to 0.6 looking flat in
+shade. By reading, that is what the resolve draws. Past roughness 0.20 no ray is traced (R71), and the
+highlight is the lobe's reflectance times the ambient gathered round the **normal**, a cosine lobe's
+view of the sky and the ground. A sphere so lit shows one soft ramp from top to bottom, at every
+roughness and from every side. A real satin sphere shows a horizon, soft but there, and it moves with
+the eye.
+
+R458 ([the page](highlight-occlusion.md), on main and off) turns the gathering towards the reflected
+view. The horizon then stands in the right place and is still as soft as a cosine lobe makes it.
+
+What is wanted is the share S of the lobe that falls above the world's horizon. With the sky one
+radiance and the ground another, the light returned is exactly
+
+E · (ground + (sky − ground) · S),
+
+E being the lobe's directional albedo, which the renderer has already. So over two flat halves
+everything but S is known, and S is a function of the roughness, the view, the normal and up.
+
+## What is known
+
+Each finding is restated from the source named, by its number in the [table](#sources). Whether it was
+measured against instruments, computed from the model or judged by eye is said where it matters.
+
+**The split.** Splitting the sum into the light seen through the lobe and the lobe's response to a white
+surrounding is exact under constant light (3). Storing the first part by one direction, as if the
+normal, the view and the mirror were one, is the worse of its two approximations, and it loses the long
+reflections of grazing views (3; 14 and 12 say so too). None of the three gives a number: pictures were
+judged. A horizon in shade is a surrounding that is anything but constant across the lobe.
+
+**The energy.** A lobe with no shadowing and no Fresnel returns all of a uniform surrounding, at every
+angle (5, derived). With shadowing GGX loses about 60 % at full roughness (2, computed). For this
+engine's own lobe the figures are in [the tree](brdf-energy-grounding.md): 0.996 at roughness 0.25 face
+on and 0.89 at n·v 0.1; 0.916 and 0.894 at roughness 0.5.
+
+**Where the lobe looks.** The change of variable from half vector to light grows as the light leaves the
+view, which is a main cause of a highlight's peak leaning to grazing, in the model and on real surfaces
+(6). The mean of the lobe times the cosine leans the other way, to the normal, because the cosine and
+the surface's plane both take from the grazing side. The two agree: one is a peak, the other a mean.
+
+**How wide it is.** A cone fitted to a lobe for occlusion (4) opens by an angle, from its axis, whose
+cosine is 0.01 to the power α²/2. Against GGX's own quantiles, doubled from half vector to light (derived here):
+
+| Roughness | Half the lobe, degrees | Nine tenths | The fitted cone |
+|---:|---:|---:|---:|
+| 0.2 | 4.6 | 13.7 | 4.9 |
+| 0.3 | 10.3 | 30.2 | 11.0 |
+| 0.4 | 18.2 | 51.3 | 19.5 |
+| 0.5 | 28.1 | 73.7 | 30.0 |
+| 0.6 | 39.6 | 94.4 | 42.1 |
+
+So the fitted cone is about the lobe's median, and nine tenths of the lobe reaches nearly three times as
+wide at the smooth end: a cone cannot carry it. All of these are for a view along the normal. From any
+other the lobe is not round, and a published round one is said by its authors to err at oblique views
+(7).
+
+**A horizon split is a published idea**, for two other lobes (11, derived). A matte surface under half a
+sphere of constant light takes half of one plus the cosine between its normal and the half's middle; the
+same law is the standard one for a tilted solar panel (17). A Phong lobe takes a share that depends on
+its mirror's angle to that middle and on its exponent, and steepens to a step as the exponent grows. Its
+author notes that the lobe is not cut at the surface's own plane there. The same report has Lambert's
+rule for the light of a polygon, a sum over its edges. **For GGX no table or fit was found.**
+
+**Low-order harmonics will not do it.** A round lobe multiplies each band of the light by a constant (9,
+10), so R458's page was wrong to say a narrower lobe needs a second set: it needs other constants. But
+the order needed goes as one over the lobe's width (9). Taking α for the width that is 25 at roughness
+0.2, 11 at 0.3 and 3 at 0.6, and the engine keeps 2, which is enough from about 0.7 (derived here). Cut
+short, a narrow lobe's series rings: under a sky of 1 over nothing, bands 0 to 2 give 1.25 overhead and
+−0.25 below (derived here). Work of 2025 that fits the light's logarithm to avoid that asks 33
+coefficients a colour from roughness 0.25 up (12, from its slides).
+
+**Metals.** Schlick's reflectance averaged with the cosine is F0 + (1 − F0) / 21 (1, derived), and for
+copper or gold that is so near F0 that the two look alike (2, judged). So S can be found with no Fresnel
+in it for a metal, away from grazing views. For a dielectric it cannot: Fresnel drags the lobe to the
+horizon ([measured on this lobe](highlight-occlusion.md#what-the-forms-are-worth)). Light that bounces
+again among the facets is R386's: under 1 % of a white metal at roughness 0.25 face on, 9 % at 0.5. It
+scales the light, and gives a flat sphere no horizon.
+
+**Darkening by what stands near.** Scaling a highlight by the diffuse light here over the diffuse light
+in the open is known to leak at low and middling roughness, most at silhouettes, and one author's remedy
+is a soft bound tuned by eye (16, an opinion from production). The bounce's ratio at the normal, by
+which R458 and this row scale the sky along the lobe, is that treatment. A satin sphere beside a wall is
+to be looked at before any default is discussed.
+
+## Derived here, and untested
+
+Everything in this section was derived for this row and has met no run. α is the roughness squared, N
+the normal, V the view, R its mirror, U up; v = N·V, a = N·U, y = R·U, s = √(1 − v²).
+
+**The lobe near its mirror.** Lean the half vector by small slopes, dx in the view's plane and dy across
+it. The light turns by 2 dx at a right angle to R in that plane, and by 2v dy across it. GGX's slopes
+are a cosine lobe's stretched by α, so to first order the reflected lobe is a **cosine lobe about R,
+stretched by 2α in the plane and 2αv across it**: five times as long as wide at n·v 0.2. Linear
+transforms of a cosine lobe are a published family (18, its abstract read), and what a half space does
+to one is derived here. A linear map takes a half space to a half space, so the family's share of one is
+the cosine lobe's own, half of one plus a cosine.
+
+**S.** g² = 4 (a² + v² − 2avy) is four times the squared length of U seen across those two axes, the
+second shortened by v. Then S = ½ (1 + y / √(y² + α² g²)). It is exact for the stretched cosine lobe, and
+for GGX as α goes to 0, and ½ wherever the mirror meets the horizon.
+
+**What S leaves out** is the surface's own plane: it counts the part of the lobe under it as though it
+saw the world. A level floor can send no light from under the horizon, so its share is 1. S gives 0.98
+at roughness 0.3 and 0.81 at 0.6, at n·v 0.5, and 0.74 and 0.57 at n·v 0.1. Two mends:
+
+- **a guess**, S′ = (S − (1 − Sn)(1 − a) / 2) / Sn, held to 0 to 1, with Sn the same S for the normal in
+  the place of up: of the part under the surface, the share over the horizon is taken to be a cosine
+  lobe's about −N. Exact for a surface facing up or down. In between it can be far out and even leave its
+  range: at roughness 0.6, n·v 0.1, a wall and up 120 degrees round from the eye it is 1.37 before it is
+  held, where the next form says 0.99 (arithmetic from the two formulas, no measurement);
+- **the overlap**, the stretched cosine lobe over both planes at once, exactly. Undo the stretch and it is
+  a plain cosine lobe over the wedge two planes cut from a half sphere: Lambert's rule over three great
+  circles. Three arc tangents, two square roots for the planes' normals and one for a determinant. Where
+  two of the planes are one, the arcs' angles mean nothing, and the case is answered before them: a level
+  surface, a mirror pointing straight up or down, a view along the normal.
+
+Sn is itself first order. At a view along the normal it is 1, where GGX's slopes put α² / (1 + α²) of the
+half vectors past the plane: 11 % at roughness 0.6.
+
+**The rough end.** At α = 1 the lobe has no direction ([R458's page](highlight-occlusion.md#the-forms)),
+and what is asked is the matte half of one plus a. Two ways there:
+
+- **a blend by α** from the narrow form to R458's, a cosine lobe about D = normalize(lerp(R, N, α)). It
+  works for all three narrow forms, and brings in α of R458's softness on the way;
+- **one form widened**: S about D in place of R, with a half width of 2α / (1 + α) in place of 2α. It
+  comes out as ½ (1 + a) only when the view's cosine too is replaced, by N·D: with that left, the lobe
+  stays squeezed across the view at every n·v under 1. It has no plane of the surface's, so a level floor
+  is short of 1 between the ends.
+
+## What the sum is, and what the case holds
+
+`highlight_horizon_reference.h` sums the engine's lobe, by the visibility and Fresnel of
+`brdf_reference.h`, over 256 heights and 128 azimuths of the half vector, a **full** turn since up need
+not lie in the view's plane, and drops what falls under the surface. It gives the light returned of any
+two radiances and the share from above the horizon. The one case (`highlight_horizon_tests.cpp`, no
+device) walks roughness 0.2 to 1, n·v 0.05 to 1, the normal from facing up to facing down by 15 degrees,
+and up at 0, 60, 120 and 180 degrees round from the eye. It holds only what follows from the derivations:
+
+- facing up the share is 1 and facing down 0, at every roughness and view;
+- the whole is the lobe's directional albedo by [R386's integral](brdf-energy-fit.md);
+- the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons;
+- S and the overlap are the stretched cosine lobe's, summed separately, and each treatment reaches its
+  exact ends.
+
+## The table
+
+Owed: the case prints it, each form less the sum, largest and mean, over the grid and over roughness 0.2
+to 0.6, for a metal and for F0 0.04, with today's form and R458's beside them. It is not filled from
+anything but that run.
+
+**What it decides.** The form goes into the resolve as a third value of the constant 458
+(`renderer.ambient.highlight` becoming a choice of three, off still the default), at the primary surface
+alone, with the sky read along the lobe. A traced hit and a clear coat follow it. A ray carried further
+for metals is R71's glossy stage. The table is judged with a level floor and grazing views in mind, where
+S alone is wrong by construction, and against its cost: the overlap is the dearest by its arc tangents.
+
+## Not found
+
+- A published table or fit of GGX's returned light under a bright upper and a dark lower half.
+- The published correction of the lobe's direction, said to be in course notes of 2014, which could not be
+  had; and any number for the split's error by angle and roughness.
+- How well a transformed cosine fits GGX, and how its authors treat the horizon: the paper could not be
+  opened, only its abstract.
+- A bound on a highlight by the diffuse light near it that was fitted and not tuned by eye.
+
+## Sources
+
+Read 2026-12-27. Findings are restated and cited; no listing was followed, and no table, figure or
+formula as set was copied. "Passages" means the text was searched and the parts named were read.
+
+| | Source | Read | Terms stated |
+|---:|---|---|---|
+| 1 | C. J. Fdez-Agüera, "A Multiple-Scattering Microfacet Model for Real-Time Image-based Lighting", JCGT 8(1), 2019 | whole | CC BY-ND 3.0 |
+| 2 | E. Turquin, "Practical multiple scattering compensation for microfacet models", 2019 | whole | none stated |
+| 3 | B. Karis, notes of the SIGGRAPH course "Physically Based Shading in Theory and Practice", 2013 | the specular model and the section on image-based lighting | none stated in what was read |
+| 4 | J. Jiménez, X. Wu, A. Pesce, A. Jarabo, "Practical Realtime Strategies for Accurate Indirect Occlusion", technical memo, 2016 | the part on specular occlusion, the results, the appendix on cones | a copyright line on its figures, no licence |
+| 5 | E. Heitz, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs", JCGT 3(2), 2014 | passages: normalization, GGX's slopes and their marginal | CC BY-ND 3.0 |
+| 6 | B. Walter, S. Marschner, H. Li, K. Torrance, "Microfacet Models for Refraction through Rough Surfaces", EGSR 2007 | passages: the reflection's change of variable, GGX, its sampling | a Eurographics copyright line |
+| 7 | J. Wang, P. Ren, M. Gong, J. Snyder, B. Guo, "All-Frequency Rendering of Dynamic, Spatially-Varying Reflectance", SIGGRAPH Asia 2009 | passages: lobes for reflectance, the warp | ACM's notice, personal or classroom use |
+| 9 | R. Ramamoorthi, P. Hanrahan, "Frequency Space Environment Map Rendering", SIGGRAPH 2002 | passages: the order needed, the analytic lobes | none stated on its page |
+| 10 | C. Han, B. Sun, R. Ramamoorthi, E. Grinspun, "Frequency Domain Normal Map Filtering", SIGGRAPH 2007 | passages: the harmonic method and a lobe's coefficients | none seen in the passages |
+| 11 | J. Snyder, "Area Light Sources for Real-Time Graphics", technical report MSR-TR-96-11, 1996 | the introduction and the parts on hemispherical and polygonal light; not its listings | none seen |
+| 12 | A. Silvennoinen, P.-P. Sloan, M. Iwanicki, D. Nowrouzezahrai, "Spherical Harmonic Exponentials for Efficient Glossy Reflections", HPG 2025 | **the talk's slides, whole; not the paper** | none stated |
+| 14 | R. Guy, M. Agopian, a renderer's published design document, undated; the authors' names not checked on the page | its parts on lighting and occlusion, **through a tool's account and not the page's own words** | none seen on the page |
+| 16 | An essay on occluding cube maps, signed c0de517e, 2023 | through a tool's account; one author's opinion | none stated |
+| 17 | Sandia National Laboratories, the modelling guide's page on isotropic sky diffuse light, undated | through a tool's account | none seen |
+| 18 | E. Heitz, J. Dupuy, S. Hill, D. Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", SIGGRAPH 2016 | **the abstract only** | none stated |
+
+Read as well, and nothing above rests on them: J. Křivánek and M. Colbert, EGSR 2008 (8), on the level of
+a filtered map a sample reads; A. Keller and others, arXiv:1705.01263, 2017 (13), its appendix on lifting
+a mirror direction over the surface; and an undated essay on the split sum (15).

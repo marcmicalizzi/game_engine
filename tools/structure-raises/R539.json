@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R539",
+  "reason": "The indirect highlight's section says how the wet film takes its highlight out (R540), and what R539's stage 1a is and where its form is chosen from",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1674,
+    "page:docs/experiments/README.md": 552
+  }
+}
