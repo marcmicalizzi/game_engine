@@ -16,6 +16,7 @@
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <core/math/math.h>
 #include <core/math/world.h>
 
 namespace engine::renderer {
@@ -56,6 +57,28 @@ struct FarTileMix {
   f32 weight = 0.0f;
 };
 
+// **A stand-in** (R537; renderer.md, "A mesh its coarsest form does not stand for";
+// `renderer.far_forest.unfit_as_ring_form`): a streamed instance left out of its tile's merged mesh
+// because its mesh's coarsest form is further from the mesh than the hand-off's distance allows, or
+// too heavy to merge. It is drawn past the ring as an instance of the prefix of its own, of the
+// form the outermost ring draws, where the scene placed it, and is parked and restored with its
+// tile.
+struct FarStandIn {
+  u32 instance = 0;  // the loaded instance, in the prefix
+  u32 mesh = 0;      // the outermost ring's form, a scene mesh the tail draws as well
+  u32 tint = 0;      // its tint's code, 0 for none
+  Transform3 transform;
+  WorldPos origin{};
+};
+
+// One world tile's run of `FarForestData::stand_ins`. A tile may have a run and no `FarForestTile`,
+// when every far instance on it is a stand-in.
+struct FarStandInTile {
+  u64 key = 0;  // far_tile_key of the tile
+  u32 first = 0;
+  u32 count = 0;
+};
+
 // **How a far stand is lit** (R412; renderer.md, "How it casts"; `renderer.far_forest.stand_light`,
 // read once at the load by `far_forest_tunables` and carried in `FarForestData::stand_light`).
 // `Off` is the far forest as ADR-0059 decision 4 has it: a rigid caster, traced and cascaded, its
@@ -81,6 +104,16 @@ struct FarForestStats {
   u32 cache_hits = 0;        // far tiles read from the derived-data cache
   u32 cache_misses = 0;      // built (and written, when the load writes the cache)
   f64 build_ms = 0.0;        // wall time of the far forest's load stage
+  // R537, counted whatever the setting says, over the instances of `min_height_m` and more. A mesh
+  // is **unfit** when a root cluster of it fails the engine's own LOD test at the distance the far
+  // tile begins to be drawn from; one may be unfit and heavy both.
+  u32 unfit_meshes = 0;
+  u32 unfit_instances = 0;
+  u32 heavy_meshes = 0;      // `skipped_heavy`'s, as meshes
+  u32 stand_ins = 0;         // instances drawn as their ring form (0 with the setting off)
+  u32 left_unfit = 0;        // unfit or heavy ones the setting, when on, had no form to draw for
+  f32 worst_error_m = 0.0f;  // the largest geometric error of an unfit root, at `scale_max`
+  u32 worst_mesh = ~0u;      // the scene mesh it is of
 };
 
 struct FarForestData {
@@ -94,7 +127,11 @@ struct FarForestData {
   // How its tiles are lit (R412), as the load read it: `mesh_caster_policy` gives a far tile's mesh
   // `far_stand_policy(stand_light)`. Never part of a tile's cache key: the meshes are the same.
   FarStandLight stand_light = FarStandLight::Off;
-  bool empty() const noexcept { return tiles.empty(); }
+  // R537: the stand-ins, in tile order and the scene's within a tile, and each tile's run of them,
+  // sorted by key. Both empty unless `renderer.far_forest.unfit_as_ring_form` was on at the load.
+  Vector<FarStandIn> stand_ins;
+  Vector<FarStandInTile> stand_in_tiles;
+  bool empty() const noexcept { return tiles.empty() && stand_in_tiles.empty(); }
 };
 
 // Whether `mesh` is one of the far forest's tile meshes (R412). The load appends them one a tile,

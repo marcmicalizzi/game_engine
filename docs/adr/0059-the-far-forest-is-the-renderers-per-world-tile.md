@@ -91,6 +91,15 @@ Facts that decided it:
   ring: a tile switches whole when the ring takes it or lets it go, as the ring's own forms do.
 - `GpuScene::place_instances` should keep an instance's caster policy and static-structure bits
   across a move; until it does the far forest is traced and cascaded.
+- *2026-12-26 (R537):* decision 1 merges a mesh's coarsest form whatever its error, and drops a mesh
+  over the triangle limit; decision 3 then stores what it merged as exact. With
+  `renderer.far_forest.unfit_as_ring_form` on, a mesh whose coarsest form fails the engine's LOD test
+  at the distance the far tile begins, or that is over the limit, is not merged: each of its instances
+  is one more of the prefix, of the form the outermost ring draws, parked and restored with its tile
+  by decision 2's hand-off. A far tile then holds only what its roots stand for at that distance, and
+  the prefix one more instance and that form's pairs for each one left out. The setting is off by
+  default, and with it off both decisions stand as written; the load counts what they get wrong either
+  way ([renderer](../subsystems/renderer.md#the-far-forest)).
 
 ## Revisit when
 

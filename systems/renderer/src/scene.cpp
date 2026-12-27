@@ -2372,10 +2372,19 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
       far.push_back(FarForestInstance{instance.mesh, instance.transform, tint, instance.origin});
     }
     Vector<FarForestFit> far_fits(meshes);
-    for (u32 m = 0; m < meshes; ++m)
-      far_fits[m] = FarForestFit{fit[m].scale, fit[m].anchor};
+    for (u32 m = 0; m < meshes; ++m) {
+      far_fits[m] = FarForestFit{fit[m].scale, fit[m].anchor, scale_max[m]};
+      if (set_of[m] != ~0u) far_fits[m].ring_form = resident[set.forms[set_of[m]].rings.back()];
+    }
     FarForestOptions options;
     if (!far_forest_tunables(options, error)) return false;  // R412: statistics, not built
+    // R537: the roots are held to the rings' own cut, at the nearest an observer comes to an origin
+    // past the outermost ring, and with no sway's padding, since a far tile is rigid.
+    options.hand_off.distance = std::max(0.0f, ring_floor_m(resolved.world, rings));
+    options.hand_off.proj_scale = proj;
+    options.hand_off.threshold_px = rules.threshold_px;
+    options.hand_off.foliage_px = rules.foliage_px;
+    options.hand_off.fade = rules.fade;
     options.tile_size = tile;
     options.ddc = resolved.ddc;
     options.cache = resolved.cache;
@@ -2389,6 +2398,10 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
       return false;
     }
     out.far_forest.mesh_lean = std::move(lean_k);  // W158: the far tiles lean by their trees'
+    // R537: a stand-in carries its instance's own tint. They follow the prefix, so the list stays
+    // in its instances' order.
+    for (const FarStandIn& stand : out.far_forest.stand_ins)
+      if (stand.tint != 0) kept_tints.push_back(InstanceTint{stand.instance, stand.tint});
   }
   resolved.instances = std::move(kept_instances);
   resolved.tints = std::move(kept_tints);
