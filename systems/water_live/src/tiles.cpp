@@ -591,8 +591,8 @@ void TiledArea::seam_runs(u32 tile, u32 side, Vector<SeamRun>& runs) const {
 // of this tile sees the wall: its faces read the halo's cells as they stood before the sub-step,
 // and the halo's own update is thrown away. A seam's runs carry a value each (W316), kept in the
 // tile for its sub-steps; an area's edge keeps its one value, which its tiles share (W379).
-void TiledArea::list_edges(Tile& t, const u32 (&ends)[4],
-                           Vector<water_state::EdgeRun> (&listed)[4], water_state::Config& c) {
+void TiledArea::list_edges(Tile& t, const u32 (&ends)[4], Vector<water_state::EdgeRun> (&listed)[4],
+                           water_state::Config& c) {
   c.edges = t.edges.edges;
   for (u32 side = 0; side < 4; ++side) {
     Vector<f64>& discharge = t.run_discharge_m3s[side];

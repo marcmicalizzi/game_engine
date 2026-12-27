@@ -75,8 +75,8 @@ inline f64 coarse_mean(const std::array<f64, 4>& v) noexcept {
 /// a level bed, and all that a coarse cell gets wrong about where water stands and where it passes
 /// (W405; docs/experiments/water-nested-tiles.md, "What the ground must be"). Water in the cell
 /// stands at most this over the level its fine cells would hold it at; and over cells none of which
-/// rises more than R, the level at which water passes from one place to another is at most 3 R under
-/// the fine cells' own and at most R over it.
+/// rises more than R, the level at which water passes from one place to another is at most 3 R
+/// under the fine cells' own and at most R over it.
 f64 coarse_rise(const std::array<f64, 4>& bed) noexcept;
 
 /// Four cells as one: means of the bed, the depth and the momenta, so the water and the momentum

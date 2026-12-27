@@ -18,14 +18,13 @@
 #include "../tests/winding_reach.h"
 
 #include <core/time/time.h>
-#include <foundation/bench/bench.h>
-#include <systems/water_live/tiles.h>
-#include <systems/water_live/water_live.h>
-
 #include <domain/gfx/device.h>
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
+#include <foundation/bench/bench.h>
+#include <systems/water_live/tiles.h>
+#include <systems/water_live/water_live.h>
 
 #include <algorithm>
 #include <cmath>

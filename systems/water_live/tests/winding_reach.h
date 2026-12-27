@@ -103,9 +103,8 @@ inline WindingReach winding_reach(u32 tiles, u32 percent) {
     order[i] = static_cast<u32>(i);
   if (r.wet_cells < cells)
     std::nth_element(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(r.wet_cells),
-                     order.end(), [&](u32 a, u32 b) {
-                       return away[a] != away[b] ? away[a] < away[b] : a < b;
-                     });
+                     order.end(),
+                     [&](u32 a, u32 b) { return away[a] != away[b] ? away[a] < away[b] : a < b; });
   f64 half_width = 0.0;
   for (usize k = 0; k < r.wet_cells; ++k)
     half_width = std::max(half_width, away[order[k]]);
@@ -135,8 +134,7 @@ inline WindingReach winding_reach(u32 tiles, u32 percent) {
     r.hv[i] = h * speed * along_y[i];
   }
   r.inlet = usize{static_cast<u32>(std::lround(main_y(0.0)))} * nx;
-  r.head = usize{ny - 1} * nx +
-           static_cast<u32>(std::lround(side_x(static_cast<f64>(ny - 1))));
+  r.head = usize{ny - 1} * nx + static_cast<u32>(std::lround(side_x(static_cast<f64>(ny - 1))));
   return r;
 }
 

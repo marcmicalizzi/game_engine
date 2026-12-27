@@ -306,8 +306,8 @@ void TiledArea::make_coarse_grid(u32 tile) {
   }
   for (u32 y = 0; y < c.ny && !c.source.empty(); ++y)
     for (u32 x = 0; x < c.nx; ++x)
-      c.source[(c.hs + y) * config.nx + c.hw + x] = water_state::coarse_mean(
-          four(desc_.source_m_per_s, area_cells(r.x0, r.y0, x, y, nx_)));
+      c.source[(c.hs + y) * config.nx + c.hw + x] =
+          water_state::coarse_mean(four(desc_.source_m_per_s, area_cells(r.x0, r.y0, x, y, nx_)));
   for (u32 side = 0; side < 4; ++side) {
     const u32 along = is_x_side(side) ? c.ny : c.nx;
     if (coarse_neighbour(tile, side)) {
@@ -372,8 +372,7 @@ void TiledArea::gather_faces(u32 tile, u32 side) {
     const u32 f = (other_is_low ? q.x0 + q.nx : q.x0) - o.gx0;
     for (u32 k = 0; k < c.ny; ++k) {
       const u32 y = r.y0 + 2 * k - o.gy0;
-      c.given[side][k] =
-          water_state::join_faces(g.x_face(f, y), g.x_face(f, y + 1), !other_is_low);
+      c.given[side][k] = water_state::join_faces(g.x_face(f, y), g.x_face(f, y + 1), !other_is_low);
     }
     return;
   }
@@ -386,9 +385,9 @@ void TiledArea::gather_faces(u32 tile, u32 side) {
 
 // The coarse tiles' half of a sub-step, after every fine tile has stepped by `dt`. False when a
 // grid refuses its inputs; `again`, with the shorter length in `dt`, when a baked edge's ghost is
-// faster than the cells (the sub-step is then taken again by every tile, as for a fine one). `whole`
-// is the area's flux edges in the area's cells (awake_conveyance, W379), half as many of a coarse
-// grid's.
+// faster than the cells (the sub-step is then taken again by every tile, as for a fine one).
+// `whole` is the area's flux edges in the area's cells (awake_conveyance, W379), half as many of a
+// coarse grid's.
 bool TiledArea::step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f64& dt,
                             bool& again) {
   for (u32 i = 0; i < tile_count() && !again; ++i) {

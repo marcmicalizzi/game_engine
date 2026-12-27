@@ -556,9 +556,9 @@ TEST_CASE("water_live: a coarse tile on a flux edge takes its part of the declar
   // so a coarse tile is declared the same part as a fine one. The floor above, 96 cells across in
   // tiles of 64 and 32, its baked momenta 0.9 of what its west side declares: two thirds and one
   // third of the declared discharge, whichever is coarse. The momenta's own sum would be a tenth
-  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the cell's
-  // own outgoing wave gives it, so the face between the two passes the part itself but for the
-  // square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
+  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the
+  // cell's own outgoing wave gives it, so the face between the two passes the part itself but for
+  // the square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
   constexpr f64 k_h = 0.5;
   constexpr f64 k_q = 0.2;
   const f64 whole = k_q * 96.0 * k_cell;
