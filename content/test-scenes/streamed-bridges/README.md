@@ -1,0 +1,30 @@
+# streamed-bridges
+
+The smallest committed scene whose streamed tiles hand meshes (roadmap T497;
+[a tile's meshes](../../../docs/subsystems/world.md#a-tiles-meshes-residency-by-reference)). Text
+only: twelve crossings of the [bridges](../../../docs/subsystems/bridges.md) generator, one to a
+32 m tile along +x, and beside each a post, the committed `../turned-boxes/turned-block.gltf` at a
+quarter of its size.
+
+- **Two kinds of placement in every tile.** The bridge's mesh is built from the crossing and arrives
+  with the tile; the post's is the scene's own, resident from the load. So a tile whose bridge is
+  still on its way, or refused, has something of its own to draw meanwhile.
+- **Every bridge is a mesh of its own**: the crossings differ by `station`, which their seeds are
+  drawn from, so no tile finds its mesh already resident from another.
+- **The crossings carry their own ground** (`profile_mm`): a gully 3 m wide and 2 m deep that the
+  terrain does not have. A clapper of two slabs over it stands 225 mm over its banks, more than a
+  riser, so it has one step an end; a deck a riser or less over its banks would ask the ground for an
+  earthwork, which a terrain with no tile set refuses.
+- **Two rings** of 1.5 and 3 tiles, and a camera path that begins and ends beyond both ends of the
+  row, so each tile comes in at the outer ring, passes through the inner one, and is let go.
+
+The path is 40 s at 30 frames a second. The frame loop's rule (`frame_loop_tests.cpp`) is asked of it
+by flying it twice, resampled to 96 frames, and reading the second flight's `allocations` and
+`buffers`; the scene is not in that test's list yet, and T497 says what is to be learnt first:
+
+```powershell
+engine-view --scene content/test-scenes/streamed-bridges/scene.json `
+            --camera-path content/test-scenes/streamed-bridges/camera-path.json `
+            --offscreen --benchmark bridges.jsonl --frames 96 --repeat 2 `
+            --warmup 12 --warmup-seconds 0 --width 160 --height 96
+```

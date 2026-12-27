@@ -1,0 +1,11 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "streamed-bridges",
+  "description": "Forty seconds along the row at an eye's height, from before the first bridge to past the last, looking a little toward them: every tile comes in at the outer ring, passes through the inner one and is let go behind.",
+  "fps": 30,
+  "znear": 0.1,
+  "keys": [
+    { "time": 0.0, "position": [-112.0, 1.7, 6.0], "ground": true, "target": [-82.0, 1.0, 18.0], "target_ground": true },
+    { "time": 40.0, "position": [496.0, 1.7, 6.0], "ground": true, "target": [526.0, 1.0, 18.0], "target_ground": true }
+  ]
+}
