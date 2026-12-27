@@ -10,7 +10,7 @@ A sound is `perception::SoundSource`: a place in the navigation mesh's frame, th
 |---|---|---|---|
 | spreading | 20 log₁₀ of the path in metres; nothing inside the first metre | 6.02 dB a doubling | a point source in the open ([the grounding page](../experiments/perception-hearing.md#spreading-and-the-air)) |
 | the air | a constant a kilometre | 4.98 dB (`perception.hearing.absorption_cdb_per_km`, 498) | ISO 9613-1's pure-tone coefficient at 1 kHz, 20 °C and 70 %, the figure [world_sound](world_sound.md) pins |
-| openings | a constant for each opening in the path | 10 dB (`perception.hearing.opening_loss_cdb`, 1000) | **a choice**, anchored on measured open windows ([the grounding page](../experiments/perception-hearing.md#the-loss-through-an-opening)) |
+| openings | a constant for each opening in the path | 10 dB (`perception.hearing.opening_loss_cdb`, 1000) | **a choice**, known from search excerpts of open-window figures only and waiting for a source that someone opens ([the grounding page](../experiments/perception-hearing.md#the-loss-through-an-opening)) |
 
 A listener hears the sound when what arrives is at its threshold or over it. Thresholds and source levels are the caller's data; [the grounding page](../experiments/perception-hearing.md#thresholds-and-levels-a-game-starts-from) has what was read about both.
 

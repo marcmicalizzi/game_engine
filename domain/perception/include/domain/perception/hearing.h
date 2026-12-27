@@ -104,7 +104,9 @@ struct HearingConfig {
   /// coefficient at 1 kHz, 20 C and 70 % (`perception.hearing.absorption_cdb_per_km`).
   i32 absorption_cdb_per_km = 498;
   /// The loss at each opening crossed, hundredths of a decibel
-  /// (`perception.hearing.opening_loss_cdb`). 1000: a choice, the grounding page says from what.
+  /// (`perception.hearing.opening_loss_cdb`). 1000: a choice, known from search excerpts only
+  /// (no source behind it was opened) and waiting for a source that someone opens; the grounding
+  /// page says which excerpts.
   i32 opening_loss_cdb = 1000;
   /// Tiers whose listeners are asked, one bit each.
   u32 lod_tiers = k_lod_tiers;
