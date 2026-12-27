@@ -60,3 +60,8 @@ path_trace_terrain 644 4.0  # b80-F31, the shader cache's stored measurement
 path_trace_reach 593 9.1  # W430 (2026-12-27), msvc-debug, other builds beside it
 path_trace_water 901 12.7  # T500 (2026-12-27), the shader cache's stored measurement
 path_trace 483 5.4  # T500 (2026-12-27), the shader cache's stored measurement
+visibility_resolve_rt_terrain_stochastic_parts 740 22.6  # T500 (2026-12-27), the shader cache's stored measurement
+water_reflect_pass_terrain 548 17.6  # T500 (2026-12-27), the shader cache's stored measurement
+water_reflect_pass_terrain_stochastic 548 17.9  # T500 (2026-12-27), the shader cache's stored measurement
+water_reflect_pass 452 9.7  # T500 (2026-12-27), the shader cache's stored measurement
+water_reflect_pass_stochastic 452 10.2  # T500 (2026-12-27), the shader cache's stored measurement
