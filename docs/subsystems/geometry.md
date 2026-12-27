@@ -576,8 +576,8 @@ between two materials, each primitive being read alone; a sheet whose two faces 
 different diagonals reads as closed. One mesh holding several buildings is held to each group's box,
 which may span the gap between two. A closed part beside grown open ones is held to a box those have
 widened. A removed part is still scored by what it covered and not by how far away the rest is. A
-far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the row: a tighter bound on the growth of open parts**
-than the source's box, which keeps a wall inside its house and not inside its own side of it, and
+far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the
+row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside its house and not inside its own side of it, and
 the sum for open islands, whose errors have the same fault and would move every bought tree;
 `open_short`, below, counts the groups it would touch. With it go the measured cost in triangles of a
 real building and a pile, and pictures of both.
@@ -619,8 +619,8 @@ Otherwise:
 So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
 source alone would have. **The price is area**: an island grown less covers less than its pair did,
 the difference is lost at that level, and no error or count says so (`islands_grown` counts it like
-any other). A part as long as the source on one axis cannot grow at all, even across
-its length, and its neighbour's area is lost whole. A closed part held to its group's box (above) is
+any other). A part as long as the source on one axis cannot grow at all, even across its length, and
+its neighbour's area is lost whole. A closed part held to its group's box (above) is
 inside this one already, and is never fitted. For a part that is open, or closed in a build that did
 not ask for that rule, this is the one bound there is: a house's walls still grow past each other,
 and no longer past the house. The figures the section above gives for builds that did not ask are
