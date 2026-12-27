@@ -310,9 +310,10 @@ TEST_CASE("closed parts: a house of boxes never leaves its own box at any level"
 TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves") {
   // Equal boards four times as long as they are wide are the shape whose moves pass the largest
   // step first: doubled k times about its centre a corner has gone d (sqrt(2)^k - 1), d its
-  // distance from the centre, and the largest board removed on the way covered 0.52 m times
-  // sqrt(2)^(k - 1), so the sum passes the step from the fourth doubling on, where a corner is
-  // 1.5 m from its place. More than a metre of travel is the premise that the wall gets there.
+  // distance from the centre (0.516 m), and the largest board removed on the way covered 0.538 m
+  // times sqrt(2)^(k - 1), so the sum passes the step from the fourth doubling on, by 2 per cent
+  // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. More
+  // than a metre of travel is the premise that the wall gets to the fourth.
   LooseParts wall;
   make_clad_wall(wall);
   REQUIRE(wall.closed_count == 1536);
