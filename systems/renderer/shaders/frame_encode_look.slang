@@ -10,7 +10,8 @@
 //
 // **Compiled twice** (R478): frame_encode_look_edges.slang defines ENCODE_EDGE_FILTER and includes
 // this file, for a load with a look and `renderer.edge_filter` both. Everything the filter adds is
-// under that name, as in frame_encode.slang, so the module without it is this text less those lines.
+// under that name, as in frame_encode.slang, so the module without it is this text less those
+// lines.
 //
 // Where the later stages of the row go, so that they need no other pass and no second quantization:
 // the lens's distortion and aberration are where the linear image is read (`pixel` below), its
@@ -118,9 +119,8 @@ float4 look_stored(float3 shown, uint2 noise_pixel) {
     return float4(display_stored(display_output(shown, noise_pixel, steps), codes), 1.0);
   const float3 nits = shown * g_push.paper_white_nits;
   if (g_push.encoding == k_display_scrgb) return float4(nits / 80.0, 1.0);
-  return float4(display_stored(display_dithered(pq_encode(bt709_to_bt2020(nits)), noise_pixel, steps),
-                               codes),
-                1.0);
+  const float3 pq = display_dithered(pq_encode(bt709_to_bt2020(nits)), noise_pixel, steps);
+  return float4(display_stored(pq, codes), 1.0);
 }
 #endif
 

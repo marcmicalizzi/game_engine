@@ -3,9 +3,9 @@
 // include/systems/renderer/edge_filter.h by the same names in the same order: change one and the
 // other in the same commit; edge_filter_frame_tests.cpp draws the two against each other.
 //
-// No bindings and no entry points: frame_encode.slang and frame_encode_look.slang include it for the
-// modules that filter (frame_encode_edges.slang, frame_encode_look_edges.slang) and for no other. It
-// reads the visibility buffer's words and nothing else of the scene.
+// No bindings and no entry points: frame_encode.slang and frame_encode_look.slang include it for
+// the modules that filter (frame_encode_edges.slang, frame_encode_look_edges.slang) and for no
+// other. It reads the visibility buffer's words and nothing else of the scene.
 //
 // Where the shares are used: the exposure, the white balance, the display's curve and its clip,
 // **the edge filter**, the interface (an HDR target's), the transfer, the dither, the one

@@ -566,11 +566,12 @@ TEST_CASE("edge filter: with a display look on, both are drawn") {
   CHECK(look.alone_moved > 0);
 }
 
-// The two together against each alone, and the order of them. An scRGB target is half floats, so the
-// light captured from it is the look's own output over paper white with no code between: with both
-// on, a pixel is the CPU's mix of the picture the look draws alone, and one no edge is beside is
-// that picture's. Had the mix come first the picture would be the look of the mixed radiance, which
-// the case works out from the linear light and has to find another picture before it holds anything.
+// The two together against each alone, and the order of them. An scRGB target is half floats, so
+// the light captured from it is the look's own output over paper white with no code between: with
+// both on, a pixel is the CPU's mix of the picture the look draws alone, and one no edge is beside
+// is that picture's. Had the mix come first the picture would be the look of the mixed radiance,
+// which the case works out from the linear light and has to find another picture before it holds
+// anything.
 TEST_CASE("edge filter: a display look tones each pixel before the mix") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -676,8 +677,9 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
                                << " of them another light were the mix first; off the mix of the "
                                << "look's picture " << wrong << ", " << wrong_settled
                                << " of them settled, worst by " << worst << "; the filter moves "
-                               << smoothed << " under the look, and the look " << toned << " of the "
-                               << alone << " pixels no edge is beside; " << doubts(verdicts));
+                               << smoothed << " under the look, and the look " << toned
+                               << " of the " << alone << " pixels no edge is beside; "
+                               << doubts(verdicts));
   REQUIRE(settled > 0);
   REQUIRE(other_order > 0);  // the two orders are two pictures here
   REQUIRE(alone > 0);
