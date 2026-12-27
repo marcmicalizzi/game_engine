@@ -17,7 +17,7 @@ defines none. The rows below say so one by one, with what to read to close each.
 
 | # | Source | What was read |
 |---|---|---|
-| 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. **The reading is of that commit only**, where the library is under the MIT License (its `LICENSE` file there); an older release or commit of it may have carried another licence, and nothing was or is to be taken from one. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
+| 1 | EN 338:2016, *Structural timber. Strength classes*, Table 1 (softwood, classes from edgewise bending tests) and Table 3 (hardwood) | **Not the standard itself**, which is sold and whose publishers' hosts were not reachable. Read: the tables as transcribed, value by value, in the open-source Blueprints library (the `Blueprints-org/blueprints` repository on GitHub, `blueprints/codes/eurocode/en_338_2016/chapter_5_classification_of_structural_timber/table_1.py` and `table_3.py`, commit `ee03e45e`, 2026-12-14), which names EN 338:2016 as its source document for each table and each column. Rows read: C14 to C40 of Table 1, D30 to D45 of Table 3. **The reading is of that commit only**, where the library is under the MIT License (its `LICENSE` file there); an older release or commit of it may have carried another licence, and nothing was or is to be taken from one. **What that licence covers**: it is the library's licence for the library's own files, the transcription included as that library's work; it says nothing for the standard's publisher or for the standard's text, which was not opened. The library's disclaimer says its values are to be checked by the user; **they have not been checked against the standard here** |
 | 2 | A search engine's summary of two pages on the weight of roofing (a roofing reference chart and an engineering reference table) and of an FAO farm-structures chapter | The summary only; none of the three pages could be opened. Nothing from it is used |
 
 Not found and not read: any table of masonry strength (brick in lime mortar, rubble stone), any
@@ -35,7 +35,8 @@ be checked against the standard**: EN 338:2016 itself was not read (source 1), a
 stand so marked until someone reads it.
 
 A reader checked the C16 row against two publications that reprint the 2016 table, and it
-agrees. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
+agrees. **The two publications are not named on record**, on this page or anywhere else in the
+tree, so the check cannot be repeated from this page. **D30's compression figures, 24 along and 5.3 across the grain, were found in no
 publication: they are in the library's transcription only**, and are marked † below and where
 the code takes one.
 
@@ -56,6 +57,16 @@ the standard:
 |---|---|---|---|---|
 | `timber_softwood` | 2,200 kPa | 16,000 kPa | 370 kg/m^3 | C16: f_c,90,k, f_m,k, rho_mean |
 | `timber_hardwood` | 5,300 kPa † | 30,000 kPa | 640 kg/m^3 | D30: f_c,90,k, f_m,k, rho_mean |
+
+† Hardwood's bearing value, 5,300 kPa, was found in that transcription alone: no other
+publication that was seen has it.
+
+**The two timber categories are destructible (on) by default only because these figures exist.**
+`category_on` asks one thing of a category that no setting forces either way: whether its
+recorded `bearing_kpa` is not zero. The two timber rows record one and so are on; brick, rubble
+stone, thatch and tile record none, for want of any figure, and so are off. Nothing else about
+timber earns it the default: were the transcription's values withdrawn, timber would be off with
+the rest.
 
 **No figure here is a post's strength.** A post loaded along its grain is in compression
 parallel to the grain, 17 N/mm^2 for C16 and 24 † for D30, about eight and about five times the

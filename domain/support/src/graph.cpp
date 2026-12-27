@@ -12,11 +12,15 @@ namespace {
 // average) compression strength PERPENDICULAR to the grain f_c,90,k, the characteristic bending
 // strength f_m,k and the MEAN density rho_mean, class C16 of Table 1 for softwood and D30 of
 // Table 3 for hardwood. Compression PARALLEL to the grain, a post's own strength, is 17 and
-// 24 N/mm^2 for the two and is in no row here: nothing in this stage needs it. The other four
-// have no number here because no source for one has been read: they define no strength, so they
-// are off by default (ADR-0020) until a row is cited.
+// 24 N/mm^2 for the two and is in no row here: nothing in this stage needs it. The timber values
+// are a permissively licensed library's transcription of the standard, the standard itself not
+// opened: they are to be checked against it. The other four have no number here because no source
+// for one has been read: they define no strength, so they are off by default (ADR-0020) until a
+// row is cited.
 constexpr Strength k_strengths[k_category_count] = {
     {2200, 16000, 370},  // timber_softwood, C16: f_c,90,k 2.2, f_m,k 16 N/mm^2, rho_mean 370
+    // The row below is from the same transcription, the standard not opened; its bearing value,
+    // 5300 kPa, was found in that transcription alone.
     {5300, 30000, 640},  // timber_hardwood, D30: f_c,90,k 5.3, f_m,k 30 N/mm^2, rho_mean 640
     {0, 0, 0},           // brick
     {0, 0, 0},           // rubble_stone

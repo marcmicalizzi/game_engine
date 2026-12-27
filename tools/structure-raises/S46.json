@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "S46",
-  "reason": "S46 stage 1's status notes in plan 05 (5.8 and the capability inventory's rows) and the grounding page's row in the experiments index",
-  "date": "2026-12-21",
+  "reason": "S46 stage 1's status notes in plan 05 (5.8 and the capability inventory's rows) and the grounding page's row in the experiments index; plan 05's 5.8 note also says the timber strengths are a library's transcription of EN 338:2016, the standard itself not opened",
+  "date": "2026-12-23",
   "by": "Claude",
   "deltas": {
-    "page:docs/plan/05-simulation.md": 1502,
+    "page:docs/plan/05-simulation.md": 1586,
     "page:docs/experiments/README.md": 414
   }
 }
