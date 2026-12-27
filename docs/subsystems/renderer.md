@@ -3068,7 +3068,8 @@ are [clear coat grounding](../experiments/clear-coat-grounding.md).
   measurement). Neither takes the film's mirror from the light the coat already returned. It can be
   reached only with the switch on, by a coated material on an unlayered terrain, a world tile or
   under ground detail, beside water. A film lies over a coat, and ordering the two layers in both
-  readers is the row's next stage.
+  readers is the row's next stage. With `renderer.ambient.highlight` on, the resolve too takes out only
+  what the coat left of the highlight (R540, [below](#the-indirect-highlights-own-occlusion)).
 
 `scene_pipeline_list_tests.cpp` holds the constant to the pipelines that shade a material and to none
 by default, `clear_coat_tests.cpp` (gfx) the lobe and the resolve's bytes without it. What a default
@@ -3509,6 +3510,17 @@ capture from each side is still to show. **On**, every resolve pipeline is anoth
 pixel pays two more evaluations of the ambient, two square roots and two logarithms, and a second read
 of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
 before the renderer is made.
+
+**Under a film of water** (roadmap R540, 2026-12-27; written by reading, no card has drawn it). The
+film's mirror stands in place of its share of the ground's highlight
+([the swash](water.md#the-swash)), and the resolve went on taking out the light about the normal after
+this switch had put the light along the lobe in: under a sky brighter than the ground, wet ground lost
+more than it held and came out too dark. It takes out what the pixel holds now, whatever light that is:
+the highlight along the lobe with its share of the opening, or the traced one, under the coat's share.
+Off, the line is the expression it was. That one takes the whole of `ambient`'s highlight, though an
+occlusion map or a coat left less of it and a ray may have brought another; the default keeps that.
+`wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
+to move, on a card, and first with no device that what it would move could be seen.
 
 **What holds it**: `highlight_occlusion_tests.cpp` in `domain/gfx` (the forms' limits, the f32 against
 the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the resolve against
