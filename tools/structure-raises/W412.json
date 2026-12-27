@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W412",
-  "reason": "W412: world.md gains the section on a layer a game can switch, sim.md the driver gate it stands on, protocol.md the skip reason a client reads",
+  "reason": "W412: the section on a layer a game can switch, the driver's gate it stands on, and the skip reason a client reads",
   "date": "2026-12-26",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/protocol.md": 60,
-    "page:docs/subsystems/world.md": 6888,
-    "page:docs/subsystems/sim.md": 2173
+    "page:docs/subsystems/world.md": 8240,
+    "page:docs/subsystems/sim.md": 2209
   }
 }
