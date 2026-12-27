@@ -1874,8 +1874,8 @@ struct LampPicture @version(1) {
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
 /// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
-/// `picture` (R459), whose `@since` is its version, is what its light is thrown through.
-struct Lamp @version(4) @additive(2, 3, 4) @R459_LAMP_VERSION_OWED(version, additive) {
+/// Version 5 (R459) gave it `picture`, what its light is thrown through.
+struct Lamp @version(5) @additive(2, 3, 4, 5) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1939,7 +1939,7 @@ struct Lamp @version(4) @additive(2, 3, 4) @R459_LAMP_VERSION_OWED(version, addi
   /// **A picture the light is thrown through** (R459; renderer.md, "A lamp's picture"): an image or a
   /// pattern, still or moving with the world's clock. Read only with a `direction` or a `profile`: a
   /// point lamp has no axis to throw it along and is refused one. Absent: the lamp as before.
-  picture: LampPicture? @R459_LAMP_VERSION_OWED(since)
+  picture: LampPicture? @since(5)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene
