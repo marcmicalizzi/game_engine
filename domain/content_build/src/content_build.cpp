@@ -347,7 +347,7 @@ bool validate_mesh(const assets::MeshData& mesh, const std::string& source, Diag
 // nothing the jobs write is ordered by when they finish.
 struct PartBuild {
   const assets::MeshData* mesh = nullptr;
-  geometry::ClusterLodOptions options;   // the build's, with this primitive's mask cover
+  geometry::ClusterLodOptions options;  // the build's, with this primitive's mask cover
   geometry::AttributeSource attributes;  // the mesh's streams, with this primitive's locks
   u32 first_index = 0;
   u32 index_count = 0;
