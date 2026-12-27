@@ -496,7 +496,7 @@ R469's `gfx::k_spec_scene_coat` (`material.slang`'s `k_scene_coat`) is false unl
 
 R253's `gfx::k_spec_reflect_cut` (253, `reflect_cut.h`; `surface_reflect.slang`'s `k_reflect_cut_m`) holds a quantity and not a choice: the distance in whole metres past which a smooth surface traces no mirror ray, 0 and unset by default ([renderer](renderer.md#reflections-on-smooth-surfaces)).
 
-W445's `gfx::k_spec_hit_density_floor` (445, `hit_shade.slang`'s `k_hit_density_floor`, false; not yet drawn on a card) is set on the resolve modules that shade what a ray met while `renderer.textures.hit_floor` (off) is on ([texture](texture.md#stage-1-the-bound-built), item 6). The other modules that include the file declare it and are never given it.
+W445's `gfx::k_spec_hit_density_floor` (445, `hit_shade.slang`'s `k_hit_density_floor`, false) is set on the resolve modules that shade what a ray met while `renderer.textures.hit_floor` (off) is on ([texture](texture.md#stage-1-the-bound-built), item 6). The other modules that include the file declare it and are never given it.
 
 W387's `gfx::k_spec_water_channel_flume` (387, `water.slang`'s `k_water_channel_flume`, false) is set on every water module's pipelines while `renderer.water.channel_flume` (off) is on ([water](water.md#the-surface-over-the-clasts)).
 

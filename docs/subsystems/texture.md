@@ -1020,11 +1020,13 @@ ceiling and decides nothing ADR-0063 leaves open.
    off); on a device, `mesh_texture_tests.cpp`, "with the bound on a tile mesh shares the load's held
    texture, exactly" and "with the bound on a tile's admission allocates nothing"; and world's
    `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
-6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**,
-   not yet run on a card, its cost in a frame not measured). Its lesser singular value is 0, so by item 1 it holds its
-   texture whole. No pixel needs that: a material's sampler takes at most 16 taps along the longer
-   axis, so it reads no finer than that axis over 16. That rests on the level of detail as "The
-   measurement" above gives it; the API specification's own section has still to be read against it.
+6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**;
+   on a card on 2026-12-27 the quad's, the mirror's and the rocks' cases below held, and the
+   water's stopped at a premise of its own, mended and not run since; its cost in a frame not
+   measured). Its lesser singular value is 0, so by item 1 it holds its texture whole. No pixel
+   needs that: a material's sampler takes at most 16 taps along the longer axis, so it reads no
+   finer than that axis over 16. That rests on the level of detail as "The measurement" above
+   gives it; the API specification's own section has still to be read against it.
    - **The density under the switch** is the larger of the lesser singular value and `D / 16`, `D`
      the root mean square of the two (`texture::LeastDensity::anisotropic`). A pixel's longer
      derivative is at least `D` times its footprint, at any turn of the triangle. UVs on a line then
@@ -1052,8 +1054,9 @@ ceiling and decides nothing ADR-0063 leaves open.
      constant, and the driver drops the test. The SPIR-V it is dropped from is larger, set or not,
      in the modules that shade a hit and no others: 63,500 bytes (0.7%) in the heaviest,
      `visibility_resolve_rt_water_terrain_stochastic`, 8,060 in `visibility_resolve_rt`, at the
-     most 1.1%. **Set it before the load**: the density is measured then and the pipelines are made
-     with it, so a change between the two draws hits finer than the levels held.
+     most 1.1% (2026-12-27, `msvc-debug`: the SPIR-V as the shader compiler writes it, before any
+     driver compiles it). **Set it before the load**: the density is measured then and the
+     pipelines are made with it, so a change between the two draws hits finer than the levels held.
    - **What it does not cover.** A texture transform of two unequal scales: a hit's width is one
      length before the transform, so it can read finer than the density, with the switch or without
      it: by two levels at the most, before the margin's 1.53, where one scale is 16 times the other
