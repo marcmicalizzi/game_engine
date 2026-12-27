@@ -1049,7 +1049,8 @@ ceiling and decides nothing ADR-0063 leaves open.
    - **What it does not cover.** A texture transform of two unequal scales: a hit's width is one
      length before the transform, so it can read finer than the density, with the switch or without
      it: by two levels at the most, before the margin's 1.53, where one scale is 16 times the other
-     and makes the UVs even (by arithmetic). A texture no triangle samples stays at 0.
+     and makes the UVs even (by arithmetic). An image no triangle samples stays at 0
+     (W451).
    - **What it is worth**, from the count above ("What an asset costs"): of the 16,178 rows at 0,
      11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
      triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density
