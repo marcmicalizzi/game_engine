@@ -16,7 +16,8 @@
 // density under `renderer.textures.hit_floor` (W445): the level kept is never coarser than one a
 // pixel or a ray's hit asks for, on random triangles; the fixture's simplified rocks have a
 // density; the sampler takes no more taps than that density counts on; and the shader's floor is
-// that density's size and is on both widths taken from a hit, read out of its source.
+// that density's size, is no less than any edge's stretch and is on both widths taken from a hit,
+// read out of its source.
 #include "../src/texture_bound_state.h"
 
 #include <core/containers/vector.h>
@@ -713,7 +714,8 @@ struct V2 {
 V2 operator+(V2 a, V2 b) { return V2{a.u + b.u, a.v + b.v}; }
 V2 operator*(V2 a, f64 s) { return V2{a.u * s, a.v * s}; }
 
-// A seeded sequence of its own, so a failure is the same one on every machine.
+// A seeded sequence of its own, so a failure comes again; `over` calls the C library's pow, whose
+// last bits another toolchain may write otherwise.
 struct Dice {
   u64 state = 0;
   f64 unit() {
@@ -1149,6 +1151,44 @@ TEST_CASE("texture hit floor: the shader's floor is the density's and an eighth 
   };
   REQUIRE(asked(k_density_share / 64.0) < kept);  // the place shows an eighth
   CHECK(asked(share) == 2);
+}
+
+// **The shader's floor is no less than any edge's stretch.** Of a triangle the grid closes the
+// edges are all that bounds the floor (texel_density.cpp, `anisotropic_density`), and nothing else
+// holds the shader to them: `floor_per_unit` above is a copy, and no device case draws such a
+// triangle. So the lines are read out of the source, in their order: the mean, the larger of it and
+// each edge's squared stretch, and what is taken of that. It holds the text and not the arithmetic.
+TEST_CASE("texture hit floor: the shader's floor is no less than any edge's stretch") {
+  const std::string dir = shader_dir();
+  if (dir.empty()) return;
+  const std::vector<std::string> lines = read_lines(dir + "/hit_shade.slang");
+  const auto text_of = [&](std::size_t at) {
+    const std::size_t start = at < lines.size() ? lines[at].find_first_not_of(' ') : 0;
+    return at < lines.size() && start != std::string::npos ? lines[at].substr(start)
+                                                           : std::string();
+  };
+  const std::vector<std::vector<std::string>> runs = {
+      {"float hit_edge_stretch2(float3 edge, float2 uv) {",
+       "const float length2 = dot(edge, edge);",
+       "return length2 > 0.0 ? dot(uv, uv) / length2 : 0.0;"},
+      {"float mean2 = area2 > 0.0 ? (dot(u, u) + dot(v, v)) / area2 : 0.0;",
+       "mean2 = max(mean2, hit_edge_stretch2(a, h1));",
+       "mean2 = max(mean2, hit_edge_stretch2(b, h2));",
+       "mean2 = max(mean2, hit_edge_stretch2(b - a, h2 - h1));",
+       "least = footprint_m * sqrt(mean2 * k_hit_density_share) / instance.scale_max;"}};
+  for (const std::vector<std::string>& run : runs) {
+    INFO("after the line: " << run[0]);
+    u32 found = 0;
+    std::size_t first = 0;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+      if (text_of(i) != run[0]) continue;
+      ++found;
+      first = i;
+    }
+    REQUIRE(found == 1);
+    for (std::size_t k = 1; k < run.size(); ++k)
+      CHECK(text_of(first + k) == run[k]);
+  }
 }
 
 // **Every width taken from a ray's hit is floored**: `shade_hit`'s and the water's refraction's,

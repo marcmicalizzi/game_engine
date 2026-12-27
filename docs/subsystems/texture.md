@@ -1095,7 +1095,9 @@ ceiling and decides nothing ADR-0063 leaves open.
      keeps", over random triangles, a third of them closed by the grid, whose hit is the shader's
      formula written again in f64; the shader's own share, read out of its source and put where an
      eighth of the floor would ask finer than the level kept; that both widths taken from a hit are
-     floored, read there too; the sampler's taps; the simplified rocks. On a device
+     floored, read there too, as is that the floor takes in each edge's stretch (its text, not its
+     arithmetic); the sampler's taps; the simplified rocks. The shader's branch for three corners
+     on one place is in no case. On a device
      `texture_tests.cpp`, a stretched quad seen directly and in a mirror, which holds that the
      shader has the floor and not its size (the hit asks for level 5 where level 1 is kept);
      `mesh_texture_tests.cpp`, the simplified rocks from 40 km; and water's
