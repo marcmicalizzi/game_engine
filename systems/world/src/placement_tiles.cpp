@@ -496,10 +496,10 @@ void PlacementTiles::drawn_anew(TileBlock& block) noexcept {
   block.reform_handed = false;
 }
 
-// **What a tile the room refuses can draw** (W449; world.md, "A tile the room refuses draws what it
-// can"): the placements of its last build whose meshes the load made, which are resident for the
-// run whatever the room does. The test is `count_pairs`': a mesh under the scene's parts is the
-// load's and any other is the table's, which draws only once it is admitted. In the build's own
+// **What a tile can draw without its own meshes** (W449; world.md, "A tile the room refuses draws
+// what it can"): the placements of its last build whose meshes the load made, which are resident
+// for the run whatever the room does. The test is `count_pairs`': a mesh under the scene's parts is
+// the load's and any other is the table's, drawn only once it is admitted. In the build's own
 // order, its near placements by cell as the whole build's are, so the part of a build drawn before
 // (`yield_farthest`, split already) and of one made again (not split yet) are the same instances in
 // the same places, and a tile that gives its meshes up and is refused again hands nothing new.
@@ -908,7 +908,12 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
     wait = wait || !meshes_.resident(slot);
   wait = wait || !textures_ready(block);  // W170: resident meshes whose textures lack a level
   if (wait) {
-    if (!block.waiting) block.waiting_since = mesh_commits_;  // R223: from its first wait
+    if (!block.waiting) {
+      block.waiting_since = mesh_commits_;  // R223: from its first wait
+      // W449: and whether that began inside the outermost ring, as after a jump or at a start. A
+      // tile an observer comes to begins at the outermost, where its far form is what to draw.
+      block.waits_inside = ring_ != nullptr && u32{block.ring} + 1u < ring_->params().ring_count;
+    }
     block.waiting = true;
     if (block.held_instances.empty()) block.pairs = 0;  // it draws nothing meanwhile
   } else {
@@ -1139,7 +1144,7 @@ void PlacementTiles::recycle(u64 key, TileBlock&& block) {
   block.held_buildings = 0;
   block.waiting = false;
   block.starved = false;
-  block.partial = block.partial_stale = false;
+  block.partial = block.partial_stale = block.waits_inside = false;
   block.resident_buildings = 0;
   block.admitted = false;
   block.released = false;
@@ -1550,8 +1555,9 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
 // when neither is left the tile is the room's first withheld, and every tile after it in the order
 // is withheld with it, so the room goes to the nearest tiles whatever order they arrived in. A
 // tile whose meshes are all in draws its build from this commit on. **A refused tile that draws
-// nothing draws the part of its build that needs no room** (W449, `draw_resident`), and one that
-// drew before the build goes on drawing that, whole, as any waiting tile does.
+// nothing draws the part of its build that needs no room** (W449, `draw_resident`), as does one
+// whose wait began inside the outermost ring, and one that drew before the build goes on drawing
+// that, whole, as any waiting tile does.
 void PlacementTiles::admit_meshes() {
   stats_.mesh_waiting = 0;
   stats_.mesh_starved = 0;
@@ -1668,10 +1674,12 @@ void PlacementTiles::admit_meshes() {
       continue;
     }
     ++stats_.mesh_waiting;
-    // **The part of it that needs no room** (W449): from its first refusal with nothing to draw,
-    // and again when the build that part is of has moved on. Never for a tile that only waits: its
-    // meshes are on their way, and every arrival would be handed over twice.
-    if (block.partial ? block.partial_stale : refused && block.held_instances.empty())
+    // **The part of it that needs no room** (W449): with nothing to draw, from its first refusal or
+    // from a wait that began inside the outermost ring, and again when the build that part is of
+    // has moved on. Never for a tile that only waits and began at the outermost ring: its meshes
+    // are on their way, and every tile an observer comes to would be handed over twice.
+    const bool part = refused || block.waits_inside;
+    if (block.partial ? block.partial_stale : (part && block.held_instances.empty()))
       draw_resident(block);
     if (refused) {
       ++starved;

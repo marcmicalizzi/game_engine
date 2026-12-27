@@ -281,7 +281,8 @@ class PlacementTiles {
   // tile the room withholds (`PlacementTilesStats::mesh_starved`), as the pair budget's does.
   // **A tile the room refuses, or takes the meshes of, draws what it can** (W449): its placements
   // whose meshes the load made, and no other, until its own are in; so its far tile parks
-  // (`renderer::FarForestHandOff`) and only what the room has no place for is missing.
+  // (`renderer::FarForestHandOff`) and only what the room has no place for is missing. So does a
+  // tile that begins its wait inside the outermost ring, after a jump or at a start.
   void set_meshes(const TileMeshConfig& config, TileMeshSink sink, jobs::JobSystem* jobs = nullptr);
   const TileMeshes& meshes() const noexcept { return meshes_; }
   // **Where a budgeted update's tiles are built** (T131; world.md, "Builds off the frame's
@@ -548,13 +549,15 @@ class PlacementTiles {
     bool waiting = false;
     bool starved = false;  // waiting, and the mesh room refused it at the last commit
     // **What it draws is a part of a build** (W449): only the placements whose meshes the load made
-    // (`resident_of`), because the room refused the rest or took them for a nearer tile. Set by a
-    // refusal or a yield, kept while the tile waits — through the build after a yield and a wait
-    // the room has since ended, so nothing it draws goes out in between — and ended by `finalize`.
+    // (`resident_of`), because the room refused the rest or took them for a nearer tile, or they
+    // are on their way and the wait began inside the outermost ring (`waits_inside`). Set by any
+    // of the three, kept while the tile waits — through the build after a yield and a wait the room
+    // has since ended, so nothing it draws goes out in between — and ended by `finalize`.
     // `partial_stale`: the build it is a part of has been replaced or taken another ring's forms,
     // so the next commit takes the part again.
     bool partial = false;
     bool partial_stale = false;
+    bool waits_inside = false;  // its ring when the wait began was not the ring's outermost
     u64 waiting_since = 0;  // R223: `admit_meshes`' count when it began to wait (the band's bound)
     // The pair budget's memory of it (T131): drawn at the last commit; let go by the budget once
     // since it was held, and the commit it was let go at.

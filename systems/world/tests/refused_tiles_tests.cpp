@@ -5,10 +5,11 @@
 // a number of meshes, whatever their clusters, and the blocks of the last hand-over.
 //
 // What the cases hold: a refused tile draws its posts, in the build's order, and not its rock, and
-// so does a tile that gives its rock up to a nearer one, in the commit that takes it; neither hands
-// a new version while nothing changes; a ring change meanwhile draws the new ring's forms, built
-// again or rewritten in place; when the room grows the tail is the one a room never full holds, and
-// no tile goes dark on the way; a room never full hands what it handed; the figures and the warning
+// so does a tile that gives its rock up to a nearer one, in the commit that takes it, and one whose
+// wait for its rock begins inside the outermost ring, where one that begins at the outermost is
+// handed once, whole; none hands a new version while nothing changes; a ring change meanwhile draws
+// the new ring's forms, built again or rewritten in place; when the room grows the tail is the one
+// a room never full holds, and no tile goes dark on the way; a room never full hands what it handed; the figures and the warning
 // say where the refused tiles are; and the far forest's hand-off parks their far tiles.
 #include <core/json/json.h>
 #include <core/log/log.h>
@@ -550,9 +551,9 @@ TEST_CASE("refused tiles: when the room grows the tail is the one a room never f
   }
 }
 
-// The rule is the refused tile's alone. A tile whose rock is only on its way draws nothing until it
-// is in, as it always has, and is then handed once: a version a build, which is what the consumer
-// gave before a refused tile drew anything.
+// A tile whose rock is only on its way, and which came in at the outermost ring (here the one
+// ring), draws nothing until it is in, as it always has, and is then handed once: a version a
+// build, which is what the consumer gave before a refused tile drew anything.
 TEST_CASE("refused tiles: a room that is never full hands each tile once, whole") {
   const test::TempDir tmp{"engine_world_refused_never"};
   const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
@@ -586,6 +587,136 @@ TEST_CASE("refused tiles: a room that is never full hands each tile once, whole"
   for (const Host::Block& b : s.host.blocks)
     newest = b.version > newest ? b.version : newest;
   REQUIRE(s.stats().tiles_built == 9u + 3u + 3u);  // the fill, and three tiles a step east
+  CHECK(newest == s.stats().tiles_built);
+  CHECK(s.host.violations == 0u);
+}
+
+// The third way to hold nothing: no refusal, but a wait that begins where the tile is near, as
+// after a jump. Such a tile draws its posts while its rock is built, and is handed a second time,
+// whole. The outermost ring's tiles, which begin where a far form is the right thing to draw, are
+// handed once, in this jump as anywhere.
+TEST_CASE("refused tiles: a wait that begins inside the outermost ring draws what the load made") {
+  const test::TempDir tmp{"engine_world_refused_jump"};
+  const renderer::SceneData scene = scene_of(tmp, {k_with_rock, k_posts_alone});
+  RingParams rings = two_rings();
+  rings.radius[0] = 1.5f;  // nine tiles inside, and the outer ring's round them
+  Stage all(scene, rings, 64);  // whole updates, where no tile ever waits
+  all.step(at(4, 0));
+  REQUIRE(all.stats().mesh_waiting == 0u);
+  REQUIRE(all.placements.meshes().stats().refused == 0u);
+
+  Stage s(scene, rings, 64, 1);  // one rock a budgeted commit
+  s.step(at(-6, 0));
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  const u32 held = s.world.ring().active_count();
+  const u64 built = s.stats().tiles_built;
+  Vector<u64> inside;  // the tiles seen drawing their posts alone
+  Vector<u64> whole;   // and those seen whole, each with the version it was first seen whole at
+  Vector<u64> whole_version;
+  const auto listed = [](const Vector<u64>& keys, u64 key) {
+    for (const u64 k : keys)
+      if (k == key) return true;
+    return false;
+  };
+  u32 waited = 0;
+  for (u32 k = 0; k < 256 && (k == 0 || whole.size() < held); ++k) {
+    s.step(at(4, 0), 64);  // ten tiles east: none of these was held before
+    waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
+    for (const Host::Block& b : s.host.blocks) {
+      const TileCoord t = tile_of_key(b.key);
+      INFO("tile " << t.x << " " << t.z << " after " << k);
+      if (rocks_in(b) == 0u) {
+        CHECK(b.ring == 0u);  // no outermost tile is handed before it is whole
+        CHECK(b.instances.size() == k_posts_a_tile);
+        CHECK_FALSE(listed(whole, b.key));
+        if (!listed(inside, b.key)) inside.push_back(b.key);
+        continue;
+      }
+      CHECK(b.instances.size() == k_whole_tile);
+      if (listed(whole, b.key)) continue;
+      whole.push_back(b.key);
+      whole_version.push_back(b.version);
+    }
+    // From the first commit that has their builds, all nine draw.
+    if (k == 0) {
+      REQUIRE(s.stats().tiles_built == built + held);
+      each_of_nine(4, [&](TileCoord t) { CHECK(s.host.block(t) != nullptr); });
+    }
+  }
+  REQUIRE(waited != 0u);  // the premise: rocks came later than their tiles, and none was refused
+  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(whole.size() == held);
+  CHECK(inside.size() >= 8u);  // the nine, but for one whose rock may come in its first commit
+  CHECK(inside.size() <= 9u);
+  // The same tail, each tile whole; a version a build, and one more for each tile handed early.
+  s.step(at(4, 0));
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  REQUIRE(s.host.blocks.size() == all.host.blocks.size());
+  u64 newest = 0;
+  for (u32 k = 0; k < s.host.blocks.size(); ++k) {
+    const Host::Block& b = s.host.blocks[k];
+    CHECK(b.key == all.host.blocks[k].key);
+    same_text(s.host.said(b), all.host.said(all.host.blocks[k]));
+    newest = b.version > newest ? b.version : newest;
+    for (u32 w = 0; w < whole.size(); ++w)
+      if (whole[w] == b.key) CHECK(b.version == whole_version[w]);
+  }
+  CHECK(newest == s.stats().tiles_built + inside.size());
+  CHECK(s.host.violations == 0u);
+}
+
+// What a walker pays: every tile an observer comes to begins its wait at the outermost ring, so it
+// is handed once and whole, and the versions over the walk are one a build, which is what the
+// consumer gave before. The posts have no ring forms here, so a ring change makes no version.
+TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed once, whole") {
+  const test::TempDir tmp{"engine_world_refused_walk"};
+  renderer::SceneData scene = scene_of(tmp, {k_with_rock});
+  scene.ring_forms.meshes[k_post].active = false;
+  Stage s(scene, two_rings(), 64, 1);  // one rock a budgeted commit
+  s.step(at(0, 0));                    // a whole first fill
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  const u64 built = s.stats().tiles_built;
+  const auto ring_at = [&](i32 x, i32 z) { return s.world.ring().ring_of(TileCoord{x, z}); };
+  constexpr i32 k_side = 13;  // the box of tiles looked at: x from -3 to 9, z from -3 to 3
+  u8 before[7][k_side] = {};
+  u32 waited = 0;
+  u32 came = 0;
+  u64 newest = 0;
+  const auto handed_whole = [&] {
+    for (const Host::Block& b : s.host.blocks) {
+      const TileCoord t = tile_of_key(b.key);
+      INFO("tile " << t.x << " " << t.z);
+      CHECK(b.instances.size() == 2u + k_rocks_a_tile);
+      CHECK(rocks_in(b) == k_rocks_a_tile);
+      newest = b.version > newest ? b.version : newest;
+    }
+  };
+  handed_whole();
+  for (u32 k = 1; k <= 24; ++k) {
+    for (i32 z = 0; z < 7; ++z)
+      for (i32 x = 0; x < k_side; ++x)
+        before[z][x] = ring_at(x - 3, z - 3);
+    s.step(at(0.25 * static_cast<f64>(k), 0), 64);
+    // The premise: every tile the walk comes to comes in at the outermost of the two rings.
+    for (i32 z = 0; z < 7; ++z) {
+      for (i32 x = 0; x < k_side; ++x) {
+        if (before[z][x] != k_inactive || ring_at(x - 3, z - 3) == k_inactive) continue;
+        REQUIRE(ring_at(x - 3, z - 3) == 1u);
+        ++came;
+      }
+    }
+    waited += s.stats().mesh_waiting != 0u ? 1u : 0u;
+    handed_whole();
+  }
+  s.step(at(6, 0));
+  handed_whole();
+  // And: tiles waited on the way, none was refused, and each one that came was built once.
+  REQUIRE(came != 0u);
+  REQUIRE(waited != 0u);
+  REQUIRE(s.placements.meshes().stats().refused == 0u);
+  REQUIRE(s.stats().mesh_waiting == 0u);
+  REQUIRE(s.stats().reformed == 0u);
+  REQUIRE(s.stats().tiles_built == built + came);
   CHECK(newest == s.stats().tiles_built);
   CHECK(s.host.violations == 0u);
 }
