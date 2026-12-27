@@ -1525,6 +1525,9 @@ void Validator::check_attachments() {
 void Validator::check_mechanics() {
   // A unilateral attachment's node reacts along the target's normal only while it touches it.
   constexpr f64 k_contact_m = 1.0e-4;
+  // SOURCE-OWED: the force, newtons, below which a contact's pull is noise. No source read gives
+  // one, so it is zero, every pull is reported, and nothing fails on it.
+  constexpr f64 k_pull_floor_n = 0.0;
   enum : u8 { k_free, k_sliding, k_contact, k_held, k_no_geometry };
   const char* class_names[] = {"free", "sliding", "contact", "held", "no_target_geometry"};
   // Surfaces a sliding or unilateral attachment slides on, built once.
@@ -2120,6 +2123,30 @@ void Validator::check_mechanics() {
       f64 weight_max = 0.0;
       f64 reaction_max = 0.0;
       f64 total_weight = 0.0;
+      // A unilateral contact's reaction has a sign: it can press its node into the tissue and it
+      // cannot pull. Which side of its target a node's tissue is on is read from the cells — toward
+      // the mean centroid of the linear cells the node is a corner of — because a target surface
+      // need not be wound to face the region. The reaction is still removed either way, so the
+      // gap's numbers are what they were; a tensile one is counted and named beside them.
+      Vector<D3> toward(n);
+      Vector<u32> incident(n, 0);
+      for (u32 t = 0; t < linear_count; ++t) {
+        const u32* v = region.tets.data() + 4 * t;
+        bool any = false;
+        for (u32 k = 0; k < 4; ++k)
+          any = any || unilateral[v[k]] != 0;
+        if (!any) continue;
+        const D3 centroid = (x[v[0]] + x[v[1]] + x[v[2]] + x[v[3]]) * 0.25;
+        for (u32 k = 0; k < 4; ++k) {
+          toward[v[k]] = toward[v[k]] + centroid;
+          ++incident[v[k]];
+        }
+      }
+      u32 contact_nodes = 0;
+      u32 tensile_nodes = 0;
+      u32 sideless_nodes = 0;
+      u32 tensile_node = query::k_none;
+      f64 tensile_max = 0.0;
       for (u32 i = 0; i < n; ++i) {
         const f64 mass = lumped_volume_density[i] - load.medium_density_kg_m3 * lumped_volume[i];
         total_weight += mass * query::length(gravity);
@@ -2141,6 +2168,26 @@ void Validator::check_mechanics() {
             g = g - q.normal * reaction;
             reaction_max = std::max(reaction_max, std::fabs(reaction));
             c = unilateral[i] == 0 ? k_sliding : k_contact;
+            if (unilateral[i] != 0) {
+              ++contact_nodes;
+              const f64 side =
+                  incident[i] == 0
+                      ? 0.0
+                      : query::dot(q.normal,
+                                   toward[i] * (1.0 / static_cast<f64>(incident[i])) - x[i]);
+              // The reaction on the node is `reaction` along the target's normal (it balances
+              // the gradient), so along the direction into the tissue it is this.
+              const f64 press = side > 0.0 ? reaction : -reaction;
+              if (side == 0.0) {
+                ++sideless_nodes;
+              } else if (press < -k_pull_floor_n) {
+                ++tensile_nodes;
+                if (-press > tensile_max || tensile_node == query::k_none) {
+                  tensile_max = -press;
+                  tensile_node = i;
+                }
+              }
+            }
           }
         }
         const f64 norm = query::length(g);
@@ -2192,6 +2239,25 @@ void Validator::check_mechanics() {
       terms.set("weight_max_n", number(weight_max));
       terms.set("sliding_reaction_max_n", number(reaction_max));
       e.set("terms", std::move(terms));
+      if (contact_nodes > 0) {
+        JsonValue contact = JsonValue::object();
+        contact.set("nodes", JsonValue(contact_nodes));
+        contact.set("tensile_nodes", JsonValue(tensile_nodes));
+        contact.set("tensile_max_n", number(tensile_max));
+        contact.set("tensile_floor_n", number(k_pull_floor_n));
+        contact.set("tensile_witness_node",
+                    tensile_node == query::k_none ? JsonValue::null() : JsonValue(tensile_node));
+        contact.set("nodes_without_a_side", JsonValue(sideless_nodes));
+        if (tensile_node != query::k_none) {
+          char buffer[200];
+          std::snprintf(buffer, sizeof(buffer),
+                        "state %s: node %u is held on its unilateral target by a tensile "
+                        "reaction of %.4g N (%u of %u contact nodes are)",
+                        s.name.c_str(), tensile_node, tensile_max, tensile_nodes, contact_nodes);
+          contact.set("tensile_witness", JsonValue(std::string(buffer)));
+        }
+        e.set("unilateral_contact", std::move(contact));
+      }
       e.set("weight_n", number(total_weight));
       e.set("energy_bulk_j", number(energies.bulk));
       e.set("energy_edge_j", number(energies.edge));
@@ -2770,7 +2836,8 @@ void Validator::check_skin_and_depth() {
       ValidationRow& r =
           row("cover.report", subject, Severity::info,
               "reported: total cover = declared layer + excess - deficit, all on the "
-              "roof's area; cover over local tissue thickness; the roof-fit residual",
+              "roof's area; its ripple, greatest less least, against no limit; cover over local "
+              "tissue thickness; the roof-fit residual",
               "one sampling measure throughout: the roof's own dense area");
       JsonValue cover = JsonValue::object();
       cover.set("roof_area_m2", number(area_total));
@@ -2784,6 +2851,11 @@ void Validator::check_skin_and_depth() {
       cover.set(
           "split_residual_ml",
           number((cover_volume - (budget->cover_target_m * area_total + excess - deficit)) * k_ml));
+      // SOURCE-OWED: how much a cover may ripple. No source read gives a limit, so there is none
+      // here: the peak to peak of the nearest distance to the skin is reported and gates nothing.
+      cover.set("ripple_mm",
+                number((percentile(cover_nearest, 1.0) - percentile(cover_nearest, 0.0)) * k_mm));
+      cover.set("ripple_limit_mm", JsonValue::null());
       cover.set("cover_over_tissue", stats(ratio, 1.0));
       cover.set("roof_fit_residual_mm", stats(residual, k_mm));
       cover.set("worst_residual_at", JsonValue(xyz(cap_d[worst_residual_vertex])));
@@ -3529,10 +3601,56 @@ void validate_tissue(const TissueFile& file, const ValidateOptions& options, Tis
   validator.run();
 }
 
+u32 regions_not_checked(const TissueReport& report) noexcept {
+  u32 out = 0;
+  for (const RegionReach& r : report.reach)
+    out += r.checked() ? 0u : 1u;
+  return out;
+}
+
+std::string not_checked_text(const TissueReport& report) {
+  u64 nodes = 0;
+  u64 nodes_total = 0;
+  std::string names;
+  for (const RegionReach& r : report.reach) {
+    nodes_total += r.nodes;
+    if (r.checked()) continue;
+    nodes += r.nodes;
+    std::string why = r.why;
+    if (r.nodes_past > 0)
+      why = std::to_string(r.nodes_past) + " of its " + std::to_string(r.nodes) +
+            " nodes too far from the origin";
+    names += (names.empty() ? "" : ", ") + r.region + " (" + why + ")";
+  }
+  if (names.empty()) return {};
+  return "not checked: the thickness of " + std::to_string(regions_not_checked(report)) + " of " +
+         std::to_string(report.reach.size()) + " regions, " + std::to_string(nodes) + " of " +
+         std::to_string(nodes_total) + " nodes: " + names;
+}
+
 JsonValue rows_json(const TissueReport& report) {
   JsonValue out = JsonValue::object();
   out.set("errors", JsonValue(report.errors));
   out.set("warnings", JsonValue(report.warnings));
+  u64 nodes = 0;
+  u64 nodes_total = 0;
+  JsonValue names = JsonValue::array();
+  JsonValue reasons = JsonValue::array();
+  for (const RegionReach& r : report.reach) {
+    nodes_total += r.nodes;
+    if (r.checked()) continue;
+    nodes += r.nodes;
+    names.push_back(JsonValue(r.region));
+    reasons.push_back(JsonValue(r.why));
+  }
+  JsonValue not_checked = JsonValue::object();
+  not_checked.set("regions", JsonValue(regions_not_checked(report)));
+  not_checked.set("regions_total", JsonValue(static_cast<u64>(report.reach.size())));
+  not_checked.set("nodes", JsonValue(nodes));
+  not_checked.set("nodes_total", JsonValue(nodes_total));
+  not_checked.set("names", std::move(names));
+  not_checked.set("reasons", std::move(reasons));
+  out.set("not_checked", std::move(not_checked));
   JsonValue rows = JsonValue::array();
   for (const ValidationRow& r : report.rows) {
     JsonValue e = JsonValue::object();
