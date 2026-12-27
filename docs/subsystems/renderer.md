@@ -3485,8 +3485,7 @@ zero inside a triangle.
 
 ### The indirect highlight's own occlusion
 
-Roadmap R458, first stage (2026-12-24; **its cases without a device pass, and no card has drawn it
-yet**); off. With
+Roadmap R458, first stage (2026-12-24; its cases pass, the two on a card since 2026-12-27); off. With
 `renderer.ambient.highlight` on, the highlight's share of the indirect term stops following the
 diffuse's: it reads the ambient along its lobe's own direction, between the reflected view and the
 normal by roughness, and an occlusion map takes from it the part of that lobe the crease hides. The
@@ -3511,8 +3510,8 @@ pixel pays two more evaluations of the ambient, two square roots and two logarit
 of the occlusion map where it has one. The switch is read when the pipelines are chosen, so it is set
 before the renderer is made.
 
-**Under a film of water** (roadmap R540, 2026-12-27; written by reading, no card has drawn it). The
-film's mirror stands in place of its share of the ground's highlight
+**Under a film of water** (roadmap R540, 2026-12-27; its card case green, not yet seen red without the
+mend). The film's mirror stands in place of its share of the ground's highlight
 ([the swash](water.md#the-swash)), and the resolve went on taking out the light about the normal after
 this switch had put the light along the lobe in: under a sky brighter than the ground, wet ground lost
 more than it held and came out too dark. It takes out what the pixel holds now, whatever light that is:
