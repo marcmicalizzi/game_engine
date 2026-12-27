@@ -242,6 +242,9 @@ class TiledArea {
   /// Falls land in this area: makes the planes their water and momentum are laid in. Called before
   /// the first tick; an area no fall lands in keeps none and steps the arithmetic it stepped.
   void accept_feet();
+  /// A fall leaves over all of the area's own edge on `side` and reads there, every tick, what
+  /// `lip_out_m3` says: no tile on that edge is slow from here on (W436, `can_slow`).
+  void accept_lip(u32 side);
   /// Lands `foot` (its cells in the area's own index) in the coming finish_tick, a rate over
   /// `tick_s`. Feet that share a cell must be landed in one order (tick_falls takes them by id). A
   /// cell whose tile sleeps takes nothing: `asleep_share` says how much of a foot that is. False,
@@ -305,10 +308,13 @@ class TiledArea {
   /// stands behind them until the run closes.
   bool slow(u32 tile) const noexcept { return tiles_[tile].slow; }
   u32 slow_count() const noexcept { return slow_count_; }
+  /// The awake tiles the last tick called unobserved that may not be slow, and so took every
+  /// sub-step: what the setting did not save there. 0 with the setting off.
+  u32 kept_fast_count() const noexcept { return kept_fast_count_; }
   /// Whether a tile may: awake, at the area's own cell and beside no coarse tile, two cells or more
   /// each way, on no edge of the area but a wall or an outflow-only bank (the ends of a reach pass
-  /// what others read a tick), in an area no fall lands in, and with `TileRanges::slow_ticks` over
-  /// 1.
+  /// what others read a tick) and on no fall's lip, in an area no fall lands in, and with
+  /// `TileRanges::slow_ticks` over 1.
   bool can_slow(u32 tile) const noexcept;
   /// Makes a tile slow, or steps it with the rest again; an open run is closed first. begin_tick
   /// does this by TileTick::unobserved; the cases do it by hand. It allocates, as a wake does.
@@ -320,8 +326,10 @@ class TiledArea {
   /// The water that has crossed into the slow tiles from the others in the open run and is not in
   /// their cells yet, m^3 (out counts negative); 0 with no run open.
   f64 crossing_m3() const noexcept;
-  /// Closes an open run: every tile stands at one time after it. Everything that reads or changes a
-  /// tile as a whole does this first (a check, a wake, a retirement, a change of level or of rate).
+  /// Closes an open run: every tile stands at one time after it. A check, a wake, a retirement, a
+  /// change of level or of rate and `page_depth`, which is a write, do this first. **Nothing that
+  /// only reads calls it**: when a run closes would then depend on who looked, and the bytes with
+  /// it. A reader takes the cells as they stand, `behind_s` and `crossing_m3` old.
   void catch_up() {
     if (owed_s_ > 0.0) close_run();
   }
@@ -475,6 +483,8 @@ class TiledArea {
   // the ticks in it; the length the slow tiles' own grids allow; and the fastest speeds along x and
   // along y over their cells and over the cells beside them, at every sub-step of the run.
   u32 slow_count_ = 0;
+  u32 kept_fast_count_ = 0;  // awake tiles called unobserved that may not be slow, last tick
+  bool lip_[4] = {};         // the area's own edges a fall leaves over (accept_lip)
   f64 owed_s_ = 0.0;
   u64 run_substeps_ = 0;
   u32 run_ticks_ = 0;

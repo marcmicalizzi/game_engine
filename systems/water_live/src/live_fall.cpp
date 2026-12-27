@@ -119,6 +119,7 @@ bool LiveFall::create(const LiveFallDesc& desc, std::string* error) {
   }
   deep_foot_ = foot_depth_m_ >= water_state::plunge_pool_depth_m(desc.drop_m, critical_depth);
   desc.lower->accept_feet();
+  desc.upper->accept_lip(desc.side);
   account_ = {};
   landed_m3_ = 0.0;
   resting_s_ = 0.0;

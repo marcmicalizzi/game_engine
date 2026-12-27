@@ -133,6 +133,9 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   coarse_count_ = 0;
   kept_fine_count_ = 0;
   slow_count_ = 0;
+  kept_fast_count_ = 0;
+  for (bool& lip : lip_)
+    lip = false;
   owed_s_ = 0.0;
   run_substeps_ = 0;
   run_ticks_ = 0;
@@ -719,8 +722,8 @@ void TiledArea::load_grid(u32 tile) {
       const u32 ax = t.gx0 + x;
       const u32 ay = t.gy0 + y;
       const u32 owner = tile_of(ax, ay);
-      if (owner != tile && (!tiles_[owner].awake || tiles_[owner].coarse ||
-                            (t.slow && !tiles_[owner].slow))) {
+      if (owner != tile &&
+          (!tiles_[owner].awake || tiles_[owner].coarse || (t.slow && !tiles_[owner].slow))) {
         // A halo's corner over a sleeping diagonal tile: read by no cell of this tile. Over a
         // coarse tile the page is older than its cells inside an advance (W195): a corner stays
         // dry, so no sub-step is held to it, and a side is laid by lay_coarse_halo below. A slow

@@ -44,8 +44,9 @@ bool TiledArea::can_slow(u32 tile) const noexcept {
                                       desc_.edges.north};
   for (u32 side = 0; side < 4; ++side) {
     if (coarse_neighbour(tile, side)) return false;
-    if (on_edge(tile, side) && kinds[side] != water_state::Edge::closed &&
-        kinds[side] != water_state::Edge::outflow)
+    if (!on_edge(tile, side)) continue;
+    if (lip_[side]) return false;
+    if (kinds[side] != water_state::Edge::closed && kinds[side] != water_state::Edge::outflow)
       return false;
   }
   return true;
@@ -72,13 +73,25 @@ bool TiledArea::set_slow(u32 tile, bool to_slow) {
   return true;
 }
 
-// A tile's rate by the caller's set alone, so a replay of the ticks takes the same steps.
+// A tile's rate by the caller's set alone, so a replay of the ticks takes the same steps. A tile of
+// the set that may not be slow is counted: the set asked for it and does not get it.
 void TiledArea::set_rates(std::span<const u8> unobserved) {
+  kept_fast_count_ = 0;
   for (u32 i = 0; i < tile_count(); ++i) {
     if (!tiles_[i].awake) continue;
     const bool wanted = i < unobserved.size() && unobserved[i] != 0;
-    set_slow(i, wanted && can_slow(i));
+    const bool may = wanted && can_slow(i);
+    if (wanted && !may) ++kept_fast_count_;
+    set_slow(i, may);
   }
+}
+
+// A fall reads what its lip lets out at the end of every tick, and a run hands that over only when
+// it closes: all at once, or, closed as a tick begins, before the tick's own sum is started.
+void TiledArea::accept_lip(u32 side) {
+  lip_[side] = true;
+  for (u32 i = 0; i < tile_count() && slow_count_ != 0; ++i)
+    if (tiles_[i].slow && on_edge(i, side)) set_slow(i, false);
 }
 
 bool TiledArea::slow_neighbour(u32 tile, u32 side) const noexcept {
@@ -232,8 +245,9 @@ bool TiledArea::close_run() {
       in.edge_faces[e].first = is_x_side(e) ? r.y0 - t.gy0 : r.x0 - t.gx0;
     }
     const f64 taken = t.grid->step(in, owed_s_);
-    // open_run read the limit from this same state and these inputs.
-    ENGINE_ASSERT(!(taken > 0.0) || taken == owed_s_, "water_live: a run longer than its limit");
+    // open_run read the limit from this same state and these inputs. A shorter step would lose the
+    // rest of what the neighbours sent, so it is held in every build.
+    ENGINE_VERIFY(!(taken > 0.0) || taken == owed_s_, "water_live: a run longer than its limit");
     stepped = stepped && taken > 0.0;
   }
   for (u32 i = 0; i < tile_count(); ++i) {

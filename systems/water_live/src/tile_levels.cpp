@@ -39,7 +39,8 @@ tunables::Int g_slow_ticks{
     "water_live.tiles.slow_ticks", 1, 1, 30,
     "The most ticks one step of a tile nobody observes may span (W436): fewer where its water "
     "allows no more, and never past a check's tick, every 30th; read when an area's tiles are "
-    "made; 1 (the default): every tile steps every tick"};
+    "made; 1 (the default): every tile steps every tick. No host says yet which tiles nobody "
+    "observes, so setting this alone changes nothing"};
 
 bool is_x_side(u32 side) noexcept { return side == k_edge_west || side == k_edge_east; }
 

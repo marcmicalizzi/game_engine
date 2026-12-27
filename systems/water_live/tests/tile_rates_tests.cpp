@@ -6,6 +6,7 @@
 // refused, and that with the setting off no byte moves.
 
 #include <core/memory/memory.h>
+#include <systems/water_live/live_fall.h>
 #include <systems/water_live/tiles.h>
 
 #include <doctest/doctest.h>
@@ -170,6 +171,9 @@ TEST_CASE("water_live: water crossing seams to slow tiles is neither made nor lo
   CHECK(std::fabs(tiles.volume_m3() - expect) <=
         rounding_bound(a.substeps, 0, 2u * 128u * 128u, expect));
   CHECK(under_zero == 0u);
+  // The solver sets a cell it overdrew to zero and books the water as rounding, so that sum, and
+  // not the depth's sign, is what says no slow cell gave more than it held.
+  CHECK(std::fabs(a.roundoff_m3) <= rounding_bound(a.substeps, 0, 2u * 128u * 128u, expect));
   CHECK(a.source_m3 > 0.0);
   CHECK(a.edge_out_m3 == 0.0);
   CHECK(a.seam_out_m3 == 0.0);
@@ -237,7 +241,53 @@ TEST_CASE("water_live: a tile that changes its rate with a run open keeps the wa
   }
   CHECK(done == 7u);
   CHECK(cells_under_zero(tiles, 128, 128) == 0u);
+  CHECK(std::fabs(tiles.account().roundoff_m3) <=
+        rounding_bound(tiles.account().substeps, 480, 2u * 128u * 128u,
+                       tiles.account().woken_m3 + tiles.account().source_m3));
   CHECK(tiles.account().run_substeps > tiles.account().runs);
+}
+
+TEST_CASE("water_live: a slow tile's run is held to the ghosts of its seam with a sleeping one") {
+  // Two tiles of still water 0.1 m deep. The first wakes, its water is lowered to 0.05 m, and it is
+  // made slow; the second sleeps, so the seam is a stage edge at the baked level. The cells alone
+  // allow 0.45 x 0.25 / (2 x 0.700) = 80 ms, four ticks. The ghost outside the seam stands 0.1 m
+  // deep and moves in at 2 (0.990 - 0.700) = 0.580 m/s (the cell's outgoing characteristic kept),
+  // so its speed is 1.571 m/s and the length 0.45 x 0.25 / (1.571 + 0.700) = 49.5 ms: two ticks,
+  // and never three, which are 50. The water that comes in keeps the characteristic, so the
+  // ghost's speed stays what it is, and the cells' along the seam can only shorten the length, at
+  // most to 0.45 x 0.25 / (1.571 + 0.990) = 43.9 ms: two ticks still.
+  DomainDesc d = area_of(128, 8);
+  d.depth_m.assign(d.depth_m.size(), 0.1);
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, ticks_of(8), &error), error);
+  tiles.wake(0, TileWake::event);
+  for (f64& h : tiles.page_depth(0))
+    h = 0.05;
+  REQUIRE(tiles.set_slow(0, true));
+  const f64 start = tiles.volume_m3();
+  const f64 inside = std::sqrt(k_g * 0.05);
+  const f64 outside = std::sqrt(k_g * 0.1);
+  const f64 limit = k_cfl * k_cell / (2.0 * (outside - inside) + outside + inside);
+  REQUIRE(limit > 2.0 * k_tick_s);
+  REQUIRE(limit < 3.0 * k_tick_s);
+  for (u32 k = 0; k < 120; ++k) {
+    INFO("tick " << k);
+    CHECK(tiles.advance(k_tick_s) == 1u);
+    // A run left open has room for one more tick.
+    const f64 next = tiles.behind_s() > 0.0 ? tiles.behind_s() + k_tick_s : 0.0;
+    CHECK(next <= limit);
+    const water_live::TileAccount& a = tiles.account();
+    CHECK(std::fabs(held(tiles) - (start - a.seam_out_m3 + a.roundoff_m3)) <=
+          rounding_bound(a.substeps, 0, 128u * 8u, start - a.seam_out_m3));
+  }
+  const water_live::TileAccount& a = tiles.account();
+  CHECK(a.runs == 60u);
+  CHECK(a.run_substeps == 120u);
+  // Water came in over the seam, 0.05 m deeper outside it, and the slow tile's own step took it.
+  CHECK(a.seam_out_m3 < -0.1);
+  CHECK(a.edge_out_m3 == 0.0);
+  CHECK(tiles.crossing_m3() == 0.0);
 }
 
 TEST_CASE("water_live: with the interval at one tick no tile is slow and no byte moves") {
@@ -272,6 +322,7 @@ TEST_CASE("water_live: with the interval at one tick no tile is slow and no byte
   CHECK(observed.can_slow(1));
   for (const TiledArea* a : {&before, &off, &observed}) {
     CHECK(a->slow_count() == 0u);
+    CHECK(a->kept_fast_count() == 0u);
     CHECK(a->account().slowed == 0u);
     CHECK(a->account().runs == 0u);
     CHECK(a->account().cell_steps == a->account().substeps * 192u * 8u);
@@ -506,6 +557,7 @@ TEST_CASE("water_live: which tiles may be slow, and that a tick's set alone make
   tiles.tick(t);
   CHECK(tiles.slow(1));
   CHECK(tiles.slow_count() == 1u);
+  CHECK(tiles.kept_fast_count() == 2u);  // the two ends, asked for and refused
   CHECK(tiles.behind_s() > 0.0);
   // What writes a tile's cells finds them at this tick.
   CHECK(tiles.page_depth(1).size() == 64u * 8u);
@@ -514,12 +566,48 @@ TEST_CASE("water_live: which tiles may be slow, and that a tick's set alone make
   t.unobserved = {};
   tiles.tick(t);
   CHECK(tiles.slow_count() == 0u);
+  CHECK(tiles.kept_fast_count() == 0u);  // nobody is asked for: nobody is refused
   CHECK(tiles.behind_s() == 0.0);
   // A fall lands on cells that stand at its tick: an area that takes one has no slow tile.
   REQUIRE(tiles.set_slow(1, true));
   tiles.accept_feet();
   CHECK_FALSE(tiles.slow(1));
   CHECK_FALSE(tiles.can_slow(1));
+  t.tick = 3;
+  t.unobserved = nobody;
+  tiles.tick(t);
+  CHECK(tiles.kept_fast_count() == 3u);
+  // A fall reads its lip at the end of every tick. Until one is made over it an outflow-only bank
+  // refuses nothing; from then on the lip's tiles, here all three along the north side, keep the
+  // tick, one already slow among them, and a tile behind them does not.
+  DomainDesc above = area_of(192, 72);
+  above.depth_m.assign(above.depth_m.size(), 0.1);
+  above.edges.north = water_state::Edge::outflow;
+  TiledArea upper;
+  make(upper, above, ticks_of(4));
+  REQUIRE(upper.tile_count() == 6u);
+  REQUIRE(upper.set_slow(1, true));
+  REQUIRE(upper.set_slow(4, true));
+  DomainDesc below = area_of(24, 12);
+  below.depth_m.assign(below.depth_m.size(), 1.5);
+  TiledArea lower;
+  make(lower, below, TileRanges{});
+  water_live::LiveFallDesc over;
+  over.id = 1;
+  over.upper = &upper;
+  over.side = water_live::k_edge_north;
+  over.lower = &lower;
+  over.cells.push_back(30u);
+  over.drop_m = 10.0;
+  over.width_m = 48.0;
+  over.solved_m3s = 1.0;
+  over.direction_z = 1.0;
+  water_live::LiveFall fall;
+  REQUIRE_MESSAGE(fall.create(over, &error), error);
+  CHECK(upper.slow(1));
+  CHECK_FALSE(upper.slow(4));
+  for (u32 i = 0; i < 6; ++i)
+    CHECK(upper.can_slow(i) == (i < 3));
   // A tile one cell wide has a seam and a wall on the same cell, which the limit's proof leaves
   // out; a tile at twice the cell, and one beside it, keep the tick.
   DomainDesc sliver = area_of(193, 8);
@@ -539,7 +627,8 @@ TEST_CASE("water_live: the same ticks make the same tiles slow and leave the sam
   // Shallow water let go over four tiles, the caller's set changing twice while it moves; the ticks
   // again give the same state and account. A check's tick leaves no tile behind, and a tick that
   // wakes, retires or changes no rate allocates nothing with a slow tile awake and its runs open
-  // and closed inside it.
+  // and closed inside it. Every tile of the first area is read after every tick and nothing of the
+  // second, and the bytes are the same: a reader closes no run.
   DomainDesc d = area_of(256, 16);
   d.manning = 0.03;
   for (u32 i = 0; i < d.bed_m.size(); ++i)
@@ -550,6 +639,8 @@ TEST_CASE("water_live: the same ticks make the same tiles slow and leave the sam
   u64 steady_allocations = 0;
   u64 steady_with_slow = 0;
   u32 behind_at_check = 0;
+  u32 read_behind = 0;
+  u32 bad_reads = 0;
   for (TiledArea& tiles : runs) {
     std::string error;
     REQUIRE_MESSAGE(tiles.create(d, ticks_of(4), &error), error);
@@ -566,6 +657,11 @@ TEST_CASE("water_live: the same ticks make the same tiles slow and leave the sam
       const u64 before = mem::allocations_on_thread();
       tiles.tick(t);
       const u64 made = mem::allocations_on_thread() - before;
+      if (&tiles == &runs[0]) {
+        read_behind += tiles.behind_s() > 0.0 ? 1u : 0u;
+        bad_reads += cells_under_zero(tiles, 256, 16);
+        bad_reads += std::isfinite(held(tiles)) ? 0u : 1u;
+      }
       if (k % water_live::k_check_ticks == 0) behind_at_check += tiles.behind_s() > 0.0 ? 1u : 0u;
       if (a.wakes + a.retires + a.slowed + a.resumed != changes) continue;
       steady_allocations += made;
@@ -582,6 +678,8 @@ TEST_CASE("water_live: the same ticks make the same tiles slow and leave the sam
   CHECK(a.runs == b.runs);
   CHECK(a.cell_steps == b.cell_steps);
   CHECK(cells_that_differ(runs[0], runs[1], 256, 16) == 0u);
+  CHECK(read_behind > 0u);  // it was read with a run open
+  CHECK(bad_reads == 0u);
   CHECK(behind_at_check == 0u);
   CHECK(steady_with_slow > 300u);
   CHECK(steady_allocations == 0u);
