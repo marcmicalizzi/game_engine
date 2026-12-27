@@ -3507,7 +3507,7 @@ applies no occlusion map.
 **Off, the default**, no pipeline is given constant 458, so the driver folds the call out, and the
 occlusion's line is the same product it was: the picture should be the same bytes, which a
 capture from each side is still to show. **Not off**, every resolve pipeline is another compile; at
-`along_lobe` a pixel pays two more evaluations of the ambient, two square roots and two logarithms, and
+`along_lobe` a pixel pays two more evaluations of the ambient, four square roots and two logarithms, and
 a second read of the occlusion map where it has one. The setting is read when the pipelines are chosen,
 so it is set before the renderer is made.
 

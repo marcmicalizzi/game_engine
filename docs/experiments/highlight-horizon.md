@@ -505,10 +505,10 @@ other by the side of the horizon the lobe leans to would cost a few operations, 
 the lobe under a crease and a horizon at once stands behind it yet.
 
 **The two ramps are the whole answer to roughness.** The design ended with one step more, a blend by α of
-this light towards R458's own read along the lobe. Stage 1a had weighed that [blend](#derived-here) against the
-ramps and chosen the ramps, so it is not in the form. On top of them it would soften the horizon a second
-time, and it puts ground light back on a level floor: up to 0.086 of the ground, at roughness 0.6 and
-n·v 0.05 (computed, 2026-12-27), where the row closes on a floor that shows none.
+this light towards R458's own read along the lobe. Stage 1a had weighed that [blend](#derived-here) against
+the ramps and chosen the ramps, so it is not in the form. On top of them it would soften the horizon a
+second time, and it puts ground light back on a level floor: up to 0.086 of the ground, at roughness 0.6
+and n·v 0.05 (computed, 2026-12-27), where the row closes on a floor that shows none.
 
 **What that leaves at roughness 1 under a frame's sky.** The lobe has no direction there and what is meant is
 the cosine mean over the upper half. What is taken is one read of the sky, along R458's direction, which is
