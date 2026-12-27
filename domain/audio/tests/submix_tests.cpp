@@ -831,3 +831,51 @@ TEST_CASE("a malformed bus tree is named for what is wrong with it and replaced"
   u32 bus = 99;
   CHECK(bus_tree_fault({}, bus) == BusFault::Count);
 }
+
+// A mapping comes from a caller's cast as readily as from the enum's names, and one past the last
+// would index nothing a decoder has. Red when `bus_tree_fault` loses its test of the mapping (the
+// tree is then used, with three buses), or when `bus_fault_name` loses the name.
+TEST_CASE("a bus whose channel mapping is no mapping is refused by name") {
+  const BusDesc tree[] = {
+      {"master", k_no_parent, 1.0f, false, k_front, false, 0.0f},
+      {"a", k_bus_master, 1.0f, false, static_cast<ChannelMapping>(200), false, 0.0f},
+      {"b", k_bus_master, 1.0f, false, k_front, false, 0.0f},
+  };
+  u32 bus = 99;
+  CHECK(bus_tree_fault(tree, bus) == BusFault::Mapping);
+  CHECK(bus == 1u);
+  CHECK((std::string_view(bus_fault_name(BusFault::Mapping)) == std::string_view("mapping")));
+  Rig rig(with_buses(tree));
+  CHECK(rig.mixer.bus_count() == 5u);
+}
+
+// The edges of the other refusals: one bus more than a u8 can name beside 0xFF for none, a gain
+// below zero, and a master that names a parent. A parent no bus has is that fault; one that is a
+// bus always closes a circle, since every other bus has a parent too. Red when the count is let
+// past 255, when a gain is asked only to be finite, or when a parent is not asked to exist.
+TEST_CASE("a bus tree is refused past 255 buses and for a negative gain or a master with a parent") {
+  Vector<BusDesc> many;
+  for (u32 b = 0; b < 255; ++b)
+    many.push_back(BusDesc{"m", b == 0 ? k_no_parent : k_bus_master, 1.0f, false, k_front, false,
+                           0.0f});
+  u32 bus = 99;
+  CHECK(bus_tree_fault(std::span<const BusDesc>(many.data(), many.size()), bus) == BusFault::None);
+  many.push_back(BusDesc{"m", k_bus_master, 1.0f, false, k_front, false, 0.0f});
+  CHECK(bus_tree_fault(std::span<const BusDesc>(many.data(), many.size()), bus) == BusFault::Count);
+  CHECK((std::string_view(bus_fault_name(BusFault::Count)) == std::string_view("bus_count")));
+
+  BusDesc pair[] = {
+      {"master", k_no_parent, 1.0f, false, k_front, false, 0.0f},
+      {"a", k_bus_master, -0.5f, false, k_front, false, 0.0f},
+  };
+  CHECK(bus_tree_fault(pair, bus) == BusFault::Gain);
+  CHECK(bus == 1u);
+  pair[1].gain = 1.0f;
+  REQUIRE(bus_tree_fault(pair, bus) == BusFault::None);
+  pair[0].parent = 9;
+  CHECK(bus_tree_fault(pair, bus) == BusFault::Parent);
+  CHECK(bus == 0u);
+  pair[0].parent = 1;
+  CHECK(bus_tree_fault(pair, bus) == BusFault::Cycle);
+  CHECK(bus == 0u);
+}
