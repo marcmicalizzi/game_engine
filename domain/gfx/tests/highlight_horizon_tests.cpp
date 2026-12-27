@@ -619,8 +619,8 @@ TEST_CASE("gfx: the share of a highlight above the horizon by the lobe summed an
   CHECK(ramps.whole < 1e-12);
   CHECK(ramps.smooth < 1e-12);
   // Neither ramp puts a step in the form: across each end it moves, at the points walked, by no
-  // more than the ramp does. No bound off them: with up at azimuth 90 and a grazing view the slope
-  // is several times the ramp's (the page), and still a kink, not a step.
+  // more than the ramp does. No bound off them: with up at the side of a grazing view the slope
+  // grows as 1 / n.v (the page), and it is still a kink, not a step.
   CHECK(ramps.by_f0 <= 1.0);
   CHECK(ramps.by_alpha <= 1.0);
   MESSAGE(

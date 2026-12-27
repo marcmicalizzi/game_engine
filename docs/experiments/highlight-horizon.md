@@ -201,10 +201,11 @@ in its last two points what was chosen and what that costs:
   roughness and a view (at those only the bias is checked, held at zero as the resolve holds it);
 - the one by two ramps is a half with the mirror on the horizon as α goes to 0, and across each end of a
   ramp it moves, **at the points walked**, by no more than the ramp does (0.86 of the ramp's step at the
-  most in F0, 0.39 in α). Those are slopes on this grid and no bound: with up to the side of a grazing view,
-  which the grid has not, it is 2.0 of the ramp's in F0 at n·v 0.1, 3.7 at 0.05 and 6.0 at 0.005, at
-  roughness 1 (arithmetic, apart from the case). The change still shrinks with the step taken across the
-  end, so the form has a kink there and never a step;
+  most in F0, 0.39 in α). Those are the slopes on this grid, and **off it the slope has no bound**: across
+  the lower end of the ramp in F0, at roughness 1 with up to the side of the view, it is about 0.2 / n·v of
+  the ramp's own, 2.0 at n·v 0.1, 4.1 at 0.05 and 41 at 0.005 (arithmetic, apart from the case). The plain
+  overlap's own slope grows so there, and the summed lobe's does not. For any n·v over 0 the change still
+  shrinks with the step taken across the end, so the form has a kink there and never a step;
 - the sum agrees with itself at 512 by 256 within a bound added up from the samples at the horizons, and
   an allowance across the azimuths of one over their number for each grid, which is argued in the case and
   not proved;
@@ -436,9 +437,18 @@ GCC or Clang. A traced hit and a clear coat follow it. A ray
 carried further for metals is R71's glossy stage. Stage 1b owes the form in single precision beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
 arguments are differences of nearly equal numbers. **The reference's closed form is not to be copied into
-single precision as it stands**: with every step rounded, at n·v 0.999, it is out by 0.045 near a level
-ceiling (roughness 0.5, tilt 179.9, azimuth 120) and by 0.11 near a level floor (roughness 0.8, tilt 0.3,
-azimuth 0; arithmetic, apart from the case, whose tilts go by 15 degrees and cannot see it).
+single precision as it stands**: with every step rounded, at n·v 0.999 and F0 0.2 or over, it is out by
+0.045 near a level ceiling (roughness 0.5, tilt 179.9, azimuth 120) and by 0.11 near a level floor
+(roughness 0.8, tilt 0.3, azimuth 0). All of this is arithmetic, apart from the case, whose tilts go by 15
+degrees and cannot see it:
+
+- with no guard on its differences the worst error found is 1.00, and with guards at 1e-6 or at 1e-12 it is
+  0.116 (roughness 0.8, n·v 0.999, 0.005 radians from level), so a guard is no mend;
+- the same function arranged by the two planes' components, its guards scaled by the planes' lengths, holds
+  within 6e-7 at roughness 0.2 and over and within 4.5e-6 at 0.045, for three arc tangents, four roots and
+  six divisions with the frame it is asked in;
+- a single-precision twin is held to the double within 2e-6 at roughness 0.2 and over and 1e-5 below, and
+  not nearer level than 0.003 degrees, where the double reference is itself out by up to 2.8e-5 (n·v 0.9999).
 
 ## Not found
 
