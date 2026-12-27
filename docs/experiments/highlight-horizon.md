@@ -196,6 +196,7 @@ formula as set was copied. "Passages" means the text was searched and the parts 
 | 17 | Sandia National Laboratories, the modelling guide's page on isotropic sky diffuse light, undated | through a tool's account | none seen |
 | 18 | E. Heitz, J. Dupuy, S. Hill, D. Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", SIGGRAPH 2016 | **the abstract only** | none stated |
 
-Read as well, and nothing above rests on them: J. Křivánek and M. Colbert, EGSR 2008 (8), on the level of
-a filtered map a sample reads; A. Keller and others, arXiv:1705.01263, 2017 (13), its appendix on lifting
-a mirror direction over the surface; and an undated essay on the split sum (15).
+Read as well, and nothing above rests on them: J. Křivánek and M. Colbert, EGSR 2008 (8), passages on the
+level of a filtered map a sample reads; A. Keller and others, arXiv:1705.01263, 2017 (13), its appendix on
+lifting a mirror direction over the surface; and an undated essay on the split sum (15), through a tool's
+account.
