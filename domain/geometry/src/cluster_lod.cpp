@@ -770,8 +770,11 @@ void mark_closed(const ClosedParts& parts, const VertexPool& pool,
 constexpr f64 k_island_area_kept = 0.75;
 // The halvings of the search for the stretch that gives an island its area (`fit_in_source`), all
 // of them made every time, so that every toolchain does the same work: it is found to a 2^40th of
-// the widest stretch there is room for.
+// the range searched, which ends at the ratio of the areas or sooner.
 constexpr u32 k_stretch_steps = 40;
+// What that ratio is let past itself by: a flat part widened along one axis needs all of it, and
+// the rounding of a sum of areas must not read as an area it fell short of.
+constexpr f64 k_stretch_slack = 1e-9;
 // An island thinner on an axis than this part of its source's longest side is flat there: that is
 // one step of the 16-bit grid the mesh will be drawn on, and a stretch would grow the rounding.
 constexpr f64 k_stretch_flat = 1.0 / 65535.0;
@@ -959,14 +962,15 @@ f64 grown_area(const clodMesh& mesh, const std::vector<unsigned int>& indices,
 //  - **Where it would be longer than the box along an axis it is stretched instead**, by a scale of
 //    its own on each axis. No axis takes more than fits it, which is 1 where the island spans the
 //    box already, and all of them take one common factor up to that: the one that gives the island
-//    its area, measured over its triangles. The area rises with the factor, so it is found by
-//    halving the range from 1 to the widest stretch any axis has room for, `k_stretch_steps`
-//    times. An axis the island is flat on (`k_stretch_flat`) is left alone. No part is shrunk.
+//    its area, measured over its triangles, and never more than the ratio of the two areas. The
+//    area rises with the factor, so it is found by halving the range from 1 to the widest stretch
+//    allowed, `k_stretch_steps` times. An axis the island is flat on (`k_stretch_flat`) is left
+//    alone. No part is shrunk.
 //  - **It is moved back inside** by the least that will do on each axis, whole.
 //  - `moved` is measured, corner by corner, the move back included.
 //
-// Returns the area the island then has: `wanted`, unless there was no room for it. What is short of
-// it is the caller's to refuse or to count.
+// Returns the area the island then has: `wanted`, or less where the box or that ratio stops it. What
+// is short is the caller's to refuse or to count.
 f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
                   const std::vector<unsigned int>& indices, const IslandTriangles& of, u32 id,
                   f64 wanted, Growth& growth) noexcept {
@@ -1020,6 +1024,14 @@ f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
       for (size_t axis = 0; axis < 3; ++axis)
         growth.stretch[axis] = std::min(factor, fits[axis]);
     };
+    // **No axis is stretched by more than the area asks for.** A part that grows in its own plane
+    // along one free axis gains area in proportion to the factor, so the ratio of the areas is all
+    // it needs. Along an axis of slight relief the area gains far more slowly than the factor, and
+    // without this bound the search would raise a sheet's relief to the box's height for a sliver
+    // of area. What the bound leaves short is short like the rest.
+    stretch_by(1.0);
+    const f64 own = grown_area(mesh, indices, of, id, growth);
+    if (own > 0.0) widest = std::min(widest, wanted / own * (1.0 + k_stretch_slack));
     stretch_by(widest);
     const f64 at_widest = grown_area(mesh, indices, of, id, growth);
     if (at_widest < wanted) {

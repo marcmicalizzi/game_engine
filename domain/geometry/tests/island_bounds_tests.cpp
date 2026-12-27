@@ -3,8 +3,9 @@
 // and scales the other about its own centre to the area of both, so a part beside the mesh's edge
 // would be scaled over it, and the mesh's one 16-bit grid is fitted to every vertex of every level.
 // Such a part is moved back in; where it would be longer than the box along an axis it is stretched
-// instead, each axis as far as fits it and all by one factor up to that; and a pair whose survivor
-// could have under three quarters of the area of both is not made. No device.
+// instead, each axis as far as fits it and all by one factor up to that, which is never more than
+// the ratio of the area asked for to its own; and a pair whose survivor could have under three
+// quarters of the area of both is not made. No device.
 //
 // **The slabs, by hand.** 16 x 16 square slabs lie in the plane y = 0 on a tile 1,024 m on a side:
 // 64 m apart and 60 m wide, so slab i spans 64 i + 2 to 64 i + 62 on its axis and the source's box
@@ -134,7 +135,8 @@ LodReach recount(const Source& source, const ClusterLodMesh& lod) {
 // it is as long as its sheet on every axis.
 struct FirstLevel {
   u32 triangles = 0;
-  Vector<u32> of_part;  // the triangles drawn of each part of the source
+  Vector<u32> of_part;      // the triangles drawn of each part of the source
+  Vector<f64> height_part;  // and how tall along y, 0 for a part that is not drawn
   f64 area = 0.0;
   f64 shortest[3] = {1e300, 1e300, 1e300};  // the least a triangle is long on each axis
   f64 longest[3] = {0.0, 0.0, 0.0};         // and the most
@@ -145,6 +147,7 @@ struct FirstLevel {
 FirstLevel first_level(const Source& source, const ClusterLodMesh& lod) {
   FirstLevel out;
   out.of_part.resize(source.positions.size() / 4, 0u);
+  out.height_part.resize(source.positions.size() / 4, 0.0);
   for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
     if (lod.lod[c].level != 1) continue;
     const ClusterDesc& desc = lod.mesh.clusters[c];
@@ -171,6 +174,7 @@ FirstLevel first_level(const Source& source, const ClusterLodMesh& lod) {
                            std::min(p[0][axis], std::min(p[1][axis], p[2][axis]));
         out.shortest[axis] = std::min(out.shortest[axis], length);
         out.longest[axis] = std::max(out.longest[axis], length);
+        if (axis == 1) out.height_part[part] = std::max(out.height_part[part], length);
       }
       const f64 x = e[1] * f[2] - e[2] * f[1], y = e[2] * f[0] - e[0] * f[2],
                 z = e[0] * f[1] - e[1] * f[0];
@@ -308,8 +312,8 @@ TEST_CASE("island bounds: a board as thick as its wall is grown along the wall")
   // 5 by 5 along its own face: 25 m2. Six by four of them, 8 m apart, in a box of 45 by 28 by 3. A
   // pairing asks for every length by sqrt(2), and the thickness has no room. The other two take
   // one factor f, with 5 f sqrt((4 f)^2 + 3^2) = 50: 16 f^4 + 9 f^2 = 100, so
-  // f^2 = (sqrt(6481) - 9) / 32 and f = 1.49483. There is room for 9 along x and 7 along y, so it
-  // is found to 8 / 2^40.
+  // f^2 = (sqrt(6481) - 9) / 32 and f = 1.49483. There is room for 9 along x and 7 along y, and
+  // the pair's area is 2 of the board's, so it is sought from 1 to 2 and found to 1 / 2^40.
   Source boards;
   for (u32 row = 0; row < 4; ++row) {
     for (u32 column = 0; column < 6; ++column) {
@@ -332,7 +336,8 @@ TEST_CASE("island bounds: a picket as tall as its fence is widened along it") {
   // Pickets 1 m wide and 8 tall, 1 m apart, in a box of 47 by 8. A pairing thickens one across its
   // own diagonal, which would lift two of its corners 0.12 m over the fence; so its height stays
   // and its width takes the factor. Its area is in proportion to that, so the factor is 2, far
-  // under the 47 the row has room for: the pair's area is reached before the box ends.
+  // under the 47 the row has room for: the pair's area is reached before the box ends. It is all
+  // the ratio of the areas allows, so a bound without its slack could read `cut_short` here.
   ClusterLodMesh fence;
   const FirstLevel pickets = one_pairing("pickets", make_row(1.0f, 8.0f, 1.0f), 12, fence);
   check_lengths(pickets, 2.0, 8.0, 0.0);
@@ -407,6 +412,67 @@ TEST_CASE("island bounds: a pair whose survivor has no room for three quarters i
   CHECK(made.aggregate.pairs_left == 0);
   CHECK(made.aggregate.cut_short == 1);
   CHECK(std::abs(made.aggregate.area_lost - 1280.0) < 1e-6);
+}
+
+TEST_CASE("island bounds: a sheet's slight relief is raised by no more than the area asked for") {
+  // A sheet as long as the box on x and on z, 128 by 60 m, that rises 11 m along z: 61 m along its
+  // slope (60, 11, 61), so 7,808 m2. The box is 40 m tall, so only the relief has room to grow, and
+  // the sheet's area at a relief of h is 128 sqrt(60^2 + h^2): it hardly answers. A second sheet
+  // slopes the other way at the same centre and is `length` long, 61 `length` m2. The other 22 are
+  // upright cards 22 by 40 m, as tall as the box, at its middle on z.
+  //
+  // The order and the one group are the last case's: every centre is on one line along x, ten
+  // cards, the two, twelve cards. A card's corners stand on odd whole metres to the left, 1 more than a
+  // multiple of four at one end and 3 at the other, and on halves to the right, 22 m apart where
+  // the cards step by 3, so no two parts share one. A card can only be widened, to 44 m, and has
+  // its pair's area. The cards are 19,360 m2, over half of the mesh, and have the shortest sides.
+  const auto make = [](f32 length) {
+    Source out;
+    const auto card = [&](f32 centre) {
+      out.leaning(centre - 11.0f, 22.0f, 0.0f, 30.0f, 40.0f, 30.0f);
+    };
+    for (u32 i = 0; i < 10; ++i)
+      card(24.0f + 4.0f * static_cast<f32>(i));
+    out.leaning(0.0f, 128.0f, 14.5f, 0.0f, 25.5f, 60.0f);
+    out.leaning(64.0f - 0.5f * length, length, 25.5f, 0.0f, 14.5f, 60.0f);
+    for (u32 i = 0; i < 12; ++i)
+      card(68.5f + 3.0f * static_cast<f32>(i));
+    return out;
+  };
+  constexpr u32 k_sheet = 10, k_other = 11;  // the two, by their place in the mesh
+  constexpr f64 k_cards = 22.0 * 880.0, k_own = 128.0 * 61.0;
+
+  // 64 m long the second is half of the first, so the ratio is 1.5 and the relief may reach 16.5 m:
+  // 7,965 m2, 0.680 of the pair's 11,712. The pair is not made, and both keep their 11 m. With no
+  // such bound the relief would have gone to the box's 40 m, for 9,230 m2, 0.788 of the pair, and
+  // the pair would have been made.
+  ClusterLodMesh refused;
+  const FirstLevel both = one_pairing("a relief refused", make(64.0f), 11, refused);
+  CHECK(both.of_part[k_sheet] == 2);
+  CHECK(both.of_part[k_other] == 2);
+  CHECK(std::abs(both.height_part[k_sheet] - 11.0) < 1e-3);
+  CHECK(std::abs(both.height_part[k_other] - 11.0) < 1e-3);
+  CHECK(std::abs(both.area - (k_cards + 1.5 * k_own)) < 0.1);
+  CHECK(refused.aggregate.islands_grown == 11);
+  CHECK(refused.aggregate.pairs_left == 1);
+  CHECK(refused.aggregate.cut_short == 0);
+  CHECK(refused.aggregate.area_lost == 0.0);
+
+  // 32 m long it is a quarter, the ratio is 1.25 and the relief 13.75 m: 7,879 m2, 0.807 of the
+  // pair's 9,760. The pair is made and 1,881 m2 short. With no such bound the sheet would stand
+  // 40 m tall here too, and be 530 short.
+  ClusterLodMesh made;
+  const FirstLevel one = one_pairing("a relief cut short", make(32.0f), 12, made);
+  const f64 raised = 128.0 * std::sqrt(60.0 * 60.0 + 13.75 * 13.75);
+  CHECK(one.of_part[k_sheet] == 2);
+  CHECK(one.of_part[k_other] == 0);
+  CHECK(one.height_part[k_sheet] < 14.0);
+  CHECK(std::abs(one.height_part[k_sheet] - 13.75) < 1e-3);
+  CHECK(std::abs(one.area - (k_cards + raised)) < 0.1);
+  CHECK(made.aggregate.islands_grown == 12);
+  CHECK(made.aggregate.pairs_left == 0);
+  CHECK(made.aggregate.cut_short == 1);
+  CHECK(std::abs(made.aggregate.area_lost - (1.25 * k_own - raised)) < 1e-3);
 }
 
 TEST_CASE("island bounds: the reach of a mesh made by hand is counted against its finest level") {

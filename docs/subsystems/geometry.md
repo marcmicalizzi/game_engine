@@ -614,10 +614,11 @@ Otherwise:
 1. **Where it would be longer than the box along an axis it is stretched instead**, about the same
    centre, by a scale of its own on each axis of the mesh. No axis takes more than fits it, 1 where
    the part spans the box already, and all take one common factor up to that: the one at which the
-   part's triangles, measured, have the area it was to have. The area rises with the factor, so it
-   is found by halving the range from 1 to the widest stretch an axis has room for, 40 times
-   whatever the part (`k_stretch_steps`), to a 2^40th of that range. An axis the part is thinner on
-   than one step of the 16-bit grid is left alone (`k_stretch_flat`). No part is shrunk.
+   part's triangles, measured, have the area it was to have. **That factor is never more than the
+   ratio of the area it was to have to its own** ("No more than the area asks", below). The area
+   rises with the factor, so it is found by halving the range from 1 to the widest stretch allowed,
+   40 times whatever the part (`k_stretch_steps`), to a 2^40th of that range. An axis the part is
+   thinner on than one step of the 16-bit grid is left alone (`k_stretch_flat`). No part is shrunk.
 2. **It is moved back inside**, whole, by the least that will do on each axis; the last rounding
    alone is held to the box's sides. A part that had the room keeps its shape.
 3. **The level's error takes the farthest that a corner of it moved**, measured, the move back
@@ -632,18 +633,31 @@ as their wall, pavers on a flat tile, pickets of one height. With one scale for 
 this was first written, none of those could grow at all, and a level of them drew half the area. A
 board now grows along its wall and a picket along its fence.
 
+**No more than the area asks.** A part widened along one free axis of its own plane gains area in
+proportion to the factor, so the ratio of the two areas is all such a part needs (a billionth is
+allowed over it, `k_stretch_slack`, for the rounding). Along an axis of slight relief the area
+hardly answers the factor: a sheet that spans the box on two axes and is a little uneven on the
+third would have had its unevenness raised to the box's own height for a sliver of area. With the
+bound the relief of a part that is stretched grows by at most that ratio, which in a pairing is 2 or
+less, the survivor being the larger, and the part is short of the rest. In a pairing
+(`coarsen_by_islands`) the pair of such a sheet is then refused by rule 4 wherever the other part is
+more than about a third of it, and both stay drawn; with a lesser one the pair is made and what it
+is short of is counted. Where a level gives back what the simplifier took (`restore_island_area`)
+nothing can be refused: the sheet takes what the bound and the box allow, and the rest is counted.
+The bound is a level's and not the build's, so relief can still grow by it again at the next level.
+A part whose one free axis is askew to its plane gains less than the factor too, so it is short as
+well, and its pair refused where that is under the three quarters.
+
 So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
 source alone would have. **The price is area, and it is counted**: a part given at least three
 quarters and less than the whole is one of `cut_short`, and what it is short of goes to
 `area_lost_m2`. A part that spans the box on every axis keeps its own vertices, and what it was to
 have is all short. No error says any of it. And **shape**: a stretched part is not the part scaled,
-and where one axis alone is free it takes the whole of the growth. A sheet that spans the box along
-two axes and is uneven along the third has its unevenness raised, up to the box's own height, for
-the little area that gains; nothing bounds that but the box, the three quarters and the error, which
-admits to the move. A closed part held to its group's box (above) is inside this one already, and is
-never fitted. For a part that is open, or closed in a build that did not ask for that rule, this is
-the one bound there is: a house's walls still grow past each other, and no longer past the house.
-The figures the section above gives for builds that did not ask are from before this rule.
+and where one axis alone is free it takes the whole of the growth, up to the ratio of the areas; the
+error admits to the move. A closed part held to its group's box (above) is inside this one already,
+and is never fitted. For a part that is open, or closed in a build that did not ask for that rule,
+this is the one bound there is: a house's walls still grow past each other, and no longer past the
+house. The figures the section above gives for builds that did not ask are from before this rule.
 
 **What moves.** An island that fits takes the same operations in the same order, so a mesh with no
 corner outside has the bytes it had. Which meshes those are is known only by building them, so the
