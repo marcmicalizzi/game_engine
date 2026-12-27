@@ -2,9 +2,9 @@
   The card's watts beside a flight (roadmap T257; docs/subsystems/bench.md, "The card's watts
   beside a flight").
 
-  A sampler is `nvidia-smi --query-gpu=timestamp,power.draw,utilization.gpu,memory.used
-  --format=csv,noheader,nounits -lms 250` started beside a run, writing into the run's own output
-  folder, and stopped when the run is over. Its lines are reduced over the run's measured windows
+  A sampler is `nvidia-smi --query-gpu=timestamp,power.draw,utilization.gpu,memory.used,clocks.sm,
+  clocks.mem --format=csv,noheader,nounits -lms 250` started beside a run, writing into the run's own
+  output folder, and stopped when the run is over. Its lines are reduced over the run's measured windows
   only (the summary's `measured`, version 24: one per repeat, the warm-up and the drain left out)
   to a median, a 10th and a 90th percentile and a count per field. Nothing elevated, no counter
   switch, no library: `nvidia-smi` reads the board without rights.
@@ -25,6 +25,13 @@
   `ENGINE_BOARD_POWER_SMI` names another program to start in its place (a `.ps1` runs under pwsh),
   which is how the tests feed canned output; `ENGINE_BOARD_POWER=0` turns the sampler off.
 
+  **The clocks beside the watts** (roadmap T275): the same line's last two columns, the SM and the
+  memory clock in MHz, reduced over the same samples into `sm_clock_mhz` and `memory_clock_mhz`, so a
+  session in which the card runs slower can be told from a pass that does. They are queried only,
+  never set, and decide nothing. `absent` stays the watts' own; `clocks_absent` is the clocks' reason
+  when either was not read, the block's reason when nothing was. The columns come last, so a file
+  kept from before them (four columns) is read as it was, its clocks absent.
+
   **The link beside the watts** (roadmap R227; bench.md, the same section): a second sampler, held in
   the same job object and reduced the same way, runs only when `ENGINE_BOARD_LINK=1` asks for it
   (and not under `ENGINE_BOARD_POWER=0`, which turns both off). It reads
@@ -41,7 +48,7 @@
   beside a flight, so a flight whose times are the result is flown without it.
 #>
 
-$script:Fields = @('watts', 'util_pct', 'memory_mib')
+$script:Fields = @('watts', 'util_pct', 'memory_mib', 'sm_clock_mhz', 'memory_clock_mhz')
 # How a measured window is read against a one-second trailing average (Get-BoardPowerWindow).
 $script:LeadMs = 1000
 $script:TailMs = 250
@@ -102,7 +109,7 @@ function Start-BoardPowerSampler {
   param([Parameter(Mandatory)] [string]$Path, [int]$IntervalMs = 250)
   # One GPU, the first: nvidia-smi prints a line per GPU per tick, and a second card's lines would
   # be mixed into the first's median.
-  return Start-SmiSampler -Path $Path -Arguments @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used',
+  return Start-SmiSampler -Path $Path -Arguments @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used,clocks.sm,clocks.mem',
                                                    '--format=csv,noheader,nounits', '-i', '0', '-lms', "$IntervalMs")
 }
 
@@ -241,8 +248,12 @@ function ConvertFrom-SmiNumber([string]$text) {
 
 <#
   The sampler's lines as samples: UnixMs (nvidia-smi's local-time stamp on the wall clock), and
-  watts, util_pct, memory_mib ($null where the field read `[N/A]`). Lines that are not samples
-  ("No devices were found", an error) are returned as `Said`, the first of them, for the reason.
+  watts, util_pct, memory_mib, sm_clock_mhz, memory_clock_mhz ($null where the field read `[N/A]`: a
+  column with no number keeps its place, so the others are read as they stand). A line has six
+  columns, or four in a file kept from before the clocks were sampled (`clock_columns` false, both
+  clocks $null). A file's first sample says which, and a line of another width is no sample: one cut
+  short does not say which column it lost. Lines that are not samples ("No devices were found", an
+  error) are returned as `Said`, the first of them, for the reason.
 #>
 function Read-BoardPowerSamples {
   [CmdletBinding()]
@@ -253,12 +264,15 @@ function Read-BoardPowerSamples {
   # With the sampler's one offset every stamp is read in it; without (a file kept with no
   # `.offset` beside it) each stamp is read as this machine's local time.
   $style = if ($null -ne $OffsetMinutes) { [Globalization.DateTimeStyles]::None } else { [Globalization.DateTimeStyles]::AssumeLocal }
+  $width = 0  # the file's columns, as its first sample has them
   foreach ($line in $Lines) {
     if (-not $line -or -not $line.Trim()) { continue }
     $parts = @($line -split ',')
     $at = [datetime]::MinValue
-    if ($parts.Count -eq 4 -and [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
+    if (($parts.Count -eq 4 -or $parts.Count -eq 6) -and ($width -eq 0 -or $parts.Count -eq $width) -and
+        [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
           [Globalization.CultureInfo]::InvariantCulture, $style, [ref]$at)) {
+      $width = $parts.Count
       $stamp = if ($null -ne $OffsetMinutes) {
         [DateTimeOffset]::new([datetime]::SpecifyKind($at, [DateTimeKind]::Unspecified), [TimeSpan]::FromMinutes([int]$OffsetMinutes))
       } else { [DateTimeOffset]$at }
@@ -267,6 +281,9 @@ function Read-BoardPowerSamples {
         watts = ConvertFrom-SmiNumber $parts[1]
         util_pct = ConvertFrom-SmiNumber $parts[2]
         memory_mib = ConvertFrom-SmiNumber $parts[3]
+        sm_clock_mhz = if ($width -eq 6) { ConvertFrom-SmiNumber $parts[4] } else { $null }
+        memory_clock_mhz = if ($width -eq 6) { ConvertFrom-SmiNumber $parts[5] } else { $null }
+        clock_columns = $width -eq 6
       })
     } elseif (-not $said) { $said = $line.Trim() }
   }
@@ -285,32 +302,37 @@ function Get-BoardPercentile([double[]]$sorted, [double]$k) {
 <#
   The block a summary carries: the samples inside any of `Windows` (objects with start_unix_ms and
   end_unix_ms, both ends included), reduced per field to median, p10, p90 and count. Returns
-  { count, watts, util_pct, memory_mib, absent, instrument }; `absent` is '' when the watts were
-  read and a reason when they were not (the other two fields may still be there).
+  { count, watts, util_pct, memory_mib, absent, instrument, sm_clock_mhz, memory_clock_mhz,
+  clocks_absent }; `absent` is '' when the watts were read and a reason when they were not (the other
+  fields may still be there), and `clocks_absent` is the same for the two clocks: '' when both were
+  read, else which was not and why.
 #>
 function Get-BoardPowerWindow {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Samples, [AllowEmptyCollection()] [object[]]$Windows = @(),
         [string]$Said = '', [string]$Absent = '')
   $block = [ordered]@{ count = 0; watts = $null; util_pct = $null; memory_mib = $null; absent = ''
-                       instrument = 'nvidia-smi power.draw (the board; a 1 s average on Ampere and newer)' }
-  if ($Absent) { $block.absent = $Absent; return [pscustomobject]$block }
-  if (@($Windows).Count -eq 0) { $block.absent = 'the summary carries no measured window (engine-view before summary version 24, or no timed pass)'; return [pscustomobject]$block }
+                       instrument = 'nvidia-smi power.draw (the board; a 1 s average on Ampere and newer)'
+                       sm_clock_mhz = $null; memory_clock_mhz = $null; clocks_absent = '' }
+  # Nothing was read: one reason, the watts' and the clocks'.
+  $nothing = { param([string]$why) $block.absent = $why; $block.clocks_absent = $why; [pscustomobject]$block }
+  if ($Absent) { return (& $nothing $Absent) }
+  if (@($Windows).Count -eq 0) { return (& $nothing 'the summary carries no measured window (engine-view before summary version 24, or no timed pass)') }
   if (@($Samples).Count -eq 0) {
-    $block.absent = if ($Said) { "nvidia-smi said: $Said" } else { 'nvidia-smi wrote no sample' }
-    return [pscustomobject]$block
+    return (& $nothing $(if ($Said) { "nvidia-smi said: $Said" } else { 'nvidia-smi wrote no sample' }))
   }
   # power.draw is a trailing one-second average on Ampere and newer, so a window's first second
   # still carries the warm-up's (or the load's idle) watts, and its last frames are on the card
   # after it closes: a sample counts from `start + LeadMs` to `end + TailMs`. A window shorter than
-  # the average has no sample of its own frames alone.
+  # the average has no sample of its own frames alone. The clocks are reduced over these same samples,
+  # so that a clock and a watt of one block are of the same instants.
   $usable = @($Windows | Where-Object { ([long]$_.end_unix_ms - [long]$_.start_unix_ms) -ge $script:LeadMs })
-  if ($usable.Count -eq 0) { $block.absent = "every measured window is shorter than the average ($($script:LeadMs) ms)"; return [pscustomobject]$block }
+  if ($usable.Count -eq 0) { return (& $nothing "every measured window is shorter than the average ($($script:LeadMs) ms)") }
   $inside = @($Samples | Where-Object {
       $t = $_.UnixMs
       @($usable | Where-Object { $t -ge ([long]$_.start_unix_ms + $script:LeadMs) -and $t -le ([long]$_.end_unix_ms + $script:TailMs) }).Count -gt 0 })
   $block.count = $inside.Count
-  if ($inside.Count -eq 0) { $block.absent = "no sample inside the measured frames ($(@($Samples).Count) outside them)"; return [pscustomobject]$block }
+  if ($inside.Count -eq 0) { return (& $nothing "no sample inside the measured frames ($(@($Samples).Count) outside them)") }
   foreach ($f in $script:Fields) {
     $values = @($inside | ForEach-Object { $_.$f } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
     if ($values.Count -eq 0) { continue }
@@ -323,6 +345,12 @@ function Get-BoardPowerWindow {
     }
   }
   if ($null -eq $block.watts) { $block.absent = 'power.draw reads [N/A] on this card' }
+  $silent = @(if ($null -eq $block.sm_clock_mhz) { 'clocks.sm' }; if ($null -eq $block.memory_clock_mhz) { 'clocks.mem' })
+  if (@($inside | Where-Object { $_.clock_columns }).Count -eq 0) {
+    $block.clocks_absent = 'the samples hold no clock columns (a file kept from before the clocks were sampled)'
+  } elseif ($silent.Count -gt 0) {
+    $block.clocks_absent = "$($silent -join ' and ') $(if ($silent.Count -eq 1) { 'reads' } else { 'read' }) [N/A] on this card"
+  }
   return [pscustomobject]$block
 }
 
