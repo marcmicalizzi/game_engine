@@ -686,7 +686,7 @@ TEST_CASE("refused tiles: a wait that begins at the outermost ring is handed onc
   renderer::SceneData scene = scene_of(tmp, {k_with_rock});
   scene.ring_forms.meshes[k_post].active = false;
   // Two rocks a budgeted commit: five tiles come a tile walked, four of them in one commit, so some
-  // wait, and at one rock the row that is in the ring for seven steps would leave before its turn.
+  // wait, and at one rock the row that is in the ring for ten steps would leave before its turn.
   Stage s(scene, two_rings(), 64, 2);
   s.step(at(0, 0));  // a whole first fill
   REQUIRE(s.stats().mesh_waiting == 0u);
