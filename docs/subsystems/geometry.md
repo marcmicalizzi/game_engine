@@ -498,7 +498,10 @@ asked for together.
   says how; then along each axis it is moved back in by the least that will do, or, where it is
   longer than the box, squeezed onto it. The squeeze is what a clad wall needs: its group's box is
   as thick as one board, so a board can grow along the wall and no thicker. A survivor left with
-  under three quarters of the pair's area is not grown and its pair stays, both drawn. A level's
+  under three quarters of the pair's area is not grown and its pair stays, both drawn. A group whose
+  pairs are all left goes on to the sloppy simplifier where the regular one is stuck, and that one
+  can return nothing for parts already at their fewest triangles (G353), an ending the bound makes
+  likelier than it is by default. A level's
   group lies in the box of the level below it, so **a mesh whose parts are all closed never leaves
   its own box, at any level**.
 - **Its moves are added up** (`VertexPool::moved`), each measured between the two float positions,
