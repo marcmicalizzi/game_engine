@@ -282,7 +282,7 @@ CoursesInBeds courses_in_beds(const ChannelLayer& p, const ChannelNetwork& n,
   const u32 count = n.links.size();
   if (flow.links.size() != count) return out;
   // The index's cell is the lattice's (a network made by hand may name none), and no less than an
-  // eighth of the widest reach, so that a wide bed's box is some tens of cells and not the square
+  // eighth of the widest reach, so that a wide bed's box is a few hundred cells and not the square
   // of its width. A mark only nominates a stretch and `bed_holds` decides, so the size moves what
   // the count costs and nothing it finds.
   f64 widest = 0;
