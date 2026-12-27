@@ -183,7 +183,8 @@ TEST_CASE(
     CHECK((report.cuts_short == 0) == borders);
     CHECK(built.result.loose_islands.closed_parts == (bounded ? test::k_wall_boards : 0u));
     CHECK((built.result.loose_islands.closed_grown > 0) == bounded);
-    CHECK((outside == 0.0) == bounded);
+    // Asked or not: every part is held to its primitive's box (G355), a closed one to its group's.
+    CHECK(outside == 0.0);
     for (const u64 key : keys)
       CHECK(key != built.data.build_key);
     keys.push_back(built.data.build_key);

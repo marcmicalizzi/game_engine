@@ -533,9 +533,10 @@ TEST_CASE("closed parts: a build that is not asked makes the levels it made befo
     bool bounded;
     u64 bytes;
   };
-  // Taken on MSVC, 2026-12-27. The two that are not asked have the levels, the errors and the reach
+  // Taken on MSVC, 2026-12-27. The two that are not asked had the levels, the errors and the reach
   // the builder gave these meshes before it had the rule: the house 0.457 m outside its box, the
-  // wall 2.858.
+  // wall 2.858. Every part has been held to the source's box since (G355; geometry.md, "A grown
+  // island stays inside its source"), asked or not, and no vertex of either is outside.
   const Pin pins[] = {{"house, not asked", &house, false, 0x5e0494850abee104ull},
                       {"house, asked", &house, true, 0x6291b35acfdaa51eull},
                       {"clad wall, not asked", &wall, false, 0xc1236590745062a6ull},
@@ -553,7 +554,7 @@ TEST_CASE("closed parts: a build that is not asked makes the levels it made befo
     REQUIRE(reach.moved > 0);
     CHECK(lod.aggregate.closed_parts == (pin.bounded ? pin.parts->closed_count : 0u));
     CHECK((lod.aggregate.closed_grown > 0) == pin.bounded);
-    CHECK((reach.outside > 0.25) == !pin.bounded);
+    CHECK(reach.outside == 0.0);
     // No part here is open, so an asked build has none to count; and one that was not asked keeps
     // no sums. With them the wall's would count 4 groups.
     CHECK(lod.aggregate.open_short == 0);
@@ -827,7 +828,8 @@ TEST_CASE("closed parts: a closed and an open part of one group each keep their 
   REQUIRE(open.moved > 0);
   CHECK(closed.outside == 0.0);
   CHECK(closed.over_error <= 1.0 + 1e-9);
-  // A card at the edge grows about its centre and past the box, as every card has: the least such
-  // growth is a tetrahedron's area more, 0.45 m times (sqrt(1 + 0.57 / 0.82) - 1).
-  CHECK(open.outside > 0.1);
+  // A card at the edge would grow about its centre and past the box, by a tetrahedron's area at the
+  // least, 0.45 m times (sqrt(1 + 0.57 / 0.82) - 1): it is moved back inside the source's box
+  // (G355), which holds an open part and a closed one alike.
+  CHECK(open.outside == 0.0);
 }

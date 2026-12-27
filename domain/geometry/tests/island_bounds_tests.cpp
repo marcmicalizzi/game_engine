@@ -1,14 +1,15 @@
-// How far the loose-island rule's grown parts reach outside the mesh they came from (geometry.md,
-// "A grown island stays inside its source"; roadmap G355). The rule removes one of each pair of
-// loose parts and scales the other about its own centre to the area of both, so a part beside the
-// mesh's edge is scaled over it, and the mesh's one 16-bit grid is fitted to every vertex of every
-// level. No device.
+// The loose-island rule's grown parts stay inside the mesh they came from (geometry.md, "A grown
+// island stays inside its source"; roadmap G355). The rule removes one of each pair of loose parts
+// and scales the other about its own centre to the area of both, so a part beside the mesh's edge
+// would be scaled over it, and the mesh's one 16-bit grid is fitted to every vertex of every level.
+// Such a part is moved back in, and grown less where it is too large for that. No device.
 //
 // **The slabs, by hand.** 16 x 16 square slabs lie in the plane y = 0 on a tile 1,024 m on a side:
 // 64 m apart and 60 m wide, so slab i spans 64 i + 2 to 64 i + 62 on its axis and the source's box
 // is 2 to 1,022 m on x and on z. A slab of the first row has its centre at 32 m and a half side of
 // 30. A pairing of equals doubles its area, which moves its corners least done every way by sqrt(2)
-// ((sqrt(2) - 1) of its radius, against the whole of its half width for growth across alone):
+// ((sqrt(2) - 1) of its radius, against the whole of its half width for growth across alone). Left
+// where it is, it would reach:
 //
 //   pairings   half side      its low edge   outside the box
 //   1          30 sqrt(2)     -10.43 m       12.43 m
@@ -16,9 +17,15 @@
 //   3          60 sqrt(2)     -52.85 m       54.85 m
 //
 // A corner of the tile's corner slab is as far out on both axes, sqrt(2) times that from the box.
-// Which slab of a pair survives is the order's to say, so the figures below are printed; that some
-// slab of the first row or column survives its first pairing is not: of two equals the one that
-// comes first on the curve is kept, and the slab at the tile's low corner comes before every other.
+// Which slab of a pair survives is the order's to say; that some slab of the first row or column
+// survives its first pairing is not: of two equals the one that comes first on the curve is kept,
+// and the slab at the tile's low corner comes before every other.
+//
+// **The sheets, by hand.** 64 square sheets 60 m wide lie one over another, 4 m apart, every other
+// one 10 m farther along x and along z, so the source's box is 0 to 70 m on both. A pairing asks
+// for 60 sqrt(2) = 84.85 m where there are 70: the share of the growth that fits is
+// (70 - 60) / (84.85 - 60) = 0.402, the scale 1 + 0.402 (sqrt(2) - 1) = 7/6, and the sheet a
+// square of 70 m, 4,900 m2 of the pair's 7,200. At the next level it has no room at all.
 #include <domain/geometry/cluster_lod.h>
 
 #include <doctest/doctest.h>
@@ -63,6 +70,15 @@ Source make_slabs() {
   return out;
 }
 
+Source make_sheets() {
+  Source out;
+  for (u32 i = 0; i < 64; ++i) {
+    const f32 at = i % 2 == 0 ? 0.0f : 10.0f;
+    out.square(at, static_cast<f32>(i) * 4.0f, at, k_side);
+  }
+  return out;
+}
+
 // As an import builds it when nobody asks for anything, or the same with the island rule off.
 void build(const Source& source, bool loose_islands, ClusterLodMesh& out) {
   ClusterLodOptions options = imported_lod_options(ClusterLodOptions{});
@@ -96,6 +112,65 @@ LodReach recount(const Source& source, const ClusterLodMesh& lod) {
   return out;
 }
 
+// The parts of the first level above the finest, whose triangles are each half of a square.
+struct FirstLevel {
+  u32 triangles = 0;
+  f64 widest = 0.0;      // the longest a triangle is on x or on z
+  f64 skew = 0.0;        // the largest difference between the two: 0 while a part keeps its shape
+  f64 over_error = 0.0;  // the farthest a vertex is from its source's, over its cluster's error
+};
+
+FirstLevel first_level(const Source& source, const ClusterLodMesh& lod) {
+  FirstLevel out;
+  for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+    if (lod.lod[c].level != 1) continue;
+    const ClusterDesc& desc = lod.mesh.clusters[c];
+    for (u32 t = desc.triangle_offset; t < desc.triangle_offset + desc.triangle_count; ++t) {
+      f64 lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 v = desc.vertex_offset + ClusterMesh::unpack(lod.mesh.triangles[t], k);
+        const Vec3 p = lod.mesh.vertices[v];
+        const f64 at[2] = {static_cast<f64>(p.x), static_cast<f64>(p.z)};
+        for (u32 axis = 0; axis < 2; ++axis) {
+          lo[axis] = std::min(lo[axis], at[axis]);
+          hi[axis] = std::max(hi[axis], at[axis]);
+        }
+      }
+      ++out.triangles;
+      const f64 x = hi[0] - lo[0], z = hi[1] - lo[1];
+      out.widest = std::max(out.widest, std::max(x, z));
+      out.skew = std::max(out.skew, std::abs(x - z));
+    }
+    for (u32 v = desc.vertex_offset; v < desc.vertex_offset + desc.vertex_count; ++v) {
+      const Vec3 p = lod.mesh.vertices[v];
+      const Vec3 q = source.positions[lod.mesh.vertex_source[v]];
+      const f64 x = static_cast<f64>(p.x) - static_cast<f64>(q.x);
+      const f64 y = static_cast<f64>(p.y) - static_cast<f64>(q.y);
+      const f64 z = static_cast<f64>(p.z) - static_cast<f64>(q.z);
+      const f64 moved = std::sqrt(x * x + y * y + z * z);
+      const f64 error = static_cast<f64>(lod.lod[c].own_error);
+      if (!(moved > 0.0)) continue;
+      out.over_error = std::max(out.over_error, error > 0.0 ? moved / error : 1e300);
+    }
+  }
+  return out;
+}
+
+// What both meshes are held to: no vertex outside, by the build's count and by this file's, and
+// the grid the source alone would have, which is what the same build has without the rule.
+void check_inside(const Source& source, const ClusterLodMesh& with, const ClusterLodMesh& without) {
+  const LodReach counted = recount(source, with);
+  CHECK(counted.vertices == 0);
+  CHECK(counted.farthest == 0.0);
+  CHECK(with.aggregate.vertices_outside == counted.vertices);
+  CHECK(with.aggregate.farthest_outside == counted.farthest);
+  CHECK(recount(source, without).vertices == 0);
+  CHECK(with.mesh.quant_origin.x == without.mesh.quant_origin.x);
+  CHECK(with.mesh.quant_origin.y == without.mesh.quant_origin.y);
+  CHECK(with.mesh.quant_origin.z == without.mesh.quant_origin.z);
+  CHECK(with.mesh.quant_scale == without.mesh.quant_scale);
+}
+
 void report(const char* name, const ClusterLodMesh& lod) {
   const AggregateStats& a = lod.aggregate;
   MESSAGE(name << ": " << lod.level_cluster_counts.size() << " levels, " << a.groups << " groups, "
@@ -108,7 +183,7 @@ void report(const char* name, const ClusterLodMesh& lod) {
 
 }  // namespace
 
-TEST_CASE("island bounds: what a tile of loose slabs reaches outside its own box") {
+TEST_CASE("island bounds: no level of a tile of loose slabs leaves the tile's own box") {
   const Source slabs = make_slabs();
   REQUIRE(slabs.indices.size() == 3 * 512);
   ClusterLodMesh with, without;
@@ -123,10 +198,39 @@ TEST_CASE("island bounds: what a tile of loose slabs reaches outside its own box
   REQUIRE(with.aggregate.vertices_added > 0);
   REQUIRE(without.aggregate.vertices_added == 0);
 
-  // The statistic says what a count of its own finds, and there is something to find.
-  const LodReach counted = recount(slabs, with);
-  CHECK(with.aggregate.vertices_outside > 0);
-  CHECK(with.aggregate.vertices_outside == counted.vertices);
-  CHECK(with.aggregate.farthest_outside == counted.farthest);
-  CHECK(recount(slabs, without).vertices == 0);
+  check_inside(slabs, with, without);
+
+  // Every slab had room to grow, so each has the area of its pair and is square still: one at the
+  // edge was moved in whole. The error says how far, the move in with it.
+  const FirstLevel first = first_level(slabs, with);
+  MESSAGE("slabs, the first level: " << first.triangles << " triangles, the widest " << first.widest
+                                     << " m, " << first.over_error << " of the error moved");
+  REQUIRE(first.triangles > 0);
+  CHECK(std::abs(first.widest - 60.0 * std::sqrt(2.0)) < 1e-3);
+  CHECK(first.skew < 1e-3);
+  CHECK(first.over_error > 0.0);
+  CHECK(first.over_error <= 1.0 + 1e-9);
+}
+
+TEST_CASE("island bounds: a sheet too large for the box is grown as far as it fits") {
+  const Source sheets = make_sheets();
+  ClusterLodMesh with, without;
+  build(sheets, true, with);
+  build(sheets, false, without);
+  report("sheets", with);
+  report("sheets with no island rule", without);
+  REQUIRE(with.aggregate.by_islands > 0);
+  REQUIRE(with.aggregate.islands_grown > 0);
+  REQUIRE(with.aggregate.vertices_added > 0);
+  check_inside(sheets, with, without);
+
+  const FirstLevel first = first_level(sheets, with);
+  MESSAGE("sheets, the first level: " << first.triangles << " triangles, the widest "
+                                      << first.widest << " m, " << first.over_error
+                                      << " of the error moved");
+  REQUIRE(first.triangles > 0);
+  CHECK(std::abs(first.widest - 70.0) < 1e-3);
+  CHECK(first.skew < 1e-3);
+  CHECK(first.over_error > 0.0);
+  CHECK(first.over_error <= 1.0 + 1e-9);
 }

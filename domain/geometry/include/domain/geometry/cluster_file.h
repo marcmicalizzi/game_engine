@@ -1055,6 +1055,10 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 //    `ClusterLodOptions::bound_closed_parts` is in the key when it is on, beside the loose-island
 //    rule it bounds, and it is off unless it is asked for, so an import that does not ask keeps its
 //    key, its entry and its bytes.)
+// (2026-12-27, G355: a grown island kept inside its source's box moved no version. The rule's own
+//    constant in the key moved, from "loose02" to "loose03", so every mesh built with the rule,
+//    which is every import, is rebuilt once, to the same bytes where no part had left the box; a
+//    mesh built without it keeps its key.)
 // 17: a group whose simplification came back empty is kept, terminal (2026-12-27, G353; geometry.md
 //    "A group simplified to nothing"). An entry built at 16 from a mesh with such a group gives it a
 //    parent error and nothing above it, so past that error it is drawn by nothing, and never where

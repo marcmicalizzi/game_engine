@@ -137,7 +137,8 @@ struct ClusterLodOptions {
   // (roadmap T147). With this set, a group whose free islands the
   // regular simplifier cannot halve, or halves by halving each card, is coarsened **by islands**:
   // one of each neighbouring pair removed whole, the other grown until it covers the area of both
-  // (new vertices, each standing for the corner it was copied from), and the level's error the
+  // (new vertices, each standing for the corner it was copied from, none of them outside the
+  // source's box: geometry.md, "A grown island stays inside its source"), and the level's error the
   // **covered size** of what it removed: the side of the square whose area is the most the island
   // can cover on a screen (geometry.md, "What the eye loses when an island goes"), which for a
   // compact island is near its width and for a twig or a needle far under its length; and any
@@ -238,8 +239,8 @@ struct AggregateStats {
   // Pairs left as they were, the closed survivor having no room to grow, in every group the island
   // rule was tried on, one that then left all its pairs among them.
   u32 closed_left = 0;
-  // Groups whose error is under the sum of the moves of a corner of an open island, which nothing
-  // bounds: the error a cut goes by says less than that corner has moved. Counted, and nothing
+  // Groups whose error is under the sum of the moves of a corner of an open island, which no error
+  // adds up: the error a cut goes by says less than that corner has moved. Counted, and nothing
   // done about it; a build that was not asked keeps no sums to count it by.
   u32 open_short = 0;
   // Where the levels above the finest stand against it (`measure_lod_reach`): the vertices outside

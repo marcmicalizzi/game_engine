@@ -509,9 +509,9 @@ would build every import again to do it; it comes on by default only on the owne
 pictures. Not asked for, a build is the one before the rule: the same bytes under the same key, the
 source never asked which of its parts are closed. Beyond a branch it pays one thing, by reading: the
 record of how an island grows (`Growth`), one an island of a group while the group is coarsened or
-given its area back, is 192 bytes where it was 64, the box being in it. It bounds the loose-island
-rule and does nothing without it. The part borders (below) are asked for apart from it, and the two
-may be asked for together.
+given its area back, was 192 bytes with the box in it where it had been 64, and is 232 with what
+the next section adds (G355). It bounds the loose-island rule and does nothing without it. The part
+borders (below) are asked for apart from it, and the two may be asked for together.
 
 **What it does, by the kind of part**, read from the triangles alone:
 
@@ -541,7 +541,8 @@ may be asked for together.
   keeps one of two triangles that name the same three corners the same way round, so a flat part
   whose two faces are wound alike comes out a sheet with one. A part wound one way all over keeps
   two triangles on every edge, so this is for parts whose pieces are wound differently.
-- **An open island is as it was**: the same growth and the same error, no box and no sum, and a mesh
+- **An open island is as it was**: the same growth and the same error, no group's box and no sum (the
+  source's box bounds it, asked or not: G355, "A grown island stays inside its source"), and a mesh
   with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
   holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
   where it was removed before, the group's one error counts the closed parts' sums, and a group that
@@ -555,11 +556,12 @@ primitive, none when the primitives are joined by position, none with positions 
 millimetre, and every level with the rule has the triangles, errors and reach it has without it, up
 to 4.1, 1.3 and 8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11
 materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the
-triangle, 1.9 m outside at the worst. What keeps the houses and the roof inside today is
-`--no-loose-islands`, 0 m outside for all four, whose coarsest cuts are 363, 473, 406 and 333
-triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs little where
-it is asked for: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 % of their
-builds (a debug build beside other work, three runs each, so an upper bound).
+triangle, 1.9 m outside at the worst. Those distances are from before G355, which holds every part
+to its primitive's box and has not been measured on these five. What kept the houses and the roof
+inside then was `--no-loose-islands`, 0 m outside for all four, whose coarsest cuts are 363, 473,
+406 and 333 triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs
+little where it is asked for: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 %
+of their builds (a debug build beside other work, three runs each, so an upper bound).
 
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
 quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
@@ -569,15 +571,16 @@ tests keeps 0.719 of its source's with its boards bounded and 0.788 without, so 
 simplifier's, which makes 10 of its 11 groups, and not the box's. The sum covers the vertices' own
 moves and not a simplifier's: a level that collapses edges after one that grew keeps the larger
 of the two errors, as every mesh's levels do. A building of single sheets is open and
-still grows, and so does an unlocked piece of a box cut between two materials, each primitive being
-read alone; a sheet whose two faces are cut along different diagonals reads as closed. One mesh
-holding several buildings is held to each group's box, which may span the gap between two. A closed
-part beside grown open ones is held to a box those have widened. A removed part is still scored by
+still grows, bounded by its source's box alone (G355), and so does an unlocked piece of a box cut
+between two materials, each primitive being read alone; a sheet whose two faces are cut along
+different diagonals reads as closed. One mesh holding several buildings is held to each group's box,
+which may span the gap between two. A closed part beside grown open ones is held to a box those have widened. A removed part is still scored by
 what it covered and not by how far away the rest is. A far forest tile still stores an error of 0 for
-the form it takes. **Left for a later stage of the row: a bound on the growth of open parts**, which is
-what the measured buildings need, and the sum for open islands, whose errors have the same fault and
-would move every bought tree; `open_short`, below, counts the groups it would touch.
-With it go the measured cost in triangles of a real building and a pile, and pictures of both.
+the form it takes. **Left for a later stage of the row: a tighter bound on the growth of open parts**
+than the source's box, which keeps a wall inside its house and not inside its own side of it, and
+the sum for open islands, whose errors have the same fault and would move every bought tree;
+`open_short`, below, counts the groups it would touch. With it go the measured cost in triangles of a
+real building and a pile, and pictures of both.
 
 A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
 `coarsest_triangles`, whatever was asked. Five counts inside `loose_islands` come only with
@@ -592,11 +595,41 @@ whatever was asked: the next two sections.
 **The fault** (G355, reported of an imported ground tile, 2026-12-27). A grown island's corners are
 the only positions a build makes that its source does not have, and nothing held them to the source.
 The corners move with the part's *extent* while what it has to gain is *area*, so a thin outline
-hundreds of metres across moves by hundreds of metres to gain a little, and by more at each level
-that grows it again. A cut chosen by distance hardly shows it, since the level's error is as large.
+hundreds of metres across moved by hundreds of metres to gain a little, and by more at each level
+that grew it again. A cut chosen by distance hardly shows it, since the level's error is as large.
 Two things read every level at once and do show it: the mesh's one 16-bit position grid is fitted to
 every vertex of every level, so the far corners widen the grid's step for the source's own vertices
 too; and the instance pass's sphere covers every cluster, so the instance is culled less often.
+
+**The rule** (`fit_in_source`), for every island a level grows, by a pairing or to give it back what
+a regular level trimmed. The box is that of the vertices the source's triangles name, read once
+before the first level; a primitive of an import is a source of its own. `grow_least` says how the
+island grows, as before, and where every corner lands inside the box nothing more is done.
+Otherwise:
+
+1. **Where it would be longer than the box along an axis it is grown less**, by the share of its
+   growth that fits, on every axis alike. For growth in every direction that is the largest scale
+   that fits; for growth across its own length it can be a little under. Never under no growth: a
+   part as long as the box already keeps its own vertices, and no part is shrunk.
+2. **It is moved back inside**, whole, by the least that will do on each axis. One scale and one move
+   for all its corners, so it keeps its shape; the last rounding alone is held to the box's sides.
+3. **The level's error takes the farthest that a corner of it moved**, measured, the move back
+   included, where an island that fits counts for what `grow_least` says.
+
+So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
+source alone would have. **The price is area**: an island grown less covers less than its pair did,
+the difference is lost at that level, and no error or count says so (`islands_grown` counts it as
+grown whichever it was). A part as long as the source on one axis cannot grow at all, even across
+its length, and its neighbour's area is lost whole. A closed part held to its group's box (above) is
+inside this one already, and is never fitted. For a part that is open, or closed in a build that did
+not ask for that rule, this is the one bound there is: a house's walls still grow past each other, and
+no longer past the house.
+
+**What moves.** An island that fits takes the same operations in the same order, so a mesh with no
+corner outside has the bytes it had. Which meshes those are is known only by building them, so the
+rule's own constant in the cache key moved ("loose02" to "loose03") and `k_cluster_cache_version` did
+not: every import is rebuilt once. A generated mesh never runs the rule and keeps its key, unless a
+build asks for it with `--generator-loose-islands`.
 
 **The statistic.** `measure_lod_reach` counts the vertices of every level that lie outside the box
 of the finest one, by an exact compare, and the farthest such distance in metres.
@@ -608,7 +641,15 @@ the same two keys for any container already built, against the box of the whole 
 the grid ought to span. A mesh of several primitives can so count fewer in `stats` than in `build`.
 A vertex is counted once for each cluster that names it. In `build` a generated mesh reads 0, its
 generator building its own levels; in `stats` it reads what its authored levels do, impostor cards
-among them, which no island rule made.
+among them, which no island rule made. An import built with the rule reads 0 in `build`; one built
+before it reads in `stats` how far it had gone.
+
+**What is not established** (2026-12-27): it is written, and not built or run. The figures of the
+tests are by hand: the edge slab of a 1,024 m tile of 60 m slabs would stand 12.4 m outside after
+one pairing and 30 after two, and a sheet of 60 m in a box of 70 grows to 70 of the 84.9 it asks
+for. Whether real imports hold such corners, and how far out, is not measured (`stats` says it of
+those already built); nor which of the tests' golden bytes move; nor what it does to the coarse
+levels of an imported tree, whose outermost leaves are the parts it moves in; nor the build time.
 
 ### A group simplified to nothing
 

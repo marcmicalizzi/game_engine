@@ -1883,10 +1883,11 @@ u64 cluster_cache_key(u64 source_hash, const ClusterLodOptions& options, bool we
   // wherever a group holds islands. Mixed in only when it is on, so a mesh built without it keeps
   // the key it had; every imported mesh is built with it (`imported_lod_options`), so an entry an
   // import made before the rule is never read again, and no version moved for it. The constant
-  // names the rule as it stands (the error of a removed island its covered size, and coverage
-  // errors for an alpha-tested part); `mask_cover` is not mixed in, because the importer measures
-  // it per part from the source this key already names.
-  if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653032ull);
+  // names the rule as it stands (the error of a removed island its covered size, coverage errors
+  // for an alpha-tested part, and, from "loose03", a grown island kept inside the source's box:
+  // G355); `mask_cover` is not mixed in, because the importer measures it per part from the source
+  // this key already names.
+  if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653033ull);
   // That rule's closed parts, held to their groups' boxes with their moves added up (G351;
   // geometry.md, "A closed part stays inside its group's box"): mixed in only when it is asked for
   // and there is a rule for it to bound, so no other build's key moves. A mesh with no closed part
