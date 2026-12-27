@@ -1,4 +1,5 @@
 #include "audio_log.h"
+#include "decode_ramp.h"
 #include "stream.h"
 
 #include <core/base/assert.h>
@@ -32,6 +33,13 @@ constexpr u8 k_voice_fresh = 1u << 7;
 // zero, where the run length below would divide by it.
 constexpr f32 k_min_pitch = 1.0f / 64.0f;
 constexpr f32 k_max_pitch = 64.0f;
+
+// `Submix::filter_state`. At rest there is nothing in the low-pass, and a block of silence through
+// it is silence; ringing, the filter owes a tail; at its start it takes its first frame as the
+// level the signal has always been at.
+constexpr u8 k_filter_rest = 0;
+constexpr u8 k_filter_ringing = 1;
+constexpr u8 k_filter_start = 2;
 
 constexpr f32 k_two_to_minus_32 = 2.3283064365386962890625e-10f;  // exact: a power of two
 
@@ -416,14 +424,12 @@ Mixer::Mixer(ClipStore& clips, const MixerConfig& config)
   if (air_db_per_m_8k_ > 0.0f) air_state_.resize_exact(voices * 2u, 0.0f);
 
   std::span<const BusDesc> buses = config.buses.empty() ? default_buses() : config.buses;
-  bool well_formed = buses.size() <= 255u && buses[0].parent == k_no_parent;
-  for (usize b = 0; well_formed && b < buses.size(); ++b) {
-    well_formed = finite(buses[b].gain) && buses[b].gain >= 0.0f &&
-                  static_cast<u8>(buses[b].mapping) <= static_cast<u8>(ChannelMapping::Direct) &&
-                  (b == 0 || buses[b].parent < b);
-  }
-  if (!well_formed) {
+  u32 faulty = 0;
+  const BusFault fault = bus_tree_fault(buses, faulty);
+  if (fault != BusFault::None) {
     ENGINE_LOG_WARN(log_audio, "malformed bus tree, using the default",
+                    log::field("fault", bus_fault_name(fault)), log::field("bus", faulty),
+                    log::field("name", buses[faulty].name),
                     log::field("buses", static_cast<u64>(buses.size())));
     buses = default_buses();
   }
@@ -442,6 +448,7 @@ Mixer::Mixer(ClipStore& clips, const MixerConfig& config)
     bus_mapping_[b] =
         buses[b].mapping == ChannelMapping::Inherit ? ChannelMapping::FrontPair : buses[b].mapping;
   }
+  build_submixes(buses);
 
   if (limiter_for(config)) {
     const f32 ceiling = config.limiter_ceiling > 0.0f && config.limiter_ceiling <= 1.0f
@@ -452,6 +459,90 @@ Mixer::Mixer(ClipStore& clips, const MixerConfig& config)
     limiter_.configure(layout_->channels, ceiling, release);
   }
   publish(audio_stats_);
+}
+
+// The cycle is looked for before the order of the parents, so that a tree whose buses feed each
+// other is called that and not a parent out of order.
+BusFault bus_tree_fault(std::span<const BusDesc> buses, u32& bus) {
+  bus = 0;
+  if (buses.empty() || buses.size() > 255u) return BusFault::Count;
+  const u32 count = static_cast<u32>(buses.size());
+  Vector<BusEdge> edges;
+  edges.reserve(count);
+  for (u32 b = 0; b < count; ++b) {
+    bus = b;
+    const BusDesc& desc = buses[b];
+    if (!finite(desc.gain) || desc.gain < 0.0f) return BusFault::Gain;
+    if (static_cast<u8>(desc.mapping) > static_cast<u8>(ChannelMapping::Direct))
+      return BusFault::Mapping;
+    if (!finite(desc.lowpass_hz) || desc.lowpass_hz < 0.0f) return BusFault::Corner;
+    if (desc.lowpass_hz > 0.0f && !desc.submix) return BusFault::LowpassOffSubmix;
+    if (desc.parent == k_no_parent) {
+      if (b != 0) return BusFault::Parent;
+      continue;
+    }
+    if (desc.parent >= count) return BusFault::Parent;
+    edges.push_back(BusEdge{static_cast<u8>(b), desc.parent});
+  }
+  Vector<u8> order;
+  if (!bus_fold_order(count, edges, order)) {
+    // The bus named is the first on a circle: the first that walking up the parents comes back to.
+    for (u32 b = 0; b < count; ++b) {
+      u32 at = buses[b].parent;
+      for (u32 step = 0; step < count && at != b && at != k_no_parent; ++step)
+        at = buses[at].parent;
+      if (at == b) {
+        bus = b;
+        break;
+      }
+    }
+    return BusFault::Cycle;
+  }
+  for (u32 b = 0; b < count; ++b) {
+    bus = b;
+    if (b == 0 ? buses[b].parent != k_no_parent : buses[b].parent >= b) return BusFault::Parent;
+  }
+  bus = 0;
+  return BusFault::None;
+}
+
+// The buffers and records of the buses that carry a signal, and which of them each bus's voices go
+// to. A tree with none, the default, allocates no signal and no record.
+void Mixer::build_submixes(std::span<const BusDesc> buses) {
+  const u32 count = static_cast<u32>(buses.size());
+  bus_submix_.resize_exact(count, u8{0});
+  bus_target_.resize_exact(count, k_no_submix);
+  Vector<BusEdge> edges;
+  edges.reserve(count);
+  for (u32 b = 0; b < count; ++b) {
+    const u8 above = b == 0 ? k_no_submix : bus_target_[buses[b].parent];
+    bus_target_[b] = above;
+    if (b != 0) edges.push_back(BusEdge{static_cast<u8>(b), buses[b].parent});
+    if (!buses[b].submix) continue;
+    bus_submix_[b] = 1u;
+    bus_target_[b] = static_cast<u8>(submixes_.size());
+    Submix s;
+    s.bus = static_cast<u8>(b);
+    s.parent = above;
+    s.lowpass = bus_lowpass(buses[b].lowpass_hz);
+    submixes_.push_back(s);
+  }
+  // Every submix starts at its configured gain, not on a ramp to it.
+  compose_bus_gains();
+  for (Submix& s : submixes_) {
+    s.gain_start = s.gain_target;
+    s.gain_elapsed = ramp_frames_;
+  }
+  const u32 submixes = static_cast<u32>(submixes_.size());
+  if (submixes == 0) return;
+  submix_signals_.resize_exact(submixes * k_max_block_frames * layout_->channels, 0.0f);
+  Vector<u8> order;
+  // The tree has no cycle: `bus_tree_fault` has seen it.
+  ENGINE_VERIFY(bus_fold_order(count, edges, order), "a bus tree with a cycle");
+  submix_order_.reserve(submixes);
+  for (const u8 b : order) {
+    if (bus_submix_[b] != 0) submix_order_.push_back(bus_target_[b]);
+  }
 }
 
 // A fill job holds a pointer to its stream: none may outlive the mixer. The clips its voices hold,
@@ -921,6 +1012,26 @@ bool Mixer::set_bus_gain(u8 bus, f32 gain) noexcept {
   return true;
 }
 
+bool Mixer::set_bus_lowpass(u8 bus, f32 corner_hz) noexcept {
+  if (!bus_is_submix(bus)) {
+    ++control_.refused_params;
+    ++control_.refused_lowpass;
+    return false;
+  }
+  if (!finite(corner_hz) || corner_hz < 0.0f) {
+    ++control_.refused_params;
+    return false;
+  }
+  const BusLowpass filter = bus_lowpass(corner_hz);
+  Command c;
+  c.kind = CommandKind::SetBusLowpass;
+  c.bus = bus;
+  c.payload.lowpass = LowpassPayload{filter.g, filter.a};
+  if (!push(c)) return false;
+  ++control_.bus_lowpasses;
+  return true;
+}
+
 f32 Mixer::bus_gain(u8 bus) const noexcept {
   return bus < bus_count() ? bus_gain_control_[bus] : 0.0f;
 }
@@ -1051,7 +1162,7 @@ MixerStats Mixer::stats() const noexcept {
 
 void Mixer::apply(const Command& c) noexcept {
   if (c.kind != CommandKind::SetListener && c.kind != CommandKind::SetBusGain &&
-      c.slot >= voices_.size()) {
+      c.kind != CommandKind::SetBusLowpass && c.slot >= voices_.size()) {
     ++audio_stats_.stale_commands;
     return;
   }
@@ -1191,7 +1302,104 @@ void Mixer::apply(const Command& c) noexcept {
       }
       return;
     }
+    case CommandKind::SetBusLowpass: {
+      if (c.bus >= bus_submix_.size() || bus_submix_[c.bus] == 0) {
+        ++audio_stats_.stale_commands;
+        return;
+      }
+      Submix& s = submixes_[bus_target_[c.bus]];
+      const bool was_on = s.lowpass.g != 0.0f;
+      s.lowpass = BusLowpass{c.payload.lowpass.g, c.payload.lowpass.a};
+      const bool on = s.lowpass.g != 0.0f;
+      if (on == was_on) return;  // a corner that moved: the states are signals and stand (submix.h)
+      for (u32 ch = 0; ch < k_max_layout_channels; ++ch) {
+        s.s1[ch] = 0.0f;
+        s.s2[ch] = 0.0f;
+      }
+      s.filter_state = on ? k_filter_start : k_filter_rest;
+      return;
+    }
   }
+}
+
+// Bus gains compose root first: a bus's parent is always an earlier bus, so one forward pass leaves
+// every bus holding the product of the gains on its path up to its submix or the master. A submix
+// takes the product for its signal and starts the path over at 1 for what plays on it; a product
+// that moved is a new ramp from wherever the old one had got to, as the decode stage's is.
+void Mixer::compose_bus_gains() noexcept {
+  const u32 buses = static_cast<u32>(bus_gain_.size());
+  for (u32 b = 0; b < buses; ++b) {
+    const u8 parent = bus_parent_[b];
+    bus_effective_[b] =
+        parent == k_no_parent ? bus_gain_[b] : bus_gain_[b] * bus_effective_[parent];
+    if (bus_submix_[b] == 0) continue;
+    Submix& s = submixes_[bus_target_[b]];
+    if (bus_effective_[b] != s.gain_target) {
+      s.gain_start = ramp_gain(s.gain_start, s.gain_target, s.gain_elapsed, ramp_frames_);
+      s.gain_target = bus_effective_[b];
+      s.gain_elapsed = 0;
+    }
+    bus_effective_[b] = 1.0f;
+  }
+}
+
+f32* Mixer::submix_signal(u32 index, u32 frames) noexcept {
+  const u32 channels = layout_->channels;
+  f32* signal =
+      submix_signals_.data() + static_cast<usize>(index) * k_max_block_frames * channels;
+  Submix& s = submixes_[index];
+  if (s.fed == 0) {
+    std::memset(signal, 0, static_cast<usize>(frames) * channels * sizeof(f32));
+    s.fed = 1;
+  }
+  return signal;
+}
+
+// One submix's block: its low-pass, then its gain, into the submix above it or the master.
+//
+// **A block nothing played on, with nothing left in the low-pass, is skipped whole**, and so are
+// the frames of the sum into the bus above on which the gain rests at 0. Neither changes a byte:
+// the first would filter zeros from a state of zeros, and the second would add x * 0 to a sum that
+// started at +0, which leaves any sum as it was. (It also keeps a sample that is not a number on a
+// muted submix out of the mix.) The gain's clock runs on either way, because a ramp is a time.
+void Mixer::fold_submix(u32 index, f32* out, u32 frames) noexcept {
+  Submix& s = submixes_[index];
+  const u32 channels = layout_->channels;
+  // Ramp frames elapsed + 1 .. ramp - 1 of this block; frame `ramp` is the target itself.
+  const u32 left =
+      s.gain_elapsed + 1u < ramp_frames_ ? ramp_frames_ - 1u - s.gain_elapsed : 0u;
+  const u32 ramped = left < frames ? left : frames;
+  const u32 k0 = s.gain_elapsed;
+  s.gain_elapsed = k0 + frames < ramp_frames_ ? k0 + frames : ramp_frames_;
+
+  if (s.fed != 0 || s.filter_state == k_filter_ringing) {
+    f32* signal = submix_signal(index, frames);
+    if (s.lowpass.g != 0.0f) {
+      if (s.filter_state == k_filter_start) {
+        for (u32 c = 0; c < channels; ++c)
+          s.s2[c] = finite(signal[c]) ? signal[c] : 0.0f;
+      }
+      s.filter_state = bus_lowpass_run(s.lowpass, signal, channels, frames, s.s1, s.s2)
+                           ? k_filter_ringing
+                           : k_filter_rest;
+    }
+    if (ramped != 0 || s.gain_target != 0.0f) {
+      f32* target = s.parent == k_no_submix ? out : submix_signal(s.parent, frames);
+      if (ramped != 0) {
+        const f32 step = (s.gain_target - s.gain_start) / static_cast<f32>(ramp_frames_);
+        for (u32 c = 0; c < channels; ++c)
+          add_ramped1(signal + c, channels, ramped, k0, target, channels, c, s.gain_start, step);
+      }
+      // Every channel at one gain: the rest of the block is one run of samples.
+      if (s.gain_target != 0.0f) {
+        add_constant1(signal, 1, ramped * channels, frames * channels, target, 1, 0,
+                      s.gain_target);
+      }
+    }
+  } else if (s.filter_state == k_filter_start) {
+    s.filter_state = k_filter_rest;  // its first frame was silence, and its states are zero
+  }
+  s.fed = 0;
 }
 
 void Mixer::render(f32* out, u32 frames) noexcept {
@@ -1213,14 +1421,7 @@ void Mixer::render(f32* out, u32 frames) noexcept {
     return;
   }
 
-  // Bus gains compose root first: a bus's parent is always an earlier bus, so one forward pass
-  // leaves every bus holding the product of the gains on its path to the master.
-  const u32 buses = static_cast<u32>(bus_gain_.size());
-  for (u32 b = 0; b < buses; ++b) {
-    const u8 parent = bus_parent_[b];
-    bus_effective_[b] =
-        parent == k_no_parent ? bus_gain_[b] : bus_gain_[b] * bus_effective_[parent];
-  }
+  compose_bus_gains();
 
   const u32 channels = layout_->channels;
   for (u32 done = 0; done < frames;) {
@@ -1310,9 +1511,12 @@ void Mixer::mix_block(f32* out, u32 frames) noexcept {
       }
     }
 
-    // 3. The decode stage: the one place that knows the layout (decoder.h, the second seam).
+    // 3. The decode stage: the one place that knows the layout (decoder.h, the second seam). It
+    //    adds to the master's output, or to the signal of the submix at or above the voice's bus.
+    const u8 submix = bus_target_[v.bus];
+    f32* sink = submix == k_no_submix ? out : submix_signal(submix, frames);
     decoder_->decode(in, *layout_, decoder_state_.data() + static_cast<usize>(s) * state_floats,
-                     out);
+                     sink);
 
     v.flags = static_cast<u8>(v.flags & ~k_voice_fresh);
     bool faded = false;
@@ -1327,6 +1531,11 @@ void Mixer::mix_block(f32* out, u32 frames) noexcept {
       ++playing;
     }
   }
+
+  // The submixes, each finished before the one it feeds (submix.h, `bus_fold_order`). None by
+  // default.
+  for (const u8 index : submix_order_)
+    fold_submix(index, out, frames);
 
   // The master's policy: a hard clip at full scale, counted, and — when the game asks for it — a
   // look-ahead limiter in front of it that keeps the clip from firing (docs/subsystems/audio.md,

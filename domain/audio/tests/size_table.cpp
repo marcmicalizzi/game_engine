@@ -46,6 +46,8 @@ ENGINE_EXPECT_SIZE(12, 4, NoiseLowpass);
 // whole cache lines. A mixer whose tree has no submix holds none.
 ENGINE_EXPECT_SIZE(128, 64, Submix);
 ENGINE_EXPECT_SIZE(8, 4, BusLowpass);
+// Its command's payload, inside the Play's 88.
+ENGINE_EXPECT_SIZE(8, 4, LowpassPayload);
 ENGINE_EXPECT_SIZE(8, 4, VoiceEvent);
 ENGINE_EXPECT_SIZE(8, 4, VoiceHandle);
 ENGINE_EXPECT_SIZE(4, 4, ClipHandle);

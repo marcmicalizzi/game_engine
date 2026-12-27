@@ -11,6 +11,8 @@
 //                 read the clip at the voice's pitch into a scratch signal   (the voice loop)
 //                 gain x bus path x source model's attenuation               (spatial.h)
 //                 decode stage: signal + SpatialParams -> layout channels    (decoder.h)
+//            -> for each submix, in the tree's fold order (none by default):
+//                 low-pass -> gain -> the submix above it, or the master     (submix.h)
 //            -> master: look-ahead limiter (off by default, limiter.h) -> hard clip -> out
 //
 // Nothing before the decode stage knows the layout. That is the owner's direction for audio
@@ -47,7 +49,8 @@
 //
 // For a given clip set, **a given layout and decoder**, a given ramp time, and a given sequence of
 // commands and the frames they are applied at, the output is the same bytes on every run, compiler
-// and C library: voices are mixed in slot order, every operation is IEEE-754 arithmetic with
+// and C library: voices are mixed in slot order and submixes folded in the one order the tree gives
+// (submix.h, `bus_fold_order`), every operation is IEEE-754 arithmetic with
 // contraction off (ADR-0035), the playhead is 32.32 fixed point, and nothing on the audio thread
 // calls a transcendental function. The test pins a hash of a scripted mix per layout. How the
 // frames between two commands are divided into `render()` calls does not matter — a ramp is a time,
@@ -68,6 +71,7 @@
 #include <domain/audio/spatial.h>
 #include <domain/audio/spsc_queue.h>
 #include <domain/audio/stream.h>
+#include <domain/audio/submix.h>
 
 #include <atomic>
 #include <memory>
@@ -100,10 +104,21 @@ struct BusDesc {
   bool two_d = false;
   // How a 2D source on this bus maps onto the layout when the source itself says `Inherit`.
   ChannelMapping mapping = ChannelMapping::FrontPair;
+  // A **submix** (submix.h; S41): the bus carries the sum of what plays on it and under it as a
+  // signal of its own, in the master's layout, and its gain is applied to that signal. False, the
+  // default, is a gain on its voices and nothing else. Fixed at construction: a submix is a buffer.
+  bool submix = false;
+  // The submix's low-pass, by its -3 dB corner in Hz (`bus_lowpass`). 0 is none, and anything else
+  // needs `submix`.
+  f32 lowpass_hz = 0.0f;
 };
 
 // master <- {music (2D), sfx, voice, ambient}.
 std::span<const BusDesc> default_buses() noexcept;
+
+// The first thing wrong with a tree, and in `bus` the bus it is wrong with; `BusFault::None` for a
+// tree a mixer will use. What `Mixer` asks at construction, for a caller to ask before it.
+BusFault bus_tree_fault(std::span<const BusDesc> buses, u32& bus);
 
 // Whether the master's limiter runs: as the tunable says, or forced either way.
 enum class LimiterMode : u8 { Default = 0, Off, On };
@@ -132,8 +147,10 @@ struct MixerConfig {
   // The decode stage. One that does not support `layout` is replaced by the stereo panner, with a
   // log line.
   const Decoder* decoder = &k_stereo_panner;
-  // The tree. Empty is `default_buses()`. A malformed tree (a parent that is not an earlier bus, a
-  // gain that is not finite, more than 255 buses) is replaced by the default one, with a log line.
+  // The tree. Empty is `default_buses()`. A malformed tree (`bus_tree_fault`: a parent that is not
+  // an earlier bus, a cycle, a gain that is not finite, more than 255 buses, a low-pass on a bus
+  // that is not a submix) is replaced by the default one, with a log line naming the fault and the
+  // bus.
   std::span<const BusDesc> buses;
   // Streams: how many streamed voices can play at once (0 reads `audio.streams`, 16), the frames
   // each one's ring holds (0 reads `audio.stream_ring_ms`, 500 ms) and how far ahead of its voice a
@@ -221,6 +238,9 @@ struct ControlStats {
   u64 noise_plays = 0;       // of `plays`, shaped-noise voices (S112)
   u64 noise_sets = 0;        // `set_noise` commands sent
   u64 noise_strikes = 0;     // `strike_noise` commands sent (S113)
+  u64 bus_lowpasses = 0;     // `set_bus_lowpass` commands sent (S41)
+  // Of `refused_params`, the `set_bus_lowpass` calls that named a bus with no signal to filter.
+  u64 refused_lowpass = 0;
 };
 
 // What the audio thread did, as of the last block it finished. Read with `Mixer::stats()` from any
@@ -305,7 +325,17 @@ class Mixer {
   // Replaces the voice's whole spatial block.
   bool set_source(VoiceHandle voice, const SourceSpatial& source) noexcept;
   bool set_listener(const Listener& listener) noexcept;
+  // On a submix this is the gain of its signal, after its low-pass, ramped over `ramp_frames()` as
+  // a voice's level is; on any other bus it is a factor of its voices' levels.
   bool set_bus_gain(u8 bus, f32 gain) noexcept;
+  // **A submix's low-pass** (submix.h; S41), by its -3 dB corner in Hz, held in 20 Hz to 20 kHz; 0
+  // takes it off. It moves at the next render call, at once: a corner that moves keeps the filter's
+  // state and does not ring, and one switched on starts where the signal is, so a steady level
+  // does not move. **Taking it off is a step** of whatever it was taking out: a bus that will be
+  // muffled now and then keeps a low-pass at the top of the range instead of none. False for a bus
+  // that is not a submix (`ControlStats::refused_lowpass`), a corner that is negative or not
+  // finite, or a full ring.
+  bool set_bus_lowpass(u8 bus, f32 corner_hz) noexcept;
   // **A shaped-noise voice** (noise_voice.h; S112): a Play of the noise kind and its first
   // `SetNoise`, pushed together so the audio thread applies both before the voice's first block,
   // which starts at its full description. It takes a slot by the voice policy as a looping play
@@ -347,6 +377,9 @@ class Mixer {
   f32 bus_gain(u8 bus) const noexcept;
   // Whether every source on `bus` is 2D. Fixed at construction, so any thread may ask.
   bool bus_is_2d(u8 bus) const noexcept { return bus < bus_count() && bus_two_d_[bus] != 0; }
+  // Whether `bus` carries a signal of its own, and how many do. Fixed at construction too.
+  bool bus_is_submix(u8 bus) const noexcept { return bus < bus_count() && bus_submix_[bus] != 0; }
+  u32 submix_count() const noexcept { return static_cast<u32>(submixes_.size()); }
   u32 command_capacity() const noexcept { return commands_.capacity(); }
   const ControlStats& control_stats() const noexcept { return control_; }
   const ClipStore& clips() const noexcept { return *clips_; }
@@ -386,6 +419,11 @@ class Mixer {
   void release_stolen(u64 applied) noexcept;
   void apply(const Command& command) noexcept;
   void mix_block(f32* out, u32 frames) noexcept;
+  void build_submixes(std::span<const BusDesc> buses);  // construction only
+  void compose_bus_gains() noexcept;
+  // The submix's signal for this block, cleared the first time the block asks for it.
+  f32* submix_signal(u32 index, u32 frames) noexcept;
+  void fold_submix(u32 index, f32* out, u32 frames) noexcept;
   void publish(const MixerStats& stats) noexcept;
 
   // A clip a stolen voice still holds, until the audio thread has applied command `sequence`.
@@ -446,9 +484,17 @@ class Mixer {
   Vector<f32> scratch_;  // one voice's signal for one block: k_max_block_frames x 2
   Vector<u8> bus_parent_;
   Vector<f32> bus_gain_;
+  // The gains on a bus's path up to the first submix at or above it, or to the master: what a voice
+  // on it is multiplied by. A submix's own is 1, its gain being its signal's.
   Vector<f32> bus_effective_;
   Vector<u8> bus_two_d_;
   Vector<ChannelMapping> bus_mapping_;
+  Vector<u8> bus_submix_;  // 1 for a submix
+  // The first submix at or above a bus, or k_no_submix: the master's output.
+  Vector<u8> bus_target_;
+  Vector<Submix> submixes_;     // in bus order
+  Vector<u8> submix_order_;     // their indices in the order they fold
+  Vector<f32> submix_signals_;  // a block of the layout each: k_max_block_frames x channels
   ListenerBasis listener_;
   Limiter limiter_;
   MixerStats audio_stats_;
