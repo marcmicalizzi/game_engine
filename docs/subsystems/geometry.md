@@ -737,12 +737,16 @@ both are only visible in the clusters themselves:
 **The two figures**, by `measure_cluster_shapes`, each cluster by itself:
 
 - **`spread`**: the surface area of the axis-aligned box of the cluster's triangles over the
-  triangles' summed area. A flat patch in an axis plane reads 2, whatever its size. The same patch
-  turned off the axes, a curved one and one with a gap in it read more: a wall twice as wide as tall
-  reads 3.54 turned 16.11 degrees about the vertical, and two squares of 1 m with 3 m between them
-  read 5. Folded sheets can read under 2. It is a shape's figure and not a cost: how much a given
-  spread costs a ray is not established. A cluster whose triangles have no area is counted in
-  `degenerate` and has no spread.
+  triangles' summed area. A flat patch that fills a rectangle in an axis plane reads 2, whatever its
+  size. A flat patch reads more where it does not fill that rectangle, lies off the axes or has a
+  gap in it: a lone right triangle in an axis plane reads 4, a wall twice as wide as tall reads 3.54
+  turned 16.11 degrees about the vertical, and two squares of 1 m with 3 m between them read 5. So
+  an ordinary flat cluster, whose edge is ragged, reads over 2 with nothing wrong with it. A folded
+  or a closed shape can read under 2: a closed box along the axes reads 1. It is a shape's figure
+  and not a cost: how much a given spread costs a ray is not established. A cluster whose triangles
+  have no area is counted in `degenerate` and has no spread. So is a cluster with a position that is
+  not a finite number, which no import makes but a container handed to `stats` can hold; it is left
+  out of the pieces' figures too, since its corners cannot be put in order.
 - **`pieces`**: the connected parts among the cluster's triangles, two triangles being connected when
   they share a corner's **exact position**. Not its source vertex: a hard edge or a seam splits
   vertices that stand at one point, and a merged file's pieces share none, so by vertex a cube would

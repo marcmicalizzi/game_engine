@@ -317,13 +317,17 @@ LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept;
 // How tightly a mesh's clusters hold their triangles (R546; geometry.md, "What a cluster holds"),
 // over one set of them. A cluster's **spread** is the surface area of the axis-aligned box of its
 // triangles' corners over the triangles' summed area, both in the mesh's own axes: 2 for a flat
-// patch in an axis plane, more for one oblique to the axes, curved, or made of parts apart. A
-// cluster whose triangles have no area has no spread: it is counted in `degenerate` and is in none
-// of the three spread figures. Its **pieces** are the connected parts among its triangles, two
-// triangles being connected when they share a corner's exact position: vertices split for a normal
-// or a UV, or never welded, still join, and two parts of a mesh that touch at a corner are one
-// piece. A median is the upper middle and the 95th percentile the element at n * 95 / 100 of the
-// sorted n, so each is a value some cluster has; all are 0 for a set with nothing to order.
+// patch that fills a rectangle in an axis plane, and more for a flat one that does not fill it (a
+// lone right triangle there reads 4), that lies oblique to the axes, or that is made of parts
+// apart. A folded or closed one can read under 2: a closed box along the axes reads 1. A cluster
+// whose triangles have no area has no spread: it is counted in `degenerate` and is in none of the
+// three spread figures. Its **pieces** are the connected parts among its triangles, two triangles
+// being connected when they share a corner's exact position: vertices split for a normal or a UV,
+// or never welded, still join, and two parts of a mesh that touch at a corner are one piece. A
+// cluster with a position that is not a finite number, which a container can hold though no import
+// makes one, is counted in `clusters` and `degenerate` and is in no other figure. A median is the
+// upper middle and the 95th percentile the element at n * 95 / 100 of the sorted n, so each is a
+// value some cluster has; all are 0 for a set with nothing to order.
 struct ClusterShape {
   u32 clusters = 0;
   u32 degenerate = 0;

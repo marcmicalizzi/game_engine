@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 
 using namespace engine;
 using namespace engine::geometry;
@@ -160,6 +161,44 @@ TEST_CASE("cluster spread: a cluster with no area is counted apart and divides n
   CHECK(shapes.finest.degenerate == 1);
   CHECK(shapes.finest.spread_median == 2.0);
   CHECK(shapes.finest.spread_worst == 2.0);
+}
+
+TEST_CASE("cluster spread: a position that is not finite is counted apart and never sorted") {
+  // A container is read as it is given, so a cluster can hold any float. Four of them: one flat
+  // square, spread 2 and one piece; two squares apart with one corner's x not a number; two squares
+  // apart, spread 5 and two pieces; and, of level 1, a square with a corner infinitely far up. The
+  // second and the fourth are in no figure, so each set orders 2 and 5, and 1 and 2 pieces: of two
+  // values the median, element 1, is the larger, and so is the 95th percentile, element 190 / 100.
+  const auto last_corner = [](Clusters& of) -> Vec3& {
+    return of.out.mesh.vertices[of.out.mesh.vertices.size() - 1];
+  };
+  const Vec3 u{0.0f, 0.0f, 1.0f}, v{1.0f, 0.0f, 0.0f};
+  Clusters clusters;
+  clusters.patch(Vec3{0.0f, 0.0f, 0.0f}, u, v);
+  clusters.end(0);
+  clusters.patch(Vec3{0.0f, 0.0f, 0.0f}, u, v);
+  clusters.patch(Vec3{4.0f, 0.0f, 0.0f}, u, v);
+  last_corner(clusters).x = std::numeric_limits<f32>::quiet_NaN();
+  clusters.end(0);
+  clusters.patch(Vec3{0.0f, 0.0f, 0.0f}, u, v);
+  clusters.patch(Vec3{4.0f, 0.0f, 0.0f}, u, v);
+  clusters.end(0);
+  clusters.patch(Vec3{0.0f, 0.0f, 0.0f}, u, v);
+  last_corner(clusters).y = std::numeric_limits<f32>::infinity();
+  clusters.end(1);
+  const ClusterShapes shapes = measure_cluster_shapes(clusters.out);
+  CHECK(shapes.finest.clusters == 3);
+  CHECK(shapes.finest.degenerate == 1);
+  CHECK(shapes.all.clusters == 4);
+  CHECK(shapes.all.degenerate == 2);
+  for (const ClusterShape& set : {shapes.finest, shapes.all}) {
+    CHECK(set.spread_median == 5.0);
+    CHECK(set.spread_p95 == 5.0);
+    CHECK(set.spread_worst == 5.0);
+    CHECK(set.pieces_median == 2);
+    CHECK(set.pieces_worst == 2);
+    CHECK(set.many_pieces == 1);
+  }
 }
 
 TEST_CASE("cluster spread: the figures are ordered over a level found in each cluster's record") {

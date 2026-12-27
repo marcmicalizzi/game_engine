@@ -2864,8 +2864,10 @@ LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept {
 
 namespace {
 
-// One cluster's figures (`ClusterShape`): `spread` is negative where the triangles have no area.
+// One cluster's figures (`ClusterShape`): `spread` is negative where the triangles have no area,
+// and nothing but `finite` is read where a position is not a finite number.
 struct ShapeOfCluster {
+  bool finite = true;
   f64 spread = -1.0;
   u32 pieces = 0;
 };
@@ -2875,6 +2877,14 @@ ShapeOfCluster shape_of_cluster(const ClusterMesh& mesh, const ClusterDesc& desc
                                 Vector<u32>& order, Vector<u32>& parent) {
   ShapeOfCluster out;
   const Vec3* corner = mesh.vertices.data() + desc.vertex_offset;
+  // An import refuses such a position, but a container is read as it is given. A NaN stands before
+  // nothing and after nothing, so neither sort may meet one: the corners' here, or the figures'.
+  for (u32 v = 0; v < desc.vertex_count; ++v) {
+    const Vec3 p = corner[v];
+    if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) continue;
+    out.finite = false;
+    return out;
+  }
   // Whether local vertex a stands before b on x, then y, then z.
   const auto before = [&](u32 a, u32 b) {
     if (corner[a].x != corner[b].x) return corner[a].x < corner[b].x;
@@ -2974,6 +2984,10 @@ ClusterShapes measure_cluster_shapes(const ClusterLodMesh& mesh) {
     const ShapeOfCluster shape = shape_of_cluster(mesh.mesh, mesh.mesh.clusters[c], order, parent);
     for (u32 s = mesh.lod[c].level == 0 ? 0u : 1u; s < 2; ++s) {
       ++sets[s]->clusters;
+      if (!shape.finite) {
+        ++sets[s]->degenerate;
+        continue;
+      }
       if (shape.pieces > 1) ++sets[s]->many_pieces;
       pieces[s].push_back(shape.pieces);
       if (shape.spread < 0.0)
