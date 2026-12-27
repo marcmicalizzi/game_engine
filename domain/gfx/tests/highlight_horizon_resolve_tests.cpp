@@ -361,14 +361,19 @@ TEST_CASE("material resolve: the indirect highlight shows a wall the horizon and
 
   // **The premises, with no device.** By the references alone: the wall's smooth metal reflects
   // both sides of the horizon in this picture, the floor reflects one, and in both the picture of
-  // the horizon is not the one along the lobe, by much more than the bar the device is held to.
+  // the horizon is not the one along the lobe, by much more than the bar the device is held to. And
+  // the occlusion map shows at every point: the same metal without it is out by more than that bar.
   constexpr int k_seen = 12;
+  static_assert(k_look_set[4].mapped && !k_look_set[1].mapped);
+  static_assert(k_look_set[4].roughness == k_look_set[1].roughness &&
+                k_look_set[4].metallic == k_look_set[1].metallic);
   for (const Quad& quad : quads) {
     CAPTURE(std::string(quad.name));
     double least = 1.0;
     double most = 0.0;
     int from_off = 0;
     int from_along = 0;
+    int least_by_map = 255;
     u32 points = 0;
     for (u32 y = 2; y < k_size; y += 5) {
       for (u32 x = 2; x < k_size; x += 5) {
@@ -381,14 +386,23 @@ TEST_CASE("material resolve: the indirect highlight shows a wall the horizon and
         from_off = std::max(from_off, std::abs(code - int{ref::display(expected(at, Off).x)}));
         from_along =
             std::max(from_along, std::abs(code - int{ref::display(expected(at, Along).x)}));
+        Point bare;
+        Point mapped;
+        REQUIRE(point_at(quad, k_look_set[1], x, y, bare));
+        REQUIRE(point_at(quad, k_look_set[4], x, y, mapped));
+        const int without = int{ref::display(expected(bare, Horizon).x)};
+        const int with = int{ref::display(expected(mapped, Horizon).x)};
+        least_by_map = std::min(least_by_map, std::abs(without - with));
       }
     }
     MESSAGE(std::string(quad.name)
             << ", smooth metal, by the references: " << points << " points, the sky's share "
             << least << " to " << most << ", the choice moves up to " << from_off
-            << " of 255 from off and " << from_along << " from along_lobe");
+            << " of 255 from off and " << from_along << " from along_lobe; the map moves the rough "
+            << "metal's horizon by at least " << least_by_map);
     REQUIRE(points > 100u);
     REQUIRE(from_along > k_seen);
+    REQUIRE(least_by_map > 2);  // the device's bar, below
     if (&quad == &quads[0]) {
       REQUIRE(least < 0.2);
       REQUIRE(most > 0.8);
