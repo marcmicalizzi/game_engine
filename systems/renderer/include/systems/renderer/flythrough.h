@@ -334,9 +334,10 @@ class VisibleCensus {
   }
   // **The cut itself** (R206-L1): every view's drawn runs of the frame `stats` describes, each
   // entry as `instance << 32 | cluster`, sorted — what a test compares two frames' cuts by, to the
-  // pair rather than by their counts. Blocking, as `count`.
+  // pair rather than by their counts. With `casters`, the pairs kept only as shadow casters in
+  // their place. Blocking, as `count`.
   bool pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
-             std::string* error = nullptr);
+             std::string* error = nullptr, bool casters = false);
   // **What the pool passes are dispatched over** (R295; docs/experiments/deform-dispatch.md): the
   // drawn runs' entries and the casters', summed over the counted frames, by what their instance's
   // deform record runs (`k_deform_kinds`: rigid, terrain, a swaying tree, a field's blades, a skin,

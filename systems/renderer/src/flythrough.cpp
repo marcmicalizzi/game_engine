@@ -1514,14 +1514,14 @@ void VisibleCensus::log_deform() const {
 }
 
 bool VisibleCensus::pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
-                          std::string* error) {
+                          std::string* error, bool casters) {
   out.clear();
   if (device_ == nullptr || !staging_.buffer.valid() || scene.visible.size > staging_.size) {
     if (error != nullptr) *error = "the census was not created for this visible list";
     return false;
   }
   u64 entry_count = 0;
-  if (!copy_runs(scene, stats, false, entry_count, error)) return false;
+  if (!copy_runs(scene, stats, casters, entry_count, error)) return false;
   const auto* entries = static_cast<const u32*>(staging_.mapped);
   out.resize(static_cast<u32>(entry_count));
   for (u64 e = 0; e < entry_count; ++e)

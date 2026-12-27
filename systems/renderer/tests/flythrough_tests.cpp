@@ -2155,12 +2155,77 @@ struct HeldTunable {
 // rigid scene with no coverage, at the default cone and caster settings, and for nothing else: it
 // tests every rigid instance of uniform scale by its cone, knows no deformation's padding, terrain
 // level, cross-fade, foliage threshold or Hi-Z, and reads neither the cone's switch nor the
-// casters'.
+// casters'. The cone is the pass's own reading of it (`cone_test`), with the axis normalized, and
+// not `geometry::cluster_backfacing`'s, which takes the packed axis at the length it has.
 struct KeptOnCpu {
-  u32 drawn_pairs = 0;
-  u32 caster_pairs = 0;
+  Vector<u64> drawn;    // `instance << 32 | cluster`, in order, as VisibleCensus::pairs gives them
+  Vector<u64> casters;  // the same, of the pairs kept only as casters
   u32 caster_only = 0;  // clusters some pair keeps as a caster and no pair draws
+  // The cone's test against the same cosine in doubles, over every cone of the scene; how many of
+  // them the packed axis alone would answer otherwise; and the nearest a pair the frustum and the
+  // cut let through comes to its cone's edge.
+  u32 cones = 0;
+  f64 cone_error = 0.0;
+  u32 packed_apart = 0;
+  f64 cone_nearest = 2.0;
 };
+
+// The cull pass's cone test (cluster_cull.slang, `backfacing` and what it is handed), operation for
+// operation: the apex and the axis moved into the frame's space, whose origin is the camera, and
+// the axis normalized there. The stored axis is up to 0.6 % off unit length, so the packed reading
+// and this one part near a cone's edge.
+struct ConeTest {
+  bool usable = false;  // the cluster has a cone, and the camera is not on its apex
+  f32 cosine = 0.0f;
+  f32 cutoff = 1.0f;
+  bool backfacing() const { return usable && cosine >= cutoff; }
+};
+
+ConeTest cone_test(const geometry::ClusterDesc& desc, const Mat4& to_frame) {
+  const geometry::NormalCone cone = geometry::decode_cone(desc.cone);
+  ConeTest out;
+  out.cutoff = cone.cutoff;
+  if (cone.cutoff >= 1.0f) return out;
+  const Vec3 to_apex = transform_point(to_frame, desc.cone_apex);
+  const Vec3 axis = normalize(transform_direction(to_frame, cone.axis));
+  const f32 distance = length(to_apex);
+  if (distance <= 1e-12f) return out;
+  out.usable = true;
+  out.cosine = dot(to_apex * (1.0f / distance), axis);
+  return out;
+}
+
+// The cosine `cone_test` compares, in doubles and from the packed bytes: the angle at the camera
+// between the apex and the axis, which has no length to forget.
+f64 cone_cosine_exact(const geometry::ClusterDesc& desc, const Mat4& to_frame) {
+  const f32 apex[3] = {desc.cone_apex.x, desc.cone_apex.y, desc.cone_apex.z};
+  f64 along = 0.0;
+  f64 apex_squared = 0.0;
+  f64 axis_squared = 0.0;
+  for (u32 r = 0; r < 3; ++r) {
+    f64 to_apex = static_cast<f64>(to_frame.at(r, 3));
+    f64 axis = 0.0;
+    for (u32 c = 0; c < 3; ++c) {
+      const f64 m = static_cast<f64>(to_frame.at(r, c));
+      to_apex += m * static_cast<f64>(apex[c]);
+      axis += m * static_cast<f64>(static_cast<i8>((desc.cone >> (8 * c)) & 0xffu));
+    }
+    along += to_apex * axis;
+    apex_squared += to_apex * to_apex;
+    axis_squared += axis * axis;
+  }
+  return along / std::sqrt(apex_squared * axis_squared);
+}
+
+// The first pair of `a` that `b` does not hold, by name; empty when `b` holds them all. `b` sorted.
+std::string first_missing(const Vector<u64>& a, const Vector<u64>& b) {
+  for (const u64 pair : a) {
+    if (!std::binary_search(b.begin(), b.end(), pair))
+      return "instance " + n(static_cast<u32>(pair >> 32)) + ", cluster " +
+             n(static_cast<u32>(pair));
+  }
+  return {};
+}
 
 // The sun's volume alone: the stand-in point lights' volumes, which the frame has beside it, only
 // add casters.
@@ -2185,30 +2250,43 @@ KeptOnCpu kept_on_cpu(const SceneData& data, const Camera& camera, const RenderS
   Vector<u8> kept;
   kept.assign(data.lod.mesh.clusters.size(), u8{0});
   KeptOnCpu out;
-  for (const gfx::InstanceDesc& instance : data.instances) {
+  for (u32 i = 0; i < data.instances.size(); ++i) {
+    const gfx::InstanceDesc& instance = data.instances[i];
     const Mat4 to_frame = gfx::instance_matrix(instance, frame_eye(camera));
     const Vec3 eye_in_mesh = transform_point(inverse(to_frame), Vec3{});
+    const bool uniform = (instance.flags & gfx::k_instance_uniform_scale) != 0;
     const auto moved = [&](const Vec4& sphere) {
       return Vec4{transform_point(to_frame, sphere.xyz()), sphere.w * instance.scale_max};
     };
     const geometry::ClusterMeshPart& part = data.parts[instance.mesh];
     for (u32 k = 0; k < part.cluster_count; ++k) {
       const u32 c = part.first_cluster + k;
+      const geometry::ClusterDesc& desc = data.lod.mesh.clusters[c];
+      const ConeTest cone = uniform ? cone_test(desc, to_frame) : ConeTest{};
+      if (cone.usable) {
+        ++out.cones;
+        const f64 exact = cone_cosine_exact(desc, to_frame);
+        out.cone_error = std::max(out.cone_error, std::fabs(static_cast<f64>(cone.cosine) - exact));
+        const bool packed = geometry::cluster_backfacing(desc, eye_in_mesh);
+        out.packed_apart += packed != cone.backfacing() ? 1u : 0u;
+      }
       geometry::ClusterLodDesc lod = data.lod.lod[c];
       lod.own = moved(lod.own);
       lod.parent = moved(lod.parent);
       lod.own_error *= instance.scale_max;
       if (lod.parent_error < geometry::k_lod_terminal_error) lod.parent_error *= instance.scale_max;
       if (!geometry::lod_selects(lod, cut)) continue;
-      const geometry::ClusterDesc& desc = data.lod.mesh.clusters[c];
       const Vec3 center = transform_point(to_frame, desc.center);
       const f32 radius = desc.radius * instance.scale_max;
       const bool inside = frustum_contains_sphere(frustum, center, radius);
       if (!inside && !caster_volume_contains_sphere(volume, center, radius)) continue;
-      const bool uniform = (instance.flags & gfx::k_instance_uniform_scale) != 0;
-      const bool caster = !inside || (uniform && geometry::cluster_backfacing(desc, eye_in_mesh));
+      if (inside && cone.usable) {
+        out.cone_nearest =
+            std::min(out.cone_nearest, std::fabs(static_cast<f64>(cone.cosine - cone.cutoff)));
+      }
+      const bool caster = !inside || cone.backfacing();
       kept[c] = static_cast<u8>(kept[c] | (caster ? k_caster : k_drawn));
-      ++(caster ? out.caster_pairs : out.drawn_pairs);
+      (caster ? out.casters : out.drawn).push_back(u64{i} << 32 | c);
     }
   }
   for (const u8 bits : kept)
@@ -2240,11 +2318,21 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
     const u32 last = flown.frame_count() - 1;
     expected =
         kept_on_cpu(data, camera_path_frame(flown, last, last + 1), settings, k_width, k_height);
-    MESSAGE("on the CPU: " << expected.drawn_pairs << " pairs drawn, " << expected.caster_pairs
+    MESSAGE("on the CPU: " << expected.drawn.size() << " pairs drawn, " << expected.casters.size()
                            << " kept as casters, " << expected.caster_only
                            << " clusters casters alone");
-    REQUIRE(expected.drawn_pairs > 0);
+    MESSAGE("cones: " << expected.cones << " tested, at most " << expected.cone_error
+                      << " from the cosine in doubles, " << expected.packed_apart
+                      << " answered otherwise by the packed axis; the nearest pair to its edge "
+                      << expected.cone_nearest);
+    REQUIRE(expected.drawn.size() > 0);
     REQUIRE(expected.caster_only > 0);
+    // The copy's cone is the cull pass's: the cosine of the axis' direction, whatever its length.
+    REQUIRE(expected.cones > 0);
+    CHECK(expected.cone_error < 1e-5);
+    // And no pair the frame tests stands so near its cone's edge that rounding could settle it one
+    // way here and the other on a card.
+    CHECK(expected.cone_nearest > 1e-5);
   }
   Gpu gpu;
   if (!gpu.ok) {
@@ -2293,8 +2381,19 @@ TEST_CASE("flythrough: the reach census counts the frame's runs and its rays' hi
   CHECK(one.caster_entries == stats.shadow_casters);
   // The witness against the card: the picture's pairs are the same, and the card's casters are at
   // least the CPU's, which has the sun's volume alone where the frame has the point lights' too.
-  CHECK(expected.drawn_pairs == stats.visible_pairs());
-  CHECK(expected.caster_pairs <= stats.shadow_casters);
+  // The counts, and then the pairs, so that a red names the first one the two sides disagree on.
+  CHECK(expected.drawn.size() == stats.visible_pairs());
+  CHECK(expected.casters.size() <= stats.shadow_casters);
+  Vector<u64> drawn;
+  Vector<u64> casters;
+  REQUIRE_MESSAGE(census.pairs(rig.scene, stats, drawn, &world.error), world.error);
+  REQUIRE_MESSAGE(census.pairs(rig.scene, stats, casters, &world.error, true), world.error);
+  const std::string cpu_only = first_missing(expected.drawn, drawn);
+  const std::string card_only = first_missing(drawn, expected.drawn);
+  const std::string caster_lost = first_missing(expected.casters, casters);
+  CHECK_MESSAGE(cpu_only.empty(), "drawn on the CPU and not by the card: " << cpu_only);
+  CHECK_MESSAGE(card_only.empty(), "drawn by the card and not on the CPU: " << card_only);
+  CHECK_MESSAGE(caster_lost.empty(), "a caster on the CPU and not on the card: " << caster_lost);
   CHECK(one.cascade_entries == 0);
   const auto clusters = [&one](ReachClass c) {
     return one.reach.clusters[static_cast<u32>(c)].count;
