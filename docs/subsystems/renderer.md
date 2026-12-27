@@ -6223,7 +6223,7 @@ The renderer reads the word itself in two places, with no constant before either
 
 ## Projected decals
 
-**A scene lists boxes, each with a material laid over the surfaces inside it** (R467's first stage, 2026-12-23, written, not yet compiled or run): a stain at a wall's foot, moss on a ledge, a painted line, with no geometry lifted off the ground to carry it. `decals` in the scene file (`engine.scene.Decal`), at most `gfx::k_max_decals` (256):
+**A scene lists boxes, each with a material laid over the surfaces inside it** (R467's first stage, 2026-12-23, written, not yet compiled or run): a stain at a wall's foot, moss on a ledge, a painted line, with no geometry lifted off the ground to carry it. `decals` in the scene file (`engine.scene.Decal`, `Scene` version 17), at most `gfx::k_max_decals` (256):
 
 ```json
 "props": [{"name": "damp", "mesh": "damp.gltf"}],

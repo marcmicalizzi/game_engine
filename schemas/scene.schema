@@ -2766,9 +2766,9 @@ struct LiveWater @version(4) @additive(2) {
 /// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
 /// Version 15 `live_water` (W191). Version 16 (W252): `live_water` is a list of areas, where it was
 /// one block (a scene stores no version, so the scene's reader tells the two by their shape: an
-/// object is version 15's one block, read as a list of one). `decals` (R467), whose `@since` is its
-/// version, lists what is laid over the surfaces.
-struct Scene @version(16) @additive(14, 15) @R467_SCENE_VERSION_OWED(version, additive) {
+/// object is version 15's one block, read as a list of one). Version 17 `decals` (R467), what is
+/// laid over the surfaces.
+struct Scene @version(17) @additive(14, 15, 17) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
   name: string
@@ -2841,7 +2841,7 @@ struct Scene @version(16) @additive(14, 15) @R467_SCENE_VERSION_OWED(version, ad
   live_water: LiveWater[] @since(15)
   /// Projected decals (`Decal`, R467), at most 256 (a file naming more is refused with the count),
   /// the later over the earlier. Empty: none, and the scene reads and draws exactly as it did.
-  decals: Decal[] @R467_SCENE_VERSION_OWED(since)
+  decals: Decal[] @since(17)
 }
 
 /// Where the owner's replacements for a scene's placeholders are: a local file, never committed.
