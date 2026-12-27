@@ -7,8 +7,7 @@ only: twelve crossings of the [bridges](../../../docs/subsystems/bridges.md) gen
 quarter of its size.
 
 - **Two kinds of placement in every tile.** The bridge's mesh is built from the crossing and arrives
-  with the tile; the post's is the scene's own, resident from the load. So a tile whose bridge is
-  still on its way, or refused, has something of its own to draw meanwhile.
+  with the tile; the post's is the scene's own, resident from the load.
 - **Every bridge is a mesh of its own**: the crossings differ by `station`, which their seeds are
   drawn from, so no tile finds its mesh already resident from another.
 - **The crossings carry their own ground** (`profile_mm`): a gully 3 m wide and 2 m deep that the
@@ -18,9 +17,17 @@ quarter of its size.
 - **Two rings** of 1.5 and 3 tiles, and a camera path that begins and ends beyond both ends of the
   row, so each tile comes in at the outer ring, passes through the inner one, and is let go.
 
+**It asks one question: does the frame loop allocate nothing over tiles that hand meshes?** The
+answer is not known (2026-12-27: the scene has not been loaded, and reading the code does not settle
+it). It is not a scene for tiles the mesh room refuses: its bridges are an estimated 190 to 260
+clusters in all, which the smallest room holds, so it refuses none. The 25 tiles of
+`refused_tiles_view_tests.cpp` are for that (roadmap W449).
+
 The path is 40 s at 30 frames a second. The frame loop's rule (`frame_loop_tests.cpp`) is asked of it
-by flying it twice, resampled to 96 frames, and reading the second flight's `allocations` and
-`buffers`; the scene is not in that test's list yet, and T497 says what is to be learnt first:
+by flying it twice, resampled to 96 frames. The scene is not in that test's list yet; the one run
+that settles it is this flight in `msvc-debug`, reading `allocations` and `buffers` of every record
+of `repeat` 1, the second flight. All zero, and the rule holds (roadmap T497 has what follows
+otherwise):
 
 ```powershell
 engine-view --scene content/test-scenes/streamed-bridges/scene.json `
