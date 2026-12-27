@@ -475,6 +475,19 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
     const JsonValue* value = object.find(key);
     return value != nullptr && value->get_u64(v) ? v : ~u64{0};
   };
+  // The walk's clusters of one class in a `reach` block. Each step is required, since `number_of`
+  // answers a missing key with a number above every bound.
+  const auto walk_clusters_of = [&number_of](const JsonValue& block, const char* reach_class) {
+    const JsonValue* walk = block.find("walk");
+    REQUIRE(walk != nullptr);
+    const JsonValue* of_class = walk->find(reach_class);
+    REQUIRE(of_class != nullptr);
+    REQUIRE_FALSE(of_class->is_null());
+    const JsonValue* clusters = of_class->find("clusters");
+    REQUIRE(clusters != nullptr);
+    REQUIRE(clusters->find("count") != nullptr);
+    return number_of(*clusters, "count");
+  };
   JsonValue summaries[3];  // both off, both on, the reach census alone
   for (u32 on = 0; on < 3; ++on) {
     CAPTURE(on);
@@ -544,6 +557,7 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   const JsonValue* pairs_on = summaries[1].find("visible_pairs");
   REQUIRE(pairs_off != nullptr);
   REQUIRE(pairs_on != nullptr);
+  REQUIRE(walk_clusters_of(*reach_on, "drawn") > 0);  // the premise: the flight drew something
   const JsonValue* median_off = pairs_off->find("median");
   const JsonValue* median_on = pairs_on->find("median");
   REQUIRE(median_off != nullptr);
@@ -553,6 +567,7 @@ TEST_CASE("engine-view: the census's coverage and reach blocks are there with th
   CHECK(median_off->get_f64(a));
   CHECK(median_on->get_f64(b));
   CHECK(a == b);
+  REQUIRE(walk_clusters_of(*reach_alone, "drawn") > 0);
 }
 
 // `--deform identity` fills the per-frame vertex pool with the rest pose, so the picture and the
