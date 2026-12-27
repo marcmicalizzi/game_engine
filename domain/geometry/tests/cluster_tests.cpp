@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 
 using namespace engine;
@@ -685,6 +686,27 @@ TEST_CASE("quantized positions: a vertex moved past half a step and the rounding
       validate_clusters(moved, indices, ClusterBuildOptions{}, &error);
       CHECK(error != k_off_the_grid);
     }
+  }
+}
+
+// An infinite position's bound is infinite as well, and a position that is not a number compares
+// false with any, so neither is caught by asking whether the distance is over the bound (G354).
+TEST_CASE("quantized positions: a vertex that is not finite is refused by the grid check") {
+  Vector<Vec3> positions;
+  Vector<u32> indices;
+  make_strip(64, 1.0f / 64.0f, 0.0f, positions, indices);
+  ClusterMesh built;
+  std::string error;
+  REQUIRE_MESSAGE(build_clusters(positions, indices, ClusterBuildOptions{}, built, &error), error);
+  REQUIRE_MESSAGE(validate_clusters(built, indices, ClusterBuildOptions{}, &error), error);
+  constexpr f32 k_infinity = std::numeric_limits<f32>::infinity();
+  for (const f32 x : {k_infinity, -k_infinity, std::numeric_limits<f32>::quiet_NaN()}) {
+    CAPTURE(x);
+    ClusterMesh broken = built;
+    broken.vertices[1].x = x;
+    error.clear();
+    CHECK_FALSE(validate_clusters(broken, indices, ClusterBuildOptions{}, &error));
+    CHECK(error == k_off_the_grid);
   }
 }
 

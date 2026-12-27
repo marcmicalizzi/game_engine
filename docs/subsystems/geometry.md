@@ -23,8 +23,8 @@ sum with the origin. So
     |r - p| <= s / 2 + |p - origin| * 3u / (1 - 3u) + u * q * s + u * |r|
 
 taken for each coordinate from its own numbers, and compared in double so the check rounds nothing of
-its own. It was a fixed 1e-6 m past the half step, which refused large meshes that were right: of
-coordinates at whole 64ths of a metre, 4 of 4,961 over 77.5 m, by up to 3.8e-6 m past the half step.
+its own; a coordinate that is not finite is refused outright. It was a fixed 1e-6 m past the half
+step, which refused large meshes that were right: of coordinates at whole 64ths of a metre, 4 of 4,961 over 77.5 m, by up to 3.8e-6 m past the half step.
 The slack is widest at the end farthest from the grid's origin. For a mesh that starts at zero it is
 five `u` of the extent there, and what is refused is a coordinate farther from its grid point than:
 

@@ -533,8 +533,11 @@ bool validate_clusters(const ClusterMesh& mesh, std::span<const u32> source_indi
     const f32 r[3] = {decoded.x, decoded.y, decoded.z};
     for (u32 k = 0; k < 3; ++k) {
       const f64 distance = std::fabs(static_cast<f64>(r[k]) - static_cast<f64>(p[k]));
-      if (distance >
-          grid_error_bound(p[k], origin[k], mesh.quant_scale, mesh.quantized[v * 3 + k], r[k]))
+      const f64 bound =
+          grid_error_bound(p[k], origin[k], mesh.quant_scale, mesh.quantized[v * 3 + k], r[k]);
+      // Not finite is asked for itself: an infinite position is no farther than its own bound,
+      // which is infinite too.
+      if (!std::isfinite(distance) || !(distance <= bound))
         return fail("a dequantized position is more than half a grid step from the original");
     }
   }
