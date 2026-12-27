@@ -233,7 +233,7 @@ gfx overhead_tests.cpp 1  # b108-msvc-debug
 gfx pipeline_key_tests.cpp 1  # b108-msvc-debug
 gfx pipeline_log_tests.cpp 1  # b108-msvc-debug
 gfx pipeline_queue_tests.cpp 1  # b108-msvc-debug
-gfx pipeline_record_tests.cpp 1  # estimate, T417 (2026-12-22), to measure
+gfx pipeline_record_tests.cpp 1  # T417 (2026-12-27), msvc-debug without a driver: 0.3 s; its three device cases to measure
 gfx pipeline_swap_tests.cpp 1  # b108-msvc-debug
 gfx raster_tests.cpp 1  # b108-msvc-debug
 gfx reflect_cut_tests.cpp 1  # b108-msvc-debug
