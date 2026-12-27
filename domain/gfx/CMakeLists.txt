@@ -168,6 +168,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # R539): the lobe summed, and each closed form that could stand for it printed beside it;
           # no device.
           tests/highlight_horizon_tests.cpp
+          # That share as the shader runs it (highlight_horizon.h, R539): the f32 form against the
+          # chosen one in double, its guards and its ends; no device.
+          tests/highlight_horizon_twin_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
