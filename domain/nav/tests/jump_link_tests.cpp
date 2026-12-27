@@ -91,8 +91,9 @@ struct World {
   }
 };
 
-World one_tile(const Soup& soup) {
+World one_tile(const Soup& soup, const NavBuildParams& params = test_params()) {
   World world;
+  world.params = params;
   world.reserve(1);
   REQUIRE(world.build_one(soup, 0, TileCoord{0, 0}) == Status::Ok);
   return world;
@@ -265,10 +266,13 @@ TEST_CASE("nav: a gap inside reach gets a both-way link and a path crosses it") 
     CHECK(link.bidirectional);
     CHECK(link.start_tile == TileCoord{0, 0});
     CHECK(link.end_tile == TileCoord{0, 0});
-    // Level, across the gap at x = 24..25, and no longer than the mover's jump.
+    // Level, across the gap at x = 24..25. The link is longer than the metre of air: each end
+    // stands a setback inside the mesh, 0.75 m at this radius and cell size.
     CHECK(std::abs(link.start.y - link.end.y) < 0.01f);
     CHECK((link.start.x < 24.0f) != (link.end.x < 24.0f));
-    CHECK(distance(link.start, link.end) <= jump_reach(JumpLinkParams{}) + 0.01f);
+    const f32 setback = mesh_setback(world.params.agent_radius, world.params.cell_size);
+    CHECK(setback == doctest::Approx(0.75f));
+    CHECK(distance(link.start, link.end) == doctest::Approx(1.0f + 2.0f * setback).epsilon(0.11));
     check_on_mesh(mesh, link);
   }
 
@@ -293,20 +297,81 @@ TEST_CASE("nav: a gap inside reach gets a both-way link and a path crosses it") 
 }
 
 TEST_CASE("nav: a gap beyond reach gets no link") {
-  // Four metres of air is five between the mesh's edges, past the 4.08 m a sprinting jump covers.
-  const World world = one_tile(two_platforms(4.0f));
+  // Five metres of air is past the 4.08 m a sprinting jump covers. Four is inside it: the limit
+  // is on the air between the lips, not on the link, which is a metre and a half longer.
   Vector<JumpLink> links;
   JumpLinkStats stats;
-  REQUIRE(world.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
+  const World far = one_tile(two_platforms(5.0f));
+  REQUIRE(far.find(TileCoord{0, 0}, links, &stats) == Status::Ok);
   CHECK(links.size() == 0);
   CHECK(stats.open_edges > 0);
   CHECK(stats.samples > 0);
+  CHECK(stats.landings_tested > 0);  // the far platform was seen, and was too far
 
   // The same gap is inside the reach of a faster mover, so it was the reach that refused it.
   JumpLinkParams fast;
   fast.run_speed = 8.0f;
-  REQUIRE(world.find(TileCoord{0, 0}, links, nullptr, fast) == Status::Ok);
+  REQUIRE(far.find(TileCoord{0, 0}, links, nullptr, fast) == Status::Ok);
   CHECK(links.size() > 0);
+
+  const World near = one_tile(two_platforms(4.0f));
+  REQUIRE(near.find(TileCoord{0, 0}, links) == Status::Ok);
+  CHECK(links.size() > 0);
+  for (const JumpLink& link : links)
+    CHECK(distance(link.start, link.end) > jump_reach(JumpLinkParams{}));  // longer than the air
+}
+
+TEST_CASE("nav: a jump's limit is the air between the lips, not the length between mesh edges") {
+  // Two ledges with one metre of air between them. The mesh's edges stand a setback behind each
+  // lip — 0.75 m at a 0.5 m radius and 1.0 m at the builder's default 0.6 m, on 0.25 m cells —
+  // so the links are 2.5 m and 3.0 m long. A mover that can jump 1.2 m gets them all the same,
+  // and one that can jump 0.8 m gets none, at either radius.
+  for (const f32 agent_radius : {0.5f, 0.6f}) {
+    NavBuildParams params = test_params();
+    params.agent_radius = agent_radius;
+    const World world = one_tile(two_platforms(1.0f), params);
+    const f32 setback = mesh_setback(params.agent_radius, params.cell_size);
+    CHECK(setback == doctest::Approx(agent_radius == 0.5f ? 0.75f : 1.0f));
+
+    Vector<JumpLink> open;
+    REQUIRE(world.find(TileCoord{0, 0}, open) == Status::Ok);
+    REQUIRE(open.size() > 0);
+
+    JumpLinkParams can;
+    can.max_jump_distance = 1.2f;
+    CHECK(jump_reach(can) == doctest::Approx(1.2f));
+    Vector<JumpLink> links;
+    REQUIRE(world.find(TileCoord{0, 0}, links, nullptr, can) == Status::Ok);
+    REQUIRE(links.size() == open.size());
+    for (u32 i = 0; i < links.size(); ++i) {
+      CHECK(links[i] == open[i]);  // the limit only refuses; it moves nothing
+      CHECK(links[i].kind == JumpLinkKind::Jump);
+      CHECK(links[i].bidirectional);
+      // Longer than the mover's whole limit, and offered: the ends are not the lips.
+      CHECK(distance(links[i].start, links[i].end) > 1.2f + setback);
+      CHECK(distance(links[i].start, links[i].end) ==
+            doctest::Approx(1.0f + 2.0f * setback).epsilon(0.11));
+    }
+
+    JumpLinkParams cannot;
+    cannot.max_jump_distance = 0.8f;
+    JumpLinkStats stats;
+    REQUIRE(world.find(TileCoord{0, 0}, links, &stats, cannot) == Status::Ok);
+    CHECK(links.size() == 0);
+    CHECK(stats.landings_tested > 0);
+
+    // The same two movers by their speed instead of a stated limit: the engine walker's 1.5 m/s
+    // walk carries its jump 1.22 m, and 0.98 m/s carries it 0.8 m.
+    JumpLinkParams walking;
+    walking.run_speed = 1.5f;
+    CHECK(jump_reach(walking) == doctest::Approx(1.223f).epsilon(0.001));
+    REQUIRE(world.find(TileCoord{0, 0}, links, nullptr, walking) == Status::Ok);
+    CHECK(links.size() == open.size());
+    JumpLinkParams slow;
+    slow.run_speed = 0.98f;
+    REQUIRE(world.find(TileCoord{0, 0}, links, nullptr, slow) == Status::Ok);
+    CHECK(links.size() == 0);
+  }
 }
 
 TEST_CASE("nav: a ledge within the drop height gets a one-way link and the way back walks round") {
@@ -702,6 +767,9 @@ TEST_CASE("nav: jump link parameters and inputs that cannot be used are refused"
   CHECK(jump_reach(JumpLinkParams{}) == doctest::Approx(4.077f).epsilon(0.001));
   JumpLinkParams bad;
   bad.gravity = 0.0f;
+  CHECK_FALSE(validate(bad));
+  bad = JumpLinkParams{};
+  bad.max_jump_distance = -1.0f;
   CHECK_FALSE(validate(bad));
   bad = JumpLinkParams{};
   bad.sample_step = 0.0f;
