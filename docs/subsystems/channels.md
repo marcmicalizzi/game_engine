@@ -1076,8 +1076,12 @@ where its walls ask about 2.1 (0.14 of it). It is not the run's `film_m`, which 
 **Beside an open side the cause is another** (2026-12-26). Where a side has no bank within the
 section read, the level is held at that edge's critical depth
 ([The section under the line](#the-section-under-the-line)). That passes the whole discharge, so a
-slow line on level ground is always this shallow, and no shoal was read. Such stations are counted
-apart (`over_bank.open_short_of_flow`), and their sentence names the open side and how far was read.
+line slower than a Froude number of about 1/8 is always this shallow, and no shoal was read. A
+lowered level is carried down the line until the solved one comes under it
+([The profile](#the-profile)), so a station with banks below an open one can be held as shallow: it
+is counted with the open ones, unless its own bank alone would leave it short. Such stations are
+counted apart (`over_bank.open_short_of_flow`), and their sentence names the open side and how far
+was read.
 What an author does: cut a bed under the line, raise a bank, or read farther with `--reach` where a
 bank stands past the section. A wide flat bed whose banks stand past it shows as open too, and
 naming its width is as right there, since that lengthens the section.

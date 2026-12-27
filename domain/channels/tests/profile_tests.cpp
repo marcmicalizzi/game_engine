@@ -759,15 +759,19 @@ namespace {
 // A ground with no bed across a line running +x (W129.1): a floor falling `slope` along x and level
 // across, to `flat_half` either side of z = 0; past it the ground falls away at one in ten (a level
 // spur), or, with a flat half past the section's reach, it is level from edge to edge (a lake's
-// floor filled flat, which no cut crosses).
+// floor filled flat, which no cut crosses). From `banks_from_x` on it is a bed of 10 m between
+// banks that climb `bank_rise` a metre.
 struct Level {
   f64 flat_half = 1.0;
   f64 slope = 0.01;
+  f64 banks_from_x = 1e9;
+  f64 bank_rise = 1.0;
 };
 f64 level_height(const void* context, i64 x_mm, i64 z_mm) noexcept {
   const Level& l = *static_cast<const Level*>(context);
   const f64 x = static_cast<f64>(x_mm) / 1000.0, z = std::fabs(static_cast<f64>(z_mm) / 1000.0);
   const f64 floor = 30.0 - l.slope * x;
+  if (x >= l.banks_from_x) return floor + l.bank_rise * std::max(0.0, z - 5.0);
   return z <= l.flat_half ? floor : floor - 0.1 * (z - l.flat_half);
 }
 }  // namespace
@@ -1200,6 +1204,44 @@ TEST_CASE("profile: a station with an open side is never counted as lowered to a
       CAPTURE(s.x);
       CHECK(std::fabs(s.depth - 0.089) <= 0.002);
       CHECK(s.over_m > 0.0);
+    }
+  }
+}
+
+TEST_CASE("profile: a level carried down from an open side is counted as the open side's") {
+  // The open ground above for 20 m, then a bed of 10 m between banks. The open half writes 0.089 m
+  // of the 0.517 asked, and that level is carried down the rest nearly flat: 0.091 m at x = 40. By
+  // hand, banks 1 m up ask 0.580 m and would lower nothing themselves, so the carry alone leaves
+  // those stations short; banks 0.1 m up ask 0.526 and hold 0.10, short whatever stands above them,
+  // and each is lowered to a bank, though the carry is the lower and writes the level.
+  for (const f64 bank_rise : {1.0, 0.1}) {
+    CAPTURE(bank_rise);
+    Level l;
+    l.flat_half = 100.0;
+    l.slope = 1e-4;
+    l.banks_from_x = 20.0;
+    l.bank_rise = bank_rise;
+    scene_gen::Ground ground;
+    ground.surface_fn = &level_height;
+    ground.context = &l;
+    std::string error;
+    Profile p;
+    REQUIRE_MESSAGE(
+        solve_profile(fixture_line("a gap above", 0, 40, 0, 1.0), ground, manning(), p, error),
+        error);
+    u32 above = 0;
+    for (const ProfileStation& s : p.stations)
+      if (s.x < 20.0) ++above;
+    REQUIRE(above > 0);
+    REQUIRE(above < p.stats.stations);
+    const u32 banked = p.stats.stations - above;
+    CHECK(p.stats.over_bank == p.stats.stations);
+    CHECK(p.stats.open_bank == above);
+    CHECK(p.stats.short_of_flow == (bank_rise < 0.5 ? banked : 0u));
+    CHECK(p.stats.open_short_of_flow == (bank_rise < 0.5 ? above : p.stats.stations));
+    for (const ProfileStation& s : p.stations) {
+      CAPTURE(s.x);
+      CHECK(std::fabs(s.depth - 0.090) <= 0.002);
     }
   }
 }

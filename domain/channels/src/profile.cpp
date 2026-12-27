@@ -1003,8 +1003,11 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
   Vector<u8> pooled(outs.size(), 0);
   Vector<u8> held_low(outs.size(), 0);
   Vector<u8> opened(outs.size(), 0);
+  // Held down by a level carried from a station with an open side (W437).
+  Vector<u8> carried_open(outs.size(), 0);
   {
     f64 cap = 1e300;
+    bool cap_open = false;  // the station cap began at is open
     for (u32 k = 0; k < outs.size(); ++k) {
       const Out& o = outs[k];
       const f64 bank = between(o, c.bank);
@@ -1016,7 +1019,8 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       const f64 edge = between(o, c.edge);
       const f64 brink = edge + (between(o, c.critical) - between(o, c.bed));
       if (level > brink) level = brink;
-      if (tranquil && level > cap) level = cap;
+      const bool by_cap = tranquil && level > cap;
+      if (by_cap) level = cap;
       if (tranquil && level < o.level && sill[o.node] - c.bed[o.node] > k_pool_pit_m &&
           o.level >= sill[o.node]) {
         pool[k] = pool_at(c, ground, o.node, o.level);
@@ -1090,6 +1094,8 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       cap = held_low[k] != 0 ? level : 1e300;  // while it is lowered at all
       put[k] = std::max(level, between(o, c.bed) + k_station_depth_min_m);
       opened[k] = pooled[k] != 1 && put[k] > edge + k_over_bank_m ? 1 : 0;
+      carried_open[k] = by_cap && cap_open && pooled[k] != 1 ? 1 : 0;
+      if (!by_cap) cap_open = opened[k] != 0;
     }
   }
   Vector<StationNode> nodes;
@@ -1178,11 +1184,17 @@ bool solve_profile(const FlowLine& line, const scene_gen::Ground& ground,
       ++stats.over_bank;
       // The depth its discharge asks: normal depth, or the solved one where that is the less (a
       // bed that climbs has no normal depth, and a drawdown stands under it). A station with an
-      // open side is counted apart: the walls that depth is asked between are not in its ground.
+      // open side is counted apart: the walls that depth is asked between are not in its ground. A
+      // station held to an open one's level is counted with it, unless its own bank alone would
+      // leave it short.
       if (lowered) {
         const f64 asked = std::min(solver.normal(o.node), o.level) - bed;
-        if (st.depth < k_short_depth_share * asked)
-          ++(opened[index] != 0 ? stats.open_short_of_flow : stats.short_of_flow);
+        const f64 few = k_short_depth_share * asked;
+        if (st.depth < few) {
+          const bool open_side =
+              opened[index] != 0 || (carried_open[index] != 0 && !(between(o, c.bank) - bed < few));
+          ++(open_side ? stats.open_short_of_flow : stats.short_of_flow);
+        }
       }
       if (st.over_m > stats.over_bank_worst_m) {
         stats.over_bank_worst_m = st.over_m;
