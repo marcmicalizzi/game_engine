@@ -136,19 +136,25 @@ class PipelineRecordFile {
   const std::string& path() const noexcept { return path_; }
   // Whether a request of this key has no line yet and may still have one.
   bool wants(u64 key);
-  // Writes the line, unless the key has one. The file is made by the first.
+  // Writes the line, unless the key has one. The file is made by the first. **One that does not
+  // open is said once in the log and not tried again**, for this process: a try waits two seconds
+  // for the file (hold_log.h), which every later creation would pay.
   void append(u64 key, const JsonValue& line);
   // Requests that got no line because the file had `max_lines`, a repeated one each time.
   u64 turned_away();
 
  private:
-  void turn_away();  // `mutex_` held: counted, the first marked in the file, and said in the log
+  // Both with `mutex_` held. `write`: false, and `unwritable_` from then on, when the file does not
+  // open. `turn_away`: counted, the first marked in the file, and said in the log.
+  bool write(const JsonValue& line);
+  void turn_away();
 
   const std::string path_;
   const u32 max_lines_;
   std::mutex mutex_;
   HashSet<u64> written_;
   u64 turned_away_ = 0;
+  bool unwritable_ = false;
 };
 
 // pipeline_record.cpp. This process's file in `directory`, ENGINE_PIPELINE_RECORD's value; null,

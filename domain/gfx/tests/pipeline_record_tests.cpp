@@ -8,6 +8,7 @@
 
 #include <core/json/json.h>
 #include <core/json/json_value.h>
+#include <core/log/log.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
@@ -178,6 +179,28 @@ usize files_in(const std::string& directory) {
     ++count;
   return count;
 }
+
+// The warnings of the record's own log category while it lives.
+class RecordWarnings {
+ public:
+  RecordWarnings() { log::add_sink(&sink_); }
+  ~RecordWarnings() { log::remove_sink(&sink_); }
+  RecordWarnings(const RecordWarnings&) = delete;
+  RecordWarnings& operator=(const RecordWarnings&) = delete;
+
+  u32 count() const {
+    const log::Category* record = log::find_category("gfx.pipeline_record");
+    REQUIRE(record != nullptr);
+    u32 warnings = 0;
+    sink_.for_each(0, [&](const log::RingSink::Entry& entry) {
+      if (entry.category == record && entry.level == log::Level::Warn) ++warnings;
+    });
+    return warnings;
+  }
+
+ private:
+  log::RingSink sink_{64};
+};
 
 constexpr u32 k_both_facts = gfx::detail::k_key_micromaps | gfx::detail::k_key_statistics;
 
@@ -624,6 +647,41 @@ TEST_CASE("pipeline record: a full file says it was cut, and counts what it turn
     gfx::detail::record_creation(batch.recorder, request, true);
   CHECK(narrow.turned_away() == 1);
   CHECK(lines_of(narrow.path()).size() == 2);  // the first one's line, and the mark
+}
+
+// Fails when a record that cannot be written is empty with no word of it, or is tried again by the
+// requests after it: where the directory is there and its file does not open, a try is two seconds.
+// Here a file stands where the directory was, which no system opens a file below.
+TEST_CASE("pipeline record: a file that does not open is said once and not tried again") {
+  const test::TempDir tmp("gfx_pipeline_record");
+  REQUIRE(tmp.ok());
+  const std::string directory = tmp.file("record");
+  {
+    std::ofstream in_the_way(directory);
+    REQUIRE(in_the_way.good());
+  }
+  PipelineRecordFile file(directory + "/engine-1.jsonl");
+  Recording run(&file);
+  const RecordWarnings warnings;
+  PipelineRequest both[2] = {graphics_request(), mesh_request(true)};  // asked for as a batch's are
+  for (PipelineRequest& request : both) {
+    gfx::detail::describe_request(run.recorder, request);
+    REQUIRE_FALSE(request.record_line.is_null());
+  }
+  for (const PipelineRequest& request : both)
+    gfx::detail::record_creation(run.recorder, request, true);
+  CHECK(warnings.count() == 1);
+  CHECK(run.make(mesh_request(false)).record_line.is_null());  // no line is built for it
+
+  // The directory back, nothing is written to it: the file was given up, not put off.
+  std::error_code ec;
+  REQUIRE(std::filesystem::remove(directory, ec));
+  REQUIRE(std::filesystem::create_directory(directory, ec));
+  run.make(graphics_request());
+  gfx::detail::record_creation(run.recorder, both[1], true);
+  CHECK(files_in(directory) == 0);
+  CHECK(warnings.count() == 1);
+  CHECK(file.turned_away() == 0);
 }
 
 // Fails when a value that asks for nothing makes a file or a directory, or when one directory gets

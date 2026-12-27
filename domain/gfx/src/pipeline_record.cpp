@@ -501,7 +501,7 @@ JsonValue recorded_pipeline_json(const RecordedPipeline& r) {
 
 bool PipelineRecordFile::wants(u64 key) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  if (written_.contains(key)) return false;
+  if (unwritable_ || written_.contains(key)) return false;
   if (written_.size() < max_lines_) return true;
   turn_away();
   return false;
@@ -511,13 +511,12 @@ void PipelineRecordFile::append(u64 key, const JsonValue& line) {
   const std::lock_guard<std::mutex> lock(mutex_);
   // Asked again: two threads may have asked for one pipeline before either was made, and a batch
   // may have asked for more than there was room left for.
-  if (written_.contains(key)) return;
+  if (unwritable_ || written_.contains(key)) return;
   if (written_.size() >= max_lines_) {
     turn_away();
     return;
   }
-  written_.insert(key);
-  gpu_lock::append_log_event(path_, line);
+  if (write(line)) written_.insert(key);
 }
 
 u64 PipelineRecordFile::turned_away() {
@@ -525,9 +524,17 @@ u64 PipelineRecordFile::turned_away() {
   return turned_away_;
 }
 
+bool PipelineRecordFile::write(const JsonValue& line) {
+  if (gpu_lock::append_log_event(path_, line)) return true;
+  unwritable_ = true;
+  ENGINE_LOG_WARN(log_record, "pipeline record's file does not open: nothing more recorded",
+                  log::field("file", path_), log::field("lines", written_.size()));
+  return false;
+}
+
 void PipelineRecordFile::turn_away() {
   ++turned_away_;
-  if (turned_away_ == 1) gpu_lock::append_log_event(path_, full_mark());
+  if (turned_away_ == 1 && !write(full_mark())) return;
   // At 1, 2, 4, 8 and so on: the count is said, and a fault that asks for ever does not fill a log.
   if ((turned_away_ & (turned_away_ - 1)) != 0) return;
   ENGINE_LOG_WARN(log_record, "pipeline record full: requests go unrecorded",
