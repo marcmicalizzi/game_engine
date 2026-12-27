@@ -288,7 +288,7 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
 // (`texture::LeastDensity::anisotropic`: a sixteenth of the root mean square of the two singular
 // values), so a hit has to ask for no finer than that density does. Unset, the test folds out and a
 // hit reads what it read. gfx::k_spec_hit_density_floor
-[vk::constant_id(HIT_DENSITY_FLOOR_SPEC_ID)] const bool k_hit_density_floor = false;
+[vk::constant_id(445)] const bool k_hit_density_floor = false;
 // 1 / (2 * 16^2): `texture::k_sampler_max_anisotropy`, squared, and the mean of two squares.
 static const float k_hit_density_share = 1.0 / 512.0;
 
