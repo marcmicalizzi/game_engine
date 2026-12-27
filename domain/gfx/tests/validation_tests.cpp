@@ -1,3 +1,4 @@
+// engine-lint: allow-test-device-profile the options and what the layer says are the subject
 // The validation layer's synchronization checks and the count of its messages (roadmap R536;
 // docs/subsystems/gfx.md, "The validation layer's checks and its count"). The first four cases need
 // no device. The last two open one with the checks asked for, and say so and return where the layer
