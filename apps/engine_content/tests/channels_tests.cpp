@@ -156,6 +156,31 @@ f64 number_at(const JsonValue& o, const char* key) {
   REQUIRE(o.find(key)->get_f64(out));
   return out;
 }
+
+// A valley of a test's size for the cases of courses inside a larger stream's flood bed (W450).
+// Sides at 8 % that drain 256 m^2 a lattice row at the most, 20 m^2 of area times slope: under the
+// threshold of 30, so no channel begins on them and the valley's floor, at 1 %, carries one from
+// where it drains 3,000 m^2, some seven rows of four metres down its 256 m.
+void write_small_valley(const std::string& path) {
+  tileset::Heightfield field;
+  field.width = 65;
+  field.height = 129;
+  field.spacing_mm = 2000;
+  for (u32 z = 0; z < field.height; ++z)
+    for (u32 x = 0; x < field.width; ++x)
+      field.data.push_back(static_cast<f32>(.01 * (2.0 * z) + .08 * std::abs(2.0 * x - 64)));
+  std::string error;
+  REQUIRE_MESSAGE(tileset::write_heightfield(path, field, error), error);
+}
+// Its scene, `flow` with what follows its stage and runoff.
+std::string small_valley_scene(const std::string& more_flow) {
+  return R"({"format":"engine.scene.v1","name":"valley","terrain":{"provider":"tiles","seed":5,)"
+         R"("tiles":{"heightfield":"valley.json","cells":32,"far_levels":0}},)"
+         R"("placements":[{"generator":"channels","params":{"name":"valley","seed":2,)"
+         R"("region_min":[0,0],"region_max":[128,256],"head_threshold_m2":30,)"
+         R"("flow":{"stage":100,"runoff_l_s_km2":200)" +
+         more_flow + "}}}]}";
+}
 }  // namespace
 #endif
 
@@ -170,25 +195,9 @@ TEST_CASE("engine-content channels and flow solve name a small stream in a large
 #else
   test::TempDir tmp("channels_in_beds");
   REQUIRE(tmp.ok());
-  tileset::Heightfield field;
-  field.width = 65;
-  field.height = 129;
-  field.spacing_mm = 2000;
-  for (u32 z = 0; z < field.height; ++z)
-    for (u32 x = 0; x < field.width; ++x)
-      field.data.push_back(static_cast<f32>(.01 * (2.0 * z) + .08 * std::abs(2.0 * x - 64)));
-  // Sides at 8 % that drain 256 m^2 a lattice row at the most, 20 m^2 of area times slope: under
-  // the threshold of 30, so no channel begins on them and the valley's floor, at 1 %, carries one
-  // from where it drains 3,000 m^2, some seven rows of four metres down its 256 m.
   std::string error;
-  REQUIRE_MESSAGE(tileset::write_heightfield(tmp.file("valley.json"), field, error), error);
-  const std::string scene =
-      R"({"format":"engine.scene.v1","name":"valley","terrain":{"provider":"tiles","seed":5,)"
-      R"("tiles":{"heightfield":"valley.json","cells":32,"far_levels":0}},)"
-      R"("placements":[{"generator":"channels","params":{"name":"valley","seed":2,)"
-      R"("region_min":[0,0],"region_max":[128,256],"head_threshold_m2":30,)"
-      R"("flow":{"stage":100,"runoff_l_s_km2":200}}}]})";
-  REQUIRE(io::write_file_atomic(tmp.file("scene.json"), scene) == io::Status::Ok);
+  write_small_valley(tmp.file("valley.json"));
+  REQUIRE(io::write_file_atomic(tmp.file("scene.json"), small_valley_scene("")) == io::Status::Ok);
   const std::string ddc = tmp.file("ddc");
   const auto channels_run = [&](const char* out) {
     return run(
@@ -279,6 +288,62 @@ TEST_CASE("engine-content channels and flow solve name a small stream in a large
     REQUIRE(io::read_file(tmp.file(name), written) == io::Status::Ok);
     CHECK(written.find("in_beds") == std::string::npos);
   }
+#endif
+}
+
+// W450: an entry whose `flow` names a source that stands on no channel has no discharge to tell the
+// larger stream by. `channels` planned such an entry before it counted, so it still does: it says
+// its courses are not counted, and writes the blocks it writes without the source. The solve, which
+// needs that source's water, refuses the entry.
+TEST_CASE("engine-content channels plans an entry whose courses in beds it cannot count") {
+#if !ENGINE_CONTENT_CHANNELS || !ENGINE_CONTENT_TILESET
+  MESSAGE("no channels or no tiles ground provider in this configuration");
+#else
+  test::TempDir tmp("channels_uncounted");
+  REQUIRE(tmp.ok());
+  write_small_valley(tmp.file("valley.json"));
+  const std::string ddc = tmp.file("ddc");
+  // The valley ends 256 m down z, and a source joins a channel no farther off than 25 m.
+  const std::string far_spring =
+      R"(,"snap_m":25,"sources":[{"name":"far spring","at":[64,0,900],"flow_m3s":0.02}])";
+  REQUIRE(io::write_file_atomic(tmp.file("near.json"), small_valley_scene("")) == io::Status::Ok);
+  REQUIRE(io::write_file_atomic(tmp.file("far.json"), small_valley_scene(far_spring)) ==
+          io::Status::Ok);
+  const auto channels_run = [&](const char* scene, const char* out) {
+    return run({"channels", tmp.file(scene), tmp.file(out), "--min-area-m2", "0", "--ddc", ddc});
+  };
+  const std::string uncounted =
+      "placements 0: its courses inside a larger stream's flood bed are not counted: "
+      "engine.channels: the source \"far spring\" stands on no channel: ";
+
+  const auto counted = channels_run("near.json", "near-out.json");
+  REQUIRE_MESSAGE(counted.code == 0, counted.text);
+  const JsonValue counted_line = printed_line(counted.text);
+  REQUIRE(number_at(counted_line, "links") >= 1.0);
+  REQUIRE(counted_line.find("in_beds") != nullptr);
+  CHECK(number_at(*counted_line.find("in_beds"), "entries_uncounted") == 0.0);
+  CHECK(counted.text.find("are not counted") == std::string::npos);
+
+  const auto planned = channels_run("far.json", "far-out.json");
+  REQUIRE_MESSAGE(planned.code == 0, planned.text);
+  const JsonValue planned_line = printed_line(planned.text);
+  CHECK(number_at(planned_line, "links") == number_at(counted_line, "links"));
+  REQUIRE(planned_line.find("in_beds") != nullptr);
+  CHECK(number_at(*planned_line.find("in_beds"), "entries_uncounted") == 1.0);
+  CHECK(number_at(*planned_line.find("in_beds"), "courses") == 0.0);
+  CHECK_MESSAGE(planned.text.find(uncounted) != std::string::npos, planned.text);
+  std::string without, with;
+  REQUIRE(io::read_file(tmp.file("near-out.json"), without) == io::Status::Ok);
+  REQUIRE(io::read_file(tmp.file("far-out.json"), with) == io::Status::Ok);
+  REQUIRE_FALSE(without.empty());
+  CHECK(with == without);
+
+  const auto refused =
+      run({"flow", "solve", tmp.file("far.json"), tmp.file("flow.json"), "--ddc", ddc});
+  CHECK(refused.code != 0);
+  CHECK_MESSAGE(
+      refused.text.find("the source \"far spring\" stands on no channel") != std::string::npos,
+      refused.text);
 #endif
 }
 
