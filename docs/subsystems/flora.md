@@ -248,8 +248,8 @@ count, as the motion records are read; its clusters are marked by geometry's `ma
 past its error and under the cards' casts it in place of the coarse ribbons
 ([grass shadows, section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)).
 It is not counted in the report's triangles or the budget, since it is never drawn.
-**The patch's own leaf area** (G304): `leaf_area_record` (`engine.flora.Sward` version
-G304_SWARD_VERSION_OWED, off, left out of the key) states in the container's section 59 the drawn near blades' leaf area index and the
+**The patch's own leaf area** (G304): `leaf_area_record` (`engine.flora.Sward` version 13, off,
+left out of the key) states in the container's section 59 the drawn near blades' leaf area index and the
 canopy's of the recipe's own form (the two the ground's bake dims its floor by,
 [geometry](geometry.md#leaf-area)); no triangle, image or level moves. It is for the canopy's light
 law ([grass shadows, section 12](../experiments/grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)).

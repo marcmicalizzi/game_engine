@@ -802,11 +802,9 @@ enum CrownPattern : u8 {
   corners
 }
 
-// G304_SWARD_VERSION_OWED: @version and the end of @additive take the number dealt to this row's
-// one field, `leaf_area_record`.
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
+struct Sward @version(13) @additive(5, 6, 7, 8, 9, 10, 11, 12, 13) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -965,15 +963,13 @@ struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
   /// default, which enters no key (docs/experiments/grass-kinds.md, "A coarse blade on a leaf drawn
   /// from its crown (G258)").
   coarse_drawn_axis: bool = false @since(12)
-  // G304_SWARD_VERSION_OWED: @since takes the same dealt number; 10, as it stands, is the step that
-  // added `card_steps` and not this field's own.
   /// G304: record in the container what the patch draws of its canopy (section 59: the drawn near
   /// blades' leaf area index, and the canopy's own of the recipe's form), so the light law that dims
   /// a canopy's base (`renderer.sward.canopy_lai`) takes this patch's own canopy, less its drawn
   /// blades where they cast shadows themselves. No triangle, image or level moves. Off by default,
   /// which writes no section and is left out of the key (docs/experiments/grass-shadows-g249.md,
   /// section 12).
-  leaf_area_record: bool = false @since(10)
+  leaf_area_record: bool = false @since(13)
 }
 
 
