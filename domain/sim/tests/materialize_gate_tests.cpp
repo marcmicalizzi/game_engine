@@ -204,7 +204,7 @@ TEST_CASE("sim gate: a refused record is skipped with its reason and let go wher
   CHECK(rig.take() == Trace{-5});
 }
 
-TEST_CASE("sim gate: regate lets go before it brings in, and asked twice it does nothing") {
+TEST_CASE("sim gate: regate lets go before it brings in and asked twice it does nothing") {
   const doc::Document d = yard();
   Rig rig;
   Refusals gate;
@@ -238,7 +238,7 @@ TEST_CASE("sim gate: regate lets go before it brings in, and asked twice it does
   CHECK(next.visited == 0);
 }
 
-TEST_CASE("sim gate: regate reads no feed, so the next pass still hears of an edit") {
+TEST_CASE("sim gate: regate reads no feed and the next pass still hears of an edit") {
   doc::Document d = yard();
   Rig rig;
   Refusals gate;
@@ -294,7 +294,7 @@ TEST_CASE("sim gate: a record of a tile that is not live waits for its tile") {
   CHECK_FALSE(rig.driver.holds(id_of(1)));
 }
 
-TEST_CASE("sim gate: a child of a refused parent is an orphan, and links when the parent comes") {
+TEST_CASE("sim gate: a child of a refused parent is an orphan and links when the parent comes") {
   const doc::Document d = yard();
   Rig rig;
   Refusals gate;
