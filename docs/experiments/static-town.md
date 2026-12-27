@@ -15,6 +15,12 @@ it, and the place its figures go. **Nothing on it has been measured yet (2026-12
 | `ceiling`, the default | 4,000 | 4,000 | 2 to 5 | 8, 256 texels | files, builds, cache entries, records: 20 to 40 times the distinct meshes a town plans |
 | `town` | 150 | 5,010 | 10 to 14 in a house | 83, 2,048 texels | placed copies, material parts, texture bytes |
 
+**The town's pictures have never been written at 2,048 texels** (2026-12-27). That side is the
+script's; the command's own is 256, and the town's tests, its pinned kit and the run this page takes
+its counts from use 16. The meshes are the same at any side, so the counts hold; what the pictures cost to
+write, build and load at full size is not known. By arithmetic, 83 of them are at most 1.3 GiB of raw
+texels.
+
 A mesh, its parts and its materials depend on the setting, the seed and the mesh's index alone, so in
 either a small kit is the start of a larger one.
 
@@ -67,6 +73,12 @@ function of its lattice point alone**, so parts that meet write the same floats,
 that the whole be closed, whatever the parts are. The borders are straight, stepped and closed loops,
 inside a smooth face and along hard edges.
 
+**As written, a mesh is one glTF mesh with a primitive a part, and the parts share positions, not
+vertices.** Each part has its own vertices and its own indices, so a border's vertex is there once in
+each part that meets at it, and once a face of the box where the border runs along an edge. The copies
+have the same position to the bit, and inside a face the same normal; no index names another part's
+vertex. So whatever welds the parts or locks their borders has to match them by position.
+
 In the ceiling every mesh has its own geometry and its own material factors, and eight 256-texel
 pictures are shared by all of them: a town's pieces share their sets, and a picture a mesh would
 measure texture bytes.
@@ -103,10 +115,14 @@ triangles, the middle one about 10,400, holding 93 % of the distinct triangles a
 ones; 10 to 14 material parts a house, most of them 13; the smallest piece, a lantern, 146 triangles;
 28 materials from 50 pictures of 2,048 texels, in 12 families whose colours share a normal and a
 surface picture. **Planned** for the whole of it, an estimate and no survey: 100 to 200 distinct
-meshes, of them 40 to 120 house designs, 10 to 20 landmark pieces and 20 to 40 small ones; 1,503
-ordinary buildings, and 3,000 to 6,000 instances with the street's furniture; landmarks of up to
-50,000 to 150,000 triangles; 1 to 2 million distinct triangles; 15 to 25 families and 60 to 100
-pictures. The spread below is chosen from those figures.
+meshes, of them 40 to 60 house designs, perhaps up to 120 with reseeded variants, 10 to 20 landmark
+pieces and 20 to 40 small ones; 1,503 ordinary buildings, and 3,000 to 6,000 instances with the
+street's furniture; landmarks of up to 50,000 to 150,000 triangles; 1 to 2 million distinct triangles,
+and about 15 million placed, 1,500 houses of 10,000; 15 to 25 families and 60 to 100 pictures.
+
+The spread below follows those figures where there is one. **Chosen, with no source behind them**: every
+size in metres, the small pieces' upper bound of 600 triangles and their 117 copies each, and the
+shares of houses with 14, 13, 12, 11 and 10 parts, but for 13 being the commonest.
 
 | Class | Of 150 | Placed, each | Placed | Triangles aimed at | Size | Parts |
 |---|---:|---:|---:|---:|---|---|
@@ -116,14 +132,22 @@ pictures. The spread below is chosen from those figures.
 
 As the default seed writes it, that is 1.81 million distinct triangles, 81 % of them the houses', and
 20.6 million placed, 92 % the houses'; the houses run from 5,420 to 20,960, and 92 of the 120 houses
-and landmarks have 13 or 14 parts. The landmarks are fewer than planned: at this
-size each is worth five houses, and ten of them would take a third of the distinct triangles, which
-the corner's figures give to the houses.
+and landmarks have 13 or 14 parts.
+
+**Where it departs from the plan.** It places over a third more triangles than the 15 million planned:
+its houses average 12,700 triangles where the plan reckoned 10,000, and the small pieces and the
+landmarks add 1.6 million. Its 115 house designs are the plan's upper end, about twice its 40 to 60
+without variants. The landmarks are fewer than planned: at this size each is worth five houses, and
+ten of them would take a third of the distinct triangles, which the corner's figures give to the
+houses. The five already bring the houses' share of the distinct triangles to 81 %, against the 93 %
+counted on a corner that has none.
 
 **The town's pictures** are 18 families in 47 colours: a picture a colour, and a normal and a surface
-picture (occlusion and roughness) a family, 83 in all, each drawn in code. A material has no factor of
-its own, so two houses that draw one colour of one family name the same material and the same three
-files. A house's parts take a material each, no two the same.
+picture (occlusion and roughness) a family, 83 in all, each drawn in code. **83 are written and the
+scene loads 80**, in 17 families: the three of `paving` are named by no material, since no part takes
+that family and the ground is of `cobble`. A material has no factor of its own, so two houses that
+draw one colour of one family name the same material and the same three files. A house's parts take a
+material each, no two the same.
 
 ## The scene
 
