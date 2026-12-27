@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R538",
+  "reason": "renderer.md says that a far tile's and a stand-in's instance index is carried through an omission with the load's own table, and why (R538)",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 477
+  }
+}

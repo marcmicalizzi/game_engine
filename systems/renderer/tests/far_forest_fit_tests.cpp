@@ -15,7 +15,9 @@
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <foundation/content_class/content_class.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/admission.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/far_forest_handoff.h>
 #include <systems/renderer/scene.h>
@@ -25,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <schemas/scene.h>
 #include <span>
@@ -567,11 +570,14 @@ struct ScopedSetting {
   ScopedSetting& operator=(const ScopedSetting&) = delete;
 };
 
-void write_block(const test::TempDir& tmp, const char* name, const geometry::ClusterLodMesh& dag) {
+// `record` is the container's section 54, its content classes (empty: unclassified).
+void write_block(const test::TempDir& tmp, const char* name, const geometry::ClusterLodMesh& dag,
+                 const Vector<u8>& record = {}) {
   geometry::ClusterFileData file;
   file.mesh = dag;
   file.materials.push_back(geometry::ClusterFileMaterial{});
   file.cluster_material.assign(dag.mesh.clusters.size(), 0u);
+  file.content_classes = record;
   std::string error;
   REQUIRE_MESSAGE(geometry::write_cluster_file(tmp.file(name), file, &error), error);
 }
@@ -695,4 +701,148 @@ TEST_CASE("far forest fit: a streamed load stands in the outermost ring's form, 
     tinted += stand.tint != 0 ? 1u : 0u;
   }
   CHECK(tinted == 1u);
+}
+
+namespace {
+
+// Section 54 for a made-up game category at its top. The compiled-in `agent-default`, which a load
+// runs unless its host says otherwise, caps a game's category at `none` and omits what is over it.
+Vector<u8> omitted_record() {
+  content_class::Categories table;
+  std::string error;
+  REQUIRE_MESSAGE(
+      table.add_json(R"({"categories":[{"name":"fixture_glow","levels":["none","bright"]}]})",
+                     error),
+      error);
+  const i32 category = table.find("fixture_glow");
+  REQUIRE(category >= 0);
+  content_class::ContentClasses classes;
+  classes.levels[static_cast<u32>(category)] = 1;
+  Vector<u8> record;
+  content_class::encode_classes(table, classes, nullptr, record);
+  REQUIRE_FALSE(record.empty());
+  return record;
+}
+
+// Every index the far forest hands on, of a load that left one instance out before its tiles: the
+// instance it names is the tile's or the stand-in's own, and the hand-off's moves are ones
+// `GpuScene::place_instances` takes.
+void check_far_indices(const SceneData& scene) {
+  u32 left_out = 0;
+  for (const SubstitutedCount& r : scene.load.substituted)
+    if (r.category == "fixture_glow") left_out += r.omitted;
+  REQUIRE_MESSAGE(left_out == 1u, "one instance was left out for its class");
+  REQUIRE_MESSAGE(scene.authored.kept_actors == 1u, "and it was in the prefix, not in the tail");
+  REQUIRE_MESSAGE(!scene.far_forest.tiles.empty(), "the far forest built a tile");
+  REQUIRE(scene.motion_keys.size() == scene.instances.size());
+  for (const FarForestTile& tile : scene.far_forest.tiles) {
+    CAPTURE(tile.instance);
+    // A tile's mesh is its own, so its instance is the one that draws it.
+    u32 at = k_not_loaded;
+    u32 drawing = 0;
+    for (u32 i = 0; i < scene.instances.size(); ++i) {
+      if (scene.instances[i].mesh != tile.mesh) continue;
+      at = i;
+      ++drawing;
+    }
+    REQUIRE_MESSAGE(drawing == 1u, "one instance draws the tile's mesh");
+    // An instance with no key of its own takes its place in the prefix as its key.
+    REQUIRE_MESSAGE(scene.motion_keys[at] == at + 1u,
+                    "the tile followed the omitted instance in the prefix");
+    CHECK(tile.instance == at);
+  }
+  for (const FarStandIn& stand : scene.far_forest.stand_ins) {
+    CAPTURE(stand.instance);
+    const bool loaded = stand.instance < scene.instances.size();
+    CHECK(loaded);
+    if (!loaded) continue;
+    // Two stand-ins may be of one mesh, so its place and its tint as well.
+    const gfx::InstanceDesc& named = scene.instances[stand.instance];
+    CHECK(named.mesh == stand.mesh);
+    CHECK(gfx::instance_tint_code(named) == stand.tint);
+    REQUIRE(stand.mesh < scene.mesh_fit.size());
+    gfx::InstanceDesc stands{};
+    place_scene_instance(stands, far_stand_in_placement(stand, true), scene.mesh_fit[stand.mesh]);
+    CHECK(named.cell == stands.cell);
+    CHECK(std::memcmp(named.rows, stands.rows, sizeof(named.rows)) == 0);
+  }
+  // The ring takes every tile: each move names an instance of the mesh it places.
+  Vector<DynamicBlock> blocks;
+  const auto hold = [&blocks](u64 key) {
+    DynamicBlock block;
+    block.key = key;
+    block.count = 1;
+    blocks.push_back(block);
+  };
+  for (const FarForestTile& tile : scene.far_forest.tiles)
+    hold(tile.key);
+  for (const FarStandInTile& run : scene.far_forest.stand_in_tiles)
+    hold(run.key);
+  FarForestHandOff handoff;
+  handoff.reset(&scene.far_forest);
+  const u32 moves = handoff.hand_over(std::span<const DynamicBlock>(blocks.data(), blocks.size()));
+  REQUIRE(moves == scene.far_forest.tiles.size() + scene.far_forest.stand_ins.size());
+  for (u32 k = 0; k < moves; ++k) {
+    CAPTURE(k);
+    const u32 index = handoff.indices()[k];
+    const u32 mesh = index < scene.instances.size() ? scene.instances[index].mesh : ~0u;
+    CHECK(mesh == handoff.placements()[k].mesh);
+  }
+}
+
+}  // namespace
+
+// R538: an instance left out for its content class goes from the prefix after the far forest was
+// built behind it, so every index the far forest wrote is one too high unless the load carries it.
+TEST_CASE("far forest fit: tiles and stand-ins name their own instances past an omitted one") {
+  if (scene_gen::GeneratorRegistry::global().find_placement("authored") == nullptr) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_fit_omitted");
+  REQUIRE(tmp.ok());
+  geometry::ClusterLodMesh passing;
+  geometry::ClusterLodMesh failing;
+  make_block(1, 0.15f, passing);
+  make_block(1, 3.0f, failing);
+  write_block(tmp, "passing.clusters", passing);
+  write_block(tmp, "failing.clusters", failing);
+  write_block(tmp, "classified.clusters", passing, omitted_record());
+  {
+    std::ofstream file(tmp.file("scene.json"), std::ios::binary);
+    file << R"({"format":"engine.scene.v1","name":"far-omitted",)"
+            R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
+            R"("meshes":[{"name":"passing","path":"passing.clusters"},)"
+            R"({"name":"failing","path":"failing.clusters"},)"
+            R"({"name":"classified","path":"classified.clusters"}],)"
+            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+            R"({"mesh":2,"translation":[-20,0,-20]},)"
+            R"({"mesh":1,"translation":[20,0,20]},)"
+            R"({"mesh":1,"translation":[50,0,10],"tint":[1,0.5,0.25]}],)"
+            R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
+    REQUIRE(file.good());
+  }
+  const auto load = [&](SceneData& out) {
+    SceneDesc desc;
+    std::string error;
+    REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), desc, error), error);
+    desc.cache = false;
+    desc.load_jobs = 1;
+    desc.authored.far_forest = true;
+    desc.authored.proj_scale = k_default_form_proj_scale;
+    REQUIRE_MESSAGE(load_scene(desc, out, error), error);
+  };
+  {
+    SceneData off;
+    load(off);
+    REQUIRE(off.authored.streamed == 3u);
+    REQUIRE(off.far_forest.tiles.size() == 2u);
+    check_far_indices(off);
+  }
+  const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
+  SceneData on;
+  load(on);
+  REQUIRE(on.authored.streamed == 3u);
+  REQUIRE_MESSAGE(on.far_forest.stand_ins.size() == 2u, "with the setting on two blocks stand in");
+  check_far_indices(on);
 }

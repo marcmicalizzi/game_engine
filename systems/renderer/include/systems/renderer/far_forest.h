@@ -29,7 +29,9 @@ constexpr u64 far_tile_key(i32 x, i32 z) noexcept {
   return (u64{static_cast<u32>(x) ^ 0x80000000u} << 32) | u64{static_cast<u32>(z) ^ 0x80000000u};
 }
 
-// One world tile's far mesh and its instance in the prefix.
+// One world tile's far mesh and its instance in the prefix. `instance`, here and in `FarStandIn`,
+// is written by `build_far_forest` as the place in the prefix and carried by `load_scene` past what
+// the view policy leaves out (R538): what the load hands on indexes `SceneData::instances`.
 struct FarForestTile {
   u64 key = 0;  // far_tile_key(x, z)
   i32 x = 0;    // the world tile, in tiles

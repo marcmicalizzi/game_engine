@@ -4367,12 +4367,20 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // index whose instance was left out is not loaded, and every kept one's loaded index is its
   // place among the kept. A scene read whole gets the map only when something was left out.
   if (!kept_of.empty()) {
+    const auto kept_at = [&kept_of](u32 place) {
+      return place < kept_of.size() ? kept_of[place] : k_not_loaded;
+    };
+    // The far forest's instances follow the scene's own in the prefix, so every omission moves them
+    // (R538): the hand-off and the lean name them by these. Before the map is moved from, below.
+    for (FarForestTile& tile : out.far_forest.tiles)
+      tile.instance = kept_at(tile.instance);
+    for (FarStandIn& stand : out.far_forest.stand_ins)
+      stand.instance = kept_at(stand.instance);
     if (out.loaded_of_read.empty()) {
       out.loaded_of_read = std::move(kept_of);
     } else {
       for (u32& loaded : out.loaded_of_read)
-        if (loaded != k_not_loaded)
-          loaded = loaded < kept_of.size() ? kept_of[loaded] : k_not_loaded;
+        loaded = kept_at(loaded);  // `k_not_loaded` is past every place, and stays itself
     }
   }
   out.pair_count = pair_count;

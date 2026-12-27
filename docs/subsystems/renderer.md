@@ -6879,7 +6879,11 @@ A tile the ring does not hold, or hands nothing of (the pair cap or meshes not i
 forest's. The far instances that change move through `place_instances`, which marks them pending
 for every table set, so they ride **the same flip as the tail's change** and no frame draws a tile
 twice or not at all; a refused move is logged and leaves the far tiles as they were. The hand-off
-allocates nothing after load (its lists are sized for every tile).
+allocates nothing after load (its lists are sized for every tile). **A far tile's and a stand-in's
+instance index is carried through an omission** (R538) by the load's own table, as `loaded_of_read`
+is: they follow the scene's instances in the prefix, so each one [left out for its content
+class](#content-classes-at-load) moves them down by one. A stale index names another mesh's instance,
+the move is refused whole, and the far tiles stay drawn over the ring's own trees.
 
 **Parked, not hidden.** A far tile the tail draws is moved a million kilometres below its corner
 (`k_far_park_depth_m`): outside every view's frustum, every cascade's (which reach toward the light,
@@ -6991,7 +6995,8 @@ the forest's edge: **937 pixels of far trees** where the scene without the far f
 pixels 1,090 against 174), **no far pixel in a tile the tail holds**, none at all with every tile
 held, and more with none held (RTX 5090, `msvc-debug`, 2026-10-31). `far_forest_fit_tests.cpp`, no
 device: what passes is merged to the same bytes under either setting, what fails or is too heavy is
-counted under both and stands in under the one, and a tile's stand-ins move with it (R537).
+counted under both and stands in under the one, a tile's stand-ins move with it (R537), and both name
+their own instance past one left out for its class (R538).
 
 **What of it keys on its generator** (read for G198, which does not copy it): its coarsest form is
 the DAG's terminal clusters, which is the whole-tree star only because the flora capability bakes
