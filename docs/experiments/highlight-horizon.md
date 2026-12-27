@@ -301,8 +301,8 @@ they were added.
 | 1 | the split, the resolve's weights | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | -0.271 | 0.40, 0.05, 30, 0 | 0.035 | 0.019 | 0.050 |
 
 - **The order turns with the roughness as well as with F0.** Of the two overlaps, at 0.2
-  to 0.3 the plain one is the nearer or level at every F0; at 0.4 to 0.6 it is the nearer at F0 0.04 alone,
-  and the widened one from F0 0.2 up.
+  to 0.3 the plain one is the nearer or level at every F0; at 0.4 to 0.6 it is the nearer at F0 0.04, and at
+  0.08 and 0.12 [below](#the-form-chosen), and the widened one from F0 0.2 up.
 - **The split is the steadiest and the best at no F0 but 0.2.** It is within 0.004 of the better overlap's
   mean at every F0, and at 0.04 over roughness 0.2 to 0.6 it is behind the plain overlap, 0.020 against
   0.012, though each of its parts has the form that fits it best. There the plain overlap's errors on the
@@ -321,7 +321,8 @@ What each costs, by reading, to a pixel that has the three cosines and the lobe'
 - the width by F0: as the overlap widened, and four plain operations more. For **one** F0: a coloured
   metal's three channels take three evaluations, or one F0 to stand for them;
 - the Fresnel split: both overlaps, so six arc tangents, seven roots and fourteen divisions: five, eight, and
-  one by the sum of the two weighed parts, which each further F0 of a colour has again. The two weights are in the resolve already;
+  one by the sum of the two weighed parts, which each further F0 of a colour has again. The two weights are
+  in the resolve already;
 - the two ramps: as the overlap widened, and about ten plain operations more, once for any colour.
 
 ### The form chosen
@@ -390,9 +391,9 @@ What is given up, and what is taken:
   0.094 against 0.069 and 0.056, and from F0 0.2 up it is the furthest of the three in every mean but those
   over 0.2 to 0.3. What it has is a derivation with no constant chosen by hand, the least cost of the three,
   and the right half at the smooth end.
-- **On a metal the plain overlap's horizon is too dark at its edge** where the surface is seen as in the
-  table: 0.05 of the way from ground to sky at roughness 0.3, 0.09 at 0.4 and 0.12 at 0.5. By two ramps the
-  edge is too bright instead, from roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
+- **On a metal the plain overlap's horizon has too little sky at its edge**, so it is too dark there under a
+  sky brighter than the ground: at the table's view by 0.05 of the way from ground to sky at roughness 0.3,
+  0.09 at 0.4 and 0.12 at 0.5. By two ramps the edge is too bright instead, from roughness 0.4 up: by 0.06, and by 0.10 at 0.5, where it is the widened form.
 - At F0 0.2 the two ramps are 0.06 too bright there already at roughness 0.3, which the criterion, set for
   F0 1, did not ask.
 
