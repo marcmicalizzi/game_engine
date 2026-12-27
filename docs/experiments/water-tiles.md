@@ -47,6 +47,7 @@ No cell of the tile sees the wall. A cell's update reads its own four faces; the
 - **A cell the baked answer is dry at is outflow-only**: water that rises over the bank in the live tile leaves there and none comes in.
 - **A tile at [twice the cell](water-nested-tiles.md) reads its border cells in pairs**, one of its own each, by the same rule over the pair's sums, so its runs are in its own cells and their discharges add to the fine tile's but where a pair holds water running both ways, which counts its net.
 - **No threshold parts a weak inflow from still water**: a cell whose baked momentum points in by a rounding is a flux cell of that discharge, which is a wall to the tile's waves. A baked answer laid from stations or at rest has no such cells; one that is a settled state may.
+- **A run flowing in faster than its waves is a flux run too**, so its discharge is imposed and its depth is not. ADR-0083's decision 4 asks for both there. It was so before the runs, and they leave it so.
 
 The runs are read as a tile's grid is made, at a wake, a retirement or a change of level, and a sub-step reads what they left, so a steady tick still allocates nothing. The account counts a seam's crossings in and out by run (`TileAccount::seam_in_by_side_m3`, `seam_out_by_side_m3`), so a side with both shows both; its net, which closes the account, is the side's sum as before. The area's own edges keep the one kind and the one value a side that the area declares.
 

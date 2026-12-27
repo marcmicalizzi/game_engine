@@ -804,7 +804,7 @@ f64 TiledArea::substep(f64 max_dt) {
     account_.roundoff_m3 += l.roundoff_m3;
     for (u32 e = 0; e < 4; ++e) {
       if (t.edges.halo[e]) continue;
-      // A side's sum is its own cells': a halo's end cells are walls there (make_grid).
+      // A side's sum is its own cells': a halo's end cells are walls there (list_edges).
       const f64 out = l.edge_out_m3[e];
       if (t.edges.area_edge[e]) {
         account_.edge_out_m3 += out;
