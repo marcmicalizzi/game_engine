@@ -134,7 +134,7 @@ struct Moved {
 };
 Moved moved(const CapturedFrame& without, const CapturedFrame& with) {
   Moved out;
-  for (usize i = 0; i + 2 < without.light.size(); i += 3) {
+  for (u32 i = 0; i + 2 < without.light.size(); i += 3) {
     const f32 a = without.light[i] + without.light[i + 1] + without.light[i + 2];
     const f32 b = with.light[i] + with.light[i + 1] + with.light[i + 2];
     out.darker += b < a * 0.98f ? 1u : 0u;
