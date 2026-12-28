@@ -635,7 +635,7 @@ TEST_CASE("nav: tiles built in any order on any worker count give the same list"
   World reference_world;
   const Vector<JumpLink> reference = four_tiles_links(reference_world, soup, 1, forward);
   REQUIRE(reference.size() > 0);
-  CHECK(reference.size() == 14);  // pinned on Linux (GCC 13, Clang 18); owed from MSVC
+  CHECK(reference.size() == 14);  // the same on GCC 13, Clang 18 and MSVC (2026-12-28)
   // What a second toolchain is compared by: the whole list, in centimetres.
   MESSAGE("jump link list: " << reference.size() << " links, hash " << list_hash(reference));
 

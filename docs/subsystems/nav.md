@@ -491,10 +491,11 @@ built in, the worker count, or the order of the `tiles` span, and a coordinate n
 refused. Positions are rounded to the centimetre before any two are compared and in the list
 itself, and the arithmetic is IEEE add, multiply, divide and square root with contraction off
 tree-wide ([ADR-0035](../adr/0035-no-floating-point-contraction.md)) and no C library
-transcendental. GCC 13 release and Clang 18 debug give the same 14 links in the four-tile test
-scene, the same in every field (the test prints a hash of the list for the comparison and pins
-the count). That run was of 2026-12-21, before each sample was swept over the heights between it
-and its neighbours; MSVC has not run it.
+transcendental. GCC 13 release, Clang 18 debug and MSVC debug give the same 14 links in the
+four-tile test scene (2026-12-28; the test pins the count and prints a hash of the list). The
+lists were compared in every field between GCC and Clang alone, on 2026-12-21, before each sample
+was swept over the heights between it and its neighbours. MSVC's list since then hashes to
+`8717160338348103774`, which no other compiler's has been read against and no case pins.
 
 **Across tiles.** A landing may be in a neighbour: its mesh says where one can stand and its
 `TileHeights` what is in the way. A column belongs to the tile whose square holds it; where that
