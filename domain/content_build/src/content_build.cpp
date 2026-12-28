@@ -1342,7 +1342,7 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   }
   // Drawn at every distance, so the mesh costs its triangles far away (G353).
   if (out.loose_islands.emptied != 0) {
-    ENGINE_LOG_INFO(log_content, "groups with no coarser form kept at every distance",
+    ENGINE_LOG_INFO(log_content, "groups whose simplification came back empty are always drawn",
                     log::field("path", input), log::field("groups", out.loose_islands.emptied));
   }
 

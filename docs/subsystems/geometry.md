@@ -786,7 +786,8 @@ empty: the cuts of a ladder of thresholds, and the page of a streamed mesh.
 in every build: with the loose-island rule or without it, and of a heightfield too, whose other
 counts there are zero. `engine-content build` prints it as `loose_islands.emptied`, summed over the
 primitives in their order and 0 for a generated mesh, whose generator builds its own levels, and logs
-one line naming the mesh where it is over 0. A container does not hold it, so `info` and `stats`,
+one line naming the mesh where it is over 0, which counts these groups and not those refused for
+being too large (`content_build`'s `emptied_groups_tests.cpp`). A container does not hold it, so `info` and `stats`,
 which read one, cannot say it.
 
 **The cache.** An entry built at 16 from a mesh with such a group has the hole, so
