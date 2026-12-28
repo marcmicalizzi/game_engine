@@ -226,8 +226,11 @@ frame each iteration; `support.probe` runs a query that changes nothing from one
 
 Machine state: the harness's WARNING was raised, "other processes used 100.0% of the CPU and the
 GPU was 0% busy; these numbers are upper bounds" (other builds were running), so the figures
-are upper bounds; the ratio down a column, taken in one run, is what the table is for. Nothing
-has been measured on Windows or on a quiet machine.
+are upper bounds; the ratio down a column, taken in one run, is what the table is for.
+`msvc-release` on the i9-10980XE, 2026-12-28, was not quiet either (others at 98 % of the CPU at
+the start, 83 % at the end) and gave 1.54, 1.43 and 1.84 us for `support.damage` and 0.96, 1.19
+and 1.59 us for `support.probe` down the same columns. Nothing has been measured on a quiet
+machine.
 The query is flat from 1 house to 4096 (57,344 elements), the last step being the cache, since
 each iteration lands in another house. The build and the reset are the two passes that are
 allowed to be linear. Memory: 24 bytes an element and 16 a path for the graph; 16 and 4 for the
