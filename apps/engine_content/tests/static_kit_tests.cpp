@@ -136,7 +136,8 @@ using Point = std::array<f64, 3>;
 
 // One triangle on the building's lattice of 1,024ths of a metre: each corner's three numbers in one
 // word, 16 bits each, the least corner first and the winding kept, so equal triangles are equal
-// keys in whatever order a form wrote its corners.
+// keys in whatever order a form wrote its corners. The first word's upper 16 bits are the
+// triangle's material (`material_code`), so equal keys are equal in material too.
 using TriangleKey = std::array<u64, 3>;
 
 JsonValue read_json(const std::string& path) {
@@ -167,10 +168,20 @@ const JsonValue& member(const JsonValue& object, const char* key) {
   return *value;
 }
 
+// A material by its name, since a piece's file has the one and a merged one's all three.
+u64 material_code(std::string_view name) {
+  constexpr std::string_view k_names[] = {"pale stone", "dark stone", "painted metal"};
+  for (u64 i = 0; i < std::size(k_names); ++i)
+    if (name == k_names[i]) return i;
+  FAIL("a material the building does not have: " << std::string(name));
+  return 0;
+}
+
 // The corners of every triangle of a glTF file the kit wrote, three points a triangle, over all its
-// primitives; and how many primitives it has.
+// primitives, and each triangle's material; and how many primitives it has.
 struct KitMesh {
   std::vector<Point> corners;
+  std::vector<u64> materials;  // one a triangle
   usize primitives = 0;
 };
 
@@ -199,6 +210,10 @@ KitMesh read_kit_mesh(const std::string& path) {
     const char* indices = data_of(order, 4);
     const u64 vertices = whole(at, "count");
     const u64 count = whole(order, "count");
+    const JsonValue& material =
+        member(gltf, "materials")[static_cast<usize>(whole(primitives[p], "material"))];
+    out.materials.insert(out.materials.end(), static_cast<usize>(count / 3),
+                         material_code(member(material, "name").as_string()));
     bool in_range = true;
     for (u64 i = 0; i < count; ++i) {
       u32 index = 0;
@@ -277,6 +292,7 @@ KitForm read_form(const std::string& dir, const std::string& stem, f64 turn_deg)
       }
       const auto least = std::min_element(key.begin(), key.end());
       std::rotate(key.begin(), least, key.end());
+      key[0] |= loaded[m].materials[t / 3] << 48;
       out.triangles.push_back(key);
     }
   }
@@ -334,7 +350,7 @@ TEST_CASE("engine-content piece-kit: one building in five forms over the same tr
     // by 1.24 of that (the turn's cosine and sine added), 1.2e-3 of a lattice step. Far from the
     // half step where two corners could be taken for one another.
     CHECK(read.farthest_off < 0.01);
-    // The same triangles in the same places, whoever holds them.
+    // The same triangles in the same places and the same materials, whoever holds them.
     if (first.empty())
       first = read.triangles;
     else

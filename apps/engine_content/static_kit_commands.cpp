@@ -652,8 +652,12 @@ JsonValue numbers(std::initializer_list<f64> values) {
   return a;
 }
 
+constexpr const char* k_static_kit = "engine-content static-kit";
+constexpr const char* k_piece_kit = "engine-content piece-kit";
+
+// `generator` is the command that wrote the file, which the file names.
 bool write_mesh(const std::string& dir, const std::string& stem, const Mesh& mesh,
-                std::string& error) {
+                const char* generator, std::string& error) {
   std::string bin;
   JsonValue views = JsonValue::array();
   JsonValue accessors = JsonValue::array();
@@ -752,7 +756,7 @@ bool write_mesh(const std::string& dir, const std::string& stem, const Mesh& mes
   JsonValue gltf = JsonValue::object();
   JsonValue asset = JsonValue::object();
   asset.set("version", JsonValue("2.0"));
-  asset.set("generator", JsonValue("engine-content static-kit"));
+  asset.set("generator", JsonValue(generator));
   gltf.set("asset", std::move(asset));
   gltf.set("scene", JsonValue(u64{0}));
   JsonValue scene = JsonValue::object();
@@ -872,9 +876,9 @@ Material piece_material(u32 index) {
 }
 
 // One kind of piece: a square slab with its back in the plane z = 0, centred on the origin, a
-// half-round moulding running round its face. Large flat quads beside finely divided ones, closed,
-// and one connected part: the face, the four sides and the back have vertices of their own for
-// their normals and share their corners' positions.
+// half-round moulding running round its face. Large flat quads beside finely divided ones, closed
+// to the eye, and one connected part: the face, the four sides and the back have vertices of their
+// own for their normals and share their corners' positions.
 //
 // The moulding takes `steps` divisions and the panel inside it `panes`, so a side of the face is
 // n = 2 (1 + steps) + panes quads and the piece 2 n^2 + 8 n + 2 triangles:
@@ -943,8 +947,10 @@ void make_piece(Primitive& prim, u32 kind) {
                                : V3{-1.0, 0.0, 0.0};
     const u32 start = static_cast<u32>(prim.positions.size() / 3);
     for (u32 i = 0; i <= n; ++i) {
-      const V3 p = side == 0 ? face(i, 0) : side == 1 ? face(n, i) : side == 2 ? face(i, n)
-                                                                               : face(0, i);
+      const V3 p = side == 0   ? face(i, 0)
+                   : side == 1 ? face(n, i)
+                   : side == 2 ? face(i, n)
+                               : face(0, i);
       prim.vertex(V3{p.x, p.y, 0.0}, out, 0.5 * line[i], 0.0);
       prim.vertex(p, out, 0.5 * line[i], 0.5 * p.z);
     }
@@ -1205,7 +1211,7 @@ bool write_piece_form(const std::string& dir, const PieceForm& form,
       Mesh mesh;
       merge_block(mesh, kinds, facade, block, form.turn, form.primitive_a_piece);
       const std::string name = "facade-" + std::to_string(facade) + "-" + std::to_string(block);
-      if (!write_mesh(folder, name, mesh, error)) return false;
+      if (!write_mesh(folder, name, mesh, k_piece_kit, error)) return false;
       scene.instance(scene.mesh(name, std::string(form.stem) + "/" + name + ".gltf"), name, V3{},
                      0.0);
       ++scene.placed;
@@ -1228,7 +1234,8 @@ bool write_piece_kit(const std::string& dir, JsonValue& summary, std::string& er
     Mesh mesh;
     mesh.materials = {piece_material(kind % k_piece_materials)};
     mesh.primitives = {kinds[kind]};
-    if (!write_mesh(io::join_path(dir, "pieces"), "piece-" + two_digits(kind), mesh, error))
+    if (!write_mesh(io::join_path(dir, "pieces"), "piece-" + two_digits(kind), mesh, k_piece_kit,
+                    error))
       return false;
   }
   {
@@ -1236,8 +1243,8 @@ bool write_piece_kit(const std::string& dir, JsonValue& summary, std::string& er
     make_piece_ground(ground);
     Mesh core;
     make_piece_core(core);
-    if (!write_mesh(io::join_path(dir, "setting"), "ground", ground, error) ||
-        !write_mesh(io::join_path(dir, "setting"), "core", core, error))
+    if (!write_mesh(io::join_path(dir, "setting"), "ground", ground, k_piece_kit, error) ||
+        !write_mesh(io::join_path(dir, "setting"), "core", core, k_piece_kit, error))
       return false;
   }
 
@@ -1344,7 +1351,7 @@ int static_kit_command(int argc, char** argv) {
   for (const Made& made : k_meshes) {
     Mesh mesh;
     made.make(mesh);
-    if (!write_mesh(dir, made.stem, mesh, error)) {
+    if (!write_mesh(dir, made.stem, mesh, k_static_kit, error)) {
       std::fprintf(stderr, "engine-content static-kit: %s\n", error.c_str());
       return k_exit_error;
     }
