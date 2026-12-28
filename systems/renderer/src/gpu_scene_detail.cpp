@@ -43,10 +43,10 @@ bool mean_slope_square(const texture::TextureData& t, u32 level, f64& mean) {
       !texture::decode_level(t.format, t.level_bytes(level), t.levels[level].width,
                              t.levels[level].height, rgba))
     return false;
-  const u64 texels = rgba.size() / 4u;
+  const u32 texels = rgba.size() / 4u;  // `Vector`'s own index type
   if (texels == 0) return false;
   f64 sum = 0.0;
-  for (u64 i = 0; i < texels; ++i) {
+  for (u32 i = 0; i < texels; ++i) {
     const f64 x = static_cast<f64>(rgba[i * 4u]) / 255.0 * 2.0 - 1.0;
     const f64 y = static_cast<f64>(rgba[i * 4u + 1u]) / 255.0 * 2.0 - 1.0;
     sum += gfx::detail_map_slope_square(x, y);
