@@ -754,3 +754,41 @@ TEST_CASE("far forest fit: an instance grid over a streamed world's instances is
   // instance or none (3 == 0, seen on MSVC in debug).
   if (loaded) CHECK(astray(gridded) == 0u);
 }
+
+// R544, the other side: a scene file with no `world` streams nothing, so nothing names its
+// instances by their places, and a grid over it still loads, its copies in their stead. The same
+// description with a world is refused, so the world is what is asked, and not the instances alone.
+TEST_CASE("far forest fit: an instance grid over a scene file with no world still loads") {
+  const test::TempDir tmp("renderer_far_fit_grid_still");
+  REQUIRE(tmp.ok());
+  write_omitted_blocks(tmp);
+  {
+    std::ofstream file(tmp.file("scene.json"), std::ios::binary);
+    file << R"({"format":"engine.scene.v1","name":"still-grid",)"
+            R"("meshes":[{"name":"passing","path":"passing.clusters"},)"
+            R"({"name":"failing","path":"failing.clusters"}],)"
+            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+            R"({"mesh":1,"translation":[20,0,20]},)"
+            R"({"mesh":1,"translation":[50,0,10]}]})";
+    REQUIRE(file.good());
+  }
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), desc, error), error);
+  REQUIRE_FALSE(desc.world.enabled);
+  REQUIRE(desc.authored_count == 3u);
+  desc.cache = false;
+  desc.load_jobs = 1;
+  desc.authored.far_forest = true;
+  desc.authored.proj_scale = k_default_form_proj_scale;
+  desc.grid_instances = 2;
+  SceneData gridded;
+  REQUIRE_MESSAGE(load_scene(desc, gridded, error), error);
+  CHECK(gridded.far_forest.tiles.size() == 0u);
+  CHECK(gridded.far_forest.stand_ins.size() == 0u);
+  CHECK(gridded.instances.size() == 4u);
+  for (const auto& instance : gridded.instances)
+    CHECK(instance.mesh == 0u);
+  desc.world.enabled = true;
+  CHECK_FALSE(check_instance_grid(desc, error));
+}
