@@ -170,13 +170,14 @@ Test-That 'the sampling is a switch, off by default, and with it off nothing is 
 
 Write-Host 'a common rise in the flight''s own records (T230): recorded, deciding nothing'
 # A flight's records as Read-FramePasses gives them: three timed passes of 0.3, 0.05 and 1.65 ms, one
-# that never runs, and their sum, 2.0 ms. `change` edits a frame's passes before the sum is taken, so a
-# rise of 1.1 ms in each pass is 3.3 ms in `total`, which must not be judged beside them.
+# (`sw`) that never runs, and the sum of the four, 2.0 ms. `change` edits a frame's passes before the
+# sum is taken, so a rise of 1.1 ms in each of the three is 3.3 ms in `total`, which must not be judged
+# beside them.
 function New-PassFrames([int]$n, [scriptblock]$change = { }, [int]$repeat = 0) {
   $frames = for ($i = 0; $i -lt $n; $i++) {
     $p = @{ cull = 0.3; hw = 0.05; resolve = 1.65; sw = 0.0 }
     & $change $i $p
-    $p['total'] = [double]$p['cull'] + [double]$p['hw'] + [double]$p['resolve']
+    $p['total'] = [double]$p['cull'] + [double]$p['hw'] + [double]$p['resolve'] + [double]$p['sw']
     [pscustomobject]@{ Repeat = $repeat; Frame = $i; Passes = $p }
   }
   return , @($frames)
@@ -217,6 +218,16 @@ Test-That 'both are said beside the verdict under a name that says it is a recor
   $said.Count -eq 2 -and $said[0] -match '\(2\.1%\) have every pass up alike, by 1\.100 ms at the median and 1\.600 at most, in 3 runs, the longest 10' -and
     $said[1] -match '^common rise \(recorded, decides nothing\): gpu_ms\.cull p99 1\.405 ms would be 0\.300 .* limit 0\.580$'
 }
+# The tool prints them before it writes report.json, so a block the words cannot be made from (here one
+# with no `Common`) is a line and never a throw.
+Test-That 'words that cannot be made are one line that says so' {
+  $said = @(Get-CommonRiseLines ([pscustomobject]@{ Why = '' }))
+  $said.Count -eq 1 -and $said[0] -match '^common rise \(recorded, decides nothing\): its words could not be made: .*Common'
+}
+Test-That 'and words that can be are printed as they are and by that function alone' {
+  $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+  (@(Get-CommonRiseLines $c) -join "`n") -ceq (@(Format-CommonRise $c) -join "`n") -and @($calls -eq 'Get-CommonRiseLines').Count -eq 1 -and $calls -notcontains 'Format-CommonRise'
+}
 
 # The resolve alone 1.1 ms slower on 30 frames: its own slowing, and its p99 keeps it.
 $c = Get-CommonRise -Frames (New-PassFrames 1000 { param($i, $p) if ($i -lt 30) { Add-Rise $p 0 0 1.1 } }) -Rows @((New-Row 'gpu_ms.resolve' 'median' 1.65 1.9), (New-Row 'gpu_ms.resolve' 'p99' 2.75 2.5))
@@ -250,13 +261,21 @@ Test-That 'like is within half the size either way and a rise under the floor is
   $c.Common -eq 1 -and (Test-Near $c.MedianMs 1.1) -and $c.EveryPassUpUnlike -eq 1 -and $c.OnePassUp -eq 0 -and $c.SomePassesUp -eq 1 -and
     $c.TotalUp -eq 4 -and (Test-Near $c.TotalUpMedianMs 2.5)
 }
-# Four timed passes, two of them up by 1.1 ms on ten frames. The size is the middle of 0, 0, 1.1 and 1.1,
-# 0.55, which is over the floor, so it is the least rise, 0, that keeps the frame from being common.
-$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $p['sw'] = 0.2; if ($i -lt 10) { Add-Rise $p 1.1 0 1.1 } })
-Test-That 'half the passes up is no common rise though the middle of the rises is over the floor' {
-  ($c.Passes -join ' ') -eq 'cull hw resolve sw' -and $c.Common -eq 0 -and $c.SomePassesUp -eq 10 -and $c.OnePassUp -eq 0 -and $c.EveryPassUpUnlike -eq 0 -and
-    $c.TotalUp -eq 10 -and (Test-Near $c.TotalUpMedianMs 2.2)
+# Four timed passes. On frames 0 to 9 two are up by 1.1 ms: the size is the middle of 0, 0, 1.1 and 1.1,
+# 0.55, which is over the floor, so it is the least rise, 0, that keeps the frame from being common. On
+# frames 20 to 24 three are up and the fourth is not, which is no common rise either. A size is given
+# for a common rise alone, so frame 40 shows it: up by 0.4, 0.4, 0.7 and 0.7, all four alike, the middle
+# the same 0.55. The total is up by 2.2 ms on eleven of the sixteen frames and by 3.3 on five.
+$four = New-PassFrames 200 { param($i, $p)
+  $p['sw'] = 0.2
+  if ($i -lt 10) { Add-Rise $p 1.1 0 1.1 } elseif ($i -ge 20 -and $i -lt 25) { Add-Rise $p 1.1 } elseif ($i -eq 40) { Add-Rise $p 0.4 0.4 0.7; $p['sw'] += 0.7 }
 }
+$c = Get-CommonRise -Frames $four
+Test-That 'half the passes up is no common rise though the middle of the rises is over the floor' {
+  ($c.Passes -join ' ') -eq 'cull hw resolve sw' -and $c.Common -eq 1 -and $c.SomePassesUp -eq 15 -and $c.OnePassUp -eq 0 -and $c.EveryPassUpUnlike -eq 0 -and
+    (Test-Near $four[100].Passes['total'] 2.2) -and $c.TotalUp -eq 16 -and (Test-Near $c.TotalUpMedianMs 2.2)
+}
+Test-That 'and with an even count of passes the size is midway between the two middle rises' { Test-Near $c.MedianMs 0.55 }
 # Three repeats of 100 frames with a burst in the second alone: a frame's figure is its repeats' median.
 $repeats = @((New-PassFrames 100)) + @((New-PassFrames 100 { param($i, $p) if ($i -ge 50 -and $i -lt 55) { Add-Rise $p 1.1 } } 1)) + @((New-PassFrames 100 { } 2))
 $c = Get-CommonRise -Frames $repeats -Rows @((New-Row 'gpu_ms.cull' 'median' 0.3 0.38), (New-Row 'gpu_ms.cull' 'p99' 0.6 0.58))
@@ -269,8 +288,8 @@ Test-That 'too few frames is no reading and says why' {
 }
 $c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $p.Remove('resolve') })
 Test-That 'two timed passes are too few for a rise to be common to' { $null -eq $c.Common -and $c.Why -match '^2 timed passes' }
-# Five frames: three up in every pass, of which one lacks a pass and one has it null; one with no
-# passes at all; and one up and whole.
+# Four frames: three up in every pass, of which one lacks a pass, one has it null and one is whole; and
+# one with no passes at all.
 $holes = New-PassFrames 200 { param($i, $p) if ($i -in 10, 20, 40) { Add-Rise $p 1.1 }; if ($i -eq 10) { $p.Remove('hw') }; if ($i -eq 20) { $p['hw'] = $null } }
 $holes[30].Passes = $null
 $c = Get-CommonRise -Frames $holes

@@ -695,10 +695,11 @@ case by its mark.
   flights is laid by the records to the machine, not to the look
   ([the sampler's cost](../experiments/gpu-share-sampler-cost-2026-12-05.md)). The share is a record
   for a threshold to be set from gates' own flights once a busy day's are on record; until then a
-  red stays red, read as before, by hand against the previous gated binary. Under each run's line the
-  tool also prints its common rise, the frames on which every pass rose alike, read from the flight's
-  own records; it decides nothing either, and bench.md's "A common rise, read from the flight's own
-  records" says how to read it.
+  red stays red, read as before, by hand against the previous gated binary. Under the line of a run
+  held to a budget the tool also prints its common rise, the frames on which every pass rose alike,
+  read from the flight's own records; a run that failed, lost its device or its session's state, has
+  no baseline or was reconstructed gets no such line. It decides nothing either, and bench.md's "A
+  common rise, read from the flight's own records" says how to read it.
 
 **What the scripts deliberately do not do**: take or wait on the GPU lock (every test takes it,
 ADR-0049); stop a process, theirs included; reset, stack or cherry-pick the gate worktree (the

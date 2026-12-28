@@ -740,6 +740,13 @@ function Format-CommonRise($Rise) {
   }
 }
 
+# The lines the tool prints for a block: Format-CommonRise's, or the one line saying they could not be
+# made. The tool prints before it writes report.json, so a throw there would be a run with no report.
+function Get-CommonRiseLines($Rise) {
+  try { @(Format-CommonRise $Rise) }
+  catch { "common rise (recorded, decides nothing): its words could not be made: $($_.Exception.Message)" }
+}
+
 <#
   One run's summary against its budget. Returns the run's verdict and a row per budgeted number:
     Verdict  'pass'       every number within its limit
@@ -1260,5 +1267,5 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
   Get-ThreadStart, Select-FrameThread, Test-ThreadGone, Add-FramePinLook,
   ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
-  Read-FramePasses, Get-CommonRise, Format-CommonRise,
+  Read-FramePasses, Get-CommonRise, Format-CommonRise, Get-CommonRiseLines,
   Get-PairOrder, Get-PairFlights, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines

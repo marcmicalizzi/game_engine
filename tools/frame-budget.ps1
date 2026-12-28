@@ -37,10 +37,11 @@
   -GpuShare (off by default) samples other programs' share of the GPU at every look of a pinned
   flight (T230; bench.md, "Other programs' share of the GPU through a flight") and prints it beside
   the verdict; it decides nothing, and stays off until a paired flight shows it free.
-  Each run's line is followed by its common rise (`report.json`'s `CommonRise`), read from the
-  per-frame records with no sampler: the frames on which every pass rose by a like amount, and what
-  a p99 that is over alone would be without them (T230; bench.md, "A common rise, read from the
-  flight's own records"). It decides nothing either.
+  The line of a run held to a budget is followed by its common rise (`report.json`'s `CommonRise`),
+  read from the per-frame records with no sampler: the frames on which every pass rose by a like
+  amount, and what a p99 that is over alone would be without them (T230; bench.md, "A common rise,
+  read from the flight's own records"). It decides nothing either. A run that failed, lost its device
+  or its session's state, has no baseline or was reconstructed gets no such line.
   -FrameCpu auto|free|<n> (default auto): each flight's frame thread, engine-view's main thread, is
   pinned to one logical CPU from outside the process before its first frame and looked at every
   two seconds, so the frame thread's slow mode (bench.md, "The frame thread pinned") does not reach
@@ -319,11 +320,8 @@ function Write-RunLine($r, $result, $summary) {
   # The frame thread's modes, said beside the verdict and deciding nothing (T221).
   if ($result.PSObject.Properties['Modes'] -and $null -ne $result.Modes) { Write-Host "     $(Format-CpuModes $result.Modes)" }
   Write-Host "     board power (recorded, no limit): $(Format-BoardPower $result.BoardPower)"
-  # Its words are made inside a `try` as the reading is (T230): this runs before report.json is written,
-  # so words that cannot be made are a line saying so, never a run with no report.
-  $rise = try { @(Format-CommonRise $result.CommonRise) }
-          catch { "common rise (recorded, decides nothing): its words could not be made: $($_.Exception.Message)" }
-  foreach ($said in @($rise)) { Write-Host "     $said" }
+  # Never a throw (T230): this runs before report.json is written.
+  foreach ($said in @(Get-CommonRiseLines $result.CommonRise)) { Write-Host "     $said" }
   foreach ($row in $overRows) {
     Write-Host ('     over: {0} {1} {2:N3} ms, budget {3:N3}, limit {4:N3}' -f $row.Line, $row.Stat, $row.Measured, $row.Budget, $row.Limit) -ForegroundColor Red
   }
