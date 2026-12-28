@@ -111,13 +111,13 @@ TEST_CASE("process: a refused write leaves the caller's SIGPIPE as it was") {
   REQUIRE(p.spawn(k_exit3));
   REQUIRE(p.wait() == 3);
 
-  struct sigaction before {};
+  struct sigaction before{};
   REQUIRE(::sigaction(SIGPIPE, nullptr, &before) == 0);
   REQUIRE_FALSE(blocked());
   CHECK_FALSE(p.write("x"));
   CHECK_FALSE(blocked());
   CHECK_FALSE(pending());
-  struct sigaction after {};
+  struct sigaction after{};
   REQUIRE(::sigaction(SIGPIPE, nullptr, &after) == 0);
   CHECK(after.sa_handler == before.sa_handler);
 
