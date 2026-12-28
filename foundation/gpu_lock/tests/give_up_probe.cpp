@@ -18,7 +18,6 @@
 #include <test_paths.h>
 
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -189,13 +188,9 @@ TEST_CASE("reads from a child that gives up") {
   outlived("reading from a child whose wait ran out");
 }
 
+// SIGPIPE stands at its default here, which ends a process: `write` takes the signal of a refused
+// write off (roadmap T422) and then looks for the give-up, and this case holds the two together.
 TEST_CASE("writes to a child that gives up") {
-#if !defined(_WIN32)
-  // Not needed since roadmap T422: `write` keeps the signal of a refused write from its caller. Left
-  // so that this case asks about the give-up alone, whatever becomes of the signal, which
-  // core/platform/tests/process_tests.cpp holds.
-  (void)std::signal(SIGPIPE, SIG_IGN);
-#endif
   const Child child;
   platform::Process p;
   REQUIRE(p.spawn(child.argv));
