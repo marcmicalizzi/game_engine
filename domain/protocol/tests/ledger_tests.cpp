@@ -2104,7 +2104,9 @@ TEST_CASE("ledger: a string in a field that is no path is no file, whatever it l
   DigestWorld w;
   w.type = k_exhibit;
   w.make(h, dir);
-  { std::ofstream(std::filesystem::path(dir) / "props" / "lid.glb", std::ios::binary) << "lid"; }
+  {
+    std::ofstream(std::filesystem::path(dir) / "props" / "lid.glb", std::ios::binary) << "lid";
+  }
   h.stdio();
   const JsonValue raised = w.raise(h);  // a person's
   const JsonValue item = at(raised, "reviews")[0];
@@ -2155,8 +2157,12 @@ TEST_CASE("ledger: a path field's file is read whatever its name looks like") {
   w.make(h, dir);
   const std::filesystem::path root(dir);
   std::filesystem::create_directories(root / "terrain");
-  { std::ofstream(root / "terrain" / "height", std::ios::binary) << "heights"; }
-  { std::ofstream(root / "terrain" / "grid.heightfield-v1", std::ios::binary) << "grid"; }
+  {
+    std::ofstream(root / "terrain" / "height", std::ios::binary) << "heights";
+  }
+  {
+    std::ofstream(root / "terrain" / "grid.heightfield-v1", std::ios::binary) << "grid";
+  }
   w.set(h, w.placement, "decal", JsonValue("terrain/height"));
   w.set(h, w.placement, "decals", strings({"terrain/grid.heightfield-v1"}));
   const JsonValue raised = w.raise(h, "Agent");
@@ -2171,7 +2177,9 @@ TEST_CASE("ledger: a path field's file is read whatever its name looks like") {
   CHECK(at(opened_detail(h, at(item, "id")), "same").as_bool());
 
   // The extensionless file rewritten at the same length: the close is refused.
-  { std::ofstream(root / "terrain" / "height", std::ios::binary) << "HEIGHTS"; }
+  {
+    std::ofstream(root / "terrain" / "height", std::ios::binary) << "HEIGHTS";
+  }
   JsonValue error;
   CHECK(h.fails("review.close",
                 obj({{"review", at(item, "id")},
@@ -2206,7 +2214,9 @@ TEST_CASE("ledger: a path a record holds since the raise is a file on a host tha
   const std::filesystem::path scratch(tmp.path());
   const std::string dir = (scratch / "w" / "world").string();
   std::filesystem::create_directories(scratch / "c");
-  { std::ofstream(scratch / "c" / "rock.png", std::ios::binary) << "png"; }
+  {
+    std::ofstream(scratch / "c" / "rock.png", std::ios::binary) << "png";
+  }
   Host a;
   a.roles(k_roles);
   a.roots = io::Roots{};
@@ -2378,7 +2388,9 @@ TEST_CASE("ledger: a subject holding a record of a type not registered here does
   DigestWorld w;
   w.type = k_exhibit;
   w.make(h, dir);
-  { std::ofstream(std::filesystem::path(dir) / "props" / "lamp.png", std::ios::binary) << "lamp"; }
+  {
+    std::ofstream(std::filesystem::path(dir) / "props" / "lamp.png", std::ios::binary) << "lamp";
+  }
   const Id128 lamp = Id128::from_parts(0x20, 3);
   const Id128 grove = Id128::from_parts(0x20, 4);
   const auto apply = [&](JsonValue cmds) {
