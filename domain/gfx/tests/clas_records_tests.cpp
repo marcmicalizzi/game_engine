@@ -2022,9 +2022,9 @@ TEST_CASE("clas records: the cache's four indirect passes fold past 65,535 workg
     const u32* got = args.data() + k_pass_args[p];
     const gfx::DispatchGroups want =
         gfx::fold_dispatch(p < 3 ? k_slot_groups : k_entry_groups, device.caps());
-    MESSAGE(std::string(entries[p]) << ": " << (p < 3 ? k_slot_groups : k_entry_groups)
-                                    << " workgroups dispatched as {" << got[0] << ", " << got[1]
-                                    << ", " << got[2] << "}");
+    MESSAGE(std::string(entries[p])
+            << ": " << (p < 3 ? k_slot_groups : k_entry_groups) << " workgroups dispatched as {"
+            << got[0] << ", " << got[1] << ", " << got[2] << "}");
     CHECK(got[0] <= gfx::k_workgroup_count);
     CHECK(got[1] <= gfx::k_workgroup_count);
     CHECK(got[0] == want.x);
@@ -2134,10 +2134,11 @@ TEST_CASE("clas records: the cache's four indirect passes fold past 65,535 workg
     gfx::destroy_compute_pipeline(device, pass);
   gfx::destroy_shader_module(device, module);
   for (gfx::BufferResource* b :
-       {&instance_buffer, &mesh_buffer, &base_buffer, &count_buffer, &cluster_buffer,
-        &visible_buffer, &pair_slot_buffer, &key_buffer, &owner_buffer, &stamp_buffer,
-        &address_buffer, &scratch_buffer, &args_buffer, &word_buffer, &table_buffer, &free_buffer,
-        &miss_buffer, &miss_record_buffer, &destination_buffer, &reference_buffer,
+       {&instance_buffer,      &mesh_buffer,        &base_buffer,        &count_buffer,
+        &cluster_buffer,       &visible_buffer,     &pair_slot_buffer,   &key_buffer,
+        &owner_buffer,         &stamp_buffer,       &address_buffer,     &scratch_buffer,
+        &args_buffer,          &word_buffer,        &table_buffer,       &free_buffer,
+        &miss_buffer,          &miss_record_buffer, &destination_buffer, &reference_buffer,
         &reference_key_buffer, &record_buffer})
     gfx::destroy_buffer(device, *b);
   device.destroy();
