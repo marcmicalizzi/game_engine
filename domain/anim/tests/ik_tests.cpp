@@ -587,8 +587,8 @@ TEST_CASE("two-bone ik: a pole along the line falls back to the pose's own bend,
     CHECK(dot(limb_state(skeleton, p, chain).mid - start.root, across) > 0.1f * start.l1);
     p = base;
     CHECK(solve_checked(skeleton, p, chain, target, across * 1.0e-21f).pole_fallback);
-    CHECK(std::memcmp(first.rotation.data(), p.rotation.data(),
-                      sizeof(Quat) * p.rotation.size()) == 0);
+    CHECK(std::memcmp(first.rotation.data(), p.rotation.data(), sizeof(Quat) * p.rotation.size()) ==
+          0);
   }
 
   // A straight limb has no bend of its own either: the second fallback, the perpendicular of the
