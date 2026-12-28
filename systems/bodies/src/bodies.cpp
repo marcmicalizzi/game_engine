@@ -47,15 +47,19 @@ bool has_body_at(u8 tier) noexcept {
 }
 
 // False for a NaN, as every comparison with one is.
-bool extent_ok(f32 metres) noexcept { return metres >= k_min_extent_m && metres <= k_max_extent_m; }
+bool extent_ok(f32 metres) noexcept {
+  return metres >= k_min_extent_m && metres <= k_max_extent_m;
+}
 
 bool size_ok(const Body& body) noexcept {
   switch (body.shape) {
     case BodyShape::Box:
       return extent_ok(body.half_extent.x) && extent_ok(body.half_extent.y) &&
              extent_ok(body.half_extent.z);
-    case BodyShape::Sphere: return extent_ok(body.radius);
-    case BodyShape::Capsule: return extent_ok(body.radius) && extent_ok(body.half_height);
+    case BodyShape::Sphere:
+      return extent_ok(body.radius);
+    case BodyShape::Capsule:
+      return extent_ok(body.radius) && extent_ok(body.half_height);
   }
   return false;
 }
@@ -78,9 +82,12 @@ physics::BodyTransform pose_of(const world::Transform& transform) noexcept {
 
 physics::Layer layer_of(BodyMotion motion) noexcept {
   switch (motion) {
-    case BodyMotion::Static: return physics::Layer::Static;
-    case BodyMotion::Kinematic: return physics::Layer::Kinematic;
-    case BodyMotion::Dynamic: return physics::Layer::Moving;
+    case BodyMotion::Static:
+      return physics::Layer::Static;
+    case BodyMotion::Kinematic:
+      return physics::Layer::Kinematic;
+    case BodyMotion::Dynamic:
+      return physics::Layer::Moving;
   }
   return physics::Layer::Moving;
 }
@@ -89,13 +96,20 @@ physics::Layer layer_of(BodyMotion motion) noexcept {
 
 const char* refusal_name(Refusal refusal) noexcept {
   switch (refusal) {
-    case Refusal::None: return "none";
-    case Refusal::Size: return "size";
-    case Refusal::Mass: return "mass";
-    case Refusal::Surface: return "surface";
-    case Refusal::Pose: return "pose";
-    case Refusal::Full: return "full";
-    case Refusal::Backend: return "backend";
+    case Refusal::None:
+      return "none";
+    case Refusal::Size:
+      return "size";
+    case Refusal::Mass:
+      return "mass";
+    case Refusal::Surface:
+      return "surface";
+    case Refusal::Pose:
+      return "pose";
+    case Refusal::Full:
+      return "full";
+    case Refusal::Backend:
+      return "backend";
   }
   return "unknown";
 }
@@ -112,7 +126,8 @@ Refusal check_body(const Body& body) noexcept {
 
 BodySystem::~BodySystem() {
   if (sim_ == nullptr) return;
-  if (removed_observer_ != 0) flecs::entity(sim_->world().c_ptr(), removed_observer_).destruct();
+  if (removed_observer_ != 0)
+    flecs::entity(sim_->world().c_ptr(), removed_observer_).destruct();
   for (Slot& slot : slots_)
     drop_body(slot);
 }
@@ -208,8 +223,9 @@ void BodySystem::refusals(Vector<RefusedEntity>& out) const {
       row.reason = slot.absence == Absence::Full ? Refusal::Full : Refusal::Backend;
     out.push_back(row);
   }
-  std::sort(out.begin(), out.end(),
-            [](const RefusedEntity& a, const RefusedEntity& b) { return a.entity < b.entity; });
+  std::sort(out.begin(), out.end(), [](const RefusedEntity& a, const RefusedEntity& b) {
+    return a.entity < b.entity;
+  });
 }
 
 Id128 BodySystem::entity_of(physics::BodyId body) const {
@@ -381,8 +397,8 @@ void BodySystem::make_body(u32 index) {
   // One that is back from a far tier is as it left. Any other dynamic body is new to the world and
   // finds its own rest. A kinematic one is woken by its first move, and awake before it would wake
   // what lies on it.
-  const bool awake =
-      slot.params.motion == BodyMotion::Dynamic && (slot.absence != Absence::Away || slot.awake);
+  const bool awake = slot.params.motion == BodyMotion::Dynamic &&
+                     (slot.absence != Absence::Away || slot.awake);
   desc.start_active = awake;
   const physics::Status status = physics_->create_body(desc, slot.body);
   if (status != physics::Status::Ok) {
@@ -470,8 +486,12 @@ bool BodySystem::write_transform(Slot& slot, const physics::BodyTransform& pose)
 BodySystem::ShapeKey BodySystem::key_of(const Body& body) noexcept {
   Vec3 size;
   switch (body.shape) {
-    case BodyShape::Box: size = body.half_extent; break;
-    case BodyShape::Sphere: size.x = body.radius; break;
+    case BodyShape::Box:
+      size = body.half_extent;
+      break;
+    case BodyShape::Sphere:
+      size.x = body.radius;
+      break;
     case BodyShape::Capsule:
       size.x = body.radius;
       size.y = body.half_height;
@@ -485,9 +505,12 @@ BodySystem::ShapeKey BodySystem::key_of(const Body& body) noexcept {
 // The radius of a sphere round the entity's origin that holds the shape whichever way it is turned.
 f32 BodySystem::reach_of(const Body& body) noexcept {
   switch (body.shape) {
-    case BodyShape::Box: return length(body.half_extent);
-    case BodyShape::Sphere: return body.radius;
-    case BodyShape::Capsule: return body.radius + body.half_height;
+    case BodyShape::Box:
+      return length(body.half_extent);
+    case BodyShape::Sphere:
+      return body.radius;
+    case BodyShape::Capsule:
+      return body.radius + body.half_height;
   }
   return 0.0f;
 }
@@ -502,8 +525,12 @@ physics::Status BodySystem::acquire_shape(const Body& body, physics::ShapeId& ou
   SharedShape made;
   physics::Status status = physics::Status::Unsupported;
   switch (body.shape) {
-    case BodyShape::Box: status = physics_->create_box(body.half_extent, made.shape); break;
-    case BodyShape::Sphere: status = physics_->create_sphere(body.radius, made.shape); break;
+    case BodyShape::Box:
+      status = physics_->create_box(body.half_extent, made.shape);
+      break;
+    case BodyShape::Sphere:
+      status = physics_->create_sphere(body.radius, made.shape);
+      break;
     case BodyShape::Capsule:
       status = physics_->create_capsule(body.half_height, body.radius, made.shape);
       break;

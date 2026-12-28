@@ -169,8 +169,8 @@ TEST_CASE("ecs: record tiers fall with distance from the observer as assign_tier
   for (u32 i = 0; i < 10; ++i) {
     CAPTURE(i);
     CHECK(rig.tier(i + 1u) == k_line_tiers[i]);
-    const f32 score =
-        sim::TierAssignment::score(WorldPos{k_line[i], 0.0, 0.0}, 1.0f, rig.observers, params);
+    const f32 score = sim::TierAssignment::score(WorldPos{k_line[i], 0.0, 0.0}, 1.0f, rig.observers,
+                                                 params);
     CHECK(rig.tier(i + 1u) == u32{sim::TierAssignment::tier_of(score, params)});
   }
   // Seven left LOD0, each told once, in id order.
@@ -463,9 +463,10 @@ TEST_CASE("ecs: record tiers add no allocation to a tick over a world that has n
   (void)count_allocations(d, true);
   const Allocations idle = count_allocations(d, true);
   const Allocations pass = count_allocations(d, false);
-  MESSAGE("record_tiers.allocations: 20 steady ticks "
-          << pass.steady << " with the pass, " << idle.steady << " idle; the tick all 64 "
-          << "change in " << pass.moved << ", idle " << idle.moved);
+  MESSAGE("record_tiers.allocations: 20 steady ticks " << pass.steady << " with the pass, "
+                                                       << idle.steady << " idle; the tick all 64 "
+                                                       << "change in " << pass.moved << ", idle "
+                                                       << idle.moved);
   CHECK(pass.steady == idle.steady);
   CHECK(pass.moved == idle.moved);
 }

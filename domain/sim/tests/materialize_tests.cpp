@@ -117,9 +117,10 @@ struct FakeWorld {
   static void collect(void* context, Vector<WriteBackChange>& out) {
     auto* self = static_cast<FakeWorld*>(context);
     if (self->knowing) {
-      std::sort(
-          self->pending.begin(), self->pending.end(),
-          [](const WriteBackChange& a, const WriteBackChange& b) { return a.record < b.record; });
+      std::sort(self->pending.begin(), self->pending.end(),
+                [](const WriteBackChange& a, const WriteBackChange& b) {
+                  return a.record < b.record;
+                });
       self->said.clear();
       for (const WriteBackChange& change : self->pending)
         self->said[change.record] = change;
