@@ -432,13 +432,14 @@ TEST_CASE("open borders: two different meshes keep one profile and draw it on tw
   // Half a step of each grid, and a hundredth of the shorter's for the arithmetic of the decodes.
   const f64 bound = (32.0 + 48.0) * 0.5 * step + 0.32 * step;
   for (usize i = 0; i < expected.size(); ++i) {
-    CHECK(std::fabs(f64{expected[i].drawn.y} - f64{other[i].drawn.y}) <= bound);
-    CHECK(std::fabs(f64{expected[i].drawn.z} - f64{other[i].drawn.z}) <= bound);
+    const Vec3 a = expected[i].drawn, b = other[i].drawn;
+    CHECK(std::fabs(static_cast<f64>(a.y) - static_cast<f64>(b.y)) <= bound);
+    CHECK(std::fabs(static_cast<f64>(a.z) - static_cast<f64>(b.z)) <= bound);
   }
   REQUIRE(expected[1].authored.y == 1.0f);
   CHECK(expected[1].grid_y == 2048);
   CHECK(other[1].grid_y == 1365);
   // Not one point: 16 steps of a unit's grid, to the arithmetic of the two decodes.
-  const f64 gap = f64{expected[1].drawn.y} - f64{other[1].drawn.y};
+  const f64 gap = static_cast<f64>(expected[1].drawn.y) - static_cast<f64>(other[1].drawn.y);
   CHECK(std::fabs(gap - 16.0 * step) < 0.1 * step);
 }
