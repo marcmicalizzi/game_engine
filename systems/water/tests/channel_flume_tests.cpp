@@ -118,8 +118,8 @@ TEST_CASE("water channel flume: the wave's length is the table's, run by run") {
     CAPTURE(run.surface_mps);
     CAPTURE(run.depth_m);
     const f64 mean = mean_of(run);
-    const f64 k =
-        water::channel_stationary_k(water::channel_wave_speed(mean, run.depth_m), run.depth_m);
+    const f64 k = water::channel_stationary_k(water::channel_wave_speed(mean, run.depth_m),
+                                              run.depth_m);
     if (!(run.wavenumber > 0.0)) {
       CHECK(k == 0.0);  // the flow under the waves' least speed stands none, there and here
       continue;
@@ -292,8 +292,8 @@ void probe(const gfx::Device& device, gfx::ShaderModuleHandle module, const char
   const u32 count = static_cast<u32>(in.size()) / per_point;
   REQUIRE(count > 0u);
   gfx::ComputePipeline pipeline;
-  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, entry, {}, sizeof(ProbeParams), spec,
-                                               pipeline, &error),
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, entry, {}, sizeof(ProbeParams),
+                                               spec, pipeline, &error),
                   error);
   constexpr gfx::BufferUsage k_usage =
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
@@ -356,8 +356,8 @@ TEST_CASE("water channel flume: the shader's wave is its double mirror's, and of
   {
     std::vector<Vec4> in;
     for (const FlumeRun& run : k_runs)
-      in.push_back(
-          Vec4{static_cast<f32>(run.depth_m), static_cast<f32>(mean_of(run)), 0.006f, 0.0254f});
+      in.push_back(Vec4{static_cast<f32>(run.depth_m), static_cast<f32>(mean_of(run)), 0.006f,
+                        0.0254f});
     in.push_back(Vec4{0.1f, 0.8f, 0.05f, 0.1f});
     in.push_back(Vec4{0.25f, 0.6f, 0.05f, 0.1f});
     in.push_back(Vec4{0.6f, 0.15f, 0.05f, 0.1f});
@@ -373,7 +373,8 @@ TEST_CASE("water channel flume: the shader's wave is its double mirror's, and of
       const f64 k = water::channel_stationary_k(current, h);
       CHECK(within(static_cast<f64>(out[i].x), current, 1e-5, 1e-7));
       CHECK(within(static_cast<f64>(out[i].y), k, 1e-4, 1e-6));
-      const f64 height = k > 0.0 ? water::channel_flume_height_m(k, sigma, grain, h, mean) : 0.0;
+      const f64 height =
+          k > 0.0 ? water::channel_flume_height_m(k, sigma, grain, h, mean) : 0.0;
       const f64 lobe = k > 0.0 ? water::channel_flume_lobe(k, height, h, mean) : 0.0;
       CHECK(within(static_cast<f64>(out[i].z), height, 3e-3, 1e-7));
       CHECK(within(static_cast<f64>(out[i].w), lobe, 0.0, 2e-5));
@@ -433,8 +434,8 @@ TEST_CASE("water channel flume: the shader's wave is its double mirror's, and of
   // alpha squared is a slope variance (`water_roughness`): the surface's over the smooth bed's of
   // the same pixel is that same number.
   {
-    const Drawn d = drawn(static_cast<f64>(mean), static_cast<f64>(depth), static_cast<f64>(0.05f),
-                          static_cast<f64>(0.1f));
+    const Drawn d = drawn(static_cast<f64>(mean), static_cast<f64>(depth),
+                          static_cast<f64>(0.05f), static_cast<f64>(0.1f));
     REQUIRE(d.lobe > 1e-4);
     std::vector<Vec4> near_relief, far_relief, near_clasts, near_smooth, far_clasts, far_smooth;
     probe(device, module, "relief_probe_main", one, points(0.05f, 0.1f, 0.0f, 0.0f), 3,

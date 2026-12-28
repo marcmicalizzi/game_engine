@@ -327,9 +327,9 @@ TEST_CASE("water gusts: the field's variance is one at every point of its cells"
     f64 sum = 0.0;
     for (u32 i = 0; i < k_along; ++i)
       for (u32 j = 0; j < k_across; ++j)
-        sum +=
-            paws(word, at[0] + 16.0 * static_cast<f64>(i), at[1] + 8.0 * static_cast<f64>(j), 0.0)
-                .field;
+        sum += paws(word, at[0] + 16.0 * static_cast<f64>(i), at[1] + 8.0 * static_cast<f64>(j),
+                    0.0)
+                   .field;
     const f64 mean = sum / k_draws;
     const f64 variance = field_product(at[0], at[1], 0.0, 0.0);
     INFO("at " << at[0] << ", " << at[1] << " m: mean " << mean << ", variance " << variance);
@@ -368,8 +368,8 @@ TEST_CASE("water gusts: a paw reaches a lattice's corner as it does the water be
           ++count;
     return static_cast<f64>(count);
   };
-  const f64 at[][3] = {
-      {0.0, 0.0, 0.01184}, {4.0, 2.0, 0.01184}, {4.0, 0.0, 0.02127}, {0.0, 2.0, 0.02127}};
+  const f64 at[][3] = {{0.0, 0.0, 0.01184}, {4.0, 2.0, 0.01184}, {4.0, 0.0, 0.02127},
+                       {0.0, 2.0, 0.02127}};
   for (const auto& p : at) {
     const f64 want = p[2] * k_draws;
     const f64 got = past_two(p[0], p[1]);
@@ -623,12 +623,14 @@ TEST_CASE("water gusts: a fresh wind draws the ripples' normal and widens its lo
     f64 dropped = 0.0;
     const auto plain =
         water_ref::normal_spectrum(waves, x, 2.6, 5.0, 0.01, 1.0, &plain_dropped, true);
-    const auto gusty = water_ref::normal_spectrum(waves, x, 2.6, 5.0, 0.01, 1.0, &dropped, true, g);
+    const auto gusty =
+        water_ref::normal_spectrum(waves, x, 2.6, 5.0, 0.01, 1.0, &dropped, true, g);
     CHECK(gusty.x == plain.x);
     CHECK(gusty.y == plain.y);
     CHECK(gusty.z == plain.z);
     CHECK(dropped > plain_dropped);
-    CHECK(dropped - plain_dropped == doctest::Approx(std::max(g.slope2 - held, 0.0)).epsilon(1e-6));
+    CHECK(dropped - plain_dropped ==
+          doctest::Approx(std::max(g.slope2 - held, 0.0)).epsilon(1e-6));
   }
 }
 
@@ -741,8 +743,8 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
   CHECK(uploads[0].bytes == sizeof(with[0].load_waves));
   CHECK_FALSE(uploads[1].surface);
   CHECK(uploads[1].bytes == 4u);
-  CHECK(uploads[1].offset ==
-        u64{material_entry} * sizeof(gfx::ResolveMaterial) + gfx::k_water_gust_word_offset);
+  CHECK(uploads[1].offset == u64{material_entry} * sizeof(gfx::ResolveMaterial) +
+                                 gfx::k_water_gust_word_offset);
   CHECK(word_in(uploads[1]) == gfx::water_gust_word(0.3, 0.3, gfx::water_gust_cells(0.3)));
   water_wind_frame(with, 0.0, uploads, light);
   CHECK(uploads.empty());  // nothing moved
@@ -802,9 +804,9 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
     const u32 word = gfx::water_gust_word(0.4, 0.3, of_mesh[i].gust_cells);
     std::memcpy(static_cast<void*>(&want_table[own[i] + gfx::k_water_waves_after_material]),
                 uploads[2 * i].data, uploads[2 * i].bytes);
-    std::memcpy(
-        reinterpret_cast<unsigned char*>(&want_table[own[i]]) + gfx::k_water_gust_word_offset,
-        &word, sizeof(word));
+    std::memcpy(reinterpret_cast<unsigned char*>(&want_table[own[i]]) +
+                    gfx::k_water_gust_word_offset,
+                &word, sizeof(word));
   }
   const usize table_bytes = mesh_table.size() * sizeof(gfx::ResolveMaterial);
   for (const WaterWindUpload& up : uploads) {
@@ -826,9 +828,10 @@ TEST_CASE("water gusts: a live wind rewrites the word and never the pattern's ce
       redrawn += uploads.size();
     }
     const std::chrono::duration<f64, std::milli> spent = std::chrono::steady_clock::now() - start;
-    MESSAGE("a hundred bodies under a moving live wind, paws "
-            << gusts << ": " << spent.count() / frames << " ms a frame, " << redrawn
-            << " uploads in " << frames);
+    MESSAGE("a hundred bodies under a moving live wind, paws " << gusts << ": "
+                                                               << spent.count() / frames
+                                                               << " ms a frame, " << redrawn
+                                                               << " uploads in " << frames);
   }
 }
 
@@ -878,8 +881,9 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
       for (gfx::WaterWave& wave : waves[m])
         wave.amplitude *= 0.1f;
     gfx::set_water_material(table[m * stride], shading);
-    gfx::set_water_spectrum(
-        table[m * stride], &table[m * stride + gfx::k_water_waves_after_material], waves[m], m > 0);
+    gfx::set_water_spectrum(table[m * stride],
+                            &table[m * stride + gfx::k_water_waves_after_material], waves[m],
+                            m > 0);
     if (m > 1) REQUIRE(gfx::set_water_gusts(table[m * stride], words[m]));
     surfaces[m] = gfx::WaterSurface{};
     std::memcpy(surfaces[m].waves, waves[m], sizeof(waves[m]));
@@ -907,9 +911,9 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   const u64 out_bytes = u64{3} * count * sizeof(Vec4);
   gfx::BufferResource b_points, b_table, b_surfaces, b_out;
-  REQUIRE_MESSAGE(
-      gfx::create_buffer(device, points.size() * sizeof(Vec4), k_usage, true, b_points, &error),
-      error);
+  REQUIRE_MESSAGE(gfx::create_buffer(device, points.size() * sizeof(Vec4), k_usage, true, b_points,
+                                     &error),
+                  error);
   REQUIRE_MESSAGE(gfx::create_buffer(device, table.size() * sizeof(gfx::ResolveMaterial), k_usage,
                                      true, b_table, &error),
                   error);
@@ -1042,7 +1046,8 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
           most = std::max(most, std::fabs(got[c] - w.n[c]));
         worst = std::max(worst, most / w.bound);
         if (!(most <= w.bound)) ++far_off[path];
-        if (!(std::fabs(static_cast<f64>(n.w) - w.dropped) <= w.lobe_bound)) ++lobe_off[path];
+        if (!(std::fabs(static_cast<f64>(n.w) - w.dropped) <= w.lobe_bound))
+          ++lobe_off[path];
       }
     }
     MESSAGE("material " << m << ": the worst normal " << worst << " of its bound");
@@ -1052,10 +1057,10 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
     CHECK(lobe_off[0] == 0u);
     CHECK(lobe_off[1] == 0u);
   }
-  MESSAGE("over the bound: the ripples' bit "
-          << capillary_shows << ", the paws " << paws_show << ", the denormal's cells "
-          << cells_show[0] << ", the NaN's " << cells_show[1] << "; the thin table's lobe "
-          << lobe_shows);
+  MESSAGE("over the bound: the ripples' bit " << capillary_shows << ", the paws " << paws_show
+                                              << ", the denormal's cells " << cells_show[0]
+                                              << ", the NaN's " << cells_show[1]
+                                              << "; the thin table's lobe " << lobe_shows);
   CHECK(capillary_shows > 2.0);
   CHECK(paws_show > 2.0);
   CHECK(cells_show[0] > 2.0);

@@ -4,9 +4,6 @@
 // the veil against the background no surface covers, the sun through it by the mirror's lobe on
 // both sides of its edge, and under a roof there is no rain at all.
 
-#include "rain_reference.h"
-#include "sheet_scene.h"
-
 #include <core/memory/memory.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
@@ -19,6 +16,9 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+
+#include "rain_reference.h"
+#include "sheet_scene.h"
 
 #include <doctest/doctest.h>
 #include <test_gpu_device.h>
@@ -264,9 +264,9 @@ TEST_CASE("precipitation: the sun through the rain is the lobe the mirror has") 
     for (u32 i = k_width * cut; i < k_width * (k_height - cut); ++i)
       red += static_cast<f64>(shot.color[i * 4]);
     red /= static_cast<f64>(k_width * (k_height - 2 * cut));
-    const f64 light =
-        0.35 * static_cast<f64>(k_sky.x) +
-        4.0 * static_cast<f64>(lit.sun_intensity) * rain_ref::rain_phase(std::cos(turned * k_deg));
+    const f64 light = 0.35 * static_cast<f64>(k_sky.x) +
+                      4.0 * static_cast<f64>(lit.sun_intensity) *
+                          rain_ref::rain_phase(std::cos(turned * k_deg));
     const f64 shown = left * static_cast<f64>(gfx::sdr_decode(k_sky.x)) + (1.0 - left) * light;
     const f64 expected = 255.0 * std::pow(shown, 1.0 / 2.2);
     MESSAGE("red " << red << ", by the mirror " << expected);

@@ -98,8 +98,7 @@ inline std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color,
     put(bin, vertex_color->z);
   }
   char text[4096];
-  std::snprintf(
-      text, sizeof(text), R"({
+  std::snprintf(text, sizeof(text), R"({
   "asset": {"version": "2.0"},
   "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
   "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [%s, 1],
@@ -116,11 +115,13 @@ inline std::string box_gltf(f32 hx, f32 h, f32 hz, const char* color,
     {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
     {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"}%s]
 })",
-      color, colored ? R"(, "COLOR_0": 3)" : "", static_cast<u32>(bin.size()), base64(bin).c_str(),
-      colored ? R"(, {"buffer": 0, "byteOffset": 648, "byteLength": 288})" : "",
-      static_cast<f64>(x0), static_cast<f64>(z0), static_cast<f64>(x1), static_cast<f64>(y1),
-      static_cast<f64>(z1),
-      colored ? R"(, {"bufferView": 3, "componentType": 5126, "count": 24, "type": "VEC3"})" : "");
+                color, colored ? R"(, "COLOR_0": 3)" : "", static_cast<u32>(bin.size()),
+                base64(bin).c_str(),
+                colored ? R"(, {"buffer": 0, "byteOffset": 648, "byteLength": 288})" : "",
+                static_cast<f64>(x0), static_cast<f64>(z0), static_cast<f64>(x1),
+                static_cast<f64>(y1), static_cast<f64>(z1),
+                colored ? R"(, {"bufferView": 3, "componentType": 5126, "count": 24, "type": "VEC3"})"
+                        : "");
   return text;
 }
 
@@ -199,7 +200,7 @@ struct Restore {
     (void)tunables::apply_overrides("renderer.water.refract_volume=true");
     (void)tunables::apply_overrides("renderer.water.refract_objects=true");  // the default
     (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
-    (void)tunables::apply_overrides("renderer.water.underwater=false");       // W370, the default
+    (void)tunables::apply_overrides("renderer.water.underwater=false");  // W370, the default
     (void)tunables::apply_overrides("renderer.material.vertex_color=false");  // R244, the default
   }
 };
@@ -345,10 +346,10 @@ inline void shoot(const gfx::Device& device, const test::TempDir& tmp, const Sho
     const std::vector<f32> bed(d.live_depths->size(), 0.0f);
     constexpr gfx::BufferUsage k_usage =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    REQUIRE_MESSAGE(
-        gfx::upload_buffer(device, d.live_depths->data(), d.live_depths->size() * sizeof(f32),
-                           k_usage, state_buffer, &error),
-        error);
+    REQUIRE_MESSAGE(gfx::upload_buffer(device, d.live_depths->data(),
+                                       d.live_depths->size() * sizeof(f32), k_usage, state_buffer,
+                                       &error),
+                    error);
     REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
                                        bed_buffer, &error),
                     error);
