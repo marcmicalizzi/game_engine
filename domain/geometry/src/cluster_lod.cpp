@@ -30,12 +30,28 @@ namespace engine::geometry {
 
 namespace {
 
+// What a vertex's normal is scaled by, axis by axis, before it is made a unit again: a part
+// stretched by a scale of its own on each axis (`Growth::stretch`) turns where it is oblique to
+// them, and its normals take the inverse scale.
+struct NormalScale {
+  f64 axis[3] = {1.0, 1.0, 1.0};
+};
+
+// One of the output's vertices whose normal is turned so (`turn_normals`).
+struct TurnedVertex {
+  u32 vertex = 0;
+  NormalScale by;
+};
+
 struct BuildContext {
   // The builder's vertices as they stand: the source's, and behind them the corners of every
   // island a level grew (geometry.md, "Loose islands"). `origin` names the source vertex each
-  // stands for and is empty while nothing has grown, when a vertex is its own.
+  // stands for and is empty while nothing has grown, when a vertex is its own; `normal_scale` is
+  // empty while nothing has been stretched.
   const clodMesh* mesh = nullptr;
   const std::vector<unsigned int>* origin = nullptr;
+  const std::vector<NormalScale>* normal_scale = nullptr;
+  std::vector<TurnedVertex> turned;
   ClusterLodMesh* out;
   bool normal_cones = true;
   Vector<clodBounds> group_bounds;  // simplified bounds per group, in output order
@@ -144,6 +160,11 @@ int emit_group(void* context, clodGroup group, const clodCluster* clusters, size
     }
     for (u32 v = 0; v < desc.vertex_count; ++v) {
       const u32 source = ctx->local_vertices[v];
+      if (!ctx->normal_scale->empty()) {
+        const NormalScale& by = (*ctx->normal_scale)[source];
+        if (by.axis[0] != 1.0 || by.axis[1] != 1.0 || by.axis[2] != 1.0)
+          ctx->turned.push_back(TurnedVertex{out.mesh.vertices.size(), by});
+      }
       out.mesh.vertices.push_back(position_of(pool, source));
       out.mesh.vertex_source.push_back(ctx->origin->empty() ? source : (*ctx->origin)[source]);
     }
@@ -629,6 +650,8 @@ struct VertexPool {
   std::vector<float> attributes;           // the simplifier's record, when it has one
   std::vector<unsigned char> vertex_lock;  // the caller's tags, when it has any
   std::vector<unsigned int> origin;        // the source vertex each vertex stands for
+  // One a vertex, the product over the levels that stretched it; empty until one does.
+  std::vector<NormalScale> normal_scale;
   // Whether `moved` and the two maxima below are kept: only where the build bounds its closed parts
   // (`LooseBuild::bound_closed`), the one thing that reads them. Every other build leaves them
   // empty and pays for none of it.
@@ -1161,6 +1184,13 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
       pool.attributes.push_back(pool.attributes[corner.vertex * attribute_stride + k]);
     if (mesh.vertex_lock != nullptr) pool.vertex_lock.push_back(pool.vertex_lock[corner.vertex]);
     pool.origin.push_back(pool.origin[corner.vertex]);
+    if (g.stretched && pool.normal_scale.empty()) pool.normal_scale.resize(base + i);
+    if (!pool.normal_scale.empty()) {
+      NormalScale by = pool.normal_scale[corner.vertex];
+      for (size_t axis = 0; g.stretched && axis < 3; ++axis)
+        by.axis[axis] /= g.stretch[axis];
+      pool.normal_scale.push_back(by);
+    }
     remap.push_back(canonical);
     locks.push_back(
         static_cast<unsigned char>(locks[corner.vertex] & meshopt_SimplifyVertex_Protect));
@@ -1549,8 +1579,8 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
     // There is no pair here to leave as it was: the simplifier has taken the area already, and an
     // island short of room is given back what fits.
     if (of.start.empty()) of = triangles_by_island(island_of, count);
-    const f64 reached = fit_in_source(mesh, pool.source, result, of, static_cast<u32>(id), wanted,
-                                      growth[id]);
+    const f64 reached =
+        fit_in_source(mesh, pool.source, result, of, static_cast<u32>(id), wanted, growth[id]);
     if (reached < wanted) {
       ++stats.cut_short;
       stats.area_lost += wanted - reached;
@@ -2484,6 +2514,22 @@ bool build_cluster_lod_hierarchy(std::span<const Vec3> positions, std::span<cons
 
 namespace {
 
+// **A stretched part's normals turn with it** (G355; geometry.md, "A grown island stays inside its
+// source"). The attributes come from the source vertex each vertex stands for, which is the part as
+// it was. A length on an axis that is scaled by s scales the normal's component there by 1 / s,
+// against the others; the octahedral record is of a direction, so it needs no unit normal. The
+// tangent an asset brought, if any, is left as it was. Multiplications alone, so the same bytes
+// everywhere.
+void turn_normals(ClusterMesh& mesh, const std::vector<TurnedVertex>& turned) noexcept {
+  for (const TurnedVertex& t : turned) {
+    u32& packed = mesh.attributes[t.vertex].normal_oct;
+    const Vec3 n = decode_normal_oct(packed);
+    packed = encode_normal_oct(Vec3{static_cast<f32>(static_cast<f64>(n.x) * t.by.axis[0]),
+                                    static_cast<f32>(static_cast<f64>(n.y) * t.by.axis[1]),
+                                    static_cast<f32>(static_cast<f64>(n.z) * t.by.axis[2])});
+  }
+}
+
 bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
                std::span<const ClusterLodLevel> levels, const ClusterLodOptions& options,
                ClusterLodMesh& out, std::string* error, const AttributeSource& attributes) {
@@ -2652,6 +2698,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   BuildContext ctx;
   ctx.mesh = &mesh;
   ctx.origin = &loose.pool.origin;
+  ctx.normal_scale = &loose.pool.normal_scale;
   ctx.out = &out;
   ctx.normal_cones = options.normal_cones;
   // Coverage errors for an alpha-tested part built with the loose-island rule and no authored
@@ -2708,6 +2755,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
       all.append(level.indices);
     fill_cluster_attributes(out.mesh, positions, all, attributes);
   }
+  turn_normals(out.mesh, ctx.turned);
   quantize_positions(out.mesh);  // one grid over every level
   return true;
 }

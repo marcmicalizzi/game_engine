@@ -33,6 +33,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -225,8 +226,8 @@ void report(const char* name, const ClusterLodMesh& lod) {
                << a.by_islands << " by islands, " << a.regular << " regular, " << a.sloppy
                << " sloppy; " << a.islands_removed << " parts removed, " << a.islands_grown
                << " grown, " << a.vertices_added << " vertices added; " << a.pairs_left
-               << " pairs left, " << a.cut_short << " parts cut short by " << a.area_lost
-               << " m2; " << a.vertices_outside << " of " << lod.mesh.vertices.size()
+               << " pairs left, " << a.cut_short << " parts cut short by " << a.area_lost << " m2; "
+               << a.vertices_outside << " of " << lod.mesh.vertices.size()
                << " vertices outside the source's box, the farthest " << a.farthest_outside
                << " m; a grid step of " << lod.mesh.quant_scale * 1000.0f << " mm");
 }
@@ -330,6 +331,76 @@ TEST_CASE("island bounds: a board as thick as its wall is grown along the wall")
   CHECK(with.aggregate.pairs_left == 0);
   CHECK(with.aggregate.cut_short == 0);
   CHECK(with.aggregate.area_lost == 0.0);
+}
+
+TEST_CASE("island bounds: a stretched part's normals turn with it, at every level") {
+  // The last case's boards, whose faces rise 3 for every 4: a normal of (0, -0.6, 0.8). Stretched
+  // along the wall and not through it, a face rises 3 for 4 f = 5.979 and has turned by 10.2
+  // degrees. Every board is flat, and so is all that is made of it, so at any level a corner's
+  // normal is its triangle's own.
+  const auto boards = [](u32 rows, u32 columns) {
+    Source out;
+    for (u32 row = 0; row < rows; ++row) {
+      for (u32 column = 0; column < columns; ++column) {
+        const f32 y = static_cast<f32>(row) * 8.0f;
+        out.leaning(static_cast<f32>(column) * 8.0f, 5.0f, y, 0.0f, y + 4.0f, 3.0f);
+      }
+    }
+    return out;
+  };
+  const auto unit = [](Vec3 v) {
+    const f64 x = static_cast<f64>(v.x), y = static_cast<f64>(v.y), z = static_cast<f64>(v.z);
+    const f64 l = std::sqrt(x * x + y * y + z * z);
+    return std::array<f64, 3>{x / l, y / l, z / l};
+  };
+  // How far the normals of a level's corners are from their triangles', at most, as the distance
+  // between two unit vectors, and the levels that had a triangle.
+  const auto worst = [&](const ClusterLodMesh& lod, u32 level) {
+    f64 out = -1.0;
+    for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+      if (lod.lod[c].level != level) continue;
+      const ClusterDesc& desc = lod.mesh.clusters[c];
+      for (u32 t = desc.triangle_offset; t < desc.triangle_offset + desc.triangle_count; ++t) {
+        u32 at[3];
+        for (u32 k = 0; k < 3; ++k)
+          at[k] = desc.vertex_offset + ClusterMesh::unpack(lod.mesh.triangles[t], k);
+        const Vec3 a = lod.mesh.vertices[at[0]];
+        const auto face = unit(cross(lod.mesh.vertices[at[1]] - a, lod.mesh.vertices[at[2]] - a));
+        for (const u32 v : at) {
+          const auto n = unit(decode_normal_oct(lod.mesh.attributes[v].normal_oct));
+          const f64 x = n[0] - face[0], y = n[1] - face[1], z = n[2] - face[2];
+          out = std::max(out, std::sqrt(x * x + y * y + z * z));
+        }
+      }
+    }
+    return out;
+  };
+
+  // One pairing: every board drawn is a stretched one. An unturned normal is 2 sin(5.1 degrees) =
+  // 0.178 off. The octahedral grid's own step is under 1e-4.
+  ClusterLodMesh once;
+  build(boards(4, 6), true, once);
+  REQUIRE(once.level_cluster_counts.size() == 2);
+  REQUIRE(once.aggregate.islands_grown == 12);
+  CHECK(worst(once, 0) >= 0.0);
+  CHECK(worst(once, 0) < 2e-4);
+  CHECK(worst(once, 1) >= 0.0);
+  CHECK(worst(once, 1) < 2e-4);
+
+  // And over the levels of a wall of 144, a board stretched more than once carries every turn.
+  ClusterLodMesh wall;
+  build(boards(12, 12), true, wall);
+  report("144 boards", wall);
+  REQUIRE(wall.aggregate.by_islands > 1);
+  REQUIRE(wall.level_cluster_counts.size() > 3);
+  for (u32 level = 0; level < wall.level_cluster_counts.size(); ++level) {
+    CAPTURE(level);
+    const f64 off = worst(wall, level);
+    MESSAGE("144 boards, level " << level << ": a normal is at most " << off
+                                 << " from its triangle's");
+    CHECK(off >= 0.0);
+    CHECK(off < 2e-4);
+  }
 }
 
 TEST_CASE("island bounds: a picket as tall as its fence is widened along it") {

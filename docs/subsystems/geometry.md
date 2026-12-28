@@ -654,7 +654,13 @@ quarters and less than the whole is one of `cut_short`, and what it is short of 
 `area_lost_m2`. A part that spans the box on every axis keeps its own vertices, and what it was to
 have is all short. No error says any of it. And **shape**: a stretched part is not the part scaled,
 and where one axis alone is free it takes the whole of the growth, up to the ratio of the areas; the
-error admits to the move. A closed part held to its group's box (above) is inside this one already,
+error admits to the move. **Its normals turn with it** (`turn_normals`): a flat part oblique to the
+axes is turned by a stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by
+more at each level that stretches it again. A vertex keeps the product of its stretches, and the
+normal it takes from its source vertex is divided by them, axis by axis. Two things do not follow:
+the tangents an asset brought, and the normals the simplifier weighs a later collapse by, where a
+build gives it any. Nor does a closed part's squeeze onto its group's box (above) turn a normal. A
+closed part held to its group's box (above) is inside this one already,
 and is never fitted. For a part that is open, or closed in a build that did not ask for that rule,
 this is the one bound there is: a house's walls still grow past each other, and no longer past the
 house. The figures the section above gives for builds that did not ask are from before this rule.
