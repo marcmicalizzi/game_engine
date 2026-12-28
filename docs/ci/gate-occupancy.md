@@ -32,7 +32,7 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   `<id>/read.txt` and as data, `<id>/occupancy.json`: per zone its milliseconds a frame, share of the
   frame, instants, SM issue and warps in flight (median and 10th to 90th), pixel, compute and vtg
   warps, SMs active, DRAM read and write, beside the tie's words (checked or not). The board's watts
-  over the measured frames are beside it (`power.json`, T259's sampler in `record`).
+  and the card's clocks over the measured frames are beside it (`power.json`, T259's sampler in `record`; T275).
 - **A recorded column that decides only through its limits.** The verdict's `occupancy` holds
   `recorded`, its `state` over the flights' limits (T262, below), the step's exit and seconds, its
   folder, and per entry its `state`, table and `limits`; it has no state among `states`, is red only
@@ -178,10 +178,11 @@ a flight judged through the real tool, whose stand-in summary has no `quiet`).
 **What the limits do not settle.** A slowing under a tenth past the slowest session is read by eye
 against the table above, and so is `accumulate`'s: its milliseconds and issue moved further between
 sessions than any other pass, more than its spread within one, so three flights in one session do
-not settle it. What would: the card's clocks beside each flight (`clocks.sm`, `clocks.mem`, which the
-board-power sampler does not read), and three flights at each of two hours with nothing else resident
-on the card, so a session's shift is told from a binary's. Refit the limits when a binary moves a pass
-on purpose, with the flights that show it, in the commit that moves it.
+not settle it. What would: the card's clocks beside each flight, which the board-power sampler reads
+since T275 ([a session's shift or a slowing](#a-sessions-shift-or-a-slowing)), and three flights at
+each of two hours with nothing else resident on the card, so a session's shift is told from a
+binary's; those flights, and the limits refit from them, are still owed (T275). Refit the limits when
+a binary moves a pass on purpose, with the flights that show it, in the commit that moves it.
 
 **The first red, and what it was** (gate b88, 2026-12-08; roadmap T327). `accumulate` read 1.040 ms
 over its 1.034 on a flight its summary called quiet (issue 39 % against 41, warps 41 % against 42),
@@ -339,6 +340,48 @@ fly nothing for this pair) and
 `tools.gate`'s unit part (the pair's console lines under a comma culture, the chains' ride in the
 budgets' map with none for a quiet red, the `OCCUPANCY RED:` line's why); the record's occupancy
 column, written and read, by `tools.frame_budget` and by `tools.gate`'s after-gate case (T328).
+
+## A session's shift or a slowing
+
+**With a red in hand, read the clocks before the shader** (roadmap T275, 2026-12-27). Each flight's
+`board_power` carries the card's clocks beside its watts over the measured frames
+([bench](../subsystems/bench.md#the-cards-watts-beside-a-flight)). **They decide nothing yet**: no
+limit, state or exit code reads them, and a red stays red whatever they say. They say where to look.
+How far the clocks over the frames move between two sessions here has not been measured: of the seven
+flights the limits were set from, only an instant of the SM clock at a flight's start was read (2,655
+to 2,692 MHz of 3,090 in the slow session's three, row T275), so whether the slow session ran at lower
+clocks than the fast ones is not known.
+
+- **Where they are.** In the verdict, each occupancy entry's `board_power`, which is the flight's
+  `power.json`: `sm_clock_mhz` and `memory_clock_mhz` (median, `p10`, `p90`, `count`), beside `watts`.
+  `clocks_absent` says why one is missing, and a missing clock is no evidence either way. A pair's
+  flights each keep a `power.json` in `<id>/pair/<flight>`. The last line of a flight's `frames.jsonl`
+  has the SM clock at its two ends, `gpu_sm_clock_mhz` in `machine_state.start` and `.end`: two
+  instants outside the frames, the start's an idle card's where nothing was drawn before it, so read
+  the medians first.
+- **What to hold them against.** The kept binary's two flights when a pair was flown, which are the
+  better reference, being of the same hour; else the same entry of the last green gate. Never a flight
+  without the profiler, whose cost is in every one of these.
+
+**This table is reasoned and not measured**: no flight has been read with it yet, and the flights T275
+still owes are what would confirm or correct it.
+
+the flight against its reference | how it reads
+---|---
+every pass slower, though not all by one share (8 to 19 % by pass in the one shift recorded under "The limit per pass", `accumulate` more); the SM or the memory clock's median lower; fewer watts | **a session's shift**: the card ran slower under the same work
+one pass or a few slower and the others where they were; the clocks the same | **a slowing** of those passes: the binary's, or a state of that pass (the two reds above); the pair tells which
+every pass slower; the clocks the same | not the clocks: something every pass shares, as the binary, the scene, the settings or another program on the card; the pair tells whether it is the binary
+the clocks lower; the watts the same or higher | not told by the clocks: a card at its power or heat limit lowers its own clock, and a binary that works it harder can bring it there; the pair tells
+
+**How much a clock can explain.** A pass that waits only on the shader cores takes time in inverse
+proportion to their clock, and one that waits on memory grows by less for the same fall, so an SM
+clock that fell from `c0` to `c1` explains a pass's milliseconds up to about `c0 / c1` times the
+reference's; the memory clock is read the same way for a pass that waits on it. This is arithmetic
+and not a measurement. A pass slower than both allow is not shown to be the binary's by that: in the
+shift recorded above `accumulate` moved further than every other pass (0.700 to 0.940 ms from its
+fastest flight to its slowest) with the code the same. When every pass is slower and one is slower
+still, the pair against the kept binary tells, before anyone reads that pass's shader. A flight whose
+`p10` stands well under its median changed clock on the way, and its passes' means hold both.
 
 ## What the owner decides about the pair
 
