@@ -125,9 +125,9 @@ void build_joined(bool heightfield, Joined& out) {
                   error);
   MESSAGE("ground: " << parts[0].mesh.clusters.size() << " clusters in "
                      << parts[0].level_cluster_counts.size() << " levels, "
-                     << parts[0].aggregate.emptied << " groups to nothing; studs: "
-                     << parts[1].mesh.clusters.size() << " clusters in "
-                     << parts[1].level_cluster_counts.size() << " levels, "
+                     << parts[0].aggregate.emptied
+                     << " groups to nothing; studs: " << parts[1].mesh.clusters.size()
+                     << " clusters in " << parts[1].level_cluster_counts.size() << " levels, "
                      << parts[1].aggregate.emptied << " groups to nothing");
   REQUIRE(parts[1].aggregate.emptied >= 1);
   REQUIRE(parts[1].group_count == 1);
