@@ -793,9 +793,10 @@ TEST_CASE("measured capture: the direct raster path refuses the two by name") {
       MESSAGE("the direct path is not drawn here: " << rig.error);
     } else if (!rig.renderer.settings().direct) {
       // `Direct` is mesh shaders straight to colour. A device without them resolves the request to
-      // the baseline tier's vertex path (`resolve_settings`, ADR-0024; renderer_tests.cpp holds the
-      // rule with no device), which writes a visibility buffer, so there is nothing to refuse and
-      // both channels are answered. Only such a device may come here.
+      // the baseline tier's vertex path (`resolve_settings`, settings.cpp; held with no device by
+      // `renderer: settings resolve the same way for every host`, renderer_tests.cpp), which writes
+      // a visibility buffer, so there is nothing to refuse and both channels are answered. Only
+      // such a device may come here.
       CHECK_FALSE(device.features().mesh_shader);
       CHECK(rig.renderer.settings().vertex_path);
       FrameDesc frame;
