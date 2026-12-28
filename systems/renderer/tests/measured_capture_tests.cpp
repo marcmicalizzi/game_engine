@@ -297,10 +297,8 @@ struct Path {
 };
 
 const Path k_paths[] = {
-    {"mesh", RasterMode::Hardware, false},
-    {"software", RasterMode::Software, false},
-    {"vertex indexed", RasterMode::Vertex, false},
-    {"vertex capacity", RasterMode::Vertex, true},
+    {"mesh", RasterMode::Hardware, false},           {"software", RasterMode::Software, false},
+    {"vertex indexed", RasterMode::Vertex, false},   {"vertex capacity", RasterMode::Vertex, true},
     {"ray visibility", RasterMode::RayTrace, false},
 };
 
@@ -479,8 +477,8 @@ TEST_CASE("measured capture: a depth and its view give the point back, in every 
             worst_pixel = std::max(worst_pixel, std::abs(px - (static_cast<f64>(x) + 0.5)));
             worst_pixel = std::max(worst_pixel, std::abs(py - (static_cast<f64>(y) + 0.5)));
             worst_metres = std::max(worst_metres, std::abs(w - distance) / distance);
-            worst_metres = std::max(
-                worst_metres, std::abs(static_cast<f64>(seen.depth_m) - distance) / distance);
+            worst_metres = std::max(worst_metres,
+                                    std::abs(static_cast<f64>(seen.depth_m) - distance) / distance);
           }
         }
       }

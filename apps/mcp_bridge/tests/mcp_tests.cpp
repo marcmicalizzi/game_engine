@@ -1295,12 +1295,12 @@ TEST_CASE("mcp: diff says what changed in words, the same on every page of comma
   std::string sets = "{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":" + posing +
                      ",\"value\":" + posing + "}";
   for (const char* key : {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"}) {
-    sets += ",{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":\"" + key +
-            "\",\"value\":true}";
+    sets +=
+        ",{\"kind\":\"SetProperty\",\"id\":\"" + id + "\",\"name\":\"" + key + "\",\"value\":true}";
   }
   ok(mcp.tool("apply", "{" + s + ",\"commands\":[" + sets + "]," + attribution("overrides") + "}"));
-  const JsonValue posed = mcp.tool(
-      "diff", "{" + s + ",\"from_layer\":\"base\",\"to_layer\":\"top; 9 X removed\"}");
+  const JsonValue posed =
+      mcp.tool("diff", "{" + s + ",\"from_layer\":\"base\",\"to_layer\":\"top; 9 X removed\"}");
   const std::string who = "; " + posing + " " + id + " " + posing + ": ";
   std::string line = "From base to \"top; 9 X removed\", layer against layer: 1 " + posing +
                      " changed" + who + posing + " was not set in this layer, now " + posing;
@@ -1662,10 +1662,10 @@ TEST_CASE("mcp: capture and benchmark and compare renders into the workspace or 
   CHECK(str(again, "name") == "capture-002");
   // And by id, from a camera of the call's own. The answer names the frame's eye as the result
   // file does (T242): three numbers, f64 to the last bit, which a tenth through a float is not.
-  const JsonValue& by_id = ok(mcp.tool(
-      "capture", "{\"scene\":\"" + scene +
-                     "\",\"width\":64,\"height\":48,\"name\":\"by-id\","
-                     "\"camera\":{\"position\":[0.1,9.5,14.0625],\"target\":[0,0,0]}}"));
+  const JsonValue& by_id = ok(
+      mcp.tool("capture", "{\"scene\":\"" + scene +
+                              "\",\"width\":64,\"height\":48,\"name\":\"by-id\","
+                              "\"camera\":{\"position\":[0.1,9.5,14.0625],\"target\":[0,0,0]}}"));
   CHECK(str(by_id, "name") == "by-id");
   const JsonValue& eye = at(by_id, "eye");
   REQUIRE((eye.is_array() && eye.size() == 3));

@@ -376,8 +376,9 @@ struct FrameStats {
   // The pixels whose lights' shadow rays stopped at the cap with its bound unmet (R213;
   // `Stats::light_cap_pixels`, the record's `light_cap_pixels`).
   u32 light_cap_pixels = 0;
-  // A smooth surface reflects the scene (R71; surface_reflect.h): whether the frame traced, the views
-  // whose culls carried the eye's shell for it, and the rays its resolve traced (one frame late).
+  // A smooth surface reflects the scene (R71; surface_reflect.h): whether the frame traced, the
+  // views whose culls carried the eye's shell for it, and the rays its resolve traced (one frame
+  // late).
   bool surface_reflect = false;
   u32 surface_reflect_views = 0;
   u32 surface_reflect_rays = 0;
@@ -797,9 +798,9 @@ struct Stats {
   // traced ones delivered — the pixels whose error the cap does not bound by that share.
   u32 light_cap_pixels = 0;
   // **A smooth surface reflects the scene** (R71; surface_reflect.h), the frame last recorded:
-  // whether its resolve traced smooth surfaces' reflections, how many views' culls carried the eye's
-  // shell for them (its casters are counted in `shadow_casters`), and the rays the resolve traced,
-  // one frame late like the visible counts.
+  // whether its resolve traced smooth surfaces' reflections, how many views' culls carried the
+  // eye's shell for them (its casters are counted in `shadow_casters`), and the rays the resolve
+  // traced, one frame late like the visible counts.
   bool surface_reflect = false;
   u32 surface_reflect_views = 0;
   u32 surface_reflect_rays = 0;
@@ -1117,10 +1118,10 @@ class SceneRenderer {
   // with (0 without a sky): valid until that frame's slot is recorded again.
   const FrameSky& frame_sky() const noexcept { return frame_sky_; }
   u64 sky_params_address() const noexcept { return sky_params_address_; }
-  // Where the last frame uploaded its fires and then its lamps for the resolve: `Stats::fire_lights`
-  // plus `Stats::lamp_lights` lights (`gfx::ResolveLight`) behind its leading lights, the range a
-  // traced hit is lit by (R347) and what the reference path tracer lights with (R346). Valid, like
-  // the sky's block, until that frame's slot is recorded again.
+  // Where the last frame uploaded its fires and then its lamps for the resolve:
+  // `Stats::fire_lights` plus `Stats::lamp_lights` lights (`gfx::ResolveLight`) behind its leading
+  // lights, the range a traced hit is lit by (R347) and what the reference path tracer lights with
+  // (R346). Valid, like the sky's block, until that frame's slot is recorded again.
   u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
@@ -1488,8 +1489,8 @@ class SceneRenderer {
   // gives back the images, the inputs and the frame pass, and draws the other side from no history.
   // A card with no room for it stays at off, and `accumulation_off_reason` says so. Asking for what
   // is drawn takes back a switch not made yet. False, with `error` and nothing asked, on the direct
-  // path, beside a named provider, under `mean`, or for a module the library has not. Asked inside a
-  // frame it is begun at the next one's start. A renderer nobody asks holds a null pointer and
+  // path, beside a named provider, under `mean`, or for a module the library has not. Asked inside
+  // a frame it is begun at the next one's start. A renderer nobody asks holds a null pointer and
   // makes nothing.
   bool request_accumulation(bool on, std::string* error = nullptr);
   // Blocks until the asked switch's pipelines are made or failed, so the next frame's start
@@ -1636,10 +1637,10 @@ class SceneRenderer {
     gfx::ImageResource depth;  // the direct path's depth buffer, and the resolve's pixel classes
     // The depth image's view, the render graph's depth attachment (F34).
     gfx::ImageViewHandle depth_view;
-    gfx::BufferResource vis;   // the visibility buffer: u64 per pixel, the views back to back
-    gfx::BufferResource hiz;   // the Hi-Z pyramids of the farthest depth, the views back to back
-    u64 hiz_words = 0;         // its size in f32 words, laid out by `create` whether made or not
-    u32 depth_width = 0;       // the depth image's size: the whole target, every view's rectangle
+    gfx::BufferResource vis;  // the visibility buffer: u64 per pixel, the views back to back
+    gfx::BufferResource hiz;  // the Hi-Z pyramids of the farthest depth, the views back to back
+    u64 hiz_words = 0;        // its size in f32 words, laid out by `create` whether made or not
+    u32 depth_width = 0;      // the depth image's size: the whole target, every view's rectangle
     u32 depth_height = 0;
     // The half pass's answers, one u32 per 2x2 block of every view's region, back to back (R126;
     // renderer.md, "A shading rate by region"), each view's followed by the sun pass's mask, a bit
@@ -1895,9 +1896,9 @@ class SceneRenderer {
     gfx::PipelineKey key = 0;
     ScenePipelineFacts pipeline_facts;
     const gfx::Shader* resolve = nullptr;
-    const gfx::Shader* half = nullptr;  // where the resolve traces shadows
+    const gfx::Shader* half = nullptr;           // where the resolve traces shadows
     const gfx::Shader* sun_alternate = nullptr;  // where the sun pass alternates (R162)
-    const gfx::Shader* gi = nullptr;    // where the bounce is on
+    const gfx::Shader* gi = nullptr;             // where the bounce is on
     const gfx::Shader* water_reflect = nullptr;  // where the reflection is a pass (R380)
     bool one_draw = false;
     bool linear = false;
@@ -1955,7 +1956,7 @@ class SceneRenderer {
   void drop_settings_swap() noexcept;  // a pending change forgotten, its job in flight ended
   std::unique_ptr<gfx::PipelineRunner> swap_runner_;  // made at the first change, with `swap_`
   std::unique_ptr<gfx::PipelineSwap> swap_;           // one a runner's life: its ids are its own
-  Vector<SwapEntry> swap_entries_;         // the pending change's descriptions the drawn table lacks
+  Vector<SwapEntry> swap_entries_;  // the pending change's descriptions the drawn table lacks
   Vector<ScenePipelineDesc> swap_dropped_;  // the drawn ones its list does not name
   Pipelines pending_table_;                 // written by the runner until its region is made
   Pipelines retiring_table_;                // what the last swap took out
@@ -1964,7 +1965,7 @@ class SceneRenderer {
   bool swap_failed_said_ = false;
   bool swap_broken_ = false;  // a change's room could not be made: every later change rebuilds
   bool swap_failed_ = false;  // the last asked change is not what draws (`settings_swap_failed`)
-  u64 swap_clock_skip_ = 0;   // frames `finish_settings_swap`'s waits completed, on the swap's clock
+  u64 swap_clock_skip_ = 0;  // frames `finish_settings_swap`'s waits completed, on the swap's clock
 
   const gfx::Device* device_ = nullptr;
   GpuScene* scene_ = nullptr;
@@ -2015,7 +2016,7 @@ class SceneRenderer {
   void log_graph_lifetimes();
   Vector<gfx::RenderGraph::Lifetime> lifetimes_;
   bool lifetimes_logged_ = false;
-  gfx::ImageResource color_;  // the offscreen target, when the renderer owns one
+  gfx::ImageResource color_;         // the offscreen target, when the renderer owns one
   gfx::ImageViewHandle color_view_;  // its view, the render graph's attachment (F34)
   // The sun's depth atlas: one `shadow_map`-texel square per cascade, side by side, D32, drawn as
   // a depth attachment and sampled by the resolve through the scene's bindless set. It is sized
@@ -2111,7 +2112,7 @@ class SceneRenderer {
   void destroy_lamp_webs() noexcept;
   // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
-  bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
+  bool drawn_ = false;            // a frame has been submitted, so the visibility buffer holds one
   bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
   // `views_` is not the last frame's any more: `update_views` or a resize came after it. The
   // measured channels read a depth through the views it was drawn with, so they are refused (T242).
@@ -2121,7 +2122,7 @@ class SceneRenderer {
   void* fold_context_ = nullptr;
   FrameSky frame_sky_;
   u64 sky_params_address_ = 0;
-  u64 frame_lamps_address_ = 0;  // frame_lamps_address()
+  u64 frame_lamps_address_ = 0;              // frame_lamps_address()
   Vector<gfx::BufferResource> params_;       // two CullParams per view, per slot
   Vector<gfx::BufferResource> resolves_;     // one ResolveParams per view plus the lights, a slot
   Vector<gfx::BufferResource> stat_blocks_;  // host-visible copies of the argument blocks
@@ -2223,7 +2224,7 @@ class SceneRenderer {
   Vector<u8> slot_counted_;      // per frame slot: its frame counts in the drop sums
   bool count_frames_ = true;
   bool field_cut_ = true;  // G285: `field_cut`
-  bool rt_hold_ = false;  // render_offscreen is redrawing a frame it grew the chain for
+  bool rt_hold_ = false;   // render_offscreen is redrawing a frame it grew the chain for
   // The chain's retired buffers, released on a worker when their slot comes round (R128,
   // `renderer.rt.free_on_worker`): made on the first resize that retires anything.
   struct RtFreer* rt_freer_ = nullptr;
