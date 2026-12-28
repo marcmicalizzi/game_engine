@@ -560,13 +560,11 @@ of those are town houses of 5,458 to 21,631 triangles and 10 to 13 materials: no
 primitive, none when the primitives are joined by position, none with positions merged to a
 millimetre, and every level with the rule has the triangles, errors and reach it has without it. The
 fifth, a church's roofs, 55,353 triangles, has 6 closed parts of 1,662, and as many clusters and the
-same coarsest cut with the rule as without. What kept these four from reaching 4.14, 1.71, 9.85 and
-5.69 m outside themselves was not this rule but G355's, which holds every part to its primitive's
-box: 0 m for all four, asked for or not (2026-12-28; the table is in the next section).
-`--no-loose-islands` holds them inside too, and its coarsest cuts are 363, 473, 406 and 373 triangles
-where they are 281, 429, 483 and 356. Finding out that a part is open costs
-little where it is asked for: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 %
-of their builds (a debug build beside other work, three runs each, so an upper bound).
+same coarsest cut with the rule as without. What keeps these four inside themselves is not this rule
+but G355's (the table in the next section). `--no-loose-islands` does too, and its coarsest cuts are
+363, 473, 406 and 373 triangles. Finding out that a part is open costs little where it is asked for:
+19 to 119 ms summed over the parts of three of these files, 2.5 to 6 % of their builds (a debug build
+beside other work, three runs each, so an upper bound).
 
 What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
 quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
@@ -643,15 +641,10 @@ proportion to the factor, so the ratio of the two areas is all such a part needs
 allowed over it, `k_stretch_slack`, for the rounding). Along an axis of slight relief the area
 hardly answers the factor: a sheet that spans the box on two axes and is a little uneven on the
 third would have had its unevenness raised to the box's own height for a sliver of area. With the
-bound the relief of a part that is stretched grows by at most that ratio, which in a pairing is 2 or
-less, the survivor being the larger, and the part is short of the rest. In a pairing
-(`coarsen_by_islands`) the pair of such a sheet is then refused by rule 4 wherever the other part is
-more than about a third of it, and both stay drawn; with a lesser one the pair is made and what it
-is short of is counted. Where a level gives back what the simplifier took (`restore_island_area`)
-nothing can be refused: the sheet takes what the bound and the box allow, and the rest is counted.
-The bound is a level's and not the build's, so relief can still grow by it again at the next level.
-A part whose one free axis is askew to its plane gains less than the factor too, so it is short as
-well, and its pair refused where that is under the three quarters.
+bound relief grows by at most that ratio a level, which in a pairing is 2 or less, the survivor being
+the larger, and the part is short of the rest: rule 4 refuses the pair of such a sheet wherever the
+other part is more than about a third of it. The same goes for a part whose one free axis is askew to
+its plane.
 
 **Loose cards are left alone** (`scattered_cards`): a group of nothing but loose cards that face
 every way, a crown's leaves, is not fitted to any box, in a pairing or in a giving back, and builds
@@ -695,12 +688,10 @@ section above gives for builds that did not ask are from before this rule.
 **Its normals turn with it** (`turn_normals`): a flat part oblique to the axes is turned by a
 stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by more at each level
 that stretches it again. A vertex keeps the product of its stretches, and the normal it takes from
-its source vertex is divided by them, axis by axis. Three kinds are left as they were. *The tangents
-an asset brought*: a tangent only turns the detail of a normal map and not the shading normal, on a
-part far enough away to be stretched. *The normals the simplifier weighs a later collapse by*, where
-a build gives it any: they choose which edge goes and are never drawn. *Those of a closed part
-squeezed onto its group's box* (above): that rule is off unless it is asked for, and waits on the
-pictures that decide whether it stays so.
+its source vertex is divided by them, axis by axis. Three kinds are left as they were: an asset's own
+tangents, which turn only a normal map's detail; the normals the simplifier weighs a later collapse
+by, which are never drawn; and those of a closed part squeezed onto its group's box (above), a rule
+that is off unless asked for.
 
 **What moves.** An island that fits takes the same operations in the same order, so a mesh with no
 corner outside has the bytes it had. Which meshes those are is known only by building them, so the
@@ -723,12 +714,10 @@ a crown's loose cards; one built before it reads in `stats` how far it had gone.
 
 Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
 every group the rule was tried on; `cut_short`, the parts given less than their area; and
-`area_lost_m2`, what those are short of. They are summed over the groups of every level and the
-primitives in their order, so they say how often and how much and are not the area a cut lacks. A
-regular level is counted before it is known to be kept, so the last two can hold a level that was
-then refused and is never drawn. `islands_grown` and `islands_restored` are the parts that got new
-corners: one that spans the box on every axis gets none and is in `cut_short` alone.
-`stats` does not print them: a container keeps its levels and not what they were to have been.
+`area_lost_m2`, what those are short of. They are summed over the groups of every level, one that was
+then refused among them, so they say how often and how much and are not the area a cut lacks. A part
+that spans the box on every axis gets no new corner and is in `cut_short` alone. No container keeps
+them, so `stats` does not print them.
 
 **What it did to four real buildings** (2026-12-28, MSVC, a debug build): three town houses and a
 church's roofs, 5,458 to 55,353 triangles, built with the rule on and no other option, before and
@@ -744,19 +733,14 @@ after. *Grid* is the step of the mesh's one position grid; *coarsest* the triang
 Their cuts at 3 to 1,000 m draw the area they drew to within a quarter of a hundredth of the source's,
 and the root pages stay at one. The builds took 2 to 6 % more time and one 3 % less, beside other work.
 
-**Why two coarsest forms grew.** A part's levels end where one cluster is left, whatever is in it, so
-its coarsest form is the count its last level happened to have, and another pairing moves where that
-falls. The third house's 96 triangles are four of its materials: 24, 28 and 49 more and 5 fewer. The
-49 are a group of 180 triangles in two clusters that the regular simplifier took to 87 in one, an end,
-where before 103 in four went on to 38; the 24 are of the one pair the box refused, its survivor having
-room for 27.7 of 39.2 m², 0.71 and under the three quarters. The second house's 24 are the same kind,
-10 of them from its one refused pair, at 0.55. No group of the four ends because its simplification
-was refused, and with rule 4 out the two are 459 and 419: it is not a fit turned away that would have
-gone in.
+**Why two coarsest forms grew.** Mostly where a level happened to end: a part's levels stop where one
+cluster is left, whatever is in it, and another pairing moves where that falls. Of the third house's
+96 triangles 24 are of the one pair the box refused, and of the second's 24, 10; with rule 4 out the
+two are 459 and 419.
 
 **What it costs a pile.** The tests' 1,200 loose stones are closed, so they are fitted, and at their
 worst cut keep 89 % of their silhouette where they kept 99, with all of their area: the last few,
-moved back inside the box, overlap.
+moved back inside the box, overlap, and part of the 99 was covered outside the pile's own outline.
 
 **What is not established** (2026-12-28): whether a real imported tree's groups are the loose cards
 that are left alone, or hold enough else to be fitted; what any of it looks like.
@@ -795,8 +779,8 @@ in every build: with the loose-island rule or without it, and of a heightfield t
 counts there are zero. `engine-content build` prints it as `loose_islands.emptied`, summed over the
 primitives in their order and 0 for a generated mesh, whose generator builds its own levels, and logs
 one line naming the mesh where it is over 0, which counts these groups and not those refused for
-being too large (`content_build`'s `emptied_groups_tests.cpp`). A container does not hold it, so `info` and `stats`,
-which read one, cannot say it.
+being too large (`content_build`'s `emptied_groups_tests.cpp`). A container does not hold it, so
+`info` and `stats`, which read one, cannot say it.
 
 **The cache.** An entry built at 16 from a mesh with such a group has the hole, so
 `k_cluster_cache_version` went to **17**. Which meshes have one is known only by building them, so
@@ -1013,15 +997,15 @@ house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outsi
 exactly, and none farther from the corner it stands for than its level's error, the wall's boards
 having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of their area,
 every one left alone and counted, and a hair over, grown; 32 thin plates with no room to grow, each
-with its two faces wound alike, which the sloppy
-simplifier opens into sheets and a regular level then trims, none of them grown back; such plates
-beside open sheets, a level losing the narrow plates and giving the sheets none of their area; and
-cards and tetrahedra in one group, whose first level keeps both in the source's box. The key takes
-the word only when it is asked for and there is a loose-island rule (`cluster_file_tests.cpp`,
-`content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
-only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
-each way with and without the held borders (`part_borders_tests.cpp` in `content_build`,
-`part_borders_load_tests.cpp`): each option does what it does alone.
+with its two faces wound alike, which the sloppy simplifier opens into sheets and a regular level
+then trims, none of them grown back; such plates beside open sheets, a level losing the narrow
+plates and giving the sheets none of their area; and cards and tetrahedra in one group, whose first
+level keeps both in the source's box. The key takes the word only when it is asked for and there is
+a loose-island rule (`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp`
+builds its fixture a third time asked for, where only the key's row is its own, and a wall in parts
+with a part of closed boards is built and loaded each way with and without the held borders
+(`part_borders_tests.cpp` in `content_build`, `part_borders_load_tests.cpp`): each option does what
+it does alone.
 
 ## Part borders: locked where two parts meet
 

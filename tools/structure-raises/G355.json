@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G355",
-  "reason": "geometry.md takes the section on a grown island kept inside its source: the fault, the rule and its bound, what is stretched, moved back, refused or cut short and what each count leaves out, that a stretched part's normals turn with it and why three kinds do not, that a crown's loose cards are left alone, why and what marks them, and the table of four real buildings before and after with why two coarsest forms grew; apps.md names the new keys",
+  "reason": "geometry.md takes the section on a grown island kept inside its source: the fault, the rule and its bound, what is stretched, moved back, refused or cut short and what each count leaves out, that a stretched part's normals turn with it, that a crown's loose cards are left alone, why, what marks them and where that test errs both ways, the table of four real buildings before and after, and the cases that hold each threshold; apps.md names the new keys",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 148,
     "page:docs/subsystems/apps.md": 348,
-    "page:docs/subsystems/geometry.md": 14333
+    "page:docs/subsystems/geometry.md": 13490
   }
 }
