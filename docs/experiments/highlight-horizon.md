@@ -498,10 +498,12 @@ constant. Three cases, each with its premises worked out first with no device:
   resolve that left that gain out would be out by at least 25 on the wall and 57 on the floor, on every
   metal without a map.
 - *Under a frame's sky*, a table made up for the case with its ground, its harmonics and a night. On the wall
-  the lobe looks under the horizon at 209 of 423 points. The horizon's picture is up to 113 from `off` and 117
-  from `along_lobe` there, 43 and 39 on the floor; at least 8 and 42 from the stand-in's two colours; up to 9
-  from one with no night; and up to 33 on the wall from a table read under the horizon, where the case has put
-  a loud light.
+  the lobe looks under the horizon at 209 of 423 points. The horizon's picture is up to 47 from `off` and 46
+  from `along_lobe` there, 43 and 39 on the floor; at least 15 and 42 from the stand-in's two colours; up to 9
+  from one with no night; and up to 146 on the wall from a table read under the horizon, where the case has put
+  a loud light. The references read none of that light: made a hundred times louder, it changes none of their
+  answers by a bit. With it in the two rows just over the table's own horizon too, which look a little under
+  level, 1,045 of the wall's 6,345 answers took a share.
 
 `wet_reference_scene_tests.cpp` in `systems/water` has the film's: under a whole film of water the switch
 from `off` to `horizon` must change no pixel, and on the same ground with no film it must move the highlight

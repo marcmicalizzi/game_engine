@@ -176,9 +176,9 @@ int apart(ref::Dvec3 a, ref::Dvec3 b) {
 
 // The frame's sky the third case draws under. No sun and no moon; air that takes nothing and adds
 // nothing. The table is warm and bright along the horizon, more so towards +x, and blue and dark at
-// the zenith; under the horizon it is `k_loud` in every channel, which nothing may read.
+// the zenith; its half under the horizon is `loud` in every channel, which nothing may read.
 constexpr double k_loud = 4.0;
-void make_sky(const Mat4& projection, const Mat4& view, FrameSky& out) {
+void make_sky(const Mat4& projection, const Mat4& view, double loud, FrameSky& out) {
   gfx::SkyParams& p = out.params;
   p = gfx::SkyParams{};
   // The heights and the ozone's are divided by; the air itself is nothing.
@@ -213,16 +213,18 @@ void make_sky(const Mat4& projection, const Mat4& view, FrameSky& out) {
   fill(tables.aerial, gfx::k_sky_aerial_width, gfx::k_sky_aerial_height * gfx::k_sky_aerial_depth,
        {0.0, 0.0, 0.0, 1.0});
   sref::Table& over = tables.sky_view;
-  fill(over, gfx::k_sky_view_width, gfx::k_sky_view_height, {k_loud, k_loud, k_loud, 1.0});
+  fill(over, gfx::k_sky_view_width, gfx::k_sky_view_height, {loud, loud, loud, 1.0});
   for (u32 y = 0; y < over.height; ++y) {
     for (u32 x = 0; x < over.width; ++x) {
       const ref::Dvec3 dir = sref::view_direction(out.sky, out.sky.altitude, (x + 0.5) / over.width,
                                                   (y + 0.5) / over.height);
-      if (dir.y < 0.0) continue;
+      // The halves meet at the horizon as seen from the sky's least height, a little under level. A
+      // read at level takes a share of a row between the two, so the rows there are sky as well.
+      if (y >= over.height / 2) continue;
       const double level = std::sqrt(dir.x * dir.x + dir.z * dir.z);
       const double glow = 1.0 + 0.4 * (level > 0.0 ? dir.x / level : 0.0);
-      const ref::Dvec3 value =
-          ref::lerp(ref::Dvec3{0.60, 0.42, 0.28} * glow, ref::Dvec3{0.05, 0.12, 0.30}, dir.y);
+      const ref::Dvec3 value = ref::lerp(ref::Dvec3{0.60, 0.42, 0.28} * glow,
+                                         ref::Dvec3{0.05, 0.12, 0.30}, std::max(dir.y, 0.0));
       over.texels[usize{y} * over.width + x] = {value.x, value.y, value.z, 1.0};
     }
   }
@@ -738,8 +740,38 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
   World worlds[2];
   const World stand_in;
   for (u32 i = 0; i < 2; ++i) {
-    make_sky(projection_of(), view_of(k_quads[i]), skies[i]);
+    make_sky(projection_of(), view_of(k_quads[i]), k_loud, skies[i]);
     worlds[i].sky = &skies[i];
+  }
+  // **The references read none of the table's loud half, with no device**: with that light a
+  // hundred times louder they give the same numbers to the bit, in every look and picture. A read
+  // that took a share of it would stand on a step between two rows, where a device's own rounding
+  // of the angle moves the picture.
+  for (u32 i = 0; i < 2; ++i) {
+    const Quad& quad = k_quads[i];
+    CAPTURE(std::string(quad.name));
+    FrameSky louder;
+    make_sky(projection_of(), view_of(quad), 100.0 * k_loud, louder);
+    World by_louder;
+    by_louder.sky = &louder;
+    u32 asked = 0;
+    u32 moved = 0;
+    for (const Look& look : k_look_set) {
+      for (u32 y = 2; y < k_size; y += 5) {
+        for (u32 x = 2; x < k_size; x += 5) {
+          Point at;
+          if (!point_at(quad, look, x, y, at)) continue;
+          for (const Picture picture : {Off, Along, Horizon}) {
+            const ref::Dvec3 a = expected(worlds[i], at, picture);
+            const ref::Dvec3 b = expected(by_louder, at, picture);
+            ++asked;
+            if (a.x != b.x || a.y != b.y || a.z != b.z) ++moved;
+          }
+        }
+      }
+    }
+    CHECK(asked > 1500u);
+    CHECK_MESSAGE(moved == 0u, moved << " of " << asked << " answers read the loud half");
   }
   // **The premises, with no device**, on the smooth metal, whose picture is the highlight alone:
   // each light a resolve could take in place of the right one, and how far out it would be.
