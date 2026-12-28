@@ -189,10 +189,9 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   MESSAGE(k_tiles << " bridges of " << clusters << " clusters, the largest " << largest
                   << "; the room holds " << k_room_least << " to " << k_room_most);
   // The room cannot hold them all, so a tile is refused, and it holds any one, so a tile is not. A
-  // refused tile's post needs none of the room: it is the scene's mesh. Both are expected with
-  // room to spare, by an estimate made by reading and not measured (2026-12-27): a bridge is 90 to
-  // 170 clusters with its coarser levels, so 25 of them are about 2,200 to 4,200 against 702, and
-  // the largest is about 170 against 398.
+  // refused tile's post needs none of the room: it is the scene's mesh. Both hold with
+  // room to spare (2026-12-27, MSVC in debug): the 25 are 2,276 clusters with their coarser levels,
+  // against 702, and the largest is 95, against 398.
   REQUIRE(clusters > k_room_most);
   REQUIRE(largest <= k_room_least);
 
@@ -225,8 +224,9 @@ TEST_CASE("engine-view: tiles the mesh room refuses still show what the load mad
   REQUIRE_MESSAGE(exit_code == 0, output);
 
   // The run's own premises, before anything is judged: a record a frame, each with its `world`, a
-  // summary, and the capture of the marker. From there on every line is a CHECK, so the records'
-  // counts, the summary's and the picture's pixels are each looked at whatever the others say.
+  // summary, and the capture of the marker. From there on every line that judges the run is a
+  // CHECK, so the records' counts, the summary's and the picture's pixels are each looked at
+  // whatever the others say; the REQUIREs of `pixel_of` ask this file's own constants alone.
   std::string text;
   REQUIRE(io::read_file(jsonl, text) == io::Status::Ok);
   std::istringstream lines(text);

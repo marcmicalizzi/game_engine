@@ -18,10 +18,10 @@ quarter of its size.
   row, so each tile comes in at the outer ring, passes through the inner one, and is let go.
 
 **It asks one question: does the frame loop allocate nothing over tiles that hand meshes?** The
-answer is not known (2026-12-27: the scene has not been loaded, and reading the code does not settle
-it). It is not a scene for tiles the mesh room refuses: its bridges are an estimated 190 to 260
-clusters in all, which the smallest room holds, so it refuses none. The 25 tiles of
-`refused_tiles_view_tests.cpp` are for that (roadmap W449).
+answer is not known (2026-12-27: the scene loads, and has not been flown; reading the code does not
+settle it). It is not a scene for tiles the mesh room refuses: its bridges are 153 clusters in all,
+the largest 13 (built, 2026-12-27), and the smallest room holds 398, so it refuses none. The 25
+tiles of `refused_tiles_view_tests.cpp`, 2,276 clusters, are for that (roadmap W449).
 
 The path is 40 s at 30 frames a second. The frame loop's rule (`frame_loop_tests.cpp`) is asked of it
 by flying it twice, resampled to 96 frames. The scene is not in that test's list yet; the one run

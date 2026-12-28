@@ -238,9 +238,10 @@ struct PlacementTilesStats {
   // And over every ring, for a frame's record (`FrameWorld.refused_drawn`, `.refused_left_out`):
   // the placements the refused tiles draw all the same — a part of their build, or what they drew
   // before it — and the ones they leave out, which are all of its build for a tile that draws
-  // neither. Two kinds of a refused tile's placements are in neither count: the ones it could draw
-  // but for the pair budget, which withholds it as well (`withheld`), and near ones outside their
-  // band (G205).
+  // neither. The two are not always the whole of a tile's build. In neither count are the ones it
+  // could draw but for the pair budget, which withholds it as well (`withheld`), and the near ones
+  // it holds, outside their band (G205); and a tile that still draws what it drew before counts
+  // that build's, and nothing says the size of the one it waits for.
   u32 mesh_starved_drawn = 0;
   u32 mesh_starved_left_out = 0;
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld
