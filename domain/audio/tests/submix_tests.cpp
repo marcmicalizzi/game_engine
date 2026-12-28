@@ -558,9 +558,8 @@ TEST_CASE("a sample that is not a number costs a low-pass its own frame and no l
   constexpr u32 k_bad = 100;
   const BusLowpass filter = bus_lowpass(500.0f);
   const Vector<f32> noise = lcg_noise(k_frames * 2u, 13, 0.4f);
-  for (const f32 bad :
-       {std::numeric_limits<f32>::quiet_NaN(), std::numeric_limits<f32>::infinity(),
-        -std::numeric_limits<f32>::infinity()}) {
+  for (const f32 bad : {std::numeric_limits<f32>::quiet_NaN(), std::numeric_limits<f32>::infinity(),
+                        -std::numeric_limits<f32>::infinity()}) {
     Vector<f32> runs[3];
     for (u32 pass = 0; pass < 3; ++pass) {
       runs[pass] = noise;
@@ -856,8 +855,8 @@ TEST_CASE("a bus whose channel mapping is no mapping is refused by name") {
 TEST_CASE("a bus tree is refused past 255 buses or for a negative gain or a parented master") {
   Vector<BusDesc> many;
   for (u32 b = 0; b < 255; ++b)
-    many.push_back(BusDesc{"m", b == 0 ? k_no_parent : k_bus_master, 1.0f, false, k_front, false,
-                           0.0f});
+    many.push_back(
+        BusDesc{"m", b == 0 ? k_no_parent : k_bus_master, 1.0f, false, k_front, false, 0.0f});
   u32 bus = 99;
   CHECK(bus_tree_fault(std::span<const BusDesc>(many.data(), many.size()), bus) == BusFault::None);
   many.push_back(BusDesc{"m", k_bus_master, 1.0f, false, k_front, false, 0.0f});
