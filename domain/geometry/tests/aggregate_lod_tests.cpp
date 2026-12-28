@@ -642,12 +642,9 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     h = add(h, lod.mesh.triangles);
     return add(h, lod.mesh.quantized);
   };
-  // Both taken on MSVC, 2026-12-28, when grown parts were held to the source's box (G355): before
-  // it 43 vertices of the crown stood up to 0.284 m outside and 12 of the needles' 0.050. They were
-  // 0x65cb326777c03e90 and 0x3092e4cab79347b8, the builder's from before G351's rule, and are those
-  // again with the hold taken out.
-  constexpr u64 k_crown_bytes = 0x67c8ca7c4f71f152ull;
-  constexpr u64 k_needles_bytes = 0x320f717742117ad9ull;
+  // Both taken on MSVC, 2026-12-27, from the builder as it was before G351's rule.
+  constexpr u64 k_crown_bytes = 0x65cb326777c03e90ull;
+  constexpr u64 k_needles_bytes = 0x3092e4cab79347b8ull;
   Islands crown, needles;
   make_crown(2400, 1.5, 7, crown);
   make_needles(3000, 1.5, 0.2, 0.002, 13, needles);
@@ -667,10 +664,9 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     REQUIRE(lod.aggregate.islands_grown > 0);
     CHECK(lod.aggregate.closed_grown == 0);
     CHECK(lod.aggregate.closed_left == 0);
-    // The moves are added up only where the build was asked: each mesh has a group whose error is
-    // under a sum, and only the asked build knows of it. (The crown has them since G355: a card's
-    // move back into the source's box adds to the sum, and a level's error takes one level's.)
-    CHECK((lod.aggregate.open_short > 0) == bounded);
+    // The moves are added up only where the build was asked: the needles have a group whose error
+    // is under a sum, and only the asked build knows of it.
+    CHECK((lod.aggregate.open_short > 0) == (bounded && !is_crown));
     const u64 bytes = bytes_of(lod);
     std::snprintf(line, sizeof line,
                   "%s: 0x%016llx; %u of %u groups' errors are under the sum of a part's moves",
@@ -678,6 +674,84 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
                   lod.aggregate.open_short, lod.aggregate.groups);
     MESSAGE(line);
     CHECK(bytes == (is_crown ? k_crown_bytes : k_needles_bytes));
+  }
+}
+
+// A crown's cards stand for its leaves and may pass the source's box; every other grown part is
+// held to it (G355; geometry.md, "A grown island stays inside its source"). Both in one mesh: the
+// crown over a floor of closed tiles, 0.55 m wide and 0.6 apart, that is wider than the crown along
+// x and narrower along z. Two tiles paired are one of 0.78 m or more, and a tile of the floor's end
+// has 0.275 m from its centre to the box.
+TEST_CASE("aggregate lod: a crown may pass the source's box and the tiles under it may not") {
+  Islands parts;
+  make_crown(2400, 1.5, 7, parts);
+  const u32 cards = parts.covered.size();
+  const f32 half = 0.275f, thick = 0.05f;
+  for (u32 x = 0; x < 16; ++x) {
+    for (u32 z = 0; z < 4; ++z) {
+      const f32 cx = -4.5f + 0.6f * static_cast<f32>(x), cz = -0.9f + 0.6f * static_cast<f32>(z);
+      const u32 first = parts.positions.size();
+      for (u32 v = 0; v < 8; ++v) {
+        parts.positions.push_back(Vec3{cx + ((v & 1u) != 0 ? half : -half),
+                                       -2.0f + ((v & 2u) != 0 ? thick : 0.0f),
+                                       cz + ((v & 4u) != 0 ? half : -half)});
+        parts.uvs.push_back(Vec2{(v & 1u) != 0 ? 1.0f : 0.0f, (v & 4u) != 0 ? 1.0f : 0.0f});
+      }
+      for (const u32 i : {0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u, 0u, 1u, 5u, 0u, 5u, 4u,
+                          2u, 6u, 7u, 2u, 7u, 3u, 0u, 2u, 3u, 0u, 3u, 1u, 4u, 5u, 7u, 4u, 7u, 6u})
+        parts.indices.push_back(first + i);
+      close_island(parts, first, 0.55 * 0.55);
+    }
+  }
+  ClusterLodMesh lod;
+  REQUIRE(build(parts, lod));
+  Vec3 lo = parts.positions[0], hi = lo;
+  for (const Vec3& p : parts.positions) {
+    lo = Vec3{std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+    hi = Vec3{std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+  }
+  // The vertices outside the box, of the cards and of the tiles, and the tiles' that were moved.
+  u32 card_vertices = 0, tile_vertices = 0, grown_tiles = 0;
+  for (u32 v = 0; v < lod.mesh.vertices.size(); ++v) {
+    const Vec3 p = lod.mesh.vertices[v];
+    const u32 source = lod.mesh.vertex_source[v];
+    const bool outside =
+        p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z;
+    const bool is_card = parts.island_of_vertex[source] < cards;
+    if (outside) ++(is_card ? card_vertices : tile_vertices);
+    if (!is_card && std::abs(p.x - parts.positions[source].x) > 0.075f) ++grown_tiles;
+  }
+  MESSAGE("outside the source's box: " << card_vertices << " vertices of cards and "
+                                       << tile_vertices << " of tiles; " << grown_tiles
+                                       << " of tiles moved");
+  REQUIRE(grown_tiles > 0);
+  CHECK(card_vertices > 0);
+  CHECK(tile_vertices == 0);
+}
+
+// What a card is: near enough flat. The crown's cards are folded along their diagonal, by about 29
+// degrees, which a leaf's card is still, and by 90, which is a corner of something.
+TEST_CASE("aggregate lod: a crown of folded cards is a crown until the fold is a corner") {
+  for (const f32 lift : {0.26f, 1.0f}) {
+    CAPTURE(lift);
+    Islands parts;
+    make_crown(2400, 1.5, 7, parts);
+    for (u32 v = 0; v < parts.positions.size(); v += 4) {
+      const V3 a = of(parts.positions[v]);
+      const V3 n = cross(sub(of(parts.positions[v + 1]), a), sub(of(parts.positions[v + 3]), a));
+      // A corner off the diagonal is half of it away from it, and |n| is the card's area.
+      const f64 h = static_cast<f64>(lift) * std::sqrt(0.5 * norm(n)) / norm(n);
+      for (const u32 q : {1u, 3u}) {
+        Vec3& p = parts.positions[v + q];
+        p = Vec3{static_cast<f32>(static_cast<f64>(p.x) + h * n.x),
+                 static_cast<f32>(static_cast<f64>(p.y) + h * n.y),
+                 static_cast<f32>(static_cast<f64>(p.z) + h * n.z)};
+      }
+    }
+    ClusterLodMesh lod;
+    REQUIRE(build(parts, lod));
+    REQUIRE(lod.aggregate.islands_grown > 0);
+    CHECK((measure_lod_reach(lod).vertices > 0) == (lift < 1.0f));
   }
 }
 

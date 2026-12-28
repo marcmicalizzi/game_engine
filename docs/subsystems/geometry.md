@@ -546,7 +546,7 @@ borders (below) are asked for apart from it, and the two may be asked for togeth
   whose two faces are wound alike comes out a sheet with one. A part wound one way all over keeps
   two triangles on every edge, so this is for parts whose pieces are wound differently.
 - **An open island is as it was**: the same growth and the same error, no group's box and no sum (the
-  source's box bounds it, asked or not: G355, "A grown island stays inside its source"), and a mesh
+  source's box bounds it, asked or not, but for a crown's cards: G355, below), and a mesh
   with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
   holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
   where it was removed before, the group's one error counts the closed parts' sums, and a group that
@@ -557,13 +557,13 @@ borders (below) are asked for apart from it, and the two may be asked for togeth
 a face in another material is enough. Four have 125, 198, 386 and 115 parts and not one closed. Three
 of those are town houses of 5,458 to 21,631 triangles and 10 to 13 materials: none closed in its own
 primitive, none when the primitives are joined by position, none with positions merged to a
-millimetre, and every level with the rule has the triangles, errors and reach it has without it, up
-to 4.1, 1.3 and 8.0 m outside the house. The fifth, a church's roof of 53,737 triangles and 11
-materials, has 6 closed parts of 1,608, 144 triangles in all, and its levels are the same to the
-triangle, 1.9 m outside at the worst. Those distances are from before G355, which holds every part
-to its primitive's box and has not been measured on these five. What kept the houses and the roof
-inside then was `--no-loose-islands`, 0 m outside for all four, whose coarsest cuts are 363, 473,
-406 and 333 triangles where they are 297, 405, 387 and 301. Finding out that a part is open costs
+millimetre, and every level with the rule has the triangles, errors and reach it has without it. The
+fifth, a church's roofs, 55,353 triangles, has 6 closed parts of 1,662, and as many clusters and the
+same coarsest cut with the rule as without. What kept these four from reaching 4.14, 1.71, 9.85 and
+5.69 m outside themselves was not this rule but G355's, which holds every part to its primitive's
+box: 0 m for all four, asked for or not (2026-12-28; the table is in the next section).
+`--no-loose-islands` holds them inside too, and its coarsest cuts are 363, 473, 406 and 373 triangles
+where they are 281, 429, 483 and 356. Finding out that a part is open costs
 little where it is asked for: 19 to 119 ms summed over the parts of three of these files, 2.5 to 6 %
 of their builds (a debug build beside other work, three runs each, so an upper bound).
 
@@ -651,23 +651,48 @@ The bound is a level's and not the build's, so relief can still grow by it again
 A part whose one free axis is askew to its plane gains less than the factor too, so it is short as
 well, and its pair refused where that is under the three quarters.
 
-So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
-source alone would have. **The price is area, and it is counted**: a part given less than the whole
-is one of `cut_short`, and what it is short of goes to `area_lost_m2`. A pairing gives it three
-quarters or more; a regular level's giving back has no such floor. A part that spans the box on
-every axis keeps its own vertices, and what it was to have is all short. No error says any of it.
-And **shape**: a stretched part is not the part scaled,
-and where one axis alone is free it takes the whole of the growth, up to the ratio of the areas; the
-error admits to the move. **Its normals turn with it** (`turn_normals`): a flat part oblique to the
-axes is turned by a stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by
-more at each level that stretches it again. A vertex keeps the product of its stretches, and the
-normal it takes from its source vertex is divided by them, axis by axis. Two things do not follow:
-the tangents an asset brought, and the normals the simplifier weighs a later collapse by, where a
-build gives it any. Nor does a closed part's squeeze onto its group's box (above) turn a normal. A
-closed part held to its group's box (above) is inside this one already,
-and is never fitted. For a part that is open, or closed in a build that did not ask for that rule,
-this is the one bound there is: a house's walls still grow past each other, and no longer past the
-house. The figures the section above gives for builds that did not ask are from before this rule.
+**Loose cards are left alone** (`scattered_cards`): a group of nothing but loose cards that face
+every way, a crown's leaves, is not fitted to any box, in a pairing or in a giving back, and builds
+the bytes it built before the rule. Three reasons. A crown's coarse cut is what a far forest looks
+like, and that look is not changed by a rule about buildings: the tests' crown, fitted, kept 0.83 of
+its silhouette at its coarsest cut where it keeps 0.96. The silhouette test counts what is covered
+outside the source's outline in a cut's favour, so 0.96 is itself flattering and is no measure to
+tune a fit by. And a crown's cards stand for a volume of leaves, whose area and silhouette are what
+is to hold, and not each card's place. What marks such a group is read from its triangles alone: at
+least eight islands (`k_aggregate_islands`), every one free, with an open edge, no closed part's and
+near enough flat (`k_card_flat`: two equal halves folded by up to 45 degrees), and facings that fill
+a volume. That last is 27 times the determinant of the area-weighted mean of *n n*ᵀ over the group,
+1 where the cards face every way alike and 0 where all the facings lie in one plane, and has to be
+0.25 (`k_cards_scatter`). Having many free open islands does not mark one: a building's boards and
+panels have them too, and with that alone 443 to 2,545 vertices of the four buildings below were
+outside again. Nor does it do to ask it of each part: on the church's roofs flat pieces that face
+every way stand among others in 13 groups, up to 88 % of a group, and with those let go 189 vertices
+were outside. **Its limits**: a crown whose groups hold a twig, a closed card or a leaf bent further
+is fitted like anything else, and flat loose panels facing every way with nothing among them would
+not be. An honest measure of a crown's outline, and a fit of a whole set of cards at once, are owed
+(G361).
+
+So no vertex a build makes is outside the source, exactly, but for such cards, and without them the
+grid of a mesh is the one its source alone would have. **The price is area, and it is counted**: a
+part given less than the whole is one of `cut_short`, and what it is short of goes to `area_lost_m2`.
+A pairing gives it three quarters or more; a regular level's giving back has no such floor. A part
+that spans the box on every axis keeps its own vertices, and what it was to have is all short. No
+error says any of it. And **shape**: a stretched part is not the part scaled, and where one axis
+alone is free it takes the whole of the growth, up to the ratio of the areas; the error admits to the
+move. A closed part held to its group's box (above) is inside this one already, and is never fitted.
+For a part that is open, or closed in a build that did not ask for that rule, this is the one bound
+there is: a house's walls still grow past each other, and no longer past the house. The figures the
+section above gives for builds that did not ask are from before this rule.
+
+**Its normals turn with it** (`turn_normals`): a flat part oblique to the axes is turned by a
+stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by more at each level
+that stretches it again. A vertex keeps the product of its stretches, and the normal it takes from
+its source vertex is divided by them, axis by axis. Three kinds are left as they were. *The tangents
+an asset brought*: a tangent only turns the detail of a normal map and not the shading normal, on a
+part far enough away to be stretched. *The normals the simplifier weighs a later collapse by*, where
+a build gives it any: they choose which edge goes and are never drawn. *Those of a closed part
+squeezed onto its group's box* (above): that rule is off unless it is asked for, and waits on the
+pictures that decide whether it stays so.
 
 **What moves.** An island that fits takes the same operations in the same order, so a mesh with no
 corner outside has the bytes it had. Which meshes those are is known only by building them, so the
@@ -685,8 +710,8 @@ the same two keys for any container already built, against the box of the whole 
 the grid ought to span. A mesh of several primitives can so count fewer in `stats` than in `build`.
 A vertex is counted once for each cluster that names it. In `build` a generated mesh reads 0, its
 generator building its own levels; in `stats` it reads what its authored levels do, impostor cards
-among them, which no island rule made. An import built with the rule reads 0 in `build`; one built
-before it reads in `stats` how far it had gone.
+among them, which no island rule made. An import built with the rule reads 0 in `build` unless it has
+a crown's loose cards; one built before it reads in `stats` how far it had gone.
 
 Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
 every group the rule was tried on; `cut_short`, the parts given less than their area; and
@@ -708,18 +733,25 @@ after. *Grid* is the step of the mesh's one position grid; *coarsest* the triang
 | house of 21,631 | 4,294 | 9.85 m | 0 | 0.374 to 0.298 | 387 to 483 | 1 | 2 | 0.8 m² |
 | church roofs | 1,927 | 5.69 m | 0 | 0.974 to 0.884 | 377 to 356 | 0 | 4 | 2.8 m² |
 
-Their cuts at 3 to 1,000 m draw the area they drew to within half a hundredth of the source's, and
-the root pages stay at one. The third house's coarsest form is a quarter larger; why was not looked
-into. The builds took 2 to 6 % more time and one 3 % less, beside other work.
+Their cuts at 3 to 1,000 m draw the area they drew to within a quarter of a hundredth of the source's,
+and the root pages stay at one. The builds took 2 to 6 % more time and one 3 % less, beside other work.
 
-**What it costs a crown.** The tests' crown of 2,400 loose cards keeps all its area at every cut, and
-its silhouette falls at the last two: 0.93 of the finest's at 38 triangles of 4,800 and **0.83 at the
-coarsest, 20**, where it was 0.96 or more. Moved back inside the box, the few large cards that are
-left overlap. Over 75 triangles it is 0.99 or more. That is past the 0.85 the test asks for.
+**Why two coarsest forms grew.** A part's levels end where one cluster is left, whatever is in it, so
+its coarsest form is the count its last level happened to have, and another pairing moves where that
+falls. The third house's 96 triangles are four of its materials: 24, 28 and 49 more and 5 fewer. The
+49 are a group of 180 triangles in two clusters that the regular simplifier took to 87 in one, an end,
+where before 103 in four went on to 38; the 24 are of the one pair the box refused, its survivor having
+room for 27.7 of 39.2 m², 0.71 and under the three quarters. The second house's 24 are the same kind,
+10 of them from its one refused pair, at 0.55. No group of the four ends because its simplification
+was refused, and with rule 4 out the two are 459 and 419: it is not a fit turned away that would have
+gone in.
 
-**What is not established** (2026-12-28): what it does to the coarse levels of a real imported tree,
-whose outermost leaves are the parts it moves in; what any of it looks like; how much larger a far
-forest's meshes get.
+**What it costs a pile.** The tests' 1,200 loose stones are closed, so they are fitted, and at their
+worst cut keep 89 % of their silhouette where they kept 99, with all of their area: the last few,
+moved back inside the box, overlap.
+
+**What is not established** (2026-12-28): whether a real imported tree's groups are the loose cards
+that are left alone, or hold enough else to be fitted; what any of it looks like.
 
 ### A group simplified to nothing
 
@@ -858,8 +890,9 @@ alone the one number the importer measured from the part's mask: no generator, a
 in any decision about a triangle. A group that is one connected surface has at most one island
 and is built exactly as before, error included. A heightfield (`up`) is never read for islands.
 An opaque pile gets what a crown gets: the test's 1,200 separate octahedra lose no stone whose
-covered size is over the cut's error and keep 99 % of their silhouette at every cut (96 % and all of
-their area with their closed parts bounded, above; the test asks for 85).
+covered size is over the cut's error and keep all of their area and 89 % of their silhouette at every
+cut, held to their source's box as they are ("A grown island stays inside its source", above; the
+test asks for 85).
 
 **What moved.** Every imported mesh's cache key, and no version: `cluster_cache_key` mixes the
 rule in when it is on, as it mixes a heightfield's `up`, so an entry an import made before the
@@ -956,7 +989,9 @@ whose own never exceeds its parent's and whose parent's never exceeds the geomet
 the geometric error where a card was removed; a tenth of the triangles at 100 m under the foliage
 threshold with 95 % of the area; and the words carried through `merge_cluster_lod` beside a part
 that has none); the crown and the needles held to one hash of their bytes each, whether or not the
-build was asked to bound closed parts, of which they have none; and
+build was asked to bound closed parts, of which they have none; the crown over a floor of closed
+tiles, whose cards pass the mesh's box and whose tiles do not; the crown with its cards folded by 29
+degrees, a crown still, and by 90, which is not; and
 `measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
 image, and with a mask that keeps nothing. `closed_parts_tests.cpp`, which asks for
 the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle

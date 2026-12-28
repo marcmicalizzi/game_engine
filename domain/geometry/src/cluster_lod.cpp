@@ -1101,10 +1101,72 @@ f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
   return reached;
 }
 
+// How flat an open island has to be to be a card, and how evenly a group's cards have to face every
+// way. See `scattered_cards`.
+constexpr f64 k_card_flat = 0.75;
+constexpr f64 k_cards_scatter = 0.25;
+
+// Whether the group is **loose cards that face every way** and nothing else (G355; geometry.md,
+// "Loose cards are left alone"): a crown's leaves, which stand for a volume and are not held to
+// the source's box. That takes `k_aggregate_islands` islands at least, every one of them free, with
+// an edge of its own, not a closed part's and near enough flat, and facings that fill a volume: of
+// the area-weighted mean of n n^T, whose trace is 1, 27 times the determinant is 1 where they face
+// every way alike and 0 where the facings lie in one plane, as those of a building's four walls do
+// and a wall's boards. The sign of a facing is not read, so how a card is wound does not matter,
+// and neither does how the mesh is turned.
+bool scattered_cards(const clodMesh& mesh, const std::vector<unsigned int>& indices,
+                     const IslandSet& set) {
+  if (set.islands.size() < k_aggregate_islands) return false;
+  for (const Island& island : set.islands)
+    if (!island.free || !island.open || island.closed) return false;
+  // Per island, the sum of area * n n^T: xx, yy, zz, xy, xz, yz. Its trace is the island's area.
+  struct Facing {
+    f64 m[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  };
+  std::vector<Facing> facing(set.islands.size());
+  for (size_t t = 0; t < set.of_triangle.size(); ++t) {
+    f64 p[3][3];
+    for (size_t k = 0; k < 3; ++k)
+      corner_of(mesh, indices[t * 3 + k], p[k]);
+    const f64 e[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+    const f64 f[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+    const f64 n[3] = {e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2],
+                      e[0] * f[1] - e[1] * f[0]};
+    const f64 twice = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(twice > 0.0)) continue;
+    const f64 w = 0.5 / twice;
+    f64* m = facing[set.of_triangle[t]].m;
+    m[0] += w * n[0] * n[0];
+    m[1] += w * n[1] * n[1];
+    m[2] += w * n[2] * n[2];
+    m[3] += w * n[0] * n[1];
+    m[4] += w * n[0] * n[2];
+    m[5] += w * n[1] * n[2];
+  }
+  f64 sum[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  for (const Facing& of : facing) {
+    const f64* m = of.m;
+    const f64 trace = m[0] + m[1] + m[2];
+    // Over the trace squared, 1 for a flat island and (1 + cos^2) / 2 for two equal halves folded
+    // by that angle. One of no area is none of either.
+    const f64 squares =
+        m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + 2.0 * (m[3] * m[3] + m[4] * m[4] + m[5] * m[5]);
+    if (squares < k_card_flat * trace * trace) return false;
+    for (size_t k = 0; k < 6; ++k)
+      sum[k] += m[k];
+  }
+  const f64 area = sum[0] + sum[1] + sum[2];
+  const f64 det = sum[0] * (sum[1] * sum[2] - sum[5] * sum[5]) -
+                  sum[3] * (sum[3] * sum[2] - sum[5] * sum[4]) +
+                  sum[4] * (sum[3] * sum[5] - sum[1] * sum[4]);
+  return area > 0.0 && 27.0 * det >= k_cards_scatter * area * area * area;
+}
+
 // Grows the islands of `triangles` whose entry of `growth` says so: each of their corners becomes
 // a **new vertex** behind the mesh's, at its position scaled about its island's centre, and
-// `triangles` names the copies. Both callers have fitted every one of them into a box, the source's
-// (`fit_in_source`) or its group's (`hold_in_box`). A copy stands for the corner it was made from
+// `triangles` names the copies. Both callers have fitted them into a box, the source's
+// (`fit_in_source`) or a closed one's group's (`hold_in_box`), but for the islands of a group of
+// loose cards (`scattered_cards`). A copy stands for the corner it was made from
 // (`pool.origin` names the source vertex at the root of the chain), whose attribute record and tags
 // it keeps, and two corners of one island at one position are one position still (`remap`). The
 // pool takes the source's arrays over the first time anything grows. Returns the vertices added,
@@ -1286,9 +1348,10 @@ f64 hold_in_box(const clodMesh& mesh, const std::vector<unsigned int>& indices,
 // **A kept island that is closed** grows only inside the box of the group (`hold_in_box`), and the
 // error counts it for the sum of every move its corners have made since the source and not for
 // this one alone. A pair whose closed survivor would be left with under `k_island_area_kept` of
-// the area of both is left as it was, both drawn. A kept island that is open, a leaf card, grows
-// inside the source's box alone (`fit_in_source`), and counts for this level's move; its pair is
-// left by the same measure, and what it is given short of the pair's area is counted.
+// the area of both is left as it was, both drawn. Any other kept island grows inside the source's
+// box alone (`fit_in_source`), and counts for this level's move; its pair is left by the same
+// measure, and what it is given short of the pair's area is counted. In a group of nothing but
+// loose cards that face every way, a crown's leaves (`scattered_cards`), no box holds it.
 std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
                                              const std::vector<unsigned int>& indices,
                                              std::vector<unsigned char>& locks,
@@ -1339,6 +1402,7 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
   f64 area_lost = 0.0;
   IslandTriangles of;  // read only for an island that grows, and made for the first
   GroupHold hold;      // the same, of a closed one
+  const bool cards = scattered_cards(mesh, indices, set);
   for (size_t i = 0; i + 1 < order.size(); i += 2) {
     const u32 a = order[i].island, b = order[i + 1].island;
     const u32 kept = set.islands[a].area >= set.islands[b].area ? a : b;
@@ -1363,7 +1427,8 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
         ++closed_count;
       } else {
         fitted.moved = moved;
-        const f64 reached = fit_in_source(mesh, pool.source, indices, of, kept, both, fitted);
+        const f64 reached =
+            cards ? both : fit_in_source(mesh, pool.source, indices, of, kept, both, fitted);
         if (reached < k_island_area_kept * both) {
           ++pairs_left;
           continue;
@@ -1438,7 +1503,8 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
 // islands of that kind lost whole. The result's error takes the farthest a corner moved.
 // An island that stands for a closed part of the source (`Island::closed`) is left out of all of
 // it, though a level may have flattened it into a sheet with an edge of its own: this growth is
-// bounded by the source's box alone (`fit_in_source`), and a closed part's by its group's.
+// bounded by the source's box alone (`fit_in_source`), and for a crown's cards by nothing
+// (`scattered_cards`), and a closed part's by its group's.
 // Returns the covered size of the largest island it removed for being gutted (0: none), which the
 // caller's error admits to.
 f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsigned int>& indices,
@@ -1567,6 +1633,7 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
   }
   u32 restored = 0;
   IslandTriangles of;  // of the result, and made for the first island that grows
+  const bool cards = scattered_cards(mesh, indices, set);
   for (size_t id = 0; id < count; ++id) {
     const Island& island = set.islands[id];
     if (!part(id) || !(area[id] > 0.0)) continue;
@@ -1579,8 +1646,9 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
     // There is no pair here to leave as it was: the simplifier has taken the area already, and an
     // island short of room is given back what fits.
     if (of.start.empty()) of = triangles_by_island(island_of, count);
-    const f64 reached =
-        fit_in_source(mesh, pool.source, result, of, static_cast<u32>(id), wanted, growth[id]);
+    const f64 reached = cards ? wanted
+                              : fit_in_source(mesh, pool.source, result, of, static_cast<u32>(id),
+                                              wanted, growth[id]);
     if (reached < wanted) {
       ++stats.cut_short;
       stats.area_lost += wanted - reached;
@@ -2518,8 +2586,8 @@ namespace {
 // source"). The attributes come from the source vertex each vertex stands for, which is the part as
 // it was. A length on an axis that is scaled by s scales the normal's component there by 1 / s,
 // against the others; the octahedral record is of a direction, so it needs no unit normal. The
-// tangent an asset brought, if any, is left as it was. Multiplications alone, so the same bytes
-// everywhere.
+// tangent an asset brought, if any, is left as it was. No library call but a correctly rounded
+// square root, so the same bytes everywhere.
 void turn_normals(ClusterMesh& mesh, const std::vector<TurnedVertex>& turned) noexcept {
   for (const TurnedVertex& t : turned) {
     u32& packed = mesh.attributes[t.vertex].normal_oct;

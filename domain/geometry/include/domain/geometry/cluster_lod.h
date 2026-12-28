@@ -137,8 +137,9 @@ struct ClusterLodOptions {
   // (roadmap T147). With this set, a group whose free islands the
   // regular simplifier cannot halve, or halves by halving each card, is coarsened **by islands**:
   // one of each neighbouring pair removed whole, the other grown until it covers the area of both,
-  // or as much of it as the source's box has room for (new vertices, each standing for the corner
-  // it was copied from: geometry.md, "A grown island stays inside its source"), and the level's
+  // or as much of it as the source's box has room for, unless the group is a crown's loose cards
+  // (new vertices, each standing for the corner it was copied from: geometry.md, "A grown island
+  // stays inside its source"), and the level's
   // error the **covered size** of what it removed: the side of the square whose area is the most
   // the island can cover on a screen (geometry.md, "What the eye loses when an island goes"), which
   // for a compact island is near its width and for a twig or a needle far under its length; and any
