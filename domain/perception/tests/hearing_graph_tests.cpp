@@ -143,8 +143,8 @@ TEST_CASE("perception: in an open field the loss follows the spreading law") {
   const Vec3 to = graph.node(last)->centroid;
   Vector<Heard> distant;
   const Listener far_listener[1] = {listener_at(graph, 9, to)};
-  REQUIRE(
-      hearing.resolve(graph, sound_at(from, 8000, 1'000'000), far_listener, distant).heard == 1u);
+  REQUIRE(hearing.resolve(graph, sound_at(from, 8000, 1'000'000), far_listener, distant).heard ==
+          1u);
   const f64 straight_m = static_cast<f64>(distance_cm(to_cm(from), to_cm(to))) / 100.0;
   const f64 far_law = 8000.0 - 2000.0 * std::log10(straight_m);
   CHECK(straight_m > 190.0);
