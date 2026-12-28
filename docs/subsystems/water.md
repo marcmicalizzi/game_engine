@@ -814,8 +814,8 @@ requires none of the three, so `systems/water/CMakeLists.txt` lists the first fi
 2026-12-27; not yet built with one of them off). Every preset that builds the water builds all
 three, the `*-no-ecs` ones included, and has the cases; `msvc-minimal` and `linux-clang-minimal`
 build no water. No preset has the water on and one of the three off, so that build is configured
-by hand, with `-DENGINE_WITH_WIND_FIELD=OFF` for one; with the terrain or the sky off the tests stop
-compiling at `reflect_scene_tests.cpp` until its helpers stand outside their guard (T472).
+by hand, with `-DENGINE_WITH_WIND_FIELD=OFF` for one; the commands for the terrain and the sky are
+under "The water without the capabilities its tests link", below (T472).
 
 R151's GPU case (`tests/resolve_class_water_tests.cpp`) draws the shore test's basin with the
 resolve split by pixel class ([renderer](renderer.md#the-resolve-by-pixel-class)): under `modules`
@@ -877,7 +877,7 @@ water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=OFF -DENGINE_WITH_SCATTER
 water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=OFF
 ```
 
-They prove a build and not a run: by reading, the cases that load `content/test-scenes/wind-street` (`wind_street_tests.cpp`, `early_variant_tests.cpp`) fail with `terrain` or `sky` off, because that scene names the dunes and a sky and its read is refused.
+They prove a build and not a run. The cases that read `content/test-scenes/wind-street` are not compiled with `terrain` or `sky` off (T508, "The wind street's cases" above), because its read is refused there.
 
 ## Not yet
 
