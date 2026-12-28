@@ -1183,6 +1183,40 @@ TEST_CASE("gi cache key: the shell's word holds the reach in whole metres and th
   CHECK(gi_shell_base(0u) == 0u);
 }
 
+// R561: every window is taken by exactly one thread, whatever the size and the stride, and a wave's
+// 32 windows are 4 by 8 of the picture where the row is a whole number of them.
+TEST_CASE("gi cache key: the windows in blocks are the windows, each once") {
+  const struct {
+    u32 width, height;
+  } sizes[] = {{1920, 1080}, {960, 540}, {853, 479}, {128, 96}, {33, 17}, {7, 5}, {1, 1}};
+  for (const auto& size : sizes) {
+    for (const u32 stride : {1u, 2u, 3u, 5u, 8u, 64u}) {
+      const u32 windows = (size.width * size.height + stride - 1u) / stride;
+      std::vector<u8> taken(windows, 0);
+      u32 bad = 0;
+      for (u32 t = 0; t < windows; ++t) {
+        const u32 w = gi_window_tiled(t, size.width, size.height, stride);
+        if (w >= windows || taken[w] != 0) {
+          ++bad;
+        } else {
+          taken[w] = 1;
+        }
+      }
+      CHECK(bad == 0u);
+      // The dispatch's spare threads, up to a workgroup, stay past the last window.
+      for (u32 t = windows; t < windows + k_gi_workgroup; ++t) {
+        CHECK(gi_window_tiled(t, size.width, size.height, stride) >= windows);
+      }
+    }
+  }
+  const u32 pitch = 1920u / 3u;
+  for (u32 lane = 0; lane < 32u; ++lane) {
+    const u32 w = gi_window_tiled(32u * 5u + lane, 1920u, 1080u, 3u);
+    CHECK(w / pitch == lane / 4u);
+    CHECK(w % pitch == 5u * 4u + lane % 4u);
+  }
+}
+
 // R171's fifth leg: the guide (gi_cache.h, "the guide"; the shader's gi_guide.slang).
 TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles") {
   CHECK(k_gi_guide_bytes == 800u);

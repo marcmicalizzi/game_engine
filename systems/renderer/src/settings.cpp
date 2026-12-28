@@ -1007,6 +1007,11 @@ tunables::Bool gi_shell_clip{
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
     "that holds the geometry round the eye (false: they run to the scene's end) (renderer.md, "
     "Indirect light, Stage 8; read at load)"};
+tunables::Bool gi_tile_windows{
+    "renderer.gi.tile_windows", false,
+    "The bounce's sample pass takes the picture's windows in blocks of 4 by 8, a wave a block, "
+    "instead of along a row: the same samples, nearer each other (renderer.md, Indirect light, The "
+    "windows in blocks; read at load)"};
 tunables::Bool gi_shell_first{
     "renderer.gi.shell_first", true,
     "The directions round the eye are the sample pass's first threads, so their long rays run "
@@ -1546,6 +1551,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
+  out.gi_tile_windows = gi_tile_windows.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());
   out.gi_cut_m = static_cast<f32>(gi_cut_m.get());
   // More than one view needs the cull pass: every view's draw reads its own run of the visible

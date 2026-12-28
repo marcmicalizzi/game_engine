@@ -48,6 +48,7 @@ static const uint k_gi_step_count = 2u;  // the fold counts what it keeps (the f
 // gfx::k_gi_step_hold (R171's fifth leg): the memory holds at today's history in this fold.
 static const uint k_gi_step_hold = 4u;
 static const uint k_gi_step_bounce_mask = 8u;  // gfx::k_gi_step_bounce_mask (G268)
+static const uint k_gi_step_tiles = 16u;       // gfx::k_gi_step_tiles (R561)
 static const uint k_gi_ray_mask_bounce = 4u;   // gfx::k_ray_mask_bounce
 // gfx::k_gi_stat_let_go, k_gi_stat_followed, k_gi_stat_guided: the header's last three words.
 static const uint k_gi_stat_let_go = 13u;
@@ -708,6 +709,27 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
     if (guided != 0u) header[k_gi_stat_guided].add(guided);
   }
 }
+
+// gfx::gi_window_tiled (R561), the same arithmetic: the window thread `t` takes under
+// `renderer.gi.tile_windows`, 4 windows by 8 rows to a wave of 32, each window once. The threads
+// past the last window (the dispatch is whole workgroups) stay past it.
+uint gi_window_tiled(uint t, uint width, uint height, uint stride) {
+  const uint windows = (width * height + stride - 1u) / stride;
+  const uint pitch = max((width + stride / 2u) / stride, 1u);
+  const uint across = pitch / 4u;
+  if (across == 0u) return t;
+  const uint down = windows / pitch / 8u;
+  if (t < across * down * 32u) {
+    const uint block = t / 32u;
+    const uint lane = t % 32u;
+    return ((block / across) * 8u + lane / 4u) * pitch + (block % across) * 4u + lane % 4u;
+  }
+  const uint left = t - across * down * 32u;
+  const uint spare = pitch - across * 4u;
+  if (left < spare * down * 8u) return (left / spare) * pitch + across * 4u + left % spare;
+  return down * 8u * pitch + (left - spare * down * 8u);
+}
+
 // **Stage 4: a sample round the eye** (`ResolveParams::gi_shell_rays`; renderer.md, "Indirect
 // light", "Stage 4"). Direction `i` of the frame's stratified sphere (`gi_shell_direction`, turned
 // by the cache's frame count) is traced from the view's eye, unless the view's frustum covers it —
@@ -820,6 +842,9 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       return;
     }
     if (shell_first) t -= shell_end;
+  }
+  if ((g_push.gi_step_flags & k_gi_step_tiles) != 0u) {
+    t = gi_window_tiled(t, params->width, params->height, params->gi_stride);
   }
   gi_sample_pixel(params, t);
 }

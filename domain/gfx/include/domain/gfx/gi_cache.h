@@ -744,6 +744,9 @@ inline constexpr u32 k_gi_step_hold = 4u;
 // they pass the field-kind casters near the eye; set only with `k_field_caster_sun_only` in the
 // same frame's top-level records (renderer.sward.caster_sun_only).
 inline constexpr u32 k_gi_step_bounce_mask = 8u;
+// R561: the sample pass's threads take their windows in blocks (`gi_window_tiled`,
+// `renderer.gi.tile_windows`).
+inline constexpr u32 k_gi_step_tiles = 16u;
 inline constexpr u32 k_gi_memory_hold_frames = 48;
 
 // **The sample pass with its terms out** (R431; `renderer.gi.diagnose`;
@@ -936,6 +939,32 @@ constexpr u32 gi_shell_base(u32 count) noexcept {
   return (count + k_gi_workgroup - 1) / k_gi_workgroup * k_gi_workgroup;
 }
 inline constexpr u32 k_gi_shell_first = 1u << 24;
+// **R561: the windows in blocks** (`renderer.gi.tile_windows`; renderer.md, "Indirect light", "The
+// windows in blocks"; gi_update.slang's `gi_window_tiled`, the same arithmetic). A window is
+// `stride` pixels of one row, so the 32 threads of a wave, taken in order, sample a strip one pixel
+// high and 32 strides long. This is the window thread `t` takes instead: a wave holds a block of 4
+// windows by 8 rows, whose surfaces, cells and rays' origins lie nearer each other. The windows no
+// whole block holds (a remainder of columns, then of rows) follow in order. It maps the windows'
+// numbers onto themselves one to one, whatever the size and the stride, and everything a sample is
+// drawn from is its window's number and never its thread's, so the frame's samples are the same
+// ones. A row that is no whole number of windows leans a block by the remainder a row.
+constexpr u32 gi_window_tiled(u32 t, u32 width, u32 height, u32 stride) noexcept {
+  const u32 windows = (width * height + stride - 1u) / stride;
+  const u32 nearest = (width + stride / 2u) / stride;
+  const u32 pitch = nearest < 1u ? 1u : nearest;
+  const u32 across = pitch / 4u;
+  if (across == 0u) return t;
+  const u32 down = windows / pitch / 8u;
+  if (t < across * down * 32u) {
+    const u32 block = t / 32u;
+    const u32 lane = t % 32u;
+    return ((block / across) * 8u + lane / 4u) * pitch + (block % across) * 4u + lane % 4u;
+  }
+  const u32 left = t - across * down * 32u;
+  const u32 spare = pitch - across * 4u;
+  if (left < spare * down * 8u) return (left / spare) * pitch + across * 4u + left % spare;
+  return down * 8u * pitch + (left - spare * down * 8u);
+}
 // Columns of the grid for `count` directions: about sqrt(pi * count), so a cell's width in
 // longitude at the equator (2 pi / columns) is about its height (2 / rows radians).
 inline u32 gi_shell_columns(u32 count) noexcept {

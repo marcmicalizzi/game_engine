@@ -8156,8 +8156,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               bindless.bind(cb, gfx::BindPoint::Compute);
               if (last_step) timer.begin(cb, "gi sample");
               for (u32 v = 0; v < views; ++v) {
-                const gfx::GiStepPush push{view_frames[v].resolve_address, step,
-                                           sward_gi_step_flags(tlas_references)};  // G268
+                const gfx::GiStepPush push{
+                    view_frames[v].resolve_address, step,
+                    sward_gi_step_flags(tlas_references) |  // G268
+                        (resolved_.gi_tile_windows ? gfx::k_gi_step_tiles : 0u)};
                 cb.push_constants(pipelines.gi_sample.layout, gfx::ShaderStage::Compute, 0,
                                   sizeof(push), &push);
                 const u64 pixels = u64{view_frames[v].width} * view_frames[v].height;
