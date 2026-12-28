@@ -102,7 +102,9 @@ So an event's cost is the regions inside its budget, at most the cap, and never 
 | `listeners/256` | 13 | 9.03 µs |
 | `listeners/4096` | 13 | 153.5 µs |
 
-About 0.2 µs a region settled and 35 ns a listener. **The cost follows the budget and not the world**: the same event in 64 and in 144 tiles settles the same 13 regions in 4.05 and 4.11 µs (the 16-tile world is smaller than the budget and settles 11). The hot types are `Listener` (32 bytes) and `Heard` (16), in the size table. The frontier is a binary heap in a `Vector` kept between events, so a flood allocates nothing once its scratch has the graph's length and the heap has held its longest frontier. Nothing here has a budget in the frame yet, since no host calls it; at the cap of 256 a flood is about 50 µs by the rate above, which is the figure to hold a tick's sounds against when one does.
+`msvc-release` on the desktop's i9-10980XE, 2026-12-28, was not quiet either (others at 97 % of the CPU at the start and 90 % at the end; upper bounds): `budget` 1.11, 3.84, 10.71 and 20.07 µs, `world` 5.20, 5.24 and 5.83 µs, `listeners` 3.05, 11.87 and 195.7 µs, in the table's order.
+
+By the table, about 0.2 µs a region settled and 35 ns a listener. **The cost follows the budget and not the world**: the same event in 64 and in 144 tiles settles the same 13 regions in 4.05 and 4.11 µs (the 16-tile world is smaller than the budget and settles 11). The hot types are `Listener` (32 bytes) and `Heard` (16), in the size table. The frontier is a binary heap in a `Vector` kept between events, so a flood allocates nothing once its scratch has the graph's length and the heap has held its longest frontier. Nothing here has a budget in the frame yet, since no host calls it; at the cap of 256 a flood is about 50 µs by the rate above, which is the figure to hold a tick's sounds against when one does.
 
 ## Not yet
 
