@@ -256,19 +256,18 @@ TEST_CASE("gi windows: the setting reaches the sample step's flags and no other 
   }
 }
 
-// The function's statements from the line holding `signature` to its closing brace, without
-// comments and blanks and with C++'s name for the type turned into Slang's. Empty where the
-// signature is not found once.
-static std::string statements_of(const std::vector<std::string>& lines,
-                                 const std::string& signature) {
+// The function from the line holding `opening` to its closing brace, its signature with it, without
+// comments and blanks, with C++'s name for the type turned into Slang's and with the two words of a
+// C++ signature that Slang has no use for left out. Empty where the opening is not found once.
+static std::string function_text(const std::vector<std::string>& lines,
+                                 const std::string& opening) {
   std::string out;
   u32 found = 0;
   bool inside = false;
   for (const std::string& line : lines) {
-    if (line.find(signature) != std::string::npos) {
+    if (line.find(opening) != std::string::npos) {
       ++found;
       inside = true;
-      continue;
     }
     if (!inside) continue;
     if (line == "}") {
@@ -281,6 +280,10 @@ static std::string statements_of(const std::vector<std::string>& lines,
     for (const char c : code) {
       if (c != ' ') out += c;
     }
+  }
+  for (const std::string word : {"constexpr", "noexcept"}) {
+    const std::size_t at = out.find(word);
+    if (at < out.find('{')) out.erase(at, word.size());  // the signature's, never the body's
   }
   return found == 1u && !inside ? out : std::string();
 }
@@ -301,9 +304,10 @@ TEST_CASE("gi windows: the shader's order and its flag are the header's") {
     return;
   }
   const std::vector<std::string> shader_lines = read_lines(update);
-  const std::string shader_order = statements_of(shader_lines, "uint gi_window_tiled(uint t, ");
-  const std::string header_order =
-      statements_of(read_lines(header), "constexpr u32 gi_window_tiled(u32 t, ");
+  // The parameters are compared with the statements: `width` and `height` changed about in one list
+  // alone leave every statement as it was and the order wrong.
+  const std::string shader_order = function_text(shader_lines, "uint gi_window_tiled(");
+  const std::string header_order = function_text(read_lines(header), "u32 gi_window_tiled(");
   CHECK_FALSE(shader_order.empty());
   CHECK(shader_order == header_order);
 
