@@ -31,6 +31,7 @@
 #include <core/base/types.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace engine::gfx {
@@ -260,7 +261,8 @@ inline constexpr u32 k_gi_stat_words = 8;
 inline constexpr u32 k_gi_stat_rays = 0;         // rays the sample pass traced (the budget's count)
 inline constexpr u32 k_gi_stat_samples = 1;      // stride pixels with a surface
 inline constexpr u32 k_gi_stat_young = 2;        // ... whose own cell was young
-inline constexpr u32 k_gi_stat_dropped = 3;      // inserts that found the bucket full
+// Inserts that found the bucket full, and hits past the split's list (none: `gi_hit_capacity`).
+inline constexpr u32 k_gi_stat_dropped = 3;
 inline constexpr u32 k_gi_stat_cells = 4;        // cells holding a key after the fold
 inline constexpr u32 k_gi_stat_young_cells = 5;  // ... of them young
 inline constexpr u32 k_gi_stat_evicted = 6;      // stale cells the fold freed for a full bucket
@@ -1081,8 +1083,37 @@ struct GiHitListHeader {
   u32 pad[10] = {};
 };
 static_assert(sizeof(GiHitListHeader) == 64);
-inline constexpr u32 k_gi_hit_bytes = 48;        // gi_split.slang's rows, 16 bytes each
-inline constexpr u32 k_gi_step_view_shift = 24;  // the view, in `GiStepPush`'s flags
+// gi_split.slang reads it as words, `k_gi_list_*`.
+static_assert(offsetof(GiHitListHeader, hits) == 3 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, capacity) == 4 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, block_bytes) == 5 * sizeof(u32));
+// One hit, as gi_split.slang stores it: five rows of four words, `gi_hit_store` and `gi_hit_load`.
+struct GiHitRecord {
+  f32 dir[3];      // row 0
+  f32 t;
+  f32 origin[3];   // row 1
+  u32 pixel;       // x | y << 16
+  f32 bary[2];     // row 2
+  u32 geometry;
+  u32 instance_id;
+  f32 base;        // row 3: the harmonics' luminance the sample is a ratio to
+  f32 counts;      // the guide's weight
+  u32 guide;       // the guide's offset in 32-byte steps | its bin << 24 | foliage << 31
+  u32 primitive;
+  u32 slots[4];    // row 4: the ladder's cells
+};
+static_assert(sizeof(GiHitRecord) == 80);
+static_assert(offsetof(GiHitRecord, t) == 3 * 4 && offsetof(GiHitRecord, origin) == 4 * 4);
+static_assert(offsetof(GiHitRecord, pixel) == 7 * 4 && offsetof(GiHitRecord, bary) == 8 * 4);
+static_assert(offsetof(GiHitRecord, geometry) == 10 * 4);
+static_assert(offsetof(GiHitRecord, instance_id) == 11 * 4);
+static_assert(offsetof(GiHitRecord, base) == 12 * 4 && offsetof(GiHitRecord, counts) == 13 * 4);
+static_assert(offsetof(GiHitRecord, guide) == 14 * 4);
+static_assert(offsetof(GiHitRecord, primitive) == 15 * 4);
+static_assert(offsetof(GiHitRecord, slots) == 16 * 4);
+inline constexpr u32 k_gi_hit_bytes = sizeof(GiHitRecord);
+// The view, in the top byte of `GiStepPush`'s flags: written every frame, the split on or off.
+inline constexpr u32 k_gi_step_view_shift = 24;
 // The hits a view's block holds: every ray a step may trace, over every view (the trickle's half
 // rounded up to its stride, and the young half with the directions round the eye), so none is
 // dropped however the views share them.

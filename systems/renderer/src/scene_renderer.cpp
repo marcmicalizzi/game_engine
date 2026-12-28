@@ -1167,11 +1167,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
   //   whether the load asked for them or not, since a game may switch them in play (R496).
   // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
+  // - 1, the bounce's hits (`renderer.gi.split`): one zone, every view's dispatch in it.
   // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
-                              : 65 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
+                              : 65 + 16 * (views - 1) + 4 + 1 + 1 + k_max_frame_steps +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
@@ -1400,7 +1401,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     }
     // Where the cache lies, so a flight's level can be read beside it (R331).
     ENGINE_LOG_INFO(log_renderer, "gi cache made", log::field("cells", u64{gi_count_}),
-                    log::field("bytes", gi_cache_.size), log::field("address", gi_cache_.address),
+                    log::field("bytes", gi_cache_.size),
+                    log::field("hit_list_bytes",
+                               resolved_.gi_split ? gi_cache_.size - gi_hit_block_at(0) : u64{0}),
+                    log::field("address", gi_cache_.address),
                     log::field("pad_bytes", resolved_.gi_cache_pad_bytes));
     gi_reset_ = true;
     // The crowns' priors (stage 7): each mesh's own shade, from its own leaves, once.
@@ -8201,6 +8205,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               [&](gfx::PassBuilder& b) {
                 gi_reads(b);
                 b.read(rg_gi, gfx::Access::IndirectRead);
+                b.read(rg_gi, gfx::Access::ComputeRead);  // the list, behind the trace's writes
                 b.write(rg_gi, gfx::Access::ComputeReadWrite);  // last: the fold's barrier
               },
               [&, step, last_step](gfx::CommandList cb, gfx::RenderGraph&) {

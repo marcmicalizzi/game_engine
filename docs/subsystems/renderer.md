@@ -4181,17 +4181,26 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   each other. The samples are the same ones, since all a sample is drawn from is its window's
   number; what still follows the threads' order is which keys a full bucket keeps and, with
   `renderer.gi.young_rays`, who gets the last of the young half (R500), as in any two runs.
-  **The bounce in two passes** (`renderer.gi.split`, off; `gi_split.slang`): `gi sample` stops at a
-  ray's hit and appends 48 bytes to a list behind the guides, and `gi hits`, dispatched indirectly,
-  lights them a thread a hit, so a lane whose ray escaped does not wait for one that is shading. The
-  list holds every ray a step may trace, so none is dropped. The trickle and the young ray go round
-  one loop, and a young ray is asked for by a pixel whose **own** cell is young, which is not quite
-  who asked before: the picture is not the one-pass form's to the byte.
+  **The bounce in two passes** (R564, `renderer.gi.split`, off; `gi_split.slang`): `gi sample` stops at a
+  ray's hit and appends it to a list behind the guides, and `gi hits`, dispatched indirectly, lights
+  them a thread a hit, so a lane whose ray escaped does not wait for one that is shading: 6.57 to 3.75
+  ms where 62 % of the rays escape, and 3.88 to 4.20, dearer, in a room where 8 % do. The
+  samples, who asks for a young ray and the light are the one-pass form's, and the record is exact
+  (`gfx::GiHitRecord`, 80 bytes), so the picture is that form's to the byte. The list holds every ray
+  a step may trace, 152.7 MiB a view at the default `renderer.gi.rays_per_frame`, whatever the
+  resolution, because the cache's buffer outlives a resize; the load's `gi cache made` line says its
+  bytes, and a hit past it would count in `dropped`. The view's number is the push flags' top byte,
+  written with the split off too. It knows today's young rule and no other: R542's `young_hash` is
+  not supported beside it.
   **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one`): the
-  face and the corner are drawn by the weights the full read blends with, up to three times where
-  the corner has no cell, then the point's own. Sent up a level on the first empty corner instead,
-  the village's dim room stood 6 % brighter, since the coarse cells hold its lit window; with the
-  redraws it is under 1 %. The three settings together, 1920x1080 on an RTX 4070 Laptop:
+  face and the corner are drawn by the weights the full read blends with, up to three times where the
+  corner has no cell, then the point's own. **It is a cheaper read and a biased one**, a look to be
+  judged against its cost. Two cells of equal weight, one whole and one with a tenth of the samples
+  that read it whole, both of light 1, under a coarser cell of light 4: the full read gives the thin
+  cell its share by its samples and answers 1.25; the one probe meets it half the time, sends nine
+  tenths of that up, and answers 2.35 on average. A cell with no sample folded is no cell to it:
+  whether one made this frame stands when a hit asks is the threads' order (R500's kind), and counting
+  it as found made two runs of one program differ. The settings one at a time and together:
   [the bounce in two passes](../experiments/bounce-two-passes-2026-12-28.md).
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the

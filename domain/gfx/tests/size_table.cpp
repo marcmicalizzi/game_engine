@@ -367,6 +367,7 @@ ENGINE_EXPECT_SIZE(32, 4, gfx::GiCell);
 ENGINE_EXPECT_SIZE(800, 4, gfx::GiGuide);
 // The head of the bounce's list of hits, behind the guides in the same buffer (gi_split.slang).
 ENGINE_EXPECT_SIZE(64, 4, gfx::GiHitListHeader);
+ENGINE_EXPECT_SIZE(80, 4, gfx::GiHitRecord);
 
 // The shore's record (S97; water.md, "The shore"), mirrored by water.slang's WaterShore. 64 since
 // S94: the swash's run-up, period, drain, slope, tide, wave height, foam and shore widths, and the

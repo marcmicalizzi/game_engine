@@ -78,6 +78,8 @@ static const uint k_gi_out_shell = 16u;
 // walk it replaces leaves the program.
 static const uint k_gi_hit_read_one = 32u;
 bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
+// The shell's test, for gi_split.slang too: the word is read in this file alone.
+bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
 
 // What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
 // all of them where it escapes, a half where it hits, a quarter where it hits within
@@ -183,6 +185,9 @@ float gi_read_one(ResolveParams* params, float3 position, uint level, uint level
           int64_t3(terrain_floor_div(at.x, size), terrain_floor_div(at.y, size),
                    terrain_floor_div(at.z, size));
       slot = gi_find(params->gi_cells, params->gi_count, gi_hash(cell, l, face));
+      // One a ray of this frame made, with no sample folded yet, is no cell: whether it stands
+      // when the hit asks is the threads' order.
+      if (gi_samples(params->gi_cells, params->gi_count, slot) == 0u) slot = k_gi_no_slot;
     }
     if (slot == k_gi_no_slot) continue;
     uint samples;
@@ -940,7 +945,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       uint rays = 0u;
       // R431: with the term out these threads run empty and the dispatch, the windows' threads and
       // the young half's budget are what they were; the program loses one call of the bounce.
-      if (!gi_term_out(k_gi_out_shell) && t - shell_base < params->gi_shell_rays) {
+      if (gi_shell_in() && t - shell_base < params->gi_shell_rays) {
         rays = gi_shell_sample(params, t - shell_base, hit, near, kept);
       }
       const uint traced = WaveActiveSum(rays);

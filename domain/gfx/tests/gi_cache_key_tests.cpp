@@ -1217,6 +1217,33 @@ TEST_CASE("gi cache key: the windows in blocks are the windows, each once") {
   }
 }
 
+// The split's list (gi_cache.h, "The bounce in two passes"): one view's block holds the most hits
+// that view can append in a step were every ray of it to hit. With young rays a half of the budget
+// strides over the views and the other half is the young pixels' and the shell's, a hit a direction
+// at most; without them the stride takes the budget less the shell's cost.
+TEST_CASE("gi cache key: the split's list holds every hit a step can append") {
+  const struct { u32 width, height; } sizes[] = {{1, 1}, {7, 3}, {640, 360}, {1920, 1080}, {3840, 2160}};
+  for (const auto& size : sizes) {
+    for (const u32 views : {1u, 2u, 4u}) {
+      for (const u32 rays : {1u, 2u, 3u, 1000u, 65537u, 2000000u}) {
+        for (const u32 wanted : {0u, 1u, 512u, 100000u}) {
+          const u64 pixels = u64{size.width} * size.height;
+          const u64 half = rays - rays / 2;
+          const u64 shell = std::min<u64>(wanted, half / 2 / (gi_shell_ray_cost(1) * views));
+          const u64 cost = gi_shell_ray_cost(static_cast<u32>(shell)) * views;
+          const u32 trickle = gi_trickle_stride(pixels * views, rays);
+          const u32 whole = gi_stride(pixels * views, rays - cost);
+          const u64 with_young = (pixels + trickle - 1) / trickle + (half - cost) + shell;
+          const u64 without = (pixels + whole - 1) / whole + shell;
+          CHECK(with_young <= gi_hit_capacity(rays));
+          CHECK(without <= gi_hit_capacity(rays));
+        }
+      }
+    }
+  }
+  CHECK(gi_hit_block_bytes(1000u) == 64u + 2024u * 80u);
+}
+
 // R171's fifth leg: the guide (gi_cache.h, "the guide"; the shader's gi_guide.slang).
 TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles") {
   CHECK(k_gi_guide_bytes == 800u);

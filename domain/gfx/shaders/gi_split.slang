@@ -4,10 +4,9 @@
 //                  here, one that hits is counted there and appended to a list. The trickle and the
 //                  young ray go round one loop, so the program holds the bounce once for both.
 //   gi_shade_main  a thread a hit, dispatched indirectly: its light into the same cells.
-// What is sampled and how a hit is lit stay gi_update.slang's, but for who asks for a young ray
-// (`gi_split_window`). A scene with terrain layers takes gi_split_terrain.slang.
+// What is sampled, who asks for a young ray and how a hit is lit stay gi_update.slang's. A scene with
+// terrain layers takes gi_split_terrain.slang.
 #define GI_SPLIT 1
-#define GI_HIT_PACKED 1  // 48 bytes a hit; without it 80, every value exact
 #include "gi_update.slang"
 
 // ---- the list ----------------------------------------------------------------------------------
@@ -33,10 +32,9 @@ uint* gi_list(ResolveParams* params) {
   return (uint*)(first + uint64_t(view) * uint64_t(((uint*)first)[k_gi_list_block]));
 }
 
-// What a hit's light needs, and where it goes. 80 bytes exact: every value the inline form had, so
-// a frame drawn through the list can be compared with one that was not.
-// `GI_HIT_PACKED` is 48: the direction in 32 bits, the barycentrics in 32, the ray's length and
-// the sample's weight as halves, and no origin.
+// What a hit's light needs, and where it goes: gfx::GiHitRecord, 80 bytes, every value the one-pass
+// form had, so the picture is that form's to the byte. The rows below are written and read by hand;
+// gi_cache.h pins each field's word.
 struct GiHitRecord {
   float3 dir;
   float t;
@@ -53,67 +51,20 @@ struct GiHitRecord {
 };
 static const uint k_gi_hit_no_guide = 0xffffffu;
 
-uint gi_pack_dir(float3 d) {
-  const float3 a = d / (abs(d.x) + abs(d.y) + abs(d.z));
-  float2 p = a.xy;
-  if (a.z < 0.0) p = (1.0 - abs(a.yx)) * select(a.xy >= 0.0, float2(1.0), float2(-1.0));
-  const int2 q = int2(round(clamp(p, -1.0, 1.0) * 32767.0));
-  return (uint(q.x) & 0xffffu) | (uint(q.y) << 16);
-}
-float3 gi_unpack_dir(uint v) {
-  const float2 p = float2(int2(int(v << 16) >> 16, int(v) >> 16)) * (1.0 / 32767.0);
-  float3 d = float3(p, 1.0 - abs(p.x) - abs(p.y));
-  const float under = max(-d.z, 0.0);
-  d.x += d.x >= 0.0 ? -under : under;
-  d.y += d.y >= 0.0 ? -under : under;
-  return normalize(d);
-}
-
-#ifdef GI_HIT_PACKED
-static const uint k_gi_hit_rows = 3u;
-#else
 static const uint k_gi_hit_rows = 5u;
-#endif
 
 void gi_hit_store(uint4* rows, uint at, GiHitRecord r) {
   uint4* row = rows + at * k_gi_hit_rows;
-#ifdef GI_HIT_PACKED
-  const uint2 b = uint2(saturate(r.bary) * 65535.0 + 0.5);
-  row[0] = uint4(gi_pack_dir(r.dir), b.x | (b.y << 16), asuint(r.base),
-                 f32tof16(min(r.t, 65504.0)) | (f32tof16(min(r.counts, 65504.0)) << 16));
-  row[1] = uint4(r.geometry, (r.instance_id & 0xffffffu) | (r.primitive << 24), r.pixel, r.guide);
-  row[2] = r.slots;
-#else
   row[0] = uint4(asuint(r.dir), asuint(r.t));
   row[1] = uint4(asuint(r.origin), r.pixel);
   row[2] = uint4(asuint(r.bary), r.geometry, r.instance_id);
   row[3] = uint4(asuint(r.base), asuint(r.counts), r.guide, r.primitive);
   row[4] = r.slots;
-#endif
 }
 
 GiHitRecord gi_hit_load(uint4* rows, uint at) {
   uint4* row = rows + at * k_gi_hit_rows;
   GiHitRecord r;
-#ifdef GI_HIT_PACKED
-  const uint4 a = row[0];
-  const uint4 b = row[1];
-  r.dir = gi_unpack_dir(a.x);
-  r.bary = float2(a.y & 0xffffu, a.y >> 16) * (1.0 / 65535.0);
-  r.base = asfloat(a.z);
-  r.t = f16tof32(a.w & 0xffffu);
-  r.counts = f16tof32(a.w >> 16);
-  r.geometry = b.x;
-  r.instance_id = b.y & 0xffffffu;
-  r.primitive = b.y >> 24;
-  r.pixel = b.z;
-  r.guide = b.w;
-  // A point far back along the ray stands for its origin: `surface_at` asks only which side of the
-  // triangle's plane it is on. 10,000 km against a frame a few across is an angle under a
-  // thousandth.
-  r.origin = r.dir * -1e7;
-  r.slots = row[2];
-#else
   r.dir = asfloat(row[0].xyz);
   r.t = asfloat(row[0].w);
   r.origin = asfloat(row[1].xyz);
@@ -126,7 +77,6 @@ GiHitRecord gi_hit_load(uint4* rows, uint at) {
   r.guide = row[3].z;
   r.primitive = row[3].w;
   r.slots = row[4];
-#endif
   return r;
 }
 
@@ -174,15 +124,19 @@ void gi_append_hit(ResolveParams* params) {
   if (g_gi_deferred && at < capacity) {
     gi_hit_store((uint4*)(uint64_t(list) + k_gi_list_header_bytes), at, g_gi_record);
   }
+  // The list holds every ray a step may trace (gfx::gi_hit_capacity), so this counts nothing; were
+  // the arithmetic wrong the frame's `dropped` would say so.
+  const uint lost = WaveActiveCountBits(g_gi_deferred && at >= capacity);
+  if (WaveIsFirstLane() && lost != 0u) {
+    ((Atomic<uint>*)params->gi_cells)[k_gi_stat_dropped].add(lost);
+  }
   g_gi_deferred = false;
 }
 
 // ---- the rays ----------------------------------------------------------------------------------
 
-// gi_sample_pixel's two samples round one loop. **Who asks for the second**: that function rebuilds
-// a second pixel in every thread to learn whether its cell is young. The first round has just
-// learned it of its own pixel's cell, and the two pixels are drawn alike, so as many windows ask one
-// way as the other; most waves then have no second round.
+// gi_sample_pixel's two samples round one loop, by its own rules: the second asks where its own
+// pixel's cell is young.
 void gi_split_window(ResolveParams* params, uint t) {
   const uint pixels = params->width * params->height;
   const uint stride = params->gi_stride;
@@ -198,8 +152,17 @@ void gi_split_window(ResolveParams* params, uint t) {
     InstanceDesc instance = (InstanceDesc)0;
     float crown = -1.0;
     const uint2 p = uint2(index % params->width, index / params->width);
-    bool want = index < pixels && (round == 0u || young_own);
+    bool want = index < pixels;
     if (want) want = gi_pixel_surface(params, p, s, instance, crown);
+    if (want && round != 0u) {  // gi_sample_pixel's rule: the second pixel's own cell
+      const uint level =
+          gi_young_level(gi_level(length(s.position - params->camera.xyz), params->gi_cell_scale),
+                         crown > 0.0);
+      const uint slot = gi_find(params->gi_cells, params->gi_count,
+                                gi_cell_hash(params, s, level, crown > 0.0));
+      want = gi_samples(params->gi_cells, params->gi_count, slot) <
+             k_gi_young * (crown > 0.0 ? k_gi_crown_weight : 1u);
+    }
     if (round == 0u) {
       trickle = want;
     } else {
@@ -236,7 +199,7 @@ void gi_shell_thread(ResolveParams* params, uint i) {
   bool near = false;
   bool kept = false;
   uint rays = 0u;
-  if (i < params->gi_shell_rays && !gi_term_out(k_gi_out_shell)) {
+  if (i < params->gi_shell_rays && gi_shell_in()) {
     rays = gi_shell_sample(params, i, hit, near, kept);
   }
   gi_append_hit(params);
