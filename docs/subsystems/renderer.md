@@ -3522,7 +3522,7 @@ ray may have left another. That fault is R541's, and no scene file's ground can 
 `wet_reference_scene_tests.cpp` (`systems/water`) holds that a whole film leaves nothing for the switch
 to move, on a card, and first with no device that what it would move could be seen.
 
-**The horizon in a rough highlight** (roadmap R539, stage 1b, 2026-12-27; written, not built, not drawn).
+**The horizon in a rough highlight** (roadmap R539, stage 1b, 2026-12-28; built, not drawn).
 The light along the lobe is still a cosine lobe's, so a metal of roughness 0.2 to 0.6 in shade shows a
 horizon far too soft. At `horizon`, constant 458 at 2, `highlight_horizon_ambient` stands where
 `highlight_ambient` does: the ground's radiance and the sky's, mixed by the share of the lobe above the
@@ -3546,9 +3546,9 @@ the doubles, both against the lobe summed), `highlight_resolve_tests.cpp` (the r
 `brdf_reference.h` with the switch both ways, on a card), `highlight_fade_tests.cpp` (the same either
 side of the end of R71's fade under a map, on a card with ray queries), and the pipelines' words in
 `scene_pipeline_list_tests.cpp`; for the horizon `highlight_horizon_twin_tests.cpp` (the f32 form against
-the double) and, on a card, `highlight_horizon_resolve_tests.cpp`, neither run yet. **Not here yet**: the
-open direction of a material's relief, the generator's darkening of hollows turned off, and the sun
-missing a deep crease.
+the double) and, for a card, not run yet, `highlight_horizon_resolve_tests.cpp` and a case by R540's.
+**Not here yet**: the open direction of a material's relief, the generator's darkening of hollows turned
+off, and the sun missing a deep crease.
 
 ## Indirect light: the world-space cache
 
@@ -5665,7 +5665,7 @@ R469's `gfx::k_spec_scene_coat` (469) is one more on the pipelines 270 goes on, 
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
 | 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above) |
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
-| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (`off`), 1 on every resolve pipeline and class at `along_lobe` (R458, 2026-12-24) and 2 at `horizon` (R539, not built yet; [above](#the-indirect-highlights-own-occlusion)) |
+| 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (`off`), 1 on every resolve pipeline and class at `along_lobe` (R458, 2026-12-24) and 2 at `horizon` (R539, not drawn yet; [above](#the-indirect-highlights-own-occlusion)) |
 | 461 | `gfx::k_spec_scene_lamp_maps` | `lamp_shadow_map.slang` | a spot lamp's own map, `renderer.shadow.lamp_maps` (0, off), on the untraced modules and every class of theirs (R461, not yet drawn on a card) |
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |

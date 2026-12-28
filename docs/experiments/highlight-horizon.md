@@ -1,7 +1,7 @@
 # A rough metal in shade: the horizon in its highlight
 
-Roadmap R539, stages 1a and 1b (2026-12-27). **Read, derived and summed; the overlap widened by two ramps
-chosen; written into the resolve behind a setting that is off, and neither built nor drawn yet.** A sum of
+Roadmap R539, stages 1a and 1b (2026-12-28). **Read, derived and summed; the overlap widened by two ramps
+chosen; built into the resolve with MSVC behind a setting that is off, and not drawn yet.** A sum of
 the engine's own lobe and three closed forms, with three treatments of the rough end and three forms that
 know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is from the sum, and
 [the form the resolve draws](#the-form-chosen) is taken from those tables. How the shader has it is
@@ -433,7 +433,7 @@ What it costs:
 **What it decides.** The form goes into the resolve as value 2 of the constant 458
 (`renderer.ambient.highlight` at `horizon`), behind that setting and **off by default**, at
 the primary surface alone, with the sky read along the lobe. Pictures decide whether it is ever on: no card
-has drawn it, stage 1b is written and not built, and the tables that choose it are MSVC's alone, not yet
+has drawn it, stage 1b is built with MSVC alone, and the tables that choose it are MSVC's alone, not yet
 printed by GCC or Clang. A traced hit and a clear coat follow it. A ray
 carried further for metals is R71's glossy stage. In single precision the form needs care beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
@@ -453,8 +453,8 @@ degrees and cannot see it:
 
 ### The form in single precision
 
-Stage 1b, written 2026-12-27; not compiled and not run, so every number here is arithmetic or a bar set in
-a case. The shader is `domain/gfx/shaders/highlight_horizon.slang` and its twin on the CPU
+Stage 1b, written 2026-12-27, built with MSVC and its cases with no device green 2026-12-28; no card has run
+it. The shader is `domain/gfx/shaders/highlight_horizon.slang` and its twin on the CPU
 `domain/gfx/include/domain/gfx/highlight_horizon.h`, the same operations in the same order.
 
 **What it is asked in.** Five numbers of the surface (`HighlightHorizonFrame`): n·v; the length of the view
@@ -482,9 +482,40 @@ opposed. So a level floor is all sky and a level ceiling all ground, exactly.
 **What holds it.** `highlight_horizon_twin_tests.cpp`, with no device, against the double: 28 points with
 their figures, the table's grid at six F0s with n·v 0.999 beside it, tilts to 0.003 degrees from level, up
 along the mirror, both ends of both ramps, both ends of alpha, level both ways, and the frame made from a
-normal, a view and up. The bars are the ones above. `highlight_horizon_resolve_tests.cpp`, for a card: the
-resolve to 2 of 255 of the reference on a wall that reflects the horizon and on a floor that must not, and
-its bytes at 0 the ones of a pipeline that names no constant.
+normal, a view and up. The bars are the ones above, and the worst errors found (msvc-debug, 2026-12-28) are
+1.5e-6 at the 28 points, 4.8e-7 over the grid's 22,464, 2.2e-7 over 12,096 by tilts near level, 2.1e-7 over
+5,184 along the mirror, 1.6e-7 over 126 frames made from vectors, and none exactly level. At 0.003 degrees
+either side of level the answer is within 2.6e-4 of the level one. With |Q|² off both sides of the second
+guard the case of the guards is red by 1, twice, and no other is.
+
+`highlight_horizon_resolve_tests.cpp`, for a card: the resolve to 2 of 255 of the reference on a wall that
+reflects the horizon and on a floor that must not, and its bytes at 0 the ones of a pipeline that names no
+constant. Three cases, each with its premises worked out first with no device:
+
+- *Under the stand-in's sky.* The choice moves the wall's smooth metal by up to 80 of 255 from `off` and 68
+  from `along_lobe`, the floor's by 0 and 29; a map moves the rough metal by at least 7 and 30.
+- *With half, three quarters and a quarter of the three channels let through by the bounce's cache.* A
+  resolve that left that gain out would be out by at least 25 on the wall and 57 on the floor, on every
+  metal without a map.
+- *Under a frame's sky*, a table made up for the case with its ground, its harmonics and a night. On the wall
+  the lobe looks under the horizon at 209 of 423 points. The horizon's picture is up to 113 from `off` and 117
+  from `along_lobe` there, 43 and 39 on the floor; at least 8 and 42 from the stand-in's two colours; up to 9
+  from one with no night; and up to 33 on the wall from a table read under the horizon, where the case has put
+  a loud light.
+
+`wet_reference_scene_tests.cpp` in `systems/water` has the film's: under a whole film of water the switch
+from `off` to `horizon` must change no pixel, and on the same ground with no film it must move the highlight
+the way the references say. It is drawn at midsummer's midnight at 60 degrees north, the sun 6.6 degrees under
+the horizon ahead of the eye. Under the stand-in's sky it would show nothing: every reflection off level
+ground is sky, and that sky is one radiance, the ambient's own. At the twilight what a wrong exchange would
+leave is at least 0.0071 of a filmed pixel's blue, over 3,970 pixels, where half floats could hide 0.001.
+
+**What it costs in code** (msvc-debug's SPIR-V, before and after): the two largest modules,
+`visibility_resolve_rt_water_terrain_stochastic` 8,565,236 to 8,591,052 bytes and
+`visibility_resolve_rt_water_terrain` 8,150,256 to 8,167,456, 0.3 and 0.2 per cent, and as much more in every
+module of the family whether the setting is on or not. Their compiles' peaks, 2,832 and 2,640 MiB, are where
+they were; `visibility_resolve_water_terrain_march`'s went from 1,478 to 1,510, still under the 1,536 at which
+a compile takes the shader pool.
 
 **The light it mixes.** The ground is the frame's one radiance for the lower half, and the sky one radiance
 over the whole lobe: the frame's sky table read along R458's direction, or at the horizon under that
@@ -517,11 +548,8 @@ light alone, a wall the horizon band's, and a surface turned to the sun the glow
 radiance there is no difference from F0 0.2 up. Blending the sky's side alone towards a wider read would
 keep a level floor whole. It is a later look, to be weighed with pictures, and is not built.
 
-**What is owed**: the build on three compilers; the twin's case seen red with |Q|² (`qq`) off
-**both** sides of the second guard, since off the right side alone the left still has it; the
-sizes of the resolve's modules before and after; the card case; the cost; and the pictures. No case covers
-`horizon` under a frame's sky (its table's read and its ground, the branch every scene with a sky runs),
-under a film of water, or with a bounce gain other than 1, and each of the three is owed.
+**What is owed**: the build and the tables with Clang and GCC; every case above that draws, on a card; the
+cost; and the pictures.
 
 ## Not found
 
