@@ -761,7 +761,7 @@ these are what its next rows start from.
 - **No light leaked through a wall's thickness** in the 14 flight pictures and three stills of
   each traced setting; nothing here is lit by a lamp or a fire, so a local light's leak was not
   exercised. That is R463's fixture, three plain rooms and one lamp (`gi_leak_tests.cpp`, built
-  2026-12-28, its drawn cases not yet run on a card): by the cache's key a wall's own two sides are apart, and the floors
+  and drawn 2026-12-28, one mode from 6 m red and open): by the cache's key a wall's own two sides are apart, and the floors
   either side of a wall 0.2 m thick should share light past 25 m from the eye, where both rooms are
   seen and the bounce's hits are lit by lamps: a prediction, not seen on a card, and R487's to mend
   ([renderer](renderer.md#r463-two-rooms-and-one-key)).

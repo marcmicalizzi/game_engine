@@ -596,6 +596,11 @@ struct RoomLight {
   f64 reference_worst = 0.0;
   f64 direct = 0.0;  // the reference's mean with no bounce
   f64 seeds_apart = 0.0;
+  // Printed and never checked (`say_what_parts_them`).
+  u32 differ = 0;      // the pixels whose two pictures are not the same number
+  u32 over = 0;        // the pixels past their own allowance
+  f64 brighter = 0.0;  // the light of the pixels it is above nothing in, summed
+  f64 darker = 0.0;    // and of those it is below nothing in
 };
 
 // **The bound.** A pixel may show as much of the lamp as the reference does at the worse of two
@@ -619,6 +624,10 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
     out.reference_worst = std::max(out.reference_worst, reference);
     out.direct += truth.direct[p];
     out.seeds_apart += truth.seeds_apart[p];
+    if (std::fabs(light) > 0.0) ++out.differ;
+    if (std::fabs(light) > allowed) ++out.over;
+    out.brighter += std::max(light, 0.0);
+    out.darker += std::min(light, 0.0);
     if (std::fabs(light) / allowed > out.worst) {
       out.worst = std::fabs(light) / allowed;
       out.worst_light = light;
@@ -636,6 +645,62 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
 std::string room_name(u32 room) {
   if (room == k_room_a) return "the lit room";
   return room == k_room_b ? "the room beside it" : "the room above it";
+}
+
+// **What parts two pictures of a dark room, in the mode whose rays follow what the cache learned**
+// (printed; nothing here is checked). With the guide on, a sample's direction is drawn from its
+// cell's shares, so the smallest change of a share can send a ray elsewhere, and two pictures of one
+// room are then two estimates of the same light: the pairing that takes the paths' own noise to
+// zero in every other mode is gone, and a pixel's difference may be that noise and no lamp's light.
+// Two more pictures tell the two apart:
+//
+//   - *the lamp down once more*. Any pixel that differs differs by the order the card's threads
+//     arrive alone, and no bound on one pixel of a pair can be met here for any scene.
+//   - *the lamp twice as bright*. A lamp's light is in proportion to it, so of light that came
+//     through a wall the second step (once to twice) is the first (down to once) over again, pixel
+//     by pixel: a likeness of 1. Of two steps that are noise, the likeness is about -1/2, which is
+//     what the picture they share gives two independent differences.
+void say_what_parts_them(const gfx::Device& device, const std::string& gltf, const RoomView& view,
+                         const std::string& mode_name, const Seen& seen, const Truth& truth,
+                         const std::vector<f64>& lit, const std::vector<f64>& down) {
+  std::vector<f64> again, twice;
+  for (const bool on : {true, false}) {
+    Rig rig;
+    if (!rig.build(device, gltf, on ? k_lit * 2.0f : k_out, false) ||
+        !rig.light_after(look(view), k_frames, on ? twice : again)) {
+      MESSAGE("what parts the two pictures is not said: " << rig.error);
+      return;
+    }
+  }
+  for (u32 room = k_room_b; room <= k_room_c; ++room) {
+    if ((view.dark_rooms & (1u << room)) == 0u) continue;
+    const auto say = [&](const std::string& pair, const std::vector<f64>& a,
+                         const std::vector<f64>& b) {
+      const RoomLight r = light_in(room, seen, truth, a, b);
+      MESSAGE(view.name << ", " << mode_name << ", " << room_name(room) << ", " << pair << ": "
+                        << r.differ << " of " << r.pixels << " pixels differ, " << r.over
+                        << " past their allowance, the worst " << r.worst << " of it; brighter by "
+                        << r.brighter << " in all and darker by " << r.darker << ", " << r.mean
+                        << " in the mean");
+    };
+    say("the lamp lit against down", lit, down);
+    say("the lamp down against down again", again, down);
+    say("the lamp twice as bright against lit", twice, lit);
+    f64 both = 0.0, first = 0.0, second = 0.0;
+    for (u32 p = 0; p < k_pixels; ++p) {
+      if (seen.room[p] != room) continue;
+      const f64 once = lit[p] - down[p];
+      const f64 more = twice[p] - lit[p];
+      both += once * more;
+      first += once * once;
+      second += more * more;
+    }
+    const f64 scale = std::sqrt(first * second);
+    MESSAGE(view.name << ", " << mode_name << ", " << room_name(room)
+                      << ": the likeness of the two steps "
+                      << (scale > 0.0 ? both / scale : 0.0)
+                      << " (1 for a lamp's light, about -0.5 for noise, 0 where a step is nothing)");
+  }
 }
 
 // One mode at one view: the lamp's light in the rooms it cannot reach, held to the reference.
@@ -710,6 +775,8 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     CHECK(std::fabs(r.mean) <= r.allowed);
     CHECK(r.worst <= 1.0);
   }
+  if (std::string(mode.levers) == "true" && view.dark_rooms != 0u)
+    say_what_parts_them(device, gltf, view, mode_name, seen, truth, lit, down);
 }
 
 // The reference itself finds the dark rooms dark, or its difference would be the bound's own hole:

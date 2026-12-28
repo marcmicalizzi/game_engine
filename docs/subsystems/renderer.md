@@ -5367,8 +5367,8 @@ scene's variant, which the slot's cache already held, and loaded in 70 s.
 
 ### R463: two rooms and one key
 
-*Built 2026-12-28 with MSVC and Clang 18 in debug and GCC 13 in release; the cases that need no device
-pass. The leak below is predicted from the key and not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
+*Built and drawn 2026-12-28 (RTX 5090): the shader's key is the header's, and of the pictures one mode
+from 6 m is red, below. The leak predicted here for coarser cells is not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
 **The floors either side of a partition can**, and the ceilings, and the walls square to it: they
 face one way, only the partition's thickness parts them, and nothing in the key knows of a room. At
 the default `renderer.gi.cell_scale`, by the surface's distance from the eye:
@@ -5388,9 +5388,8 @@ the rooms would cross the same way.
 
 **What holds it.** The table: `gi cache key: a partition's two sides are apart, ...`
 (`domain/gfx/tests/gi_cache_key_tests.cpp`, no device), which reads `gi_cache.h`; the shader's key is
-held to that header by value (`gi key probe: ...`, not yet run on a card). The picture:
-`gi leak: ...` (`systems/renderer/tests/gi_leak_tests.cpp`, its two drawn cases not yet run on a
-card), a lamp-lit room, one beside it behind 0.32 m and one above, in every mode,
+held to that header by value (`gi key probe: ...`). The picture:
+`gi leak: ...` (`systems/renderer/tests/gi_leak_tests.cpp`), a lamp-lit room, one beside it behind 0.32 m and one above, in every mode,
 the lamp's light in the dark rooms held to the reference path tracer's at two seeds:
 from 6 m, and in a closed room under cells wider than the wall, where the
 reading says none crosses. It draws with `renderer.gi.cache_mib` at 1024 and `renderer.gi.young_rays`
@@ -5401,6 +5400,20 @@ it says some does, with the hits lit and shadowed; those two pictures, under the
 R487, which mends the key or the read. Off, the sky alone and the bounce without lamps bring none of the lamp's light to any cell.
 `unshadowed` lights hits through walls by its definition, and there the case asks that the light be
 seen.
+
+**The red, and what it is read as** (2026-12-28, open). From 6 m, with the measured read, the memory
+and the guide on, a dark room's mean is within its allowance (2.4e-6 of 1.0e-4 beside, -5.1e-7 of
+7.3e-5 above) and its worst pixel is not (13.6 and 45.6 times over); every other mode is green. The
+code offers the lamp's light no way across: every surface there is at level 0, the read's widest cell
+is 0.2 m against 0.32 m of wall, the guide holds shares by direction and no light, and the memory
+passes on only how long a point's own cells remember. What the guide does take away is the *pairing*:
+it draws a sample's direction from what its cell learned, so one unit's change in one sum sends later
+rays elsewhere, and the picture with the lamp and the one without become two estimates of the dark
+room's own light, about 2 to 6 % apart at the worst pixel, where the bound allows about 0.1 %. So the
+bound on one pixel is likely no measure of a leak in that mode, though the bound on the mean is. This
+is read from the code and not shown: the case now prints, in that mode, the lamp down drawn twice and
+the lamp twice as bright, which tell noise from light. No bound is changed. What first parts the two
+pictures is not known.
 
 ## The sun's day
 
