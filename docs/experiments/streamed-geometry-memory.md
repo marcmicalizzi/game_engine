@@ -33,7 +33,13 @@ With the ray tracing chain each vertex of a slot takes twelve bytes more and eac
 
 ## The fixture
 
-`page_pool_tests.cpp` makes 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target, in memory and with no device. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's. They are arithmetic over the page table, so no state of the machine is in them:
+`page_pool_tests.cpp` makes 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target, in memory and with no device. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's. They are arithmetic over the page table, so no state of the machine is in them, and the test reaches each a second way:
+
+- **the slots**: a patch is one cluster in a page of its own and the field is nine pages, so 2,048 + 9 = 2,057;
+- **a slot**: the most vertices and the most triangles any page of the field has, 6,260 and 9,153, at 14 and 4 bytes each;
+- **the whole streams**: 2,048 patches of 25 vertices and 32 triangles, 478 bytes each, and the field's pages, 45,456 vertices and 65,431 triangles with every level of detail: 978,944 + 898,108.
+
+Where the builder cuts the field, the nine pages and what the fullest holds, is a build's result and not arithmetic; the test holds the count by itself.
 
 | | rasterized | traced |
 |---|---|---|
@@ -42,7 +48,7 @@ With the ray tracing chain each vertex of a slot takes twelve bytes more and eac
 | the pool at a quarter budget, 2,049 slots | 254,592,348 B | 464,776,719 B |
 | the streams uploaded whole | 1,877,052 B | 3,429,825 B |
 
-The 2,049 meshes make 2,057 pages, 2,049 of them pinned, so **the pool is 136 times what the scene uploads whole, and a quarter of the budget takes 0.4 % off it**. The field alone, 8 pages, has a pool of 951,584 B over 888,708 whole. The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above. A smaller scene on a device, 256 patches and a field in 16 KiB pages, holds the summary's block, which reads the buffers, to the plan, which is arithmetic, streamed from host memory, from containers at a quarter budget, and traced.
+The 2,049 meshes make 2,057 pages, 2,049 of them pinned, so **the pool is 136 times what the scene uploads whole, and a quarter of the budget takes 0.4 % off it**. The field alone, the same nine pages, has a pool of 1,118,268 B over 898,108 whole. (This page said 8 pages, 951,584 over 888,708, until 2026-12-28: that was another field, of other heights, since the fixture seeded the field by the patches beside it.) The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above. A smaller scene on a device, 256 patches and a field in 16 KiB pages, holds the summary's block, which reads the buffers, to the plan, which is arithmetic, streamed from host memory, from containers at a quarter budget, and traced.
 
 ## What is not measured
 

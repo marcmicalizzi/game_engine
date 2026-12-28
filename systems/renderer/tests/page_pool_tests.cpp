@@ -42,10 +42,16 @@ namespace {
 constexpr u32 k_patches = 2048;
 constexpr u32 k_patch_side = 5;
 constexpr u32 k_field_side = 129;
+// The field's heights, whatever stands beside it: the one behind the patches is the field alone.
+constexpr u32 k_field_seed = k_patches;
 
-// The fixture's figures, taken from the message of "the figure on two thousand unique meshes": the
-// slots with no budget, a slot's payload, and the streams uploaded whole, both without the ray
-// tracing chain's streams. Taken from MSVC's debug build, 2026-12-27.
+// The fixture's figures, without the ray tracing chain's streams, each reached a second way in "the
+// figure on two thousand unique meshes". A patch is one cluster in a page of its own, so the slots
+// with no budget are a slot a patch and the field's pages; a slot's payload is the field's most
+// vertices in a page and most triangles in a page; and the streams uploaded whole are the patches'
+// grids and the field's pages. How the builder cuts the field into pages is the one thing here that
+// is not arithmetic: that count is held on its own.
+constexpr u32 k_figure_field_pages = 9;
 constexpr u32 k_figure_slots = 2057;
 constexpr u64 k_figure_slot_bytes = 124'252;
 constexpr u64 k_figure_whole_bytes = 1'877'052;
@@ -97,7 +103,7 @@ bool build_table(u32 patches, geometry::ClusterPages& table, std::string& error)
   for (u32 m = 0; m < patches; ++m) {
     if (!build_patch(k_patch_side, m, page_bytes, meshes[m], pages[m], error)) return false;
   }
-  if (!build_patch(k_field_side, patches, page_bytes, meshes[patches], pages[patches], error))
+  if (!build_patch(k_field_side, k_field_seed, page_bytes, meshes[patches], pages[patches], error))
     return false;
   geometry::ClusterLodMesh merged;
   Vector<geometry::ClusterMeshPart> parts;
@@ -204,6 +210,33 @@ TEST_CASE("page pool: the figure on two thousand unique meshes") {
   MESSAGE("the field alone: " << alone.pages.size() << " pages, pool " << one.pool_bytes(false)
                               << " B, whole " << one.whole_bytes(false) << " B");
   CHECK(one.pool_bytes(false) < 3 * one.whole_bytes(false));
+
+  // **Each figure by hand**, from the fixture's own numbers and the field's pages, and from nothing
+  // the plan or the patches' table says. A vertex is six bytes of position and eight of attributes,
+  // a triangle four.
+  const auto payload = [](u64 vertices, u64 triangles) { return 14 * vertices + 4 * triangles; };
+  u64 field_vertices = 0;
+  u64 field_triangles = 0;
+  u64 most_vertices = 0;
+  u64 most_triangles = 0;
+  for (const geometry::ClusterPageDesc& page : alone.pages) {
+    field_vertices += page.vertex_count;
+    field_triangles += page.triangle_count;
+    most_vertices = std::max(most_vertices, u64{page.vertex_count});
+    most_triangles = std::max(most_triangles, u64{page.triangle_count});
+  }
+  constexpr u64 k_patch_vertices = u64{k_patch_side} * k_patch_side;
+  constexpr u64 k_patch_triangles = u64{2} * (k_patch_side - 1) * (k_patch_side - 1);
+  MESSAGE("the field's fullest page " << most_vertices << " vertices and " << most_triangles
+                                      << " triangles; in all " << field_vertices << " and "
+                                      << field_triangles << "; a patch " << k_patch_vertices
+                                      << " and " << k_patch_triangles);
+  CHECK(alone.pages.size() == k_figure_field_pages);
+  CHECK(k_patches + alone.pages.size() == k_figure_slots);
+  CHECK(payload(most_vertices, most_triangles) == k_figure_slot_bytes);
+  CHECK(k_patches * payload(k_patch_vertices, k_patch_triangles) +
+            payload(field_vertices, field_triangles) ==
+        k_figure_whole_bytes);
 }
 
 namespace {
