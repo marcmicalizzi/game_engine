@@ -2743,6 +2743,18 @@ bool check_scene_tints(const SceneDesc& desc, std::string& error) {
   return true;
 }
 
+// Whether a grid is asked for over instances a streamed world may take (R544). Its copies of mesh 0
+// replace every placed instance, while the tail, the far forest and the map of the whole read name
+// the file's own by their places. Asked before any mesh is read, and whatever the settings stream,
+// so a scene is not refused or taken by a setting that has nothing to do with a grid.
+bool check_instance_grid(const SceneDesc& desc, std::string& error) {
+  if (desc.grid_instances <= 1 || !desc.world.enabled || desc.authored_count == 0) return true;
+  error =
+      "a grid's copies replace a scene's instances, and this scene streams its own: load it "
+      "without a grid (SceneDesc::grid_instances)";
+  return false;
+}
+
 }  // namespace
 
 u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept {
@@ -3886,6 +3898,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     return false;
   }
   if (!check_scene_tints(resolved, error)) return false;
+  if (!check_instance_grid(resolved, error)) return false;
   out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
   out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
@@ -4384,11 +4397,12 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     }
   }
 #if ENGINE_DEBUG
-  // Each far tile and stand-in names its own instance, whatever was left out (R538): the lean writes
-  // the record named without asking, and stand-ins of one mesh are told apart by their place alone.
-  // They end the table, the tiles and then the stand-ins, and none of them is ever left out. An
-  // instance grid replaces every placed instance, the far forest's among them, so under one there
-  // is nothing to hold (R544).
+  // Each far tile and stand-in names its own instance, whatever was left out (R538): the lean
+  // writes the record named without asking, and stand-ins of one mesh are told apart by their place
+  // alone. They end the table, the tiles and then the stand-ins, and none of them is ever left out.
+  // A grid over a streamed world's instances was refused above (`check_instance_grid`, R544), so
+  // under one there is no far forest and nothing to ask; the guard stays so that, were the refusal
+  // ever lost, the case that holds it counts what is astray and does not end here.
   if (resolved.grid_instances <= 1) {
     const u32 far_tiles = out.far_forest.tiles.size();
     const u32 far_stand_ins = out.far_forest.stand_ins.size();

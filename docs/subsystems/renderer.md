@@ -6885,7 +6885,9 @@ instance index is carried through an omission** (R538) by the load's own table, 
 is: they follow the scene's instances in the prefix, so each one [left out for its content
 class](#content-classes-at-load) moves them down by one. A tile's stale index names another mesh's
 instance: the move is refused whole, and the far tiles stay drawn over the ring's own trees. A
-stand-in's can name its neighbour of the same mesh, which no check refuses.
+stand-in's can name its neighbour of the same mesh, which no check refuses. **An instance grid over
+a streamed world's own instances is refused by the load** (R544): the grid's copies of mesh 0
+replace them, and every index the far forest and the loaded-of-read map wrote would name a copy.
 
 **Parked, not hidden.** A far tile the tail draws is moved a million kilometres below its corner
 (`k_far_park_depth_m`): outside every view's frustum, every cascade's (which reach toward the light,
@@ -6998,7 +7000,8 @@ pixels 1,090 against 174), **no far pixel in a tile the tail holds**, none at al
 held, and more with none held (RTX 5090, `msvc-debug`, 2026-10-31). `far_forest_fit_tests.cpp`, no
 device: what passes is merged to the same bytes under either setting, what fails or is too heavy is
 counted under both and stands in under the one, a tile's stand-ins move with it (R537), and both name
-their own instance past one, and past two, left out for their class (R538). On a GPU, past the same,
+their own instance past one, and past two, left out for their class (R538), and a grid over such a
+scene is refused (R544). On a GPU, past the same,
 a hand-off takes exactly their clusters off the frame's count and gives them back, and a storm leans
 each far tile's own record about its own foot in the CPU's table of instances, which is all that
 case reads: no case checks the card's copy of a leaned record, or its picture (`far_forest_tests.cpp`;

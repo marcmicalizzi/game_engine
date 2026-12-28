@@ -786,7 +786,10 @@ struct SceneDesc {
   // mesh after every other instance and before the terrain's, beside each instance of a mesh that
   // declares one. Empty for a scene with none.
   Vector<SceneLeaf> leaves;
-  u32 grid_instances = 0;  // n: n x n copies of mesh 0, varied in rotation and scale
+  // n: n x n copies of mesh 0, varied in rotation and scale, in place of `instances`. Above 1 it is
+  // refused over a streamed world's own instances (`authored_count`), which other records name
+  // (R544).
+  u32 grid_instances = 0;
   Procedural procedural = Procedural::heightfield;  // which mesh an empty path builds
   // A still authored terrain drawn from tile levels needs only a small material/UV carrier,
   // independent of its heightfield's extent and resolution (ADR-0057).

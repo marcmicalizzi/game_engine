@@ -692,3 +692,65 @@ TEST_CASE("far forest fit: tiles and stand-ins name their own instances past an 
     check_far_indices(on, omitted);
   }
 }
+
+// R544: an instance grid's copies of mesh 0 replace every placed instance, the far forest's among
+// them, so a load that took both would hand on far tiles and stand-ins that name copies. The scene
+// is read and loaded as a host's `render.load` does, with a grid asked for beside a scene file;
+// without one the same scene's far forest names its own instances.
+TEST_CASE("far forest fit: an instance grid over a streamed world's instances is refused") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_fit_grid");
+  REQUIRE(tmp.ok());
+  write_omitted_blocks(tmp);
+  {
+    std::ofstream file(tmp.file("scene.json"), std::ios::binary);
+    file << R"({"format":"engine.scene.v1","name":"far-grid",)"
+            R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
+            R"("meshes":[{"name":"passing","path":"passing.clusters"},)"
+            R"({"name":"failing","path":"failing.clusters"}],)"
+            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+            R"({"mesh":1,"translation":[20,0,20]},)"
+            R"({"mesh":1,"translation":[50,0,10]}],"world":{"tile_size":32,)"
+            R"("rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
+    REQUIRE(file.good());
+  }
+  const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(tmp.file("scene.json"), desc, error), error);
+  desc.cache = false;
+  desc.load_jobs = 1;
+  desc.authored.far_forest = true;
+  desc.authored.proj_scale = k_default_form_proj_scale;
+  // How many of a load's far instances name none of the table's, or one of another mesh.
+  const auto astray = [](const SceneData& scene) {
+    const auto names = [&scene](u32 instance, u32 mesh) {
+      return instance < scene.instances.size() && scene.instances[instance].mesh == mesh;
+    };
+    u32 count = 0;
+    for (const FarForestTile& tile : scene.far_forest.tiles)
+      count += names(tile.instance, tile.mesh) ? 0u : 1u;
+    for (const FarStandIn& stand : scene.far_forest.stand_ins)
+      count += names(stand.instance, stand.mesh) ? 0u : 1u;
+    return count;
+  };
+  {
+    SceneData plain;
+    REQUIRE_MESSAGE(load_scene(desc, plain, error), error);
+    REQUIRE(plain.far_forest.tiles.size() == 1u);
+    REQUIRE(plain.far_forest.stand_ins.size() == 2u);
+    CHECK(astray(plain) == 0u);
+  }
+  desc.grid_instances = 2;
+  SceneData gridded;
+  error.clear();
+  const bool loaded = load_scene(desc, gridded, error);
+  CHECK_FALSE(loaded);
+  CHECK(error.find("grid") != std::string::npos);
+  // What the refusal keeps from a frame: with it taken out, all three of them name another mesh's
+  // instance or none (3 == 0, seen on MSVC in debug).
+  if (loaded) CHECK(astray(gridded) == 0u);
+}
