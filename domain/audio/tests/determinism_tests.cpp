@@ -514,12 +514,10 @@ Vector<f32> run_submix_session(ChannelLayout layout, std::span<const u32> calls 
   return all;
 }
 
-// **S41_PIN_OWED**: the two hashes below are owed by the first MSVC build of this session
-// (msvc-debug, as the pins above), which prints them; GCC and Clang must then reproduce them. 0
-// stands for a pin not taken yet and fails the case.
-constexpr u64 S41_PIN_OWED = 0;
-constexpr u64 k_submix_stereo_pin = S41_PIN_OWED;
-constexpr u64 k_submix_51_pin = S41_PIN_OWED;
+// Taken on MSVC (msvc-debug, as the pins above) and given by Clang 18 (linux-clang-debug) and GCC 13
+// (linux-gcc-release) to the last digit, 2026-12-28.
+constexpr u64 k_submix_stereo_pin = 0x1e9c5939699934eaull;
+constexpr u64 k_submix_51_pin = 0x1f8525a1a4d6a078ull;
 
 }  // namespace
 
