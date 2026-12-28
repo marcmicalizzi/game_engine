@@ -439,6 +439,8 @@ inline PartBorderWall make_closed_slab(u32 tongue, u32 strip) {
   PartBorderWall slab;
   constexpr u32 k_unset = ~0u;
   Vector<u32> vertex_of((k_slab_wide + 1) * (k_slab_high + 1) * (k_slab_deep + 1), k_unset);
+  // A point is numbered when first asked for, so a quad's corners are named one by one, the last
+  // first: a call's arguments have no order that a pin could rest on from one compiler to another.
   const auto vertex = [&](u32 x, u32 y, u32 z) {
     u32& slot = vertex_of[(z * (k_slab_high + 1) + y) * (k_slab_wide + 1) + x];
     if (slot == k_unset) {
@@ -459,8 +461,11 @@ inline PartBorderWall make_closed_slab(u32 tongue, u32 strip) {
     for (u32 y = 0; y < k_slab_high; ++y) {
       for (u32 x = 0; x < k_slab_wide; ++x) {
         if (in_strip(x, y) != strips) continue;
-        add_wall_quad(slab, vertex(x, y, k_slab_deep), vertex(x + 1, y, k_slab_deep),
-                      vertex(x + 1, y + 1, k_slab_deep), vertex(x, y + 1, k_slab_deep));
+        const u32 d = vertex(x, y + 1, k_slab_deep);
+        const u32 c = vertex(x + 1, y + 1, k_slab_deep);
+        const u32 b = vertex(x + 1, y, k_slab_deep);
+        const u32 a = vertex(x, y, k_slab_deep);
+        add_wall_quad(slab, a, b, c, d);
       }
     }
   };
@@ -473,8 +478,11 @@ inline PartBorderWall make_closed_slab(u32 tongue, u32 strip) {
   first = slab.indices.size();
   for (u32 y = 0; y < k_slab_high; ++y) {
     for (u32 x = 0; x < k_slab_wide; ++x) {
-      add_wall_quad(slab, vertex(x, y, 0), vertex(x, y + 1, 0), vertex(x + 1, y + 1, 0),
-                    vertex(x + 1, y, 0));
+      const u32 d = vertex(x + 1, y, 0);
+      const u32 c = vertex(x + 1, y + 1, 0);
+      const u32 b = vertex(x, y + 1, 0);
+      const u32 a = vertex(x, y, 0);
+      add_wall_quad(slab, a, b, c, d);
     }
   }
   close_part(first);
@@ -482,16 +490,28 @@ inline PartBorderWall make_closed_slab(u32 tongue, u32 strip) {
   front(true);
   for (u32 z = 0; z < k_slab_deep; ++z) {
     for (u32 y = 0; y < k_slab_high; ++y) {
-      add_wall_quad(slab, vertex(0, y, z), vertex(0, y, z + 1), vertex(0, y + 1, z + 1),
-                    vertex(0, y + 1, z));
-      add_wall_quad(slab, vertex(k_slab_wide, y, z), vertex(k_slab_wide, y + 1, z),
-                    vertex(k_slab_wide, y + 1, z + 1), vertex(k_slab_wide, y, z + 1));
+      const u32 left_d = vertex(0, y + 1, z);
+      const u32 left_c = vertex(0, y + 1, z + 1);
+      const u32 left_b = vertex(0, y, z + 1);
+      const u32 left_a = vertex(0, y, z);
+      add_wall_quad(slab, left_a, left_b, left_c, left_d);
+      const u32 right_d = vertex(k_slab_wide, y, z + 1);
+      const u32 right_c = vertex(k_slab_wide, y + 1, z + 1);
+      const u32 right_b = vertex(k_slab_wide, y + 1, z);
+      const u32 right_a = vertex(k_slab_wide, y, z);
+      add_wall_quad(slab, right_a, right_b, right_c, right_d);
     }
     for (u32 x = 0; x < k_slab_wide; ++x) {
-      add_wall_quad(slab, vertex(x, 0, z), vertex(x + 1, 0, z), vertex(x + 1, 0, z + 1),
-                    vertex(x, 0, z + 1));
-      add_wall_quad(slab, vertex(x, k_slab_high, z), vertex(x, k_slab_high, z + 1),
-                    vertex(x + 1, k_slab_high, z + 1), vertex(x + 1, k_slab_high, z));
+      const u32 low_d = vertex(x, 0, z + 1);
+      const u32 low_c = vertex(x + 1, 0, z + 1);
+      const u32 low_b = vertex(x + 1, 0, z);
+      const u32 low_a = vertex(x, 0, z);
+      add_wall_quad(slab, low_a, low_b, low_c, low_d);
+      const u32 high_d = vertex(x + 1, k_slab_high, z);
+      const u32 high_c = vertex(x + 1, k_slab_high, z + 1);
+      const u32 high_b = vertex(x, k_slab_high, z + 1);
+      const u32 high_a = vertex(x, k_slab_high, z);
+      add_wall_quad(slab, high_a, high_b, high_c, high_d);
     }
   }
   close_part(first);
