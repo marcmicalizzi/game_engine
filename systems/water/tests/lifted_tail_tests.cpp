@@ -241,7 +241,8 @@ TEST_CASE("water: no frame in flight rewrites the lifted body's clock last frame
       CHECK(written[k] == expected);
       if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
       CHECK((written[k] & written[k - 1]) == 0u);  // what the frame in flight reads as its own
-      CHECK((written[k] & written[k - 2]) == 0u);  // and what its second write reads as last frame's
+      CHECK((written[k] & written[k - 2]) ==
+            0u);  // and what its second write reads as last frame's
       ++held;
     }
     CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over

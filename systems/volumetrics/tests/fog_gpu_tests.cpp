@@ -387,8 +387,9 @@ TEST_CASE("volumetrics fog: a pooled fog fills the valley and leaves the far rid
   CHECK(ridge_laid.most < 0.2);
 }
 
-TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, and one that asks "
-          "is the same bytes twice") {
+TEST_CASE(
+    "volumetrics fog: a scene that asks for none is made with none of it, and one that asks "
+    "is the same bytes twice") {
   Rig rig;
   const bool built = rig.build();
   if (!rig.skipped.empty()) {
@@ -426,8 +427,8 @@ TEST_CASE("volumetrics fog: a scene that asks for none is made with none of it, 
   {
     MediumPass pass;
     const u64 buffers = gfx::buffers_created_on_thread();
-    REQUIRE_MESSAGE(
-        pass.create(rig.device, rig.renderer, rig.data, read("{}"), {}, &rig.error), rig.error);
+    REQUIRE_MESSAGE(pass.create(rig.device, rig.renderer, rig.data, read("{}"), {}, &rig.error),
+                    rig.error);
     CHECK(gfx::buffers_created_on_thread() == buffers);  // no ground map
     // Nor its shader. (`get` would load it: the build's manifest names every module.)
     CHECK(loaded_from("medium_fog").empty());

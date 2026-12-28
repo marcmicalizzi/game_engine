@@ -434,8 +434,9 @@ TEST_CASE("water refract: a post standing in shallow water is whole at its water
 // path, each more than 1,000 and the three within 15 % of each other (silhouettes; the top is
 // about 2,000 pixels and its outline about 300). That half passes today; it holds the visibility
 // W368's log is about, so a change that draws the water over a thing above it goes red here.
-TEST_CASE("water refract: what lies under a live body's shallow water is seen, what stands above "
-          "it is its own") {
+TEST_CASE(
+    "water refract: what lies under a live body's shallow water is seen, what stands above "
+    "it is its own") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_refract_live");
   Restore restore;

@@ -118,12 +118,12 @@ bool shoot(const gfx::Device& device, const test::TempDir& tmp, RasterMode raste
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   gfx::BufferResource state_buffer;
   gfx::BufferResource bed_buffer;
-  REQUIRE_MESSAGE(gfx::upload_buffer(device, h.data(), h.size() * sizeof(f32), k_usage,
-                                     state_buffer, &error),
-                  error);
-  REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
-                                     bed_buffer, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      gfx::upload_buffer(device, h.data(), h.size() * sizeof(f32), k_usage, state_buffer, &error),
+      error);
+  REQUIRE_MESSAGE(
+      gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage, bed_buffer, &error),
+      error);
   bool ok = false;
   {
     GpuScene scene;
@@ -224,8 +224,8 @@ void agree(State state, const std::string& name, u32 min_share) {
     REQUIRE_MESSAGE(drew, vertex.why);
   }
   {
-    // The vertex path's capacity draw: a device without geometryShader (renderer_tests.cpp, "without
-    // geometryShader the vertex path capacity-draws the same picture").
+    // The vertex path's capacity draw: a device without geometryShader (renderer_tests.cpp,
+    // "without geometryShader the vertex path capacity-draws the same picture").
     gfx::DeviceOptions options = renderer_test::device_options();
     options.overrides.absent.push_back("VK_EXT_mesh_shader");
     options.overrides.absent.push_back("geometryShader");
@@ -273,10 +273,10 @@ void agree(State state, const std::string& name, u32 min_share) {
     // vertices, 5 cm under the missing ground, are drawn where the vertex path draws ground.
     const Difference whole = differ(vertex.frame, software.frame);
     const Difference d = differ(vertex.frame, software.frame, vertex.water_instance, true);
-    MESSAGE(name << ": software against vertex: " << whole.coverage << " coverage and "
-                 << whole.ids << " ids of " << whole.both << " over the frame; over the water's "
-                 << d.coverage << " coverage, " << d.ids << " ids of " << d.both
-                 << ", mean depth difference " << d.depth_delta);
+    MESSAGE(name << ": software against vertex: " << whole.coverage << " coverage and " << whole.ids
+                 << " ids of " << whole.both << " over the frame; over the water's " << d.coverage
+                 << " coverage, " << d.ids << " ids of " << d.both << ", mean depth difference "
+                 << d.depth_delta);
     CHECK(d.coverage * 100u < water);
     CHECK(d.ids * 100u <= d.both * 10u);
     CHECK(d.depth_delta < 1.0e-3);
@@ -328,7 +328,8 @@ bool plane_step(const FrameStepContext& context, void* user, std::string* error)
   PlaneStep& step = *static_cast<PlaneStep*>(user);
   const u32 place = context.place.index();
   f32* plane = static_cast<f32*>(step.planes[place].mapped);
-  for (u32 c = 0; c < k_nx * k_nz; ++c) plane[c] = step.depth_m;
+  for (u32 c = 0; c < k_nx * k_nz; ++c)
+    plane[c] = step.depth_m;
   step.written |= 1u << place;
   ++step.calls;
   if (step.scene->set_water_live_source(0, step.planes[place].address, step.bed.address,
@@ -425,13 +426,15 @@ TEST_CASE("water live body: no frame in flight rewrites the plane last frame's i
       CHECK(written[k] == expected);
       if (k < 2 || recordings[k] != 1 || recordings[k - 1] != 1 || recordings[k - 2] != 1) continue;
       CHECK((written[k] & written[k - 1]) == 0u);  // what the frame in flight reads as its own
-      CHECK((written[k] & written[k - 2]) == 0u);  // and what its second write reads as last frame's
+      CHECK((written[k] & written[k - 2]) ==
+            0u);  // and what its second write reads as last frame's
       ++held;
     }
-    CHECK(held >= 4u);  // a frame is one recording once the first frames' growth is over
+    CHECK(held >= 4u);   // a frame is one recording once the first frames' growth is over
     renderer.destroy();  // waits for the device: no frame reads a plane after this
   }
-  for (gfx::BufferResource& plane : step.planes) gfx::destroy_buffer(device, plane);
+  for (gfx::BufferResource& plane : step.planes)
+    gfx::destroy_buffer(device, plane);
   gfx::destroy_buffer(device, step.bed);
   device.destroy();
 }

@@ -317,9 +317,9 @@ TEST_CASE("water eye: outside the window the surface shows the water's own light
   gfx::Device device;
   std::string error;
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
-  const std::string scene = pool_scene(
-      "", true,
-      R"(, "absorption": [0.3, 0.1, 0.05], "scattering": [0.03, 0.035, 0.045],
+  const std::string scene =
+      pool_scene("", true,
+                 R"(, "absorption": [0.3, 0.1, 0.05], "scattering": [0.03, 0.035, 0.045],
              "deep": [0.02, 0.1, 0.12], "depth_fade_m": 4)");
   const f64 depth = 0.7;
   ShotDesc d;
@@ -361,9 +361,9 @@ TEST_CASE("water eye: outside the window the surface shows the water's own light
         const bool in = angle < critical - k_eye_inside;
         if (!in && !(angle > critical + k_eye_outside)) continue;
         const water_ref::Dvec3 v =
-            tier == 0 ? water_ref::eye_ceiling(o, sun_dir, sun, ambient, sky, rise, depth)
-                      : water_ref::eye_ceiling_low(deep, 4.0, sun_dir, sun, ambient, sky, rise,
-                                                   depth);
+            tier == 0
+                ? water_ref::eye_ceiling(o, sun_dir, sun, ambient, sky, rise, depth)
+                : water_ref::eye_ceiling_low(deep, 4.0, sun_dir, sun, ambient, sky, rise, depth);
         const f64 want[3] = {v.x, v.y, v.z};
         f64& worst = in ? worst_in : worst_out;
         bool off = false;
@@ -390,9 +390,10 @@ TEST_CASE("water eye: outside the window the surface shows the water's own light
 
 // W370, **a thing in the water with the eye**: the log's top 3 m under the level, the eye 1 m under
 // it straight above, so 2 m of water between them. As the refraction's case of the sun under the
-// water (refract_scene_tests.cpp), with and without a plate over the water where the refracted beam to the log enters it: the
-// difference is the sun's share, and its channels' ratios are Beer-Lambert's over the beam's path
-// down, d / cos l, and the eye's to it, 2 m, and nothing of the air between.
+// water (refract_scene_tests.cpp), with and without a plate over the water where the refracted beam
+// to the log enters it: the difference is the sun's share, and its channels' ratios are
+// Beer-Lambert's over the beam's path down, d / cos l, and the eye's to it, 2 m, and nothing of the
+// air between.
 //
 // The tolerance is the halves', from the values themselves: a channel's sum over the block is
 // within 2^-10 of itself in each picture, so its difference, lit less dark, within
@@ -466,8 +467,9 @@ TEST_CASE("water eye: what stands in the water is dimmed over the light's path a
   const f64 want_rg = std::exp(-(0.3 - 0.1) * path), want_bg = std::exp(-(0.05 - 0.1) * path);
   const f64 got_rg = diff[0] / diff[1], got_bg = diff[2] / diff[1];
   MESSAGE("the sun's share at the log's top from 2 m over it: red/green "
-          << got_rg << " (reference " << want_rg << ", within " << bound_rg << " of it), blue/green "
-          << got_bg << " (reference " << want_bg << ", within " << bound_bg << ")");
+          << got_rg << " (reference " << want_rg << ", within " << bound_rg
+          << " of it), blue/green " << got_bg << " (reference " << want_bg << ", within "
+          << bound_bg << ")");
   CHECK(std::fabs(got_rg / want_rg - 1.0) <= bound_rg);
   CHECK(std::fabs(got_bg / want_bg - 1.0) <= bound_bg);
 }

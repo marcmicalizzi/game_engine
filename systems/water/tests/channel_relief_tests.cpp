@@ -574,7 +574,7 @@ TEST_CASE("water channel: the waves over the clasts show no triangle and no powe
   // the coarse lattice below is the fine one above and the slope moves only as k does (0.07 %).
   {
     const f64 target = 3.0 * k_full_turn;  // k at which 3 lambda = 1 m
-    f64 lo = 0.6, hi = 0.745;           // k falls as the speed rises: about 26 to 17.1 rad/m
+    f64 lo = 0.6, hi = 0.745;              // k falls as the speed rises: about 26 to 17.1 rad/m
     for (int it = 0; it < 60; ++it) {
       const f64 mid = 0.5 * (lo + hi);
       (water::channel_stationary_k(mid, 0.12) > target ? lo : hi) = mid;
@@ -666,7 +666,8 @@ TEST_CASE("water channel: a bed's clasts break the riffle's surface and nothing 
     // The level along the thalweg: the points' levels, linear along each stretch (`channel_at`).
     const auto level_at = [&](f64 x) {
       u32 k = 0;
-      while (k + 2 < k_riffle_points && x > k_riffle_x[k + 1]) ++k;
+      while (k + 2 < k_riffle_points && x > k_riffle_x[k + 1])
+        ++k;
       const f64 t = (x - k_riffle_x[k]) / (k_riffle_x[k + 1] - k_riffle_x[k]);
       const f64 from = ground[k] + k_riffle_depth;
       const f64 to = ground[k + 1] + k_riffle_depth;
