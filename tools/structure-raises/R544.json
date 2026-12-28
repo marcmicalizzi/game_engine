@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R544",
-  "reason": "renderer.md says a grid over a streamed world's own instances is refused by the load, and why, and apps.md that render.load refuses it (R544)",
-  "date": "2026-12-27",
+  "reason": "renderer.md says a grid over a streamed world's own instances is refused by the load, and why, and apps.md that render.load refuses it, and with which code (R544)",
+  "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 263,
-    "page:docs/subsystems/apps.md": 131
+    "page:docs/subsystems/apps.md": 138
   }
 }

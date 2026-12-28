@@ -1536,6 +1536,12 @@ struct SceneData {
 // computes the bounds. `error` says which mesh failed and why.
 bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error);
 
+// False, and why in `error`, where a grid is asked for over instances a streamed world may take
+// (R544): its copies of mesh 0 replace every placed instance, while the tail, the far forest and
+// the map of the whole read name the file's own by their places. `load_scene` asks it of every
+// caller; a host asks it first, to tell the caller's own mistake from a file that does not load.
+bool check_instance_grid(const SceneDesc& desc, std::string& error);
+
 // `SceneData::dynamic` from the description alone: a streamed world's instances come and go,
 // unless all it streams is its ground. `load_scene` sets it with this, and the early resolve's
 // prediction (early_pipelines.h) reads the scene file with the same function.

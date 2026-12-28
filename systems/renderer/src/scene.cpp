@@ -2743,10 +2743,10 @@ bool check_scene_tints(const SceneDesc& desc, std::string& error) {
   return true;
 }
 
-// Whether a grid is asked for over instances a streamed world may take (R544). Its copies of mesh 0
-// replace every placed instance, while the tail, the far forest and the map of the whole read name
-// the file's own by their places. Asked before any mesh is read, and whatever the settings stream,
-// so a scene is not refused or taken by a setting that has nothing to do with a grid.
+}  // namespace
+
+// Asked before any mesh is read, and whatever the settings stream, so a scene is not refused or
+// taken by a setting that has nothing to do with a grid.
 bool check_instance_grid(const SceneDesc& desc, std::string& error) {
   if (desc.grid_instances <= 1 || !desc.world.enabled || desc.authored_count == 0) return true;
   error =
@@ -2754,8 +2754,6 @@ bool check_instance_grid(const SceneDesc& desc, std::string& error) {
       "without a grid (SceneDesc::grid_instances)";
   return false;
 }
-
-}  // namespace
 
 u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept {
   const auto at =

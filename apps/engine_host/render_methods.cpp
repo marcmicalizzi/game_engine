@@ -929,6 +929,12 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
       error = protocol::make_error(protocol::codes::k_io_error, std::move(load_error));
       return false;
     }
+    // The file is read and nothing is wrong with it: the grid is, so this answers as the other
+    // refusals of `grid_instances` do, and not as `load_scene`'s below, which are the file's.
+    if (!renderer::check_instance_grid(desc, load_error)) {
+      error = invalid(std::move(load_error));
+      return false;
+    }
   } else {
     if (!params.mesh.empty() && !io::exists(mesh_at.native)) {
       error = protocol::path_not_found("mesh", params.mesh, io::Access::read);
