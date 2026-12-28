@@ -950,7 +950,8 @@ inline constexpr u32 k_gi_shell_first = 1u << 24;
 // ones **while no race that the threads' order decides is run**. Three are (R500): which young
 // pixels trace once the young half has run out (`renderer.gi.young_rays`, on by default), which
 // keys a full bucket keeps, and which a full probe of the guide's does. There another order keeps
-// others. A row that is no whole number of windows leans a block by the remainder a row.
+// others. A row that is no whole number of windows leans a block, by |pitch * stride - width|
+// pixels a row: 3 at a stride of 8 over 149, whose pitch is 19.
 constexpr u32 gi_window_tiled(u32 t, u32 width, u32 height, u32 stride) noexcept {
   const u32 windows = (width * height + stride - 1u) / stride;
   const u32 nearest = (width + stride / 2u) / stride;

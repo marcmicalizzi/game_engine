@@ -3958,8 +3958,9 @@ bounce's hits have read cells that already held thirty-one rounds of the bounce 
 rounds still arriving). The first frame is then inside the same bound as any other (`gi cache:
 the pre-roll runs on the first frame and on a cut, and neither shows a fill`). The fold counts
 only on the frame's last step and the young claims are a step's, so a frame's counts are the
-frame's; `Stats::gi_preroll_steps` says which frames pre-rolled. A turn is not a cut and never
-pre-rolls.
+frame's; `Stats::gi_preroll_steps` says which frames pre-rolled, and `Stats::gi_sample_flags` is
+the step word last pushed to the sample pass (`k_gi_step_*`), written on the CPU as the pass is
+recorded, for a test to read. A turn is not a cut and never pre-rolls.
 **The bounce off the ground** takes the ground's own material: the cache's passes have a terrain
 module (`gi_update_terrain.slang`, picked as the resolve picks its own) in which a hit on a
 terrain root reads the masks' layers there through R129's `terrain_hit_material`, at a footprint
