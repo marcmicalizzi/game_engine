@@ -59,9 +59,7 @@ inline void attach_solo_tiles(void*) noexcept {}
 inline void set_solo_flight_clock(const auto&) noexcept {}
 inline void solo_flight_frame(const renderer::FlightStep&) noexcept {}
 inline void print_solo_summary() {}
-struct SessionSoundJobs {
-  explicit SessionSoundJobs(auto&) noexcept {}
-};
+struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 }  // namespace engine::view
 #endif
 #include "time_controls.h"
@@ -2421,7 +2419,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
   renderer::GpuScene scene_off;
   renderer::SceneRenderer renderer_off;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
-  ViewMedium medium;    // brief-volumetrics: after the renderer, so it unregisters first
+  ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
   view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
   renderer::VisibleCensus census;
@@ -2519,7 +2517,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       file_options.overlay = options.overlay;
       file_options.world = options.world;
       file_options.world_instances = options.world_instances;
-      renderer::scene_file_options(request_of(options), file_options);       // `--ground-time`
+      renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
       view::live_water_claims(!desc.stream, device, nullptr, file_options);  // R266, W335, W227
       ENGINE_STARTUP_STAGE_DETAIL("scene file", options.scene);
       if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
@@ -2731,10 +2729,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
     }
     view::DoorFrame door(view::active_camera_door());  // a camera from outside (T241)
     auto camera_at = [&](u32 f) {
-      return have_path ? renderer::camera_path_frame(path, f, frames)
-             : door.holds()
-                 ? door.still()
-                 : renderer::orbit_camera(scene_data.center, scene_data.radius, options.orbit, f);
+      return have_path     ? renderer::camera_path_frame(path, f, frames)
+             : door.holds() ? door.still()
+                            : renderer::orbit_camera(scene_data.center, scene_data.radius,
+                                                     options.orbit, f);
     };
     // A frame's characters (animation.h, "The clock"). A replay's world was brought up to the
     // session's tick by the tick observer, so its frames only take the matrices as they stand; any
@@ -2749,7 +2747,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
       view::live_water_frame(interactive.on || !water_ticks ? 0 : frame_ticks, clock.world_rate);
 #if ENGINE_VIEW_WATER
       // W370: a path's frames and the last capture ask too, where the medium is drawn.
-      if (renderer::water_underwater_tunable()) frame.eye_water = wading.eye(frame.camera.position);
+      if (renderer::water_underwater_tunable())
+        frame.eye_water = wading.eye(frame.camera.position);
 #endif
 #if ENGINE_VIEW_ANIMATION
       if (!animated || timed_flight) return;
@@ -3077,7 +3076,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
           view_renderer.set_fold_listener(&FoldTaker::take, &taker);
           // The loop's own frame, read before anything else is drawn over it.
           bool frame_wanted = every;
-          for (u32 m = marker_next; marks && m < markers.size() && markers[m].tick <= now_tick; ++m)
+          for (u32 m = marker_next;
+               marks && m < markers.size() && markers[m].tick <= now_tick; ++m)
             frame_wanted = frame_wanted || (markers[m].tick == now_tick && !session.orbit());
           renderer::CapturedFrame frame_shot;
           if (frame_wanted) {
@@ -3285,8 +3285,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
           }
           // R417: the same frame's ids against its lists (the capture's, or read without a draw).
           if (ok && renderer::census_coverage_tunable()) {
-            if (!options.census_pixels)
-              ok = view_renderer.read_last_frame(id_channel, shot, &error);
+            if (!options.census_pixels) ok = view_renderer.read_last_frame(id_channel, shot, &error);
             const std::span<const u32> coverage_ids(shot.ids.data(), shot.ids.size());
             ok = ok && census.count_coverage(scene_data, scene, view_renderer.stats(), coverage_ids,
                                              &error);
@@ -3637,7 +3636,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     }
     summary.sun =
         renderer::sun_summary(resolved.settings, day_state(sun, world), view_renderer.stats());
-    summary.medium = medium_summary(medium, view_renderer.stats());           // brief-volumetrics
+    summary.medium = medium_summary(medium, view_renderer.stats());  // brief-volumetrics
     summary.flora = census.with_built(flora_summary(view_renderer.scene()));  // R413's `built`
     summary.live_water = view::live_water_summary();  // W191: null without a domain
     if (interactive.on) summary.interactive = interactive_summary(interactive, session, options);
@@ -4529,8 +4528,7 @@ int run_view(int argc, char** argv) {
                    : interactive.replay   ? std::string(interactive.header.scene)
                                           : std::string();
     // A replay of a `--game` recording restores what the live session did, the header's or nothing,
-    // and never the state file that session overwrote (fly_camera.h
-    // `SessionHeader::game_restored`).
+    // and never the state file that session overwrote (fly_camera.h `SessionHeader::game_restored`).
     if (interactive.replay && interactive.header.has_game) {
       config.restore_from_header = true;
       config.restore = interactive.header.game_restored.is_object()
@@ -4740,7 +4738,7 @@ int run_view(int argc, char** argv) {
   renderer::FilePageSource page_source;
   renderer::SceneRenderer view_renderer;
   view::CollisionCopy collision_copy;  // T138: before the draw and the walker, which read it
-  ViewMedium medium;    // brief-volumetrics: after the renderer, so it unregisters first
+  ViewMedium medium;  // brief-volumetrics: after the renderer, so it unregisters first
   view::ViewRain rain;  // W407: the same
   ViewCollisionDraw collision_draw;  // P62: after the renderer, so it unregisters first
 #if ENGINE_VIEW_WORLD

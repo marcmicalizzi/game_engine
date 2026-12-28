@@ -196,14 +196,12 @@ tunables::Bool frame_zones{"renderer.frame.zones", false,
                            "first mark, in the frame record (FrameGpu.zones_ns), for "
                            "tools/gpu-pass-metrics.ps1's read by starts (R285)"};
 // **The tail's CPU table grows into room made ahead** (W155; renderer.md, "The tail's CPU table
-// grows into room made ahead"): bytes of the next growth's block faulted in a frame, between
-// frames, once the table is three quarters full. 0 grows it as the container always did, on the
-// frame.
-tunables::Int table_room_kib{"renderer.tiles.table_room_kib", 1024, 0, 1 << 20,
-                             "KiB a frame of the streamed tail's next CPU table block faulted in "
-                             "ahead of its growth, so the "
-                             "hand-over that passes the table's capacity copies into resident "
-                             "pages; 0 grows it on the frame"};
+// grows into room made ahead"): bytes of the next growth's block faulted in a frame, between frames,
+// once the table is three quarters full. 0 grows it as the container always did, on the frame.
+tunables::Int table_room_kib{
+    "renderer.tiles.table_room_kib", 1024, 0, 1 << 20,
+    "KiB a frame of the streamed tail's next CPU table block faulted in ahead of its growth, so the "
+    "hand-over that passes the table's capacity copies into resident pages; 0 grows it on the frame"};
 // The graph's lifetimes as a report (R4 stage 2; gfx.md, "Render graph v0"): every resource of a
 // frame's graph with the first and the last pass that declares it, what a transient heap would be
 // packed from. Logged once each time the tunable is turned on, so a flight is not a log a frame.
@@ -314,8 +312,8 @@ void count_skin_writes(TransferCounter& transfer, u32 joints, usize records) noe
   transfer.add(TransferPath::Deform,
                u64{joints} * sizeof(anim::JointMatrix) + u64{records} * sizeof(gfx::DeformDesc));
 }
-// The morph weights the frame wrote (`GpuScene::write_morph_weights`), and the records, none where
-// a skinned scene has counted them already.
+// The morph weights the frame wrote (`GpuScene::write_morph_weights`), and the records, none where a
+// skinned scene has counted them already.
 void count_morph_writes(TransferCounter& transfer, u64 weights, usize records) noexcept {
   transfer.add(TransferPath::Deform,
                weights * sizeof(f32) + u64{records} * sizeof(gfx::DeformDesc));
@@ -525,10 +523,10 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
                                            bool reflect, bool transmit, bool projection) noexcept {
   gfx::Specialization spec;
   if (!foliage) spec.set(gfx::k_spec_scene_foliage, 0u);
-  if (!light_cap) spec.set(gfx::k_spec_scene_light_cap, 0u);    // R213
-  if (!specular) spec.set(gfx::k_spec_scene_specular, 0u);      // R234
-  if (reflect) spec.set(gfx::k_spec_scene_reflect, 1u);         // R71
-  if (transmit) spec.set(gfx::k_spec_scene_transmit, 1u);       // R235
+  if (!light_cap) spec.set(gfx::k_spec_scene_light_cap, 0u);  // R213
+  if (!specular) spec.set(gfx::k_spec_scene_specular, 0u);    // R234
+  if (reflect) spec.set(gfx::k_spec_scene_reflect, 1u);        // R71
+  if (transmit) spec.set(gfx::k_spec_scene_transmit, 1u);      // R235
   if (!projection) spec.set(gfx::k_spec_scene_projection, 0u);  // R236
   return spec;
 }
@@ -988,8 +986,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                     log::field("switch", "renderer.trace.field_out"));
   }
   if (resolved.gi_diagnose != 0u) {  // R431: said once, as the word is
-    ENGINE_LOG_WARN(log_renderer,
-                    "terms out of the bounce's sample pass: a wrong picture by design",
+    ENGINE_LOG_WARN(log_renderer, "terms out of the bounce's sample pass: a wrong picture by design",
                     log::field("renderer.gi.diagnose", resolved.gi_diagnose));
   }
   height_ = desc.height;
@@ -1201,7 +1198,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_water_.assign(desc.frames_in_flight, SlotWater{});
   slot_gi_frame_.assign(desc.frames_in_flight, 0u);  // R327
   slot_cascades_.assign(desc.frames_in_flight, 0u);  // R461
-  scene.transfer().arm(frame_transfer_tunable());    // R227: read once, here; off keeps no slots
+  scene.transfer().arm(frame_transfer_tunable());  // R227: read once, here; off keeps no slots
   slot_transfer_.assign(scene.transfer().on() ? desc.frames_in_flight : 0u, FrameTransferCounts{});
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
   slot_cpu_.assign(desc.frames_in_flight, FrameCpu{});
@@ -1310,8 +1307,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_alpha_coverage_spirv_size);
   shaders_.add_embedded("opacity_micromap_bake", shaders::k_opacity_micromap_bake_spirv,
                         shaders::k_opacity_micromap_bake_spirv_size);
-  add_drawn_only_shader();        // R226's module, loaded only under its switch
-  add_water_reflect_shaders();    // R380's four, one of them loaded only under its switch
+  add_drawn_only_shader();  // R226's module, loaded only under its switch
+  add_water_reflect_shaders();  // R380's four, one of them loaded only under its switch
   add_live_fit_shader(shaders_);  // W241's, loaded only for a scene with a fitted body
   const std::string manifest = resolve_manifest_path(desc.shader_manifest);
   if (!manifest.empty()) {
@@ -2266,13 +2263,13 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .transmit = scene_->has_transmitting_materials(),
                     .pane_share = scene_->gives_transmitted_share(),  // R270
                     .projection = scene_->has_projected_materials(),
-                    .diagnose = resolve_diagnose_,                          // R283
-                    .wet_reach = scene_->water_reach().width != 0u,         // R330
-                    .water_reflect_pass = water_reflect_pass_,              // R380
-                    .vertex_color = scene_->data().vertex_colors.any(),     // R244
-                    .tint = scene_->data().tinted,                          // R261
-                    .whitecaps = water_whitecaps_held(scene_->data()),      // W133
-                    .coat = scene_->has_coated_materials(),                 // R469
+                    .diagnose = resolve_diagnose_,                       // R283
+                    .wet_reach = scene_->water_reach().width != 0u,      // R330
+                    .water_reflect_pass = water_reflect_pass_,           // R380
+                    .vertex_color = scene_->data().vertex_colors.any(),  // R244
+                    .tint = scene_->data().tinted,                       // R261
+                    .whitecaps = water_whitecaps_held(scene_->data()),   // W133
+                    .coat = scene_->has_coated_materials(),              // R469
                     .unshadowed = resolved_.shadows && unshadowed_lamps_};  // R464
 }
 
@@ -2300,7 +2297,7 @@ void SceneRenderer::destroy() noexcept {
   drop_fact_set();
   runner_.reset();
   end_accumulation_switch();  // R496: and for the accumulation's
-  drop_settings_swap();       // R405: the same for a settings change's runner
+  drop_settings_swap();  // R405: the same for a settings change's runner
   swap_runner_.reset();
   swap_.reset();
   swap_broken_ = false;
@@ -2798,8 +2795,8 @@ bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* erro
 bool SceneRenderer::reload_pipelines(std::string* error) {
   // R377: a developer's reload, counted apart from a pipeline made in play.
   const gfx::PipelineReloadScope reloading;
-  drop_fact_set();             // R402: a set being made is made from the modules a reload replaces
-  drop_settings_swap();        // R405: so is a settings change's
+  drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
+  drop_settings_swap();  // R405: so is a settings change's
   drop_accumulation_switch();  // R496: and the accumulation's, begun again at the next frame
   frames_.wait_idle();
   if (retired_held_) retired_set_.destroy(*device_);
@@ -2977,11 +2974,11 @@ void SceneRenderer::fold_visible(u32 slot) {
   stats_.run_high = high;
   stats_.run_drops = stats[k_run_drop_word];
   stats_.cascade_run_drops = stats[k_run_drop_word + 1];
-  stats_.light_cap_pixels = stats[k_light_cap_word];                     // R213
+  stats_.light_cap_pixels = stats[k_light_cap_word];  // R213
   stats_.surface_reflect_rays = stats[reflect_stat_word(view_count())];  // R71
   const u32 dropped = stats_.run_drops + stats_.cascade_run_drops;
-  // Each submitted frame once, as the chain's sums (G133): a waited frame is folded when it
-  // finishes and again when its slot comes round, which counted a redrawn attempt twice (W156-2).
+  // Each submitted frame once, as the chain's sums (G133): a waited frame is folded when it finishes
+  // and again when its slot comes round, which counted a redrawn attempt twice (W156-2).
   const u64 drop_submission = slot < slot_submission_.size() ? slot_submission_[slot] : 0;
   if (run_drop_folded_.size() <= slot) run_drop_folded_.resize(slot + 1, ~u64{0});
   const bool drops_fresh = run_drop_folded_[slot] != drop_submission;
@@ -3226,8 +3223,8 @@ void SceneRenderer::collect_slot(u32 slot) {
   }
   last.resolve_stop = resolve_stop_tunable(last.frame);
   last.resolve_sweep = resolve_sweep_word(last.frame);  // R316
-  last.light_cap_pixels = stats_.light_cap_pixels;      // R213
-  last.surface_reflect = stats_.surface_reflect;        // R71
+  last.light_cap_pixels = stats_.light_cap_pixels;  // R213
+  last.surface_reflect = stats_.surface_reflect;  // R71
   last.surface_reflect_views = stats_.surface_reflect_views;
   last.surface_reflect_rays = stats_.surface_reflect_rays;
   last.sun_ray_rule = shadow_ray_rule(last.frame, resolved_.shadow_opaque_coverage).index;
@@ -3954,7 +3951,8 @@ void SceneRenderer::step_rt_cache() {
     s.pending = true;
     s.made = false;
     s.done.add(1);
-    rt_freer_->jobs.schedule(jobs::Pool::Performance, jobs::Job{&RtFreer::make_cache, &s, &s.done});
+    rt_freer_->jobs.schedule(jobs::Pool::Performance,
+                             jobs::Job{&RtFreer::make_cache, &s, &s.done});
     return;
   }
   RtFreer::CacheStep& s = rt_freer_->cache;
@@ -4059,7 +4057,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
       graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
-    sky_.forget_frame_tables();          // R284: this frame's sky tables are never written (sky.h)
+    sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
     scene_->reflect_far().top.forget();  // R276: nor is its far top level known to be built
     scene_->morph_submitted(false);      // nor the paddings it took (R425)
     views_ahead_ = true;                 // T242: the visibility buffer is the frame before's
@@ -4092,7 +4090,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) scene_->trail().committed();  // else its rows are taken again (R423)
   scene_->morph_submitted(value != 0);          // refused: its caches and paddings again (R425)
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
-  if (value == 0) sky_.forget_frame_tables();          // R284: refused, so its sky tables never ran
+  if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (value == 0) scene_->reflect_far().top.forget();  // R276: nor its far top level's build
   views_ahead_ = value == 0;  // T242: accepted, so the views are the visibility buffer's
   if (value != 0) last_eye_ = views_.eye();
@@ -4108,7 +4106,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     slot_rt_cache_[slot] = rt_cache_recording_ ? u8{1} : u8{0};
     slot_counted_[slot] = count_frames_ ? u8{1} : u8{0};
     slot_rt_capacity_[slot] = resolved_.rt_chain ? scene_->rt_capacity() : 0u;
-    slot_gi_frame_[slot] = gi_frame_ != gi_before ? gi_frame_ : 0u;                      // R327
+    slot_gi_frame_[slot] = gi_frame_ != gi_before ? gi_frame_ : 0u;  // R327
     if (slot < slot_transfer_.size()) slot_transfer_[slot] = scene_->transfer().take();  // R227
     if (slot < slot_rt_references_.size()) {
       slot_rt_references_[slot] = resolved_.rt_chain ? scene_->rt_reference_capacity() : 0u;
@@ -4624,7 +4622,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // write, R419), then one pass over the deform table rewriting the two words that change.
   // Everything else about the pool pass is exactly what a procedural deformer already does.
   const FramePlace place = places_.write();
-  scene.shape_cache_frame(frame_origin);         // before the table below is copied (R25)
+  scene.shape_cache_frame(frame_origin);  // before the table below is copied (R25)
   TransferCounter& transfer = scene.transfer();  // R227: the bytes written, by path; off by default
   u64 deform_table_address = scene.deform_table.address;
   // **The trees' poses** (renderer.md, "The flora stage"): every swaying instance's parts posed
@@ -4633,8 +4631,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
-      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s, sky_time_s,
-                        frame_origin, frame.wind);
+      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s,
+                        sky_time_s, frame_origin, frame.wind);
   // **The far field at rest** (renderer.md, "The far field at rest"; R152): the frame's field
   // block, which the pool's allocator and the chain's records ask whether an instance rests.
   const u64 field_block =
@@ -6498,8 +6496,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             cb.fill_buffer(scene.sw_args.buffer, at + sizeof(u32), sizeof(u32) * 2, 1);
           }
           // The frame's two drop counts behind the list's last entry (GpuScene::run_drops_offset).
-          // And the resolve's capped pixels behind them (R213), and its smooth surfaces' rays
-          // (R71).
+          // And the resolve's capped pixels behind them (R213), and its smooth surfaces' rays (R71).
           cb.fill_buffer(scene.visible.buffer, scene.run_drops_offset(), sizeof(u32) * 4, 0);
         }
         // Each cascade's block, in the shape its draw reads: the vertex path's
@@ -7902,17 +7899,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           });
     }
     if (drawn_only) {  // R226: the untraced entries by the rasterizer, over the trace's words
-      const DrawnOnlyInputs in{&draws[0][0],
-                               k_visible_runs,
-                               views,
-                               rg_vis,
-                               rg_args[0],
-                               rg_visible,
-                               rg_pool,
-                               rg_slots,
-                               rg_fade,
-                               deform_on,
-                               fading,
+      const DrawnOnlyInputs in{&draws[0][0], k_visible_runs, views,     rg_vis,
+                               rg_args[0],   rg_visible,     rg_pool,   rg_slots,
+                               rg_fade,      deform_on,      fading,
                                [](void* user, gfx::PassBuilder& b, gfx::Access access) {
                                  (*static_cast<decltype(read_scene)*>(user))(b, access, false);
                                },
@@ -8322,7 +8311,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(far_rg.clas, gfx::Access::FragmentRayQueryRead);
           }
           if (half_on || sun_on || water_reflect_on)
-            b.read(rg_half, gfx::Access::FragmentRead);         // their answers
+            b.read(rg_half, gfx::Access::FragmentRead);  // their answers
           if (gi_on) b.read(rg_gi, gfx::Access::FragmentRead);  // the cache's cells (R69)
         },
         [&, class_plan](gfx::CommandList cb, gfx::RenderGraph&) {

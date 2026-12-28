@@ -2154,9 +2154,9 @@ TEST_CASE("render: a capture's metres and points come back as floats with the ey
                            "\",\"camera\":{\"position\":[0.125,9.5,14.0625],\"target\":[0,0,0]},"
                            "\"width\":160,\"height\":120,\"out_dir\":" +
                            json_path(tmp.path());
-  const JsonValue captured =
-      host.call("render.capture",
-                head + R"(,"name":"metres","channels":["ids","depth_m","position_from_eye"]})");
+  const JsonValue captured = host.call(
+      "render.capture",
+      head + R"(,"name":"metres","channels":["ids","depth_m","position_from_eye"]})");
   const JsonValue& shot = result_of(captured);
   const JsonValue& files = member(shot, "files");
   for (const char* key :
@@ -2268,11 +2268,11 @@ TEST_CASE("render: a change of the shadow maps draws what a scene loaded with th
       return;
     }
     const auto shoot = [&](const JsonValue& loaded, const char* settings, const std::string& name) {
-      const JsonValue shot =
-          host.call("render.capture",
-                    "{\"scene\":\"" + text(result_of(loaded), "scene") +
-                        "\",\"width\":160,\"height\":96,\"settings\":" + settings +
-                        ",\"out_dir\":" + json_path(out_dir) + ",\"name\":\"" + name + "\"}");
+      const JsonValue shot = host.call(
+          "render.capture", "{\"scene\":\"" + text(result_of(loaded), "scene") +
+                                "\",\"width\":160,\"height\":96,\"settings\":" + settings +
+                                ",\"out_dir\":" + json_path(out_dir) + ",\"name\":\"" + name +
+                                "\"}");
       const std::string png = uri_at(member(result_of(shot), "files"), "color");
       std::string bytes;
       REQUIRE(read_bytes(png, bytes));
@@ -2296,7 +2296,7 @@ TEST_CASE("render: a change of the shadow maps draws what a scene loaded with th
     same_bytes("maps asked of a running host (" + tag + ")", loaded_csm.first, changed_csm.first,
                loaded_csm.second, changed_csm.second);
     const auto changed_off = shoot(plain, k_off, "changed-off-" + tag);
-    same_bytes("maps put away in a running host (" + tag + ")", loaded_off.first, changed_off.first,
-               loaded_off.second, changed_off.second);
+    same_bytes("maps put away in a running host (" + tag + ")", loaded_off.first,
+               changed_off.first, loaded_off.second, changed_off.second);
   }
 }

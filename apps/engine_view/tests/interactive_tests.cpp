@@ -558,10 +558,8 @@ TEST_CASE("engine-view: a replay's benchmark keeps every record with markers and
   }
   const auto frames_of = [&](const char* name, std::vector<std::string> extra,
                              std::vector<u64>& frames) {
-    std::vector<std::string> args = {"--replay-input", log,
-                                     "--width",        "256",
-                                     "--height",       "160",
-                                     "--ddc",          tmp.file("ddc"),
+    std::vector<std::string> args = {"--replay-input", log,   "--width", "256",
+                                     "--height",       "160", "--ddc",   tmp.file("ddc"),
                                      "--benchmark",    tmp.file(std::string(name) + ".jsonl")};
     args.insert(args.end(), extra.begin(), extra.end());
     const Run run = run_view(args);
@@ -665,14 +663,28 @@ TEST_CASE("engine-view: a replay's marker is the frame of its tick, the walker i
   const std::string log = tmp.file("walk.jsonl");
   REQUIRE(keys.save(log) == io::Status::Ok);
   const auto replay = [&](std::vector<std::string> extra) {
-    std::vector<std::string> args = {
-        "--replay-input", log, "--scene", scene, "--offscreen", "--width", "320", "--height", "180",
-        "--shadows", "off", "--tunable", "renderer.flora.motion=true", "--tunable",
-        "renderer.flora.wind_strength=2",
-        // A history, on every replay alike (T378): with the
-        // accumulation off a frame drawn twice or a frame late is
-        // the same bytes, and the checks below could not see one.
-        "--tunable", "renderer.reconstruction.accumulation=on", "--ddc", tmp.file("ddc")};
+    std::vector<std::string> args = {"--replay-input",
+                                     log,
+                                     "--scene",
+                                     scene,
+                                     "--offscreen",
+                                     "--width",
+                                     "320",
+                                     "--height",
+                                     "180",
+                                     "--shadows",
+                                     "off",
+                                     "--tunable",
+                                     "renderer.flora.motion=true",
+                                     "--tunable",
+                                     "renderer.flora.wind_strength=2",
+                                     // A history, on every replay alike (T378): with the
+                                     // accumulation off a frame drawn twice or a frame late is
+                                     // the same bytes, and the checks below could not see one.
+                                     "--tunable",
+                                     "renderer.reconstruction.accumulation=on",
+                                     "--ddc",
+                                     tmp.file("ddc")};
     args.insert(args.end(), extra.begin(), extra.end());
     return run_view(args);
   };

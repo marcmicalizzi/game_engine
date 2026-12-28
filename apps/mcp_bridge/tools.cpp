@@ -980,7 +980,8 @@ void run_diff(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   page_array(all, page, "commands", out.data);
   const u64 total = all.size();
   if (total == 0) return;
-  out.summary += "\nCommands " + range_text(page.offset, out.data.find("commands")->size(), total) +
+  out.summary += "\nCommands " +
+                 range_text(page.offset, out.data.find("commands")->size(), total) +
                  (out.data.contains("next_cursor")
                       ? "; more: pass cursor \"" + text_of(out.data, "next_cursor") + "\"."
                       : std::string("."));
