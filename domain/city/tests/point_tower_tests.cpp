@@ -234,24 +234,23 @@ struct Walk {
   }
 };
 
-// Taken on Clang 18 and GCC 13, both on libstdc++, on 2026-12-23, and reproduced by MSVC (debug) and
-// its own library on 2026-12-24. A plan's number is its `hash_plan`; a town's towers are every field
-// of every one, folded in lot order.
+// A plan's number is its `hash_plan`; a town's towers are every field of every one, folded in lot
+// order. The towers' were taken on Clang 18 and GCC 13, both on libstdc++, on 2026-12-23, and
+// reproduced by MSVC (debug) and its own library on 2026-12-24; they hold neither the key nor the
+// generator's version. The three plans' are version 2's (roadmap P26), since hash_plan starts from
+// the key that holds it: the same from MSVC (debug), Clang 18 and GCC 13 on 2026-12-28.
 //
 // The weighted island under `first_limits`: the town names its limits, which the key hashes, and
 // the hash starts from the key.
-// PIN-OWED(P26): k_generator_version went from 1 to 2 and hash_plan starts from the key that holds
-// it, so the three plans' numbers here are version 1's values; take the new ones from their cases'
-// messages. The towers' hold neither the key nor the version.
-constexpr u64 k_weighted_plan_golden = 0xdd5115731821ab48ull;
+constexpr u64 k_weighted_plan_golden = 0x84dd480cb5872526ull;
 // The same island under the `new_york_city` example's limits: the town names them, so its key and
 // its hash are its own though its records are the town's above.
-constexpr u64 k_new_york_plan_golden = 0xe1deb6a8f158c6c6ull;
+constexpr u64 k_new_york_plan_golden = 0xcb53334c6fb6aa1full;
 // The towers of either.
 constexpr u64 k_towers_golden = 0x7809d49290f9ac83ull;
 // The same island under `stair_only`'s stair and England's walk to one: the town names its limits,
 // which the key hashes.
-constexpr u64 k_england_plan_golden = 0xbb11fa787e5469f7ull;
+constexpr u64 k_england_plan_golden = 0xc8bfe798ac258231ull;
 constexpr u64 k_england_towers_golden = 0x6fda3981e83192a6ull;
 
 // Half the way round the ring by its centre line, which is what the travel limit is held to.
