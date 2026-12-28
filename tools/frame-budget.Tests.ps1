@@ -167,6 +167,111 @@ Test-That 'the sampling is a switch, off by default, and with it off nothing is 
   $switch -and $switch.StaticType -eq [switch] -and $null -eq $switch.DefaultValue -and $reads.Count -ge 1 -and
     -not ($reads | Where-Object { -not (Test-InsideSwitch $_) })
 }
+
+Write-Host 'a common rise in the flight''s own records (T230): recorded, deciding nothing'
+# A flight's records as Read-FramePasses gives them: three timed passes of 0.3, 0.05 and 1.65 ms, one
+# that never runs, and their sum, 2.0 ms. `change` edits a frame's passes before the sum is taken, so a
+# rise of 1.1 ms in each pass is 3.3 ms in `total`, which must not be judged beside them.
+function New-PassFrames([int]$n, [scriptblock]$change = { }, [int]$repeat = 0) {
+  $frames = for ($i = 0; $i -lt $n; $i++) {
+    $p = @{ cull = 0.3; hw = 0.05; resolve = 1.65; sw = 0.0 }
+    & $change $i $p
+    $p['total'] = [double]$p['cull'] + [double]$p['hw'] + [double]$p['resolve']
+    [pscustomobject]@{ Repeat = $repeat; Frame = $i; Passes = $p }
+  }
+  return , @($frames)
+}
+function Add-Rise($p, [double]$cull, [double]$hw = $cull, [double]$resolve = $cull) { $p['cull'] += $cull; $p['hw'] += $hw; $p['resolve'] += $resolve }
+function New-Row([string]$line, [string]$stat, [double]$measured, [double]$limit) {
+  [pscustomobject]@{ Line = $line; Stat = $stat; Budget = 0.0; Measured = $measured; Limit = $limit; Over = ($measured -gt $limit) }
+}
+function Test-Near($a, [double]$b) { $null -ne $a -and [math]::Abs($a - $b) -lt 1e-9 }
+
+# Every pass spread over 10% of itself: the resolve's rise is at most 0.08 ms and the total's 0.1.
+$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $j = 1.0 + 0.1 * (($i * 37) % 100) / 100.0; foreach ($k in 'cull', 'hw', 'resolve') { $p[$k] *= $j } })
+Test-That 'a steady flight has no common rise and says so' {
+  $c.Why -eq '' -and $c.Read -eq 200 -and $c.Common -eq 0 -and $c.Runs -eq 0 -and $null -eq $c.MedianMs -and $c.OnePassUp -eq 0 -and
+    $c.TotalUp -eq 0 -and $null -eq $c.TotalUpMedianMs -and @(Format-CommonRise $c).Count -eq 1 -and (Format-CommonRise $c) -match 'recorded, decides nothing.*no frame of 200 has every pass up alike'
+}
+Test-That 'the judged passes are the timed ones and neither a sum nor a pass that never runs' { ($c.Passes -join ' ') -eq 'cull hw resolve' }
+
+# 21 frames of 1,000 up in every pass: 100 to 109 and 700 by 1.1 ms, 400 to 409 by 1.6. The cull's p99
+# lies at 989.01 of its sorted frames, between the last 1.4 (index 989) and the first 1.9: 1.405.
+$bursts = New-PassFrames 1000 { param($i, $p) if (($i -ge 100 -and $i -lt 110) -or $i -eq 700) { Add-Rise $p 1.1 } elseif ($i -ge 400 -and $i -lt 410) { Add-Rise $p 1.6 } }
+$overRows = @((New-Row 'gpu_ms.cull' 'median' 0.3 0.38), (New-Row 'gpu_ms.cull' 'p99' 1.405 0.58),
+              (New-Row 'gpu_ms.resolve' 'median' 1.65 1.6), (New-Row 'gpu_ms.resolve' 'p99' 2.755 2.5),
+              (New-Row 'gpu_ms.hw' 'median' 0.05 0.1), (New-Row 'gpu_ms.hw' 'p99' 0.05 0.5),
+              (New-Row 'cpu_ms' 'median' 0.5 0.7), (New-Row 'cpu_ms' 'p99' 3.0 2.0))
+$c = Get-CommonRise -Frames $bursts -Rows $overRows
+Test-That 'bursts in every pass are counted with their size and their runs' {
+  $c.Common -eq 21 -and (Test-Near $c.MedianMs 1.1) -and (Test-Near $c.LargestMs 1.6) -and $c.Runs -eq 3 -and $c.LongestRun -eq 10 -and
+    $c.OnePassUp -eq 0 -and $c.SomePassesUp -eq 0 -and $c.EveryPassUpUnlike -eq 0
+}
+# The sum of three passes: 3.3 ms on eleven of the 21 frames and 4.8 on ten, the eleventh the median.
+Test-That 'the total is up by every pass''s rise on the same frames' { $c.TotalUp -eq 21 -and (Test-Near $c.TotalUpMedianMs 3.3) }
+Test-That 'a GPU line over on its p99 alone has its p99 without them and no other line has' {
+  $c.Lines.Count -eq 1 -and $c.Lines[0].Line -eq 'gpu_ms.cull' -and (Test-Near $c.Lines[0].P99 1.405) -and (Test-Near $c.Lines[0].Without 0.3) -and $c.Lines[0].Limit -eq 0.58
+}
+Test-That 'both are said beside the verdict under a name that says it is a record' {
+  $said = @(Format-CommonRise $c)
+  $said.Count -eq 2 -and $said[0] -match '\(2\.1%\) have every pass up alike, by 1\.100 ms at the median and 1\.600 at most, in 3 runs, the longest 10' -and
+    $said[1] -match '^common rise \(recorded, decides nothing\): gpu_ms\.cull p99 1\.405 ms would be 0\.300 .* limit 0\.580$'
+}
+
+# The resolve alone 1.1 ms slower on 30 frames: its own slowing, and its p99 keeps it.
+$c = Get-CommonRise -Frames (New-PassFrames 1000 { param($i, $p) if ($i -lt 30) { Add-Rise $p 0 0 1.1 } }) -Rows @((New-Row 'gpu_ms.resolve' 'median' 1.65 1.9), (New-Row 'gpu_ms.resolve' 'p99' 2.75 2.5))
+Test-That 'one pass alone slow is no common rise and its p99 stands' {
+  $c.Common -eq 0 -and $c.OnePassUp -eq 30 -and $c.Lines.Count -eq 1 -and (Test-Near $c.Lines[0].P99 2.75) -and (Test-Near $c.Lines[0].Without 2.75) -and @(Format-CommonRise $c).Count -eq 1
+}
+Test-That 'the frames with one pass up name the pass and its rise in the judged passes'' order and the total holds it once' {
+  (@($c.OnePassUpBy.Keys) -join ' ') -eq 'cull hw resolve' -and $c.OnePassUpBy['resolve'].Frames -eq 30 -and (Test-Near $c.OnePassUpBy['resolve'].MedianMs 1.1) -and
+    $c.OnePassUpBy['cull'].Frames -eq 0 -and $null -eq $c.OnePassUpBy['cull'].MedianMs -and $c.TotalUp -eq 30 -and (Test-Near $c.TotalUpMedianMs 1.1)
+}
+Test-That 'and the line says both' {
+  (Format-CommonRise $c) -match 'one pass alone up 0\.3 ms or more on 30 \(most in resolve: 30, by 1\.100 ms at the median\), several on 0, every pass by unlike amounts on 0; of all, total up so on 30, by 1\.100 ms at the median$'
+}
+# A hold in a zone no judged pass has: the shadow maps' own draw is in `shadow`, a sum, and in `total`.
+$drawn = New-PassFrames 200
+foreach ($f in $drawn) { $by = if ($f.Frame -lt 5) { 1.9 } else { 0.8 }; $f.Passes['shadow'] = $by; $f.Passes['total'] += $by }
+$c = Get-CommonRise -Frames $drawn
+Test-That 'a hold in no judged pass is in the total''s count and in no other' {
+  $c.Passes.Count -eq 3 -and ($c.Common + $c.OnePassUp + $c.SomePassesUp + $c.EveryPassUpUnlike) -eq 0 -and $c.TotalUp -eq 5 -and (Test-Near $c.TotalUpMedianMs 1.1)
+}
+# A frame dearer by a factor rises by what each pass costs: 0.15, 0.025 and 0.825 ms at 1.5 times (one
+# pass over the floor), 2.4, 0.4 and 13.2 at nine times (all three, unlike).
+$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $by = if ($i -lt 10) { 1.5 } elseif ($i -lt 20) { 9.0 } else { 1.0 }; foreach ($k in 'cull', 'hw', 'resolve') { $p[$k] *= $by } })
+Test-That 'every pass slower by one factor is no common rise' {
+  $c.Common -eq 0 -and $c.OnePassUp -eq 10 -and $c.EveryPassUpUnlike -eq 10 -and $c.OnePassUpBy['resolve'].Frames -eq 10 -and (Test-Near $c.OnePassUpBy['resolve'].MedianMs 0.825)
+}
+# The band about 1.1 ms is 0.55 to 1.65; the floor is 0.3. Frame 80 has two of the three passes up: its
+# size is 1.1 and its least rise 0. The total is up by 3.3, 2.8, 0.87 and 2.2 ms on the four frames.
+$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) switch ($i) { 50 { Add-Rise $p 0.56 1.1 1.64 } 60 { Add-Rise $p 0.5 1.1 1.2 } 70 { Add-Rise $p 0.29 } 80 { Add-Rise $p 1.1 0 1.1 } } })
+Test-That 'like is within half the size either way and a rise under the floor is none' {
+  $c.Common -eq 1 -and (Test-Near $c.MedianMs 1.1) -and $c.EveryPassUpUnlike -eq 1 -and $c.OnePassUp -eq 0 -and $c.SomePassesUp -eq 1 -and
+    $c.TotalUp -eq 4 -and (Test-Near $c.TotalUpMedianMs 2.5)
+}
+# Three repeats of 100 frames with a burst in the second alone: a frame's figure is its repeats' median.
+$repeats = @((New-PassFrames 100)) + @((New-PassFrames 100 { param($i, $p) if ($i -ge 50 -and $i -lt 55) { Add-Rise $p 1.1 } } 1)) + @((New-PassFrames 100 { } 2))
+$c = Get-CommonRise -Frames $repeats -Rows @((New-Row 'gpu_ms.cull' 'median' 0.3 0.38), (New-Row 'gpu_ms.cull' 'p99' 0.6 0.58))
+Test-That 'the p99 taken again is over the repeats'' medians as the summary''s is' {
+  $c.Frames -eq 300 -and $c.Common -eq 5 -and $c.Runs -eq 1 -and $c.LongestRun -eq 5 -and (Test-Near $c.Lines[0].P99 0.3) -and (Test-Near $c.Lines[0].Without 0.3)
+}
+$c = Get-CommonRise -Frames (New-PassFrames 99 { param($i, $p) if ($i -lt 2) { Add-Rise $p 1.1 } }) -Rows $overRows
+Test-That 'too few frames is no reading and says why' {
+  $null -eq $c.Common -and $null -eq $c.OnePassUpBy -and $null -eq $c.TotalUp -and $c.Lines.Count -eq 0 -and $c.Why -match '^99 frames read' -and (Format-CommonRise $c) -match 'decides nothing\): absent: 99 frames read'
+}
+$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $p.Remove('resolve') })
+Test-That 'two timed passes are too few for a rise to be common to' { $null -eq $c.Common -and $c.Why -match '^2 timed passes' }
+# Five frames: three up in every pass, of which one lacks a pass and one has it null; one with no
+# passes at all; and one up and whole.
+$holes = New-PassFrames 200 { param($i, $p) if ($i -in 10, 20, 40) { Add-Rise $p 1.1 }; if ($i -eq 10) { $p.Remove('hw') }; if ($i -eq 20) { $p['hw'] = $null } }
+$holes[30].Passes = $null
+$c = Get-CommonRise -Frames $holes
+Test-That 'a record with a pass missing or null is not read and never counts' { $c.Frames -eq 200 -and $c.Read -eq 197 -and $c.Common -eq 1 -and $c.Runs -eq 1 }
+Test-That 'a flight with no record and one that could not be read are blocks that say so' {
+  $none = Get-CommonRise -Frames @(); $lost = Get-CommonRise -Absent 'the disk went'
+  $none.Why -match 'no frame record' -and $null -eq $none.Common -and $lost.Why -eq 'the disk went' -and -not $none.Decides -and -not $lost.Decides
+}
 $r = Test-FrameBudgetRun -Budget $b -Run $run -Summary (New-Summary -total 3.0 -quiet $false)
 Test-That 'over on a busy machine is inconclusive, not a failure' { $r.Verdict -eq 'busy' }
 $r = Test-FrameBudgetRun -Budget $b -Run $run -Summary (New-Summary -quiet $false)
@@ -822,6 +927,69 @@ try {
   Write-Records $calm (New-Frames 0.5 0.0)
   $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $calm -Out (Join-Path $scratch 'kept-calm-report')).Out
   Test-That 'one with no slow frame passes and says a share of none' { $LASTEXITCODE -eq 0 -and $said -match 'slow share 0\.0%' }
+
+  # The common rise through the script (T230). One flight kept twice, its records with their passes and
+  # without: ten frames of 200 up by 1.1 ms in each of three passes, so `total` is 5.3 on them, its p99
+  # (197.01 of the sorted frames) is 5.3 against the locked limit of 4.0 x 1.2 + 0.1 = 4.9, and 2.0
+  # without them.
+  $passFile = Join-Path $scratch 'passes.jsonl'
+  @('{"repeat":1,"frame":7,"gpu_ms":{"cull":0.25,"hw":null}}', '{"repeat":0,"frame":8,"gpu_ms":null}', '{"repeat":0,"frame":9}',
+    '{"format":"engine.flythrough.v1","frames":3,"gpu_ms":{"cull":{"median":0.25}}}') | Set-Content $passFile
+  $read = Read-FramePasses -Path $passFile
+  Test-That 'Read-FramePasses reads each record''s passes with a null as one and leaves the summary out' {
+    $read.Count -eq 3 -and $read[0].Repeat -eq 1 -and $read[0].Frame -eq 7 -and $read[0].Passes['cull'] -eq 0.25 -and
+      $read[0].Passes.ContainsKey('hw') -and $null -eq $read[0].Passes['hw'] -and $null -eq $read[1].Passes -and $null -eq $read[2].Passes
+  }
+  function Write-PassRecords([string]$dir, [object[]]$frames, [bool]$passes) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $lines = foreach ($f in $frames) {
+      $record = [ordered]@{ repeat = $f.Repeat; frame = $f.Frame; cpu_ms = 0.5 }
+      if ($passes) { $record['gpu_ms'] = $f.Passes }
+      $record | ConvertTo-Json -Depth 4 -Compress
+    }
+    @($lines) + @((New-Summary -totalP99 5.3) | ConvertTo-Json -Depth 12 -Compress) | Set-Content (Join-Path $dir 'scene-1080p.jsonl')
+  }
+  $held = New-PassFrames 200 { param($i, $p) if ($i -ge 60 -and $i -lt 70) { Add-Rise $p 1.1 } }
+  Write-PassRecords (Join-Path $scratch 'rise') $held $true
+  Write-PassRecords (Join-Path $scratch 'rise-bare') $held $false
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries (Join-Path $scratch 'rise')).Out
+  $riseCode = $LASTEXITCODE
+  Test-That 'an over whose p99 is a common rise''s stays over with exit 1 and says both' {
+    $riseCode -eq 1 -and $said -match 'over: gpu_ms\.total p99 5\.300' -and $said -match 'common rise \(recorded, decides nothing\): 10 of 200 frames' -and
+      $said -match 'gpu_ms\.total p99 5\.300 ms would be 2\.000 with those frames left out, limit 4\.900'
+  }
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries (Join-Path $scratch 'rise-bare')).Out
+  $bareCode = $LASTEXITCODE
+  Test-That 'records with no passes say the reading is absent' { $said -match 'common rise \(recorded, decides nothing\): absent: no frame record carries' }
+  # The keys a single flight's result had before the block, then the block; and the file's own text up
+  # to it, which what the records say of a rise must not move.
+  $withText = Get-Content (Join-Path $scratch 'rise/report.json') -Raw
+  $bareText = Get-Content (Join-Path $scratch 'rise-bare/report.json') -Raw
+  Test-That 'report.json gains the block as its last key after the keys it had' {
+    $with = @($withText | ConvertFrom-Json)[0]
+    $bare = @($bareText | ConvertFrom-Json)[0]
+    $keys = 'Id Verdict Device Session Compared Quiet Rows Missing MachineState Modes GpuShare Pin BoardPower CommonRise'
+    (@($with.PSObject.Properties.Name) -join ' ') -ceq $keys -and (@($bare.PSObject.Properties.Name) -join ' ') -ceq $keys -and
+      $with.CommonRise.Common -eq 10 -and $with.CommonRise.OnePassUpBy.resolve.Frames -eq 0 -and $null -eq $bare.CommonRise.Common -and -not $with.CommonRise.Decides
+  }
+  Test-That 'and its text before the block is the same whatever the block says' {
+    $at = $withText.IndexOf('"CommonRise"', [StringComparison]::Ordinal)
+    $riseCode -eq $bareCode -and $at -gt 0 -and $at -eq $bareText.IndexOf('"CommonRise"', [StringComparison]::Ordinal) -and
+      $withText.Substring(0, $at) -ceq $bareText.Substring(0, $at)
+  }
+
+  # A record the reader throws on: `frame` is a number and no whole one, so GetInt64 throws out of
+  # Read-FramePasses into frame-budget.ps1's catch. The flight is within its budget and stays so.
+  $odd = Join-Path $scratch 'rise-odd'
+  New-Item -ItemType Directory -Force -Path $odd | Out-Null
+  @('{"repeat":0,"frame":7.5,"gpu_ms":{"cull":0.3}}', ((New-Summary) | ConvertTo-Json -Depth 12 -Compress)) | Set-Content (Join-Path $odd 'scene-1080p.jsonl')
+  $said = (Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $odd).Out
+  $oddCode = $LASTEXITCODE
+  Test-That 'records the reading fails on leave the verdict and say why there is none' {
+    $j = @(Get-Content (Join-Path $odd 'report.json') -Raw | ConvertFrom-Json)[0]
+    $oddCode -eq 0 -and $j.Verdict -eq 'pass' -and $j.CommonRise.Why -match '^the records could not be read: ' -and $null -eq $j.CommonRise.Common -and
+      $said -match 'common rise \(recorded, decides nothing\): absent: the records could not be read'
+  }
 
   # A pair through the script (T253): a kept pair's four records re-read where they are, against a
   # budget file with the test's floor (the locked total re-baselined above is 2.0, limit 2.25).
