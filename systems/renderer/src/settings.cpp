@@ -1010,8 +1010,9 @@ tunables::Bool gi_shell_clip{
 tunables::Bool gi_tile_windows{
     "renderer.gi.tile_windows", false,
     "The bounce's sample pass takes the picture's windows in blocks of 4 by 8, a wave a block, "
-    "instead of along a row: the same samples, nearer each other (renderer.md, Indirect light, The "
-    "windows in blocks; read at load)"};
+    "instead of along a row: the same samples, nearer each other, but for the ones the threads' "
+    "order picks where the young half of the rays runs out or a bucket or a guide's probe is full "
+    "(renderer.md, Indirect light, The windows in blocks; read at load)"};
 tunables::Bool gi_shell_first{
     "renderer.gi.shell_first", true,
     "The directions round the eye are the sample pass's first threads, so their long rays run "

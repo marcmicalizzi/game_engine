@@ -4178,9 +4178,12 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   **The windows in blocks** (R561, `renderer.gi.tile_windows`, off; `gfx::gi_window_tiled`): a
   window is `stride` pixels of one row, so a wave's 32 threads, in order, sample a strip one pixel
   high. Under the setting a wave takes 4 windows by 8 rows, whose surfaces and cells lie nearer
-  each other. The samples are the same ones, since all a sample is drawn from is its window's
-  number; what still follows the threads' order is which keys a full bucket keeps and, with
-  `renderer.gi.young_rays`, who gets the last of the young half (R500), as in any two runs.
+  each other. All a sample is drawn from is its window's number, so the samples are the same ones
+  while no race the threads' order decides is run. Three are (R500): who gets the last of the
+  young half (`renderer.gi.young_rays`, on by default), which keys a full bucket keeps, and which
+  a full probe of the guide's four slots does (`renderer.gi.guide`). Two runs of one order differ
+  there by chance; this setting changes the order itself, so its winners shift the same way every
+  frame, and by how much more than two runs do is not measured.
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**
