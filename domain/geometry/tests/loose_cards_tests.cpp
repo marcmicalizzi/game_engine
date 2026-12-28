@@ -145,10 +145,10 @@ TEST_CASE("loose cards: a card may be folded by just under 45 degrees and no mor
 }
 
 TEST_CASE("loose cards: what a regular level gives back to them is held to no box either") {
-  // Eight quarters of a disc, the right angle in the box's own corner. The regular simplifier
+  // Nine quarters of a disc, the right angle in the box's own corner. The regular simplifier
   // halves their triangles by taking corners off the round side, for a few hundredths of the area,
   // so its result is kept and every card is grown back to what it had, which moves its right angle
-  // out. No pair is made. Facing every way the cards pass the box by it; four and four that face
+  // out. No pair is made. Facing every way the cards pass the box by it; five and four that face
   // along two axes have no volume of facings, and are held.
   constexpr Vec3 k_quarter[11] = {
       {0.0f, 0.0f, 0.0f},     {3.75f, 0.0f, 0.0f},  {3.75f, 0.75f, 0.0f}, {3.625f, 1.375f, 0.0f},
@@ -156,10 +156,10 @@ TEST_CASE("loose cards: what a regular level gives back to them is held to no bo
       {1.375f, 3.625f, 0.0f}, {0.75f, 3.75f, 0.0f}, {0.0f, 3.75f, 0.0f}};
   for (const bool every_way : {true, false}) {
     CAPTURE(every_way);
-    const Cards cards = every_way ? make_cards(3, 3, 2, k_quarter) : make_cards(4, 4, 0, k_quarter);
+    const Cards cards = every_way ? make_cards(3, 3, 3, k_quarter) : make_cards(5, 4, 0, k_quarter);
     const ClusterLodMesh lod = build_once(cards, 72);
     REQUIRE(lod.aggregate.regular == 1);
-    REQUIRE(lod.aggregate.islands_restored == 8);
+    REQUIRE(lod.aggregate.islands_restored == 9);
     CHECK((measure_lod_reach(lod).vertices > 0) == every_way);
   }
 }
