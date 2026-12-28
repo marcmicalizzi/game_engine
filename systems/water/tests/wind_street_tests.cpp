@@ -2,7 +2,8 @@
 // fixture read as a file, its declared boxes, its tile built through the wind field capability's
 // builder, and what its trees and pools read, held by counts; and a turn of the wind moving the
 // calm with it. Here and not in the renderer's tests because the fixture has water, which is this
-// capability's. No device.
+// capability's; built only where the dunes, the sky and the wind field the scene names are, since
+// its read is refused without any one of them (T508). No device.
 #include <domain/gfx/wind.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/wind_places.h>
