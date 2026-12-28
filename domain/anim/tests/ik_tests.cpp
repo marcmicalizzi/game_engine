@@ -917,6 +917,29 @@ TEST_CASE("two-bone ik: the batch form is the single form, pose by pose and chai
   CHECK(statuses[static_cast<u32>(TwoBoneStatus::Reached)] > 20);
   CHECK(statuses[static_cast<u32>(TwoBoneStatus::TooFar)] > 20);
 
+  // One limb a pose. Its root hangs off the same joint in every pose, and that joint is somewhere
+  // else in each, so a frame kept from one pose to the next is stale here. The four limbs above
+  // cannot show that: a pose ends on a leg and the next begins on an arm.
+  {
+    SweepData legs = make_sweep(0x5334'000Aull, 8);
+    SweepData alone = make_sweep(0x5334'000Aull, 8);
+    std::vector<TwoBoneTarget> targets;
+    for (u32 p = 0; p < 8; ++p)
+      targets.push_back(legs.targets[p * 4 + 2]);
+    std::vector<TwoBoneResult> r(targets.size());
+    REQUIRE(solve_two_bone_batch(legs.skeleton,
+                                 std::span<const TwoBoneChain>(legs.chains.data() + 2, 1),
+                                 std::span<const TwoBoneTarget>(targets.data(), targets.size()),
+                                 legs.poses(), std::span<TwoBoneResult>(r.data(), r.size())));
+    for (u32 p = 0; p < 8; ++p) {
+      const TwoBoneResult one = solve_two_bone(alone.skeleton, alone.pose(p), alone.chains[2],
+                                               targets[p].position, targets[p].pole);
+      CHECK(same_bits(one, r[p]));
+    }
+    CHECK(std::memcmp(legs.rotation.data(), alone.rotation.data(),
+                      legs.rotation.size() * sizeof(Quat)) == 0);
+  }
+
   // A chain that does not fit gives InvalidChain for every pose; the others still solve.
   {
     SweepData bad = make_sweep(0x5334'000Aull, 8);
@@ -960,7 +983,7 @@ TEST_CASE("two-bone ik: the batch form is the single form, pose by pose and chai
 // shortfall differs from the value below, which `linux-clang-debug` (Clang 18, -O0) and
 // `linux-gcc-release` (GCC 13, -O2) both produced on 2026-12-23, at x86-64-v3. A compiler that
 // contracts a multiply-add, reorders a sum, or calls a C library function for any of it moves it.
-// MSVC had not been run when this was pinned.
+// MSVC had not been run when this was pinned; `msvc-debug` gave the same value on 2026-12-28.
 //
 // A change to the solver's arithmetic moves this on purpose: re-pin it only with both presets'
 // values in hand and equal, and say so in the commit.
