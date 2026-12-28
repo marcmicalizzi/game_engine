@@ -319,7 +319,11 @@ function Write-RunLine($r, $result, $summary) {
   # The frame thread's modes, said beside the verdict and deciding nothing (T221).
   if ($result.PSObject.Properties['Modes'] -and $null -ne $result.Modes) { Write-Host "     $(Format-CpuModes $result.Modes)" }
   Write-Host "     board power (recorded, no limit): $(Format-BoardPower $result.BoardPower)"
-  foreach ($said in @(Format-CommonRise $result.CommonRise)) { Write-Host "     $said" }
+  # Its words are made inside a `try` as the reading is (T230): this runs before report.json is written,
+  # so words that cannot be made are a line saying so, never a run with no report.
+  $rise = try { @(Format-CommonRise $result.CommonRise) }
+          catch { "common rise (recorded, decides nothing): its words could not be made: $($_.Exception.Message)" }
+  foreach ($said in @($rise)) { Write-Host "     $said" }
   foreach ($row in $overRows) {
     Write-Host ('     over: {0} {1} {2:N3} ms, budget {3:N3}, limit {4:N3}' -f $row.Line, $row.Stat, $row.Measured, $row.Budget, $row.Limit) -ForegroundColor Red
   }

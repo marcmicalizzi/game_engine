@@ -501,6 +501,8 @@ function Format-GpuShare($Share) {
       size is FloorMs or more and every judged pass rose by between (1 - Band) and (1 + Band) of it.
   A frame whose record lacks one of the judged passes, or holds a null for it, is not read and never
   counts. Fewer than MinPasses judged passes, or MinFrames frames read, is no reading, with why.
+  A judged bucket that sums several zones (`cull`, at one view too) can carry a rise once a zone, past
+  the band: such a frame is in EveryPassUpUnlike and not in Common, so the two are read together.
 
   The three numbers are reasoned from the row's records and not yet fitted to a flight read with
   the rule; the page says from what.
