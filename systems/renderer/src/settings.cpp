@@ -958,8 +958,7 @@ enum class LightFollow : u32 { Off = 0, Clip = 1, Cut = 2 };
 constexpr const char* k_light_follow_choices[] = {"off", "clip", "cut"};
 tunables::Enum<LightFollow> reconstruction_light_follow{
     "renderer.reconstruction.light_follow", LightFollow::Off, k_light_follow_choices,
-    "Under the accumulation, where a pixel's surface is the one it was last frame, rigid and "
-    "still, "
+    "Under the accumulation, where a pixel's surface is the one it was last frame, rigid and still, "
     "and last frame's sample there lies outside this frame's 3x3 by more than "
     "renderer.reconstruction.light_margin (a shadow swept over it): clip, its history is clipped "
     "as a moving pixel's is; cut, this frame's sample stands alone; off, the default, the history "
@@ -1366,7 +1365,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // R226: the drawn-only entries by the mesh rasterizer, which the device must have.
   out.trace_raster_drawn_only =
       out.ray_path && features.mesh_shader && trace_raster_drawn_only_tunable();
-  out.trace_tie_count = trace_tie_count.get();  // R298: a measurement, off
+  out.trace_tie_count = trace_tie_count.get();                  // R298: a measurement, off
 
   // Ray-traced shadows want the same per-frame structures --raster rt builds, so they need the
   // same device and the same cull output. The resolve is where they are shaded, which rules out
@@ -1513,8 +1512,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.reconstruction_inputs =
       out.reconstruction_inputs_asked || out.accumulation != Accumulation::Off;
   // Whichever side the load draws: a switch in play asks too (R496).
-  out.accumulation_reserve_bytes = static_cast<u64>(reconstruction_accumulation_reserve_mib.get())
-                                   << 20;
+  out.accumulation_reserve_bytes =
+      static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;
@@ -1777,9 +1776,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   if (sward_caster_error_m_tunable() > 0.0f &&
       !(sward_caster_m_tunable() > 0.0f && out.ray_path && out.caster_instances))
     ENGINE_LOG_WARN(log_renderer, "renderer.sward.caster_error_m off, the drawn blades cast",
-                    log::field("reason",
-                               "it needs renderer.sward.caster_m above 0, --raster rt "
-                               "and renderer.rt.caster_instances"));
+                    log::field("reason", "it needs renderer.sward.caster_m above 0, --raster rt "
+                                         "and renderer.rt.caster_instances"));
   // **Static structures for rigid forms** (renderer.md, "Static structures for rigid forms"). A
   // streamed world's ring-1-and-beyond forms are rigid and, drawn at their frontier, a fixed cut:
   // their structures are built once and referenced per instance, and the frame builds the rest.
