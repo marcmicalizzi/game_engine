@@ -259,6 +259,28 @@ Difference compare(const CapturedFrame& a, const Rig& ra, const CapturedFrame& b
   return d;
 }
 
+// The rock pixels of a reference picture, each block of the tail `rig` handed over counted apart
+// and every one of them on screen: of the sum alone one rock could be the whole, and the picture
+// would say nothing of the others.
+u32 rocks_on_screen(const CapturedFrame& frame, const Rig& rig) {
+  const Names names(rig);
+  const u32 prefix = rig.scene.static_instance_count();
+  u32 all = 0;
+  for (const DynamicBlock& block : rig.blocks) {
+    u32 pixels = 0;
+    for (u32 p = 0; p < frame.width * frame.height; ++p) {
+      u32 id[3];
+      if (!names.name(&frame.ids[u64{p} * k_id_words], id) || id[0] == k_no_id) continue;
+      const u32 at = id[0] - prefix - block.first;  // wraps past every count for one below
+      pixels += at < block.count ? 1u : 0u;
+    }
+    MESSAGE("block " << block.key << " on " << pixels << " pixels");
+    CHECK(pixels > 0);
+    all += pixels;
+  }
+  return all;
+}
+
 RenderSettings plain() {
   RenderSettings settings;
   settings.shadows = ShadowMode::Off;
@@ -929,6 +951,7 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
   REQUIRE_MESSAGE(still.hand_over(all), still.error);
   CapturedFrame want;
   REQUIRE_MESSAGE(still.shoot(want), still.error);
+  const u32 seen = rocks_on_screen(want, still);  // the four tiles', the three that move among them
 
   if (bound == 0) {
     for (u32 t = 0; t < k_tiles; ++t) {
@@ -975,7 +998,12 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
                        << " plans, " << rounds << " frames between them; " << stats.instances
                        << " instances written again; " << allocations << " allocations and "
                        << device_buffers << " device buffers in the questions");
-  CHECK(stats.plans >= 1);
+  // Every answer `moving` that did not wait made a plan, and the last, `made`, made one too. The
+  // rocks in the way are three at most, each no longer than the bound, so no more than two frames
+  // stand between the plans: the loop's eight is only a stop.
+  CHECK(stats.waited == 0);
+  CHECK(stats.plans == rounds + 1);
+  CHECK(rounds <= 2);
   CHECK(stats.clusters <= u64{bound} * stats.plans);
   // A moved rock a tile draws has its instance written again, whatever the bound on clusters.
   CHECK(stats.instances > 0);
@@ -1002,6 +1030,7 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
     MESSAGE("frame " << f << " after the move: " << d.depth << " depths, " << d.color
                      << " colours, " << d.ids << " ids over " << d.rock_pixels << " rock pixels");
     CHECK(d.rock_pixels > 4000);
+    CHECK(d.rock_pixels == seen);
     CHECK(d.depth == 0);
     CHECK(d.color == 0);
     CHECK(d.ids == 0);
@@ -1393,7 +1422,9 @@ void gap_hands_over(const gfx::Device& device, const test::TempDir& tmp) {
     REQUIRE(stats.plans - before.plans == 1);
     REQUIRE(stats.meshes - before.meshes == 1);
     CHECK(stats.clusters - before.clusters == b);
+    const u64 staged_before = rig.scene.mesh_use().staged_bytes;
     admit(k_gap_a, rocks.c);
+    const u64 staged_c = rig.scene.mesh_use().staged_bytes - staged_before;
     const ClusterRun slid = run_of(rig, k_gap_b);
     const ClusterRun admitted = run_of(rig, k_gap_a);
     REQUIRE(slid.first == hole.first);
@@ -1427,6 +1458,13 @@ void gap_hands_over(const gfx::Device& device, const test::TempDir& tmp) {
     CHECK(batch.clusters[0].size == b * sizeof(geometry::ClusterDesc));
     REQUIRE(frame.geometry.size() > 0);
     CHECK(shared_bytes(frame.geometry) == 0);
+    // **What the frame says it uploads**: c's streams, each staged from a multiple of sixteen, and
+    // b's patched descriptors, the one part of a slide that comes from the host.
+    u64 admission_bytes = 0;
+    for (const GeometryCopy& copy : frame.geometry)
+      admission_bytes += (copy.region.size + 15) & ~u64{15};
+    CHECK(admission_bytes == staged_c);
+    CHECK(frame.geometry_bytes == admission_bytes + b * sizeof(geometry::ClusterDesc));
 
     const Astray right = replay(rig.scene, was, slid, admitted, frame.geometry, false);
     CHECK(right.slid == 0);
@@ -1519,6 +1557,7 @@ void gap_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
   REQUIRE_MESSAGE(still.hand_over(after), still.error);
   CapturedFrame want;
   REQUIRE_MESSAGE(still.shoot(want), still.error);
+  const u32 seen = rocks_on_screen(want, still);  // b, the slid one, and c, the admitted
 
   REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=2"));
   REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=4096"));
@@ -1546,11 +1585,15 @@ void gap_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
   REQUIRE_MESSAGE(moved.renderer.retire_mesh(first_mesh + k_gap_a, &moved.error), moved.error);
   REQUIRE_MESSAGE(moved.renderer.retire_mesh(first_mesh + k_gap_filler, &moved.error), moved.error);
   REQUIRE_FALSE(moved.scene.mesh_fits(clusters, materials));
+  // One question answered `made`: no frame stands between two plans here, so there are no rounds to
+  // hold as `moved_room_draws_the_same` holds them.
   REQUIRE(moved.renderer.make_mesh_run(clusters, materials, 0, 0) == MeshRun::made);
   const MeshMoveStats& stats = moved.scene.mesh_moves();
   REQUIRE(stats.plans == 1);
   REQUIRE(stats.meshes == 1);
-  CHECK(stats.instances == 2);  // tile 1's two, whose pairs name b's clusters
+  // Tile 1's two, whose pairs name b's clusters. Left unmarked they show in the colours alone: the
+  // cull takes a cluster from the mesh's record, and only the resolve reads the pair table.
+  CHECK(stats.instances == 2);
   admit(moved, 2, k_gap_a, rocks.c);
   REQUIRE_MESSAGE(moved.hand_over(after), moved.error);
   REQUIRE(run_of(moved, k_gap_b).first == hole.first);
@@ -1565,6 +1608,7 @@ void gap_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
     MESSAGE("frame " << f << " after the gap: " << d.depth << " depths, " << d.color << " colours, "
                      << d.ids << " ids over " << d.rock_pixels << " rock pixels");
     CHECK(d.rock_pixels > 2000);
+    CHECK(d.rock_pixels == seen);
     CHECK(d.depth == 0);
     CHECK(d.color == 0);
     CHECK(d.ids == 0);
@@ -1576,7 +1620,9 @@ void gap_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
 }  // namespace
 
 // No device: that the rocks of the case below are of the lengths it needs, and what the plan says
-// of the two gaps, the second with a copy waiting and without one.
+// of the two gaps, the second with a copy waiting and without one. **It is the plan's cover and not
+// the slide's**: with the copies, the patched offsets, the free runs or the marked instances wrong
+// it stays green, and those are the device case's alone.
 TEST_CASE("mesh room: the rocks of a gap with a slide in it leave the one window it needs") {
   test::register_tile_rocks();
   test::TempDir tmp{"engine_renderer_mesh_room_gap_lengths"};

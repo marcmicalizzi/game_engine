@@ -1683,7 +1683,7 @@ class GpuScene {
     u64 payload_bytes = 0;  // what they actually hold
     u64 admitted = 0;       // over the run
     u64 retired = 0;
-    u64 staged_bytes = 0;  // copied onto the device by admissions, over the run
+    u64 staged_bytes = 0;  // copied onto the device by admissions and slides (R222), over the run
   };
   MeshUse mesh_use() const noexcept;
   // Room now for a mesh (a slot is the caller's) beside others' reservations of the free total.
