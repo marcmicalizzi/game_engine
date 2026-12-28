@@ -642,7 +642,8 @@ TEST_CASE("measured capture: a wall of known faces is where every rasterizer say
   REQUIRE(write_cube_glb(mesh));
 
   for (const Path& path : k_paths) {
-    CAPTURE(path.name);
+    const std::string path_name = path.name;  // doctest prints a `const char*` as its address
+    CAPTURE(path_name);
     gfx::Device device;
     std::string why;
     if (!device.create(options_for(path), &why)) {
@@ -770,6 +771,8 @@ TEST_CASE("measured capture: a wall of known faces is where every rasterizer say
 }
 
 TEST_CASE("measured capture: the direct raster path refuses the two by name") {
+  // Where the direct path is drawn at all: a device without mesh shaders draws the vertex path in
+  // its place, and there the two are answered (below).
   gfx::Device device;
   std::string why;
   if (!device.create(renderer_test::device_options(), &why)) {
@@ -788,6 +791,29 @@ TEST_CASE("measured capture: the direct raster path refuses the two by name") {
     if (!rig.build(device, wall_at(mesh, slashes(dir / "ddc"), k_far_origin), settings, k_width,
                    k_height)) {
       MESSAGE("the direct path is not drawn here: " << rig.error);
+    } else if (!rig.renderer.settings().direct) {
+      // `Direct` is mesh shaders straight to colour. A device without them resolves the request to
+      // the baseline tier's vertex path (`resolve_settings`, ADR-0024; renderer_tests.cpp holds the
+      // rule with no device), which writes a visibility buffer, so there is nothing to refuse and
+      // both channels are answered. Only such a device may come here.
+      CHECK_FALSE(device.features().mesh_shader);
+      CHECK(rig.renderer.settings().vertex_path);
+      FrameDesc frame;
+      frame.camera = wall_camera();
+      CapturedFrame shot;
+      CaptureChannels metres;
+      metres.depth_m = true;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, metres, shot, &why), why);
+      CHECK(shot.depth_m.size() == k_width * k_height);
+      CHECK(shot.position_from_eye.empty());
+      CaptureChannels points;
+      points.position_from_eye = true;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, points, shot, &why), why);
+      CHECK(shot.position_from_eye.size() == k_width * k_height * 3);
+      CHECK(shot.depth_m.empty());
+      metres.color = false;
+      REQUIRE_MESSAGE(rig.renderer.read_last_frame(metres, shot, &why), why);
+      CHECK(shot.depth_m.size() == k_width * k_height);
     } else {
       FrameDesc frame;
       frame.camera = wall_camera();
