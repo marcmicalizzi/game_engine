@@ -365,6 +365,10 @@ ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
 // gi_guide.slang: a guide is eight words, 128 shares as u16 and 128 frame sums as u32.
 ENGINE_EXPECT_SIZE(32, 4, gfx::GiCell);
 ENGINE_EXPECT_SIZE(800, 4, gfx::GiGuide);
+// R564: the bounce's list of hits, behind the guides in the same buffer (gi_split.slang): a view's
+// block's head, and a hit.
+ENGINE_EXPECT_SIZE(64, 4, gfx::GiHitListHeader);
+ENGINE_EXPECT_SIZE(80, 4, gfx::GiHitRecord);
 
 // The shore's record (S97; water.md, "The shore"), mirrored by water.slang's WaterShore. 64 since
 // S94: the swash's run-up, period, drain, slope, tide, wave height, foam and shore widths, and the

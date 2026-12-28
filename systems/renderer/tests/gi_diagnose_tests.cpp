@@ -14,6 +14,9 @@
 // (`renderer.gi.tile_windows`, R561): that the setting reaches the step's flags, and that the
 // shader's flag and order are the header's. That the two orders draw one picture is
 // gi_cache_tests.cpp's case, on a device.
+//
+// And of the pass split in two (`renderer.gi.split`, R564): where it is refused, and that its
+// shader's list and questions are the header's and the one-pass form's.
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -27,6 +30,7 @@
 #include <doctest/doctest.h>
 #include <test_paths.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -402,4 +406,145 @@ TEST_CASE("gi windows: the shader's order and its flag are the header's") {
   }
   CHECK(values_found == 5u);
   CHECK(asked == 1u);
+  CHECK((every >> gfx::k_gi_step_view_shift) == 0u);  // R564: the top byte is the view's number
+}
+
+// R564. Where the split cannot do its work the bounce is drawn in one pass, and the log says why:
+// past the hits one indirect dispatch may light, past the directions a hit's record can number, and
+// in the mode whose hits bring no light back.
+TEST_CASE("gi split: refused where its list or its record would not hold the frame") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.gi.split=false,renderer.gi.rays_per_frame=2000000,"
+          "renderer.gi.shell_rays=65536,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  const ResolvedSettings base = resolved_on(true);
+  REQUIRE(base.gi_mode == GiMode::Bounce);
+  CHECK_FALSE(base.gi_split);  // off by default
+  REQUIRE(tunables::apply_overrides("renderer.gi.split=true"));
+  const ResolvedSettings split = resolved_on(true);
+  CHECK(split.gi_split);  // at the defaults of everything else, the shell's 65,536 among them
+  CHECK(split.gi_shell_rays == gfx::k_gi_split_max_shell);
+  CHECK(settings_change(base, split) == SettingsChange::rebuild);  // read at load
+  const struct {
+    const char* asked;
+    bool stands;
+  } cases[] = {{"renderer.gi.rays_per_frame=4193216", true},
+               {"renderer.gi.rays_per_frame=4193217", false},
+               {"renderer.gi.rays_per_frame=2000000,renderer.gi.shell_rays=65537", false},
+               {"renderer.gi.shell_rays=0", true},
+               {"renderer.gi.mode=sky", false},
+               {"renderer.gi.mode=off", false}};
+  for (const auto& c : cases) {
+    INFO(std::string(c.asked));
+    REQUIRE(tunables::apply_overrides(c.asked));
+    CHECK(resolved_on(true).gi_split == c.stands);
+  }
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  CHECK(resolved_on(true).gi_split);
+  CHECK_FALSE(resolved_on(false).gi_split);  // a device that cannot trace has no bounce to split
+}
+
+// R564. The list is laid out twice, by gi_cache.h, which sizes and empties it, and by
+// gi_split.slang, which fills and reads it by hand, and the two forms of the pass must ask for the
+// same young rays over the same windows. Both held here by reading the sources, without a device;
+// that the forms draw one picture is gi_cache_tests.cpp's case. Seen to fail with `gi_young_asks`
+// made to answer differently under GI_SPLIT.
+TEST_CASE("gi split: the shader's list is the header's and its questions the one-pass form's") {
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  const std::string split = dir + "/gi_split.slang";
+  const std::string update = dir + "/gi_update.slang";
+  if (!test::path_exists(split) || !test::path_exists(update)) {
+    MESSAGE("no shader sources here (" << split << "): nothing to read");
+    return;
+  }
+  const auto word_of = [](std::size_t bytes) { return static_cast<u32>(bytes / sizeof(u32)); };
+  const struct {
+    const char* name;
+    u32 value;
+  } k_values[] = {{"uint k_gi_list_groups = ", word_of(offsetof(gfx::GiHitListHeader, groups))},
+                  {"uint k_gi_list_hits = ", word_of(offsetof(gfx::GiHitListHeader, hits))},
+                  {"uint k_gi_list_capacity = ", word_of(offsetof(gfx::GiHitListHeader, capacity))},
+                  {"uint k_gi_list_block = ", word_of(offsetof(gfx::GiHitListHeader, block_bytes))},
+                  {"uint k_gi_list_lit = ", word_of(offsetof(gfx::GiHitListHeader, lit))},
+                  {"uint k_gi_list_header_bytes = ", sizeof(gfx::GiHitListHeader)},
+                  {"uint k_gi_list_group = ", gfx::k_gi_workgroup},
+                  {"uint k_gi_step_view_shift = ", gfx::k_gi_step_view_shift},
+                  {"uint k_gi_hit_rows = ", gfx::k_gi_hit_bytes / 16u}};
+  const std::vector<std::string> lines = read_lines(split);
+  u32 values_found = 0;
+  std::string code;  // without comments and blanks
+  for (const std::string& line : lines) {
+    for (const auto& v : k_values) {
+      const std::size_t at = line.find(v.name);
+      if (at == std::string::npos) continue;
+      INFO(std::string(v.name));
+      CHECK(std::stoul(line.substr(at + std::string(v.name).size())) == v.value);
+      ++values_found;
+    }
+    for (const char c : line.substr(0, line.find("//"))) {
+      if (c != ' ') code += c;
+    }
+  }
+  CHECK(values_found == std::size(k_values));
+
+  // A row is four words: each field's place in the store and in the load is the header's offset.
+  const auto place = [](std::size_t bytes) {
+    return std::to_string(bytes / 16) + "]" + (bytes % 16 == 0 ? "" : ".") +
+           std::string(1, "xyzw"[bytes % 16 / 4]);
+  };
+  CHECK(place(offsetof(gfx::GiHitRecord, pixel)) == "1].w");
+  const struct {
+    const char* load;
+    std::size_t bytes;
+  } k_loads[] = {{"r.t=asfloat(row[", offsetof(gfx::GiHitRecord, t)},
+                 {"r.pixel=row[", offsetof(gfx::GiHitRecord, pixel)},
+                 {"r.geometry=row[", offsetof(gfx::GiHitRecord, geometry)},
+                 {"r.instance_id=row[", offsetof(gfx::GiHitRecord, instance_id)},
+                 {"r.counts=asfloat(row[", offsetof(gfx::GiHitRecord, counts)},
+                 {"r.guide=row[", offsetof(gfx::GiHitRecord, guide)},
+                 {"r.primitive=row[", offsetof(gfx::GiHitRecord, primitive)}};
+  for (const auto& l : k_loads) {
+    INFO(std::string(l.load));
+    CHECK(code.find(l.load + place(l.bytes)) != std::string::npos);
+  }
+  const auto row = [](std::size_t bytes) { return std::to_string(bytes / 16) + "]"; };
+  for (const std::string& text :
+       {"r.dir=asfloat(row[" + row(offsetof(gfx::GiHitRecord, dir)) + ".xyz)",
+        "r.origin=asfloat(row[" + row(offsetof(gfx::GiHitRecord, origin)) + ".xyz)",
+        "r.bary=asfloat(row[" + row(offsetof(gfx::GiHitRecord, bary)) + ".xy)",
+        "r.base=asfloat(row[" + row(offsetof(gfx::GiHitRecord, base)) + ".x)",
+        "r.slots=row[" + row(offsetof(gfx::GiHitRecord, slots)) + ";",
+        std::string("row[0]=uint4(asuint(r.dir),asuint(r.t));"),
+        std::string("row[1]=uint4(asuint(r.origin),r.pixel);"),
+        std::string("row[2]=uint4(asuint(r.bary),r.geometry,r.instance_id);"),
+        std::string("row[3]=uint4(asuint(r.base),asuint(r.counts),r.guide,r.primitive);"),
+        std::string("row[4]=r.slots;")}) {
+    INFO(text);
+    CHECK(code.find(text) != std::string::npos);
+  }
+
+  // The questions both forms ask are one function each, in gi_update.slang: gi_split.slang calls
+  // them and has none of their tests, and none of them answers by which form it is compiled into.
+  for (const std::string call : {"gi_young_asks(params,s,crown)", "gi_young_given(params,want)",
+                                 "gi_window_of(params,t)", "gi_shell_in()"}) {
+    INFO(call);
+    CHECK(code.find(call) != std::string::npos);
+  }
+  for (const std::string own : {"k_gi_step_tiles", "gi_samples(", "gi_young_level(", "half_left"}) {
+    INFO(own);
+    CHECK(code.find(own) == std::string::npos);
+  }
+  const std::vector<std::string> shared = read_lines(update);
+  for (const std::string opening : {"bool gi_young_asks(", "bool gi_young_given(",
+                                    "uint gi_window_of(", "float3 gi_shade_hit("}) {
+    INFO(opening);
+    const std::string text = function_text(shared, opening);
+    CHECK_FALSE(text.empty());
+    CHECK(text.find("GI_SPLIT") == std::string::npos);
+  }
 }

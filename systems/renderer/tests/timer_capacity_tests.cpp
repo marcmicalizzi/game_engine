@@ -275,6 +275,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     return;
   }
   const ScopedTunable gi("renderer.gi.mode", "bounce");
+  const ScopedTunable split("renderer.gi.split", "true");
   const ScopedTunable sun("renderer.shadow.sun_pass", "true");
   const ScopedTunable half("renderer.resolve.half_rate_centre", "true");
   const ScopedTunable occluded("renderer.lod.occluded_scale", "4");
@@ -364,6 +365,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                        {"tlas", traced},
                        {"half sun", traced},
                        {"gi sample", traced},
+                       {"gi hits", traced},
                        {"gi fold", traced},
                        {"sky", k_with_sky}};
     // Each frame's counts come back `frames_in_flight` frames later, at the fold in `begin_frame`.

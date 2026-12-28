@@ -656,6 +656,7 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
       set = true;
       break;
     case Slot::gi_sample:
+    case Slot::gi_shade:
     case Slot::gi_fold:
       push = sizeof(gfx::GiStepPush);
       set = true;
@@ -900,6 +901,54 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
     CHECK(passes == (made ? 1u : 0u));
     CHECK(scene_pipeline_list(on, resolved, options).size() ==
           scene_pipeline_list(off, resolved, options).size() + passes);
+  }
+}
+
+// R564 (`renderer.gi.split`): the sample pass's own module and entry with the hits' pass behind it,
+// in the descriptions and in the hand-written list alike, and the two passes under one set of
+// constants, since a hit is lit as the one-pass form lights it; with it off neither list names the
+// split. Off any device.
+TEST_CASE("renderer: the bounce is described in two passes only under its switch") {
+  for (u32 bits = 0; bits < 8; ++bits) {
+    INFO("bits " << bits);
+    ScenePipelineFacts facts;
+    facts.terrain = (bits & 1u) != 0;
+    ResolvedSettings resolved;
+    resolved.gi_mode = GiMode::Bounce;
+    resolved.gi_split = (bits & 2u) != 0;
+    resolved.gi_hit_read_one = (bits & 4u) != 0;  // R562: a constant both must be given
+    const ScenePipelineOptions options;
+    const ScenePipelineDesc* sample = nullptr;
+    const ScenePipelineDesc* shade = nullptr;
+    u32 folds = 0;
+    const Vector<ScenePipelineDesc> all =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    for (const ScenePipelineDesc& d : all) {
+      if (d.slot == ScenePipelineSlot::gi_sample) sample = &d;
+      if (d.slot == ScenePipelineSlot::gi_shade) shade = &d;
+      if (d.slot == ScenePipelineSlot::gi_fold) ++folds;
+    }
+    REQUIRE(sample != nullptr);
+    CHECK(folds == 1);
+    CHECK((shade != nullptr) == resolved.gi_split);
+    const std::string module = std::string(resolved.gi_split ? "gi_split" : "gi_update") +
+                               (facts.terrain ? "_terrain" : "");
+    CHECK(sample->module == module);
+    CHECK(std::strcmp(sample->entry, resolved.gi_split ? "gi_trace_main" : "gi_sample_main") == 0);
+    if (shade != nullptr) {
+      CHECK(shade->module == module);
+      CHECK(std::strcmp(shade->entry, "gi_shade_main") == 0);
+      CHECK(shade->push_bytes == sample->push_bytes);
+      REQUIRE(shade->specialization.count == sample->specialization.count);
+      for (u32 i = 0; i < shade->specialization.count; ++i) {
+        CHECK(shade->specialization.ids[i] == sample->specialization.ids[i]);
+        CHECK(shade->specialization.values[i] == sample->specialization.values[i]);
+      }
+    }
+    u32 listed = 0;
+    for (const ScenePipeline& p : scene_pipeline_list(facts, resolved, options))
+      listed += p.shader == module && (p.entry == sample->entry || p.entry == "gi_shade_main");
+    CHECK(listed == (resolved.gi_split ? 2u : 1u));
   }
 }
 

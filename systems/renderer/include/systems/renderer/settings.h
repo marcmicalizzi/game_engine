@@ -593,6 +593,8 @@ struct ResolvedSettings {
   f32 gi_cut_m = 0.0f;          // `renderer.gi.cut_m`: an eye that moved this far starts cold
   // `renderer.gi.tile_windows` (R561): a wave of the sample pass takes a block of windows.
   bool gi_tile_windows = false;
+  // `renderer.gi.split` (R564): the sample pass traces and lists its hits, a second lights them.
+  bool gi_split = false;
   bool occlusion = false;  // two-pass occlusion culling runs
   bool rt_chain = false;   // the frame builds acceleration structures from its visible list
   // The cull pass keeps what its cone test rejects as shadow casters, in the visible list's run

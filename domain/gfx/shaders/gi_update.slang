@@ -78,6 +78,8 @@ static const uint k_gi_out_shell = 16u;
 // reason: the walk it replaces leaves the program.
 static const uint k_gi_hit_read_one = 32u;
 bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
+// The shell's test, for gi_split.slang too: the word is read in this file alone.
+bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
 
 // What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
 // all of them where it escapes, a half where it hits, a quarter where it hits within
@@ -220,6 +222,26 @@ float gi_read_one(ResolveParams* params, float3 position, uint level, uint level
 // candidate by its mask at level 0, the opaque proxy's solid clusters, a caster as solid), kept
 // nearest rather than first. `base` is the harmonics' luminance the sample is a ratio to, read only
 // with the shading out (R431).
+//
+// A hit's light is a function of its own, `gi_shade_hit`, over what the ray committed (`GiHit`,
+// with the ray query's own names, so the shading reads one or the other). With GI_SPLIT (R564,
+// gi_split.slang) the hit is kept for another program and brings nothing here.
+struct GiHit {
+  uint geometry;
+  uint instance_id;
+  uint primitive;
+  float2 bary;
+  float t;
+  uint CommittedGeometryIndex() { return geometry; }
+  uint CommittedInstanceID() { return instance_id; }
+  uint CommittedPrimitiveIndex() { return primitive; }
+  float2 CommittedTriangleBarycentrics() { return bary; }
+  float CommittedRayT() { return t; }
+};
+#ifdef GI_SPLIT
+static bool g_gi_deferred = false;
+static GiHit g_gi_found;
+#endif
 float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   RayQuery<RAY_FLAG_NONE> query;
   RayDesc ray;
@@ -277,6 +299,23 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     return float3(base * (query.CommittedRayT() < k_gi_open_near_m ? k_gi_out_near : k_gi_out_hit));
   }
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return gi_environment(params, dir);
+  GiHit found;
+  found.geometry = query.CommittedGeometryIndex();
+  found.instance_id = query.CommittedInstanceID();
+  found.primitive = query.CommittedPrimitiveIndex();
+  found.bary = query.CommittedTriangleBarycentrics();
+  found.t = query.CommittedRayT();
+#ifdef GI_SPLIT
+  g_gi_found = found;
+  g_gi_deferred = true;
+  return float3(0.0);
+#else
+  return gi_shade_hit(params, origin, dir, found);
+#endif
+}
+
+// The light a bounce's hit brings back towards the ray.
+float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit query) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const uint visible_index = hit_visible_entry(params->hit_entries, params->instances,
@@ -673,6 +712,11 @@ uint gi_trace_and_add(ResolveParams* params, uint2 p, Surface s, InstanceDesc in
       if ((seen & k_gi_cell_following) != 0u) flags |= k_gi_frame_follow;
     }
   }
+#ifdef GI_SPLIT
+  if (g_gi_deferred) {
+    gi_defer_hit(params, p, origin, dir, base, counts, guide, bin, slots, taken, foliage);
+  }
+#endif
   return own;
 }
 
@@ -715,6 +759,34 @@ bool gi_shell_keep(ResolveParams* params, uint i, Surface s, uint first, float c
       gi_stamp_cell(&words[up * k_gi_cell_words + 1u], gi_stamp(params, foliage));
   }
   return true;
+}
+
+// **Who asks for a young ray**: a window's second pixel whose own cell averages under `k_gi_young`
+// samples, or is not there. One function for both forms of the pass (this file's and
+// gi_split.slang's), so they cannot come to ask differently.
+bool gi_young_asks(ResolveParams* params, Surface s, float crown) {
+  const uint level = gi_young_level(
+      gi_level(length(s.position - params->camera.xyz), params->gi_cell_scale), crown > 0.0);
+  const uint slot =
+      gi_find(params->gi_cells, params->gi_count, gi_cell_hash(params, s, level, crown > 0.0));
+  return gi_samples(params->gi_cells, params->gi_count, slot) <
+         k_gi_young * (crown > 0.0 ? k_gi_crown_weight : 1u);
+}
+
+// **And who is given one**: those that ask while the step's claims are under the young half. **Every
+// lane calls it**, from no branch of its own: the claim is one atomic a wave.
+bool gi_young_given(ResolveParams* params, bool want) {
+  Atomic<uint>* header = (Atomic<uint>*)params->gi_cells;
+  const uint wanted = WaveActiveCountBits(want);
+  uint first = 0u;
+  if (WaveIsFirstLane() && wanted != 0u) first = header[k_gi_ray_count].add(wanted);
+  first = WaveReadLaneFirst(first);
+  // Stage 4: the shell's samples (two rays a direction at most) come out of the young half; the
+  // renderer keeps them inside it (`gfx::gi_shell_ray_cost`).
+  const uint half_left = params->gi_rays - params->gi_rays / 2u;
+  const uint young_budget =
+      half_left > params->gi_shell_cost ? half_left - params->gi_shell_cost : 0u;
+  return want && first + WavePrefixCountBits(want) < young_budget;
 }
 
 // **The rays go where the cells are young** (stage 2). Thread `t` owns a window of `gi_stride`
@@ -764,27 +836,10 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
     const uint young_index = t * stride + (offset + stride / 2u) % stride;
     if (young_index < pixels) {
       q = uint2(young_index % params->width, young_index / params->width);
-      if (gi_pixel_surface(params, q, sq, iq, crown_q)) {
-        const uint level = gi_young_level(
-            gi_level(length(sq.position - params->camera.xyz), params->gi_cell_scale),
-            crown_q > 0.0);
-        const uint slot = gi_find(params->gi_cells, params->gi_count,
-                                  gi_cell_hash(params, sq, level, crown_q > 0.0));
-        want = gi_samples(params->gi_cells, params->gi_count, slot) <
-               k_gi_young * (crown_q > 0.0 ? k_gi_crown_weight : 1u);
-      }
+      if (gi_pixel_surface(params, q, sq, iq, crown_q)) want = gi_young_asks(params, sq, crown_q);
     }
   }
-  const uint wanted = WaveActiveCountBits(want);
-  uint first = 0u;
-  if (WaveIsFirstLane() && wanted != 0u) first = header[k_gi_ray_count].add(wanted);
-  first = WaveReadLaneFirst(first);
-  // Stage 4: the shell's samples (two rays a direction at most) come out of the young half; the
-  // renderer keeps them inside it (`gfx::gi_shell_ray_cost`).
-  const uint half_left = params->gi_rays - params->gi_rays / 2u;
-  const uint young_budget =
-      half_left > params->gi_shell_cost ? half_left - params->gi_shell_cost : 0u;
-  const bool traced = want && first + WavePrefixCountBits(want) < young_budget;
+  const bool traced = gi_young_given(params, want);
   if (traced) gi_trace_and_add(params, q, sq, iq, 0u, crown_q);
   const uint rays = WaveActiveCountBits(trickle) + WaveActiveCountBits(traced);
   const uint samples = WaveActiveCountBits(trickle);
@@ -818,6 +873,13 @@ uint gi_window_tiled(uint t, uint width, uint height, uint stride) {
   const uint spare = pitch - across * 4u;
   if (left < spare * down * 8u) return (left / spare) * pitch + across * 4u + left % spare;
   return down * 8u * pitch + (left - spare * down * 8u);
+}
+// The window a windows' thread takes: the one place the order's bit is read, for both forms.
+uint gi_window_of(ResolveParams* params, uint t) {
+  if ((g_push.gi_step_flags & k_gi_step_tiles) != 0u) {
+    t = gi_window_tiled(t, params->width, params->height, params->gi_stride);
+  }
+  return t;
 }
 
 // **Stage 4: a sample round the eye** (`ResolveParams::gi_shell_rays`; renderer.md, "Indirect
@@ -913,7 +975,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
       uint rays = 0u;
       // R431: with the term out these threads run empty and the dispatch, the windows' threads and
       // the young half's budget are what they were; the program loses one call of the bounce.
-      if (!gi_term_out(k_gi_out_shell) && t - shell_base < params->gi_shell_rays) {
+      if (gi_shell_in() && t - shell_base < params->gi_shell_rays) {
         rays = gi_shell_sample(params, t - shell_base, hit, near, kept);
       }
       const uint traced = WaveActiveSum(rays);
@@ -933,10 +995,7 @@ void gi_sample_main(uint3 id : SV_DispatchThreadID) {
     }
     if (shell_first) t -= shell_end;
   }
-  if ((g_push.gi_step_flags & k_gi_step_tiles) != 0u) {
-    t = gi_window_tiled(t, params->width, params->height, params->gi_stride);
-  }
-  gi_sample_pixel(params, t);
+  gi_sample_pixel(params, gi_window_of(params, t));
 }
 
 // One thread per cell: the frame's samples into the mean; a cell nothing reached for

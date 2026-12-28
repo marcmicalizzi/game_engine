@@ -65,6 +65,7 @@ enum class ScenePipelineSlot : u8 {
   half_sun,
   sun_pass,
   gi_sample,
+  gi_shade,
   gi_fold,
   vertex_fallback,
   expand,
@@ -132,6 +133,10 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
 // No default, so that no caller leaves it out.
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept;
+// The bounce's sample pass: its module, by the ground's layers and `renderer.gi.split` (R564), and
+// its entry.
+const char* scene_gi_sample_module(bool terrain, bool split) noexcept;
+const char* scene_gi_sample_entry(bool split) noexcept;
 
 // What `create_pipelines` creates for these facts and settings, in the order it records them.
 // `options.diagnose` and `options.classes` are read (the resolve's word, and whether it is one
