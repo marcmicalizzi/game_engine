@@ -706,13 +706,17 @@ worker against 32 ms standalone) also includes `dtCreateNavMeshData`, the region
 the per-triangle reject over sixteen tiles' worth of geometry — which is the measurement behind
 `TileGeometry`'s advice that a caller who can cheaply pre-cull should.
 
-**Jump links' two rows are counted, not yet timed.** `nav.build.tile_heights` is `nav.build.tile`
-with the heights kept, and `nav.jump_links.find` finds one tile's links over the same ground with
-a 1.6 m terrace or two 3 m platforms a metre apart in every 16 m square. No quiet run was to be
-had when they were written, so no milliseconds are quoted: the counts below are the same on any
-machine, and the timing is a quiet run's to add ([bench](bench.md)). They were read on 2026-12-21,
-before each sample was swept over the heights between it and its neighbours; the lines from
-"landings" down are to be read again.
+**Jump links' two rows are counted, and timed only on a busy machine.** `nav.build.tile_heights` is
+`nav.build.tile` with the heights kept, and `nav.jump_links.find` finds one tile's links over the
+same ground with a 1.6 m terrace or two 3 m platforms a metre apart in every 16 m square. Taken
+once, 2026-12-28, in `msvc-release` with other processes at 97 % of the CPU at the start and 100 %
+at the end, so upper bounds: keeping the heights read 12.2 ms beside 11.6 on a 32 m tile and 57.5
+beside 56.1 on a 64 m one, and **finding the links 24.9 ms and 194 ms**, more than building the
+tile. That is with the sweep in and never timed without it, and a quiet run is still owed
+([bench](bench.md)). The counts below are the same on any machine. They were read on 2026-12-21,
+before each sample was swept over the heights between it and its neighbours. The samples were read
+again on 2026-12-28 and are the same; the lines from "landings" down are to be read again, which
+the bench does not print.
 
 | `nav.jump_links.find` | 32 m tile | 64 m tile |
 |---|---|---|
