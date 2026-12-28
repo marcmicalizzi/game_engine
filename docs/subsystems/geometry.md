@@ -528,7 +528,8 @@ borders (below) are asked for apart from it, and the two may be asked for togeth
   that is one sheet, and a sheet with both faces modelled, whose edges join a triangle to itself
   turned over. The source is asked because a level can flatten a box into a sheet; every vertex names
   its source's.
-- **A closed island grows inside the box of its group's own triangles** (`hold_in_box`). `grow_least`
+- **A closed island grows inside the box of its group's own triangles** (`hold_in_box`), as far as
+  that lies in the source's: a crown's cards may have left it (G355, below). `grow_least`
   says how; then along each axis it is moved back in by the least that will do, or, where it is
   longer than the box, squeezed onto it. The squeeze is what a clad wall needs: its group's box is
   as thick as one board, so a board can grow along the wall and no thicker. A survivor left with
@@ -579,7 +580,7 @@ still grows, bounded by its source's box alone (G355), and so does an unlocked p
 between two materials, each primitive being read alone; a sheet whose two faces are cut along
 different diagonals reads as closed. One mesh holding several buildings is held to each group's box,
 which may span the gap between two. A closed part beside grown open ones is held to a box those have
-widened. A removed part is still scored by what it covered and not by how far away the rest is. A
+widened, inside the source's. A removed part is still scored by what it covered and not by how far away the rest is. A
 far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the
 row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside
 its house and not inside its own side of it, and the sum for open islands, whose errors have the
@@ -994,19 +995,20 @@ build was asked to bound closed parts, of which they have none; the crown over a
 tiles, whose cards pass the mesh's box and whose tiles do not; the crown with its cards folded by 29
 degrees, a crown still, and by 90, which is not; and
 `measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
-image, and with a mask that keeps nothing. `closed_parts_tests.cpp`, which asks for
+image, and with a mask that keeps nothing. `loose_cards_tests.cpp` holds what counts as a crown's
+loose cards from both sides, on one group each: eight cards and seven, one with a corner locked,
+facings at 0.254 and 0.246, folds of 43.6 and 46.4 degrees, and what a regular level gives back; and
+closed parts beside cards that left the box stay in it. `closed_parts_tests.cpp`, which asks for
 the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle
 short, a card with one face and with two, boxes that touch and that do not); the house and the wall
-below held to a hash of their bytes each way, where the build that is not asked leaves the box as it
-did before the rule and counts no part; a house of 402 boxes and a clad wall of 1,536 boards, no
+below held to a hash of their bytes each way, where the build that is not asked counts no part; a house of 402 boxes and a clad wall of 1,536 boards, no
 vertex of any level outside the source's box, exactly, and none farther from the corner it stands
 for than its level's error, the wall's boards having moved over two metres; 64 slabs whose pairs keep a
 hair under three quarters of their area, every one left alone and counted, and a hair over, grown;
 32 thin plates with no room to grow, each with its two faces wound alike, which the sloppy
 simplifier opens into sheets and a regular level then trims, none of them grown back; such plates
 beside open sheets, a level losing the narrow plates and giving the sheets none of their area; and
-cards and tetrahedra in one group, whose first level keeps the closed parts in the box and lets the
-open ones past it. The key takes the word only when it is asked for and there is a loose-island rule
+cards and tetrahedra in one group, whose first level keeps both in the source's box. The key takes the word only when it is asked for and there is a loose-island rule
 (`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a
 third time asked for, where only the key's row is its own, and a wall in parts with a part of closed
 boards is built and loaded each way with and without the held borders (`part_borders_tests.cpp` in

@@ -912,7 +912,8 @@ f64 grow_least(f64 ratio, f64 radius, f64 half_width, const f64 axis[3], Growth&
 
 // The vertex a growth makes of the corner at `p`. A fitted island's is moved by its shift as well.
 // The shift brings the whole island inside, so the last line there takes back what the arithmetic
-// rounded past a side, a unit or two of the float's last place, and never bends a part.
+// rounded past a side, a unit or two of the float's last place, and bends no part but a loose card
+// that had outgrown the box.
 void grown_corner(const Growth& g, const SourceBox& box, const f64 p[3], float out[3]) noexcept {
   f64 q[3];
   grown_point(g, p, q);
@@ -977,9 +978,11 @@ f64 grown_area(const clodMesh& mesh, const std::vector<unsigned int>& indices,
 }
 
 // **Keeps a growing island inside the source's box** (G355; geometry.md, "A grown island stays
-// inside its source"). The island's corners as they are all lie in it: the source's do by
-// definition, and every corner a level makes was held to it here or to its group's box, which is
-// inside. `growth` comes from `grow_least`, which means to give the island the area `wanted`.
+// inside its source"). The island's corners as they are lie in it: the source's do by definition,
+// and every corner a level makes was held to it here or to its group's box, which is inside, or is
+// a loose card's (`scattered_cards`), which is held to none: one of those that has outgrown the box
+// is clamped onto it here, or left where it stands. `growth` comes from `grow_least`, which means
+// to give the island the area `wanted`.
 //
 //  - Where no vertex it would make is outside, nothing is changed.
 //  - **Where it would be longer than the box along an axis it is stretched instead**, by a scale of
@@ -1102,7 +1105,8 @@ f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
 }
 
 // How flat an open island has to be to be a card, and how evenly a group's cards have to face every
-// way. See `scattered_cards`.
+// way. See `scattered_cards`. The first is a share of a square of areas and no kin of
+// `k_island_area_kept`, the share of a pair's area under which it is not made, which is 0.75 too.
 constexpr f64 k_card_flat = 0.75;
 constexpr f64 k_cards_scatter = 0.25;
 
@@ -1274,14 +1278,17 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
   return static_cast<u32>(corners.size());
 }
 
-// What a group's closed islands are held to: the box of everything the group draws.
+// What a group's closed islands are held to: the box of everything the group draws, as far as it
+// lies in the source's. The two differ only where the group draws a loose card that an earlier
+// level let out of the source's box (`scattered_cards`), and a closed island is not to follow it.
 struct GroupHold {
   bool read = false;
   f64 lo[3] = {1e300, 1e300, 1e300};
   f64 hi[3] = {-1e300, -1e300, -1e300};
 };
 
-GroupHold group_hold(const clodMesh& mesh, const std::vector<unsigned int>& indices) noexcept {
+GroupHold group_hold(const clodMesh& mesh, const SourceBox& box,
+                     const std::vector<unsigned int>& indices) noexcept {
   GroupHold hold;
   hold.read = true;
   for (const unsigned int v : indices) {
@@ -1291,6 +1298,10 @@ GroupHold group_hold(const clodMesh& mesh, const std::vector<unsigned int>& indi
       hold.lo[axis] = std::min(hold.lo[axis], q[axis]);
       hold.hi[axis] = std::max(hold.hi[axis], q[axis]);
     }
+  }
+  for (size_t axis = 0; axis < 3; ++axis) {
+    hold.lo[axis] = std::max(hold.lo[axis], box.lo[axis]);
+    hold.hi[axis] = std::min(hold.hi[axis], box.hi[axis]);
   }
   return hold;
 }
@@ -1419,7 +1430,7 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
       const f64 moved =
           grow_least(both / area, island.radius, island.half_width, island.axis, fitted);
       if (island.closed) {
-        if (!hold.read) hold = group_hold(mesh, indices);
+        if (!hold.read) hold = group_hold(mesh, pool.source, indices);
         if (hold_in_box(mesh, indices, hold, of, kept, fitted) < k_island_area_kept * both) {
           ++closed_left;
           continue;
