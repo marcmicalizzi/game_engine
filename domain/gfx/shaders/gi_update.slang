@@ -710,12 +710,14 @@ void gi_sample_pixel(ResolveParams* params, uint t) {
   }
 }
 
-// gfx::gi_window_tiled (R561), the same arithmetic: the window thread `t` takes under
-// `renderer.gi.tile_windows`, 4 windows by 8 rows to a wave of 32, each window once. The threads
-// past the last window (the dispatch is whole workgroups) stay past it.
+// gfx::gi_window_tiled (R561), the same statements but for the types' names, which the case `gi
+// windows: the shader's order and its flag are the header's` holds: the window thread `t` takes
+// under `renderer.gi.tile_windows`, 4 windows by 8 rows to a wave of 32, each window once. The
+// threads past the last window (the dispatch is whole workgroups) stay past it.
 uint gi_window_tiled(uint t, uint width, uint height, uint stride) {
   const uint windows = (width * height + stride - 1u) / stride;
-  const uint pitch = max((width + stride / 2u) / stride, 1u);
+  const uint nearest = (width + stride / 2u) / stride;
+  const uint pitch = nearest < 1u ? 1u : nearest;
   const uint across = pitch / 4u;
   if (across == 0u) return t;
   const uint down = windows / pitch / 8u;

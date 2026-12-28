@@ -39,6 +39,13 @@ inline u32 gi_frame_flags(const ResolvedSettings& s) noexcept {
          gfx::gi_flag_numbers(s.gi_confident, s.gi_evict_age, s.gi_far_lift);
 }
 
+// `gfx::GiStepPush::flags` for a sample step: the sward's flags as the frame's top-level records
+// ask for them (`sward_gi_step_flags`, G268), and the windows' order (`renderer.gi.tile_windows`,
+// R561). Held by `gi windows: the setting reaches the sample step's flags and no other setting`.
+constexpr u32 gi_sample_step_flags(const ResolvedSettings& s, u32 sward) noexcept {
+  return sward | (s.gi_tile_windows ? gfx::k_gi_step_tiles : 0u);
+}
+
 // True when the eye is more than `cut_m` metres from where the frame before had it. False while
 // there is no frame before (the first frame is cold for its own reason) and for a `cut_m` of 0 or
 // less, which turns the test off.

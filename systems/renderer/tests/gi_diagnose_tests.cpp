@@ -6,10 +6,16 @@
 // the shader's id, default and bits are the C++ header's and that no other shader source reads the
 // word. That each term out still traces its rays is gi_cache_tests.cpp's case, and that each is
 // another program to the driver hit_lamps_tests.cpp's; both need a device.
+//
+// And the same two questions of the pass's other switch, the order it takes its windows in
+// (`renderer.gi.tile_windows`, R561): that the setting reaches the step's flags, and that the
+// shader's flag and order are the header's. That the two orders draw one picture is
+// gi_cache_tests.cpp's case, on a device.
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/gi_preroll.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
@@ -226,4 +232,111 @@ TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's
   }
   CHECK(files > 0u);
   CHECK(elsewhere == 0u);
+}
+
+// R561. `gi_sample_step_flags` is what the frame pushes to every sample step: the sward's flags as
+// they are, and the order's bit only where the setting asks for it, so off is the word it was.
+TEST_CASE("gi windows: the setting reaches the sample step's flags and no other setting") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.gi.tile_windows=false,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  const ResolvedSettings base = resolved_on(true);
+  CHECK_FALSE(base.gi_tile_windows);  // off by default
+  REQUIRE(tunables::apply_overrides("renderer.gi.tile_windows=true"));
+  const ResolvedSettings tiled = resolved_on(true);
+  CHECK(tiled.gi_tile_windows);
+  // Read at load: a running renderer is made again for it.
+  CHECK(settings_change(base, tiled) == SettingsChange::rebuild);
+  for (const u32 sward : {0u, gfx::k_gi_step_bounce_mask}) {
+    CHECK(gi_sample_step_flags(base, sward) == sward);
+    CHECK(gi_sample_step_flags(tiled, sward) == (sward | gfx::k_gi_step_tiles));
+  }
+}
+
+// The function's statements from the line holding `signature` to its closing brace, without
+// comments and blanks and with C++'s name for the type turned into Slang's. Empty where the
+// signature is not found once.
+static std::string statements_of(const std::vector<std::string>& lines,
+                                 const std::string& signature) {
+  std::string out;
+  u32 found = 0;
+  bool inside = false;
+  for (const std::string& line : lines) {
+    if (line.find(signature) != std::string::npos) {
+      ++found;
+      inside = true;
+      continue;
+    }
+    if (!inside) continue;
+    if (line == "}") {
+      inside = false;
+      continue;
+    }
+    std::string code = line.substr(0, line.find("//"));
+    for (std::size_t at = code.find("u32"); at != std::string::npos; at = code.find("u32", at + 4))
+      code.replace(at, 3, "uint");
+    for (const char c : code) {
+      if (c != ' ') out += c;
+    }
+  }
+  return found == 1u && !inside ? out : std::string();
+}
+
+// R561. The order is written twice, for the pass and for the CPU case that holds it to be the
+// windows each once (`gi cache key: the windows in blocks are the windows, each once`), and that
+// case runs the header's alone. So the two are held to be one text, and the shader's flags to be
+// the header's, without a device. Reads the source tree, as the case above does.
+TEST_CASE("gi windows: the shader's order and its flag are the header's") {
+  const std::string update =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders") +
+      "/gi_update.slang";
+  const std::string header = test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/include/domain/gfx",
+                                             "domain/gfx/include/domain/gfx") +
+                             "/gi_cache.h";
+  if (!test::path_exists(update) || !test::path_exists(header)) {
+    MESSAGE("no sources here (" << update << ", " << header << "): nothing to read");
+    return;
+  }
+  const std::vector<std::string> shader_lines = read_lines(update);
+  const std::string shader_order = statements_of(shader_lines, "uint gi_window_tiled(uint t, ");
+  const std::string header_order =
+      statements_of(read_lines(header), "constexpr u32 gi_window_tiled(u32 t, ");
+  CHECK_FALSE(shader_order.empty());
+  CHECK(shader_order == header_order);
+
+  const struct {
+    const char* name;
+    u32 value;
+  } k_flags[] = {{"uint k_gi_step_reset = ", gfx::k_gi_step_reset},
+                 {"uint k_gi_step_count = ", gfx::k_gi_step_count},
+                 {"uint k_gi_step_hold = ", gfx::k_gi_step_hold},
+                 {"uint k_gi_step_bounce_mask = ", gfx::k_gi_step_bounce_mask},
+                 {"uint k_gi_step_tiles = ", gfx::k_gi_step_tiles}};
+  u32 every = 0;
+  u32 values_found = 0;
+  u32 asked = 0;  // the entry point's test of the bit, and the order taken under it
+  for (const auto& flag : k_flags) {
+    CHECK((every & flag.value) == 0u);  // a bit each
+    every |= flag.value;
+  }
+  for (std::size_t i = 0; i < shader_lines.size(); ++i) {
+    const std::string& line = shader_lines[i];
+    for (const auto& flag : k_flags) {
+      const std::size_t at = line.find(flag.name);
+      if (at == std::string::npos) continue;
+      INFO(std::string(flag.name));
+      CHECK(std::stoul(line.substr(at + std::string(flag.name).size())) == flag.value);
+      ++values_found;
+    }
+    if (line.find("if ((g_push.gi_step_flags & k_gi_step_tiles) != 0u) {") != std::string::npos &&
+        i + 1 < shader_lines.size() &&
+        shader_lines[i + 1].find("t = gi_window_tiled(t, params->width, params->height, "
+                                 "params->gi_stride);") != std::string::npos)
+      ++asked;
+  }
+  CHECK(values_found == 5u);
+  CHECK(asked == 1u);
 }

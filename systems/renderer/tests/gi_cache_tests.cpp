@@ -1446,6 +1446,97 @@ TEST_CASE("gi cache: every place of the motion pass draws the same bytes, frame 
   CHECK(changed > 0);
 }
 
+// R561 (renderer.md, "Indirect light", "The windows in blocks"): `renderer.gi.tile_windows` changes
+// which thread takes which window and nothing a sample is drawn from, so with the races the
+// threads' order decides kept out — the young half off, and a cache large enough that no bucket
+// and no guide's probe fills — every frame of a moving camera is the same bytes in either order. A
+// shader's order that skipped a window or took one twice would show here as a frame apart. The
+// size and the budget make a row that is no whole number of windows, and a picture that is no
+// whole number of blocks across or down, so the leaned row and both remainders are flown.
+// Three flights, the order off, on and off again: the two with it off tell whether the fixture
+// itself is one picture. Equal pictures would also come of a flag that never arrived, so the
+// word each flight pushed is checked beside them; to see that red, take the setting out of
+// `gi_sample_step_flags`.
+TEST_CASE("gi cache: the windows in blocks draw the same bytes, frame by frame") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  constexpr u32 k_wide = 149;
+  constexpr u32 k_high = 128;
+  constexpr u32 k_rays = 3000;
+  constexpr u32 k_shell_rays = 256;
+  constexpr u32 k_stride =
+      gfx::gi_stride(u64{k_wide} * k_high, k_rays - gfx::gi_shell_ray_cost(k_shell_rays));
+  constexpr u32 k_pitch = (k_wide + k_stride / 2) / k_stride;
+  constexpr u32 k_windows = (k_wide * k_high + k_stride - 1) / k_stride;
+  static_assert(k_stride > 1 && k_wide % k_stride != 0);  // the row leans
+  static_assert(k_pitch > 4 && k_pitch % 4 != 0);         // blocks and columns left over
+  static_assert(k_windows / k_pitch > 8 && k_windows / k_pitch % 8 != 0);  // and rows
+  const test::TempDir tmp("engine_gi_tile_windows");
+  const Fixture fixture = field_fixture(tmp.native(), WorldPos{});
+  const std::string rays_text = std::to_string(k_rays);
+  const std::string shell_text = std::to_string(k_shell_rays);
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable young("renderer.gi.young_rays", "false");
+  const ScopedTunable cache("renderer.gi.cache_mib", "1024");
+  const ScopedTunable guide("renderer.gi.guide", "true");
+  const ScopedTunable memory("renderer.gi.memory", "true");
+  const ScopedTunable rays("renderer.gi.rays_per_frame", rays_text.c_str());
+  const ScopedTunable shell_rays("renderer.gi.shell_rays", shell_text.c_str());
+  constexpr u32 k_frames = 12;
+  constexpr u32 k_flights = 3;
+  std::vector<CapturedFrame> shots[k_flights];
+  std::vector<GiStats> counts[k_flights];
+  for (u32 m = 0; m < k_flights; ++m) {
+    const ScopedTunable tiles("renderer.gi.tile_windows", m == 1 ? "true" : "false");
+    Rig rig;
+    rig.width = k_wide;
+    rig.height = k_high;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+    REQUIRE_FALSE(rig.resolved.gi_young_rays);
+    CHECK(rig.resolved.gi_tile_windows == (m == 1));
+    FrameDesc frame;
+    for (u32 i = 0; i < k_frames; ++i) {
+      frame.frame_index = i;
+      frame.camera = fixture.camera;
+      const DVec3 step{0.03 * static_cast<f64>(i), 0.0, 0.0};  // new cells every frame
+      frame.camera.position = frame.camera.position + step;
+      frame.camera.target = frame.camera.target + step;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, shot, &rig.error), rig.error);
+      shots[m].push_back(std::move(shot));
+      counts[m].push_back(rig.renderer.stats().gi);
+      CHECK((rig.renderer.stats().gi_sample_flags & gfx::k_gi_step_tiles) ==
+            (m == 1 ? gfx::k_gi_step_tiles : 0u));
+    }
+  }
+  const char* names[k_flights] = {"off", "on", "off again"};
+  u64 changed = 0;  // the fixture's premise: the frames are not one picture
+  u32 sampled = 0;  // and the pass took samples, whose counts are a frame late
+  for (u32 i = 0; i < k_frames; ++i) {
+    if (i > 0) changed += bytes_apart(shots[0][i - 1], shots[0][i]);
+    sampled = std::max(sampled, counts[0][i].samples);
+    CHECK(counts[0][i].dropped == 0u);
+    for (u32 m = 1; m < k_flights; ++m) {
+      INFO("frame " << i << ", the order " << std::string(names[m]) << " against off");
+      const u64 apart = bytes_apart(shots[0][i], shots[m][i]);
+      CHECK(apart == 0);
+      CHECK(counts[m][i].dropped == 0u);
+      CHECK(counts[m][i].samples == counts[0][i].samples);
+      CHECK(counts[m][i].rays == counts[0][i].rays);
+      CHECK(counts[m][i].cells == counts[0][i].cells);
+    }
+  }
+  MESSAGE("a stride of " << k_stride << " over " << k_wide << " by " << k_high << ": at most "
+                         << sampled << " samples of " << k_windows << " windows a frame; "
+                         << changed << " colour steps between frames, summed over the run");
+  CHECK(changed > 0);
+  CHECK(sampled > 0u);
+}
+
 // R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20). A term taken out of the sample
 // pass must leave the ray, or the rung times nothing: a program whose result does not depend on
 // its ray need not trace it. The record's count of rays cannot see that, since it counts threads

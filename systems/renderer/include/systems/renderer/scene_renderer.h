@@ -694,6 +694,9 @@ struct Stats {
   // fold pairs it recorded before its own because it started cold — the cache's first frame, or
   // one whose eye jumped. 0 on every other frame.
   u32 gi_preroll_steps = 0;
+  // The flags the cache's sample pass was last pushed (`gfx::GiStepPush::flags`, `k_gi_step_*`), so
+  // a case whose two settings must draw one picture can tell that the setting arrived (R561).
+  u32 gi_sample_flags = 0;
   // The vertex path's indexed draw, last frame, both hardware passes and every view: the triangles
   // the cut's clusters hold, which is what it draws (three indices each), and how many of those
   // clusters the index budget had no room for, which the fallback drew instead at one vertex

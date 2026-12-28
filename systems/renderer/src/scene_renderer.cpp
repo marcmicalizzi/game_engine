@@ -8158,8 +8158,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               for (u32 v = 0; v < views; ++v) {
                 const gfx::GiStepPush push{
                     view_frames[v].resolve_address, step,
-                    sward_gi_step_flags(tlas_references) |  // G268
-                        (resolved_.gi_tile_windows ? gfx::k_gi_step_tiles : 0u)};
+                    gi_sample_step_flags(resolved_, sward_gi_step_flags(tlas_references))};
+                stats_.gi_sample_flags = push.flags;
                 cb.push_constants(pipelines.gi_sample.layout, gfx::ShaderStage::Compute, 0,
                                   sizeof(push), &push);
                 const u64 pixels = u64{view_frames[v].width} * view_frames[v].height;

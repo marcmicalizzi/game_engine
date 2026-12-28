@@ -4183,7 +4183,9 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   young half (`renderer.gi.young_rays`, on by default), which keys a full bucket keeps, and which
   a full probe of the guide's four slots does (`renderer.gi.guide`). Two runs of one order differ
   there by chance; this setting changes the order itself, so its winners shift the same way every
-  frame, and by how much more than two runs do is not measured.
+  frame, and by how much more than two runs do is not measured. With the young half off and a cache
+  so large that none is full, both orders draw the same bytes (`gi cache: the windows in blocks
+  draw the same bytes, frame by frame`), and the shader's order is held to the header's as text.
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**

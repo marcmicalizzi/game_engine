@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R561",
-  "reason": "R561, the bounce's windows in blocks: record_frame gives the sample pass's push block one more flag, and renderer.md says what the setting does beside the shell's order and where another order of the threads keeps other samples",
+  "reason": "R561, the bounce's windows in blocks: record_frame gives the sample pass's push block one more flag and keeps the word it pushed, and renderer.md says what the setting does beside the shell's order, where another order of the threads keeps other samples and what holds the two orders together",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 2,
-    "page:docs/subsystems/renderer.md": 840
+    "page:docs/subsystems/renderer.md": 1069
   }
 }
