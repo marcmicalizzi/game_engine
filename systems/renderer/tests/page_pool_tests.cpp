@@ -45,10 +45,10 @@ constexpr u32 k_field_side = 129;
 
 // The fixture's figures, taken from the message of "the figure on two thousand unique meshes": the
 // slots with no budget, a slot's payload, and the streams uploaded whole, both without the ray
-// tracing chain's streams. Owed: this file was written before it was built.
-constexpr u32 k_figure_slots = W202_PIN_OWED_SLOTS;
-constexpr u64 k_figure_slot_bytes = W202_PIN_OWED_SLOT_BYTES;
-constexpr u64 k_figure_whole_bytes = W202_PIN_OWED_WHOLE_BYTES;
+// tracing chain's streams. Taken from MSVC's debug build, 2026-12-27.
+constexpr u32 k_figure_slots = 2057;
+constexpr u64 k_figure_slot_bytes = 124'252;
+constexpr u64 k_figure_whole_bytes = 1'877'052;
 
 // Grid `seed` of `side` x `side` vertices, laid out in pages: its heights are its own, so no two
 // seeds are one mesh.

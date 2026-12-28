@@ -3911,7 +3911,8 @@ struct FlythroughGeometry @version(1) {
   payload_used_bytes: u64 = 0
   payload_whole_bytes: u64 = 0
   /// The arenas a world's tiles arrive into (the mesh room and the terrain's rings): not the load's
-  /// geometry, and within `table_bytes` and `payload_bytes` but for their material entries.
+  /// geometry, and within `table_bytes` and `payload_bytes` but for their material entries and,
+  /// where the mesh room compacts, the scratch its moves copy through.
   arena_bytes: u64 = 0
   /// The streaming's own device buffers: the page table, the per-cluster page and child ranges, the
   /// residency words and the request buffers; and its host-visible staging ring and feedback.

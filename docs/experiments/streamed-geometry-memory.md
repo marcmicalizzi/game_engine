@@ -1,6 +1,6 @@
 # W202: what a streamed scene's geometry holds, counted (2026-12-23)
 
-Roadmap W202, stage 1: the count, not the mend. **Written before it was built: no figure of the fixture is on this page yet, and the scene that raised the row has not been run with the count.** What each field of the summary's `geometry` block means is in `schemas/scene.schema` (`FlythroughGeometry`); what the renderer guarantees about it is in [renderer](../subsystems/renderer.md#what-a-streamed-scene-holds-counted).
+Roadmap W202, stage 1: the count, not the mend. **The fixture's figures are below (2026-12-27); the scene that raised the row has not been run with the count.** What each field of the summary's `geometry` block means is in `schemas/scene.schema` (`FlythroughGeometry`); what the renderer guarantees about it is in [renderer](../subsystems/renderer.md#what-a-streamed-scene-holds-counted).
 
 ## Why there is a count
 
@@ -11,7 +11,7 @@ A scene of thousands of authored meshes took 13,829 MiB with `--stream` and 7,71
 | the layout | `streamed`, `meshes`, `pages`, `pinned_pages`, `slots`, `slot_bytes` | the page table, the pages no budget evicts, and the pool's slots |
 | tables, device | `table_bytes` | the cluster, LOD and mesh records, resident either way |
 | payload, device | `payload_bytes`, `payload_used_bytes`, `payload_whole_bytes` | the buffers of the five paged streams; what the pages holding a slot take of them; what every cluster's streams take uploaded whole |
-| arenas, device | `arena_bytes` | what a world's tiles arrive into, inside the two kinds above but for its material entries |
+| arenas, device | `arena_bytes` | what a world's tiles arrive into, inside the two kinds above but for its material entries and, where the mesh room compacts (R222), the scratch its moves copy through |
 | paging, device | `page_table_bytes`, `staging_bytes` | the page table, the residency words and the request buffers; the staging ring and the feedback copies |
 | host | `host_table_bytes`, `host_payload_bytes`, `host_source_bytes` | the records, which stay; the streams pages are copied from, which stay unless every mesh has a container; the page source's load buffers |
 
@@ -33,7 +33,16 @@ With the ray tracing chain each vertex of a slot takes twelve bytes more and eac
 
 ## The fixture
 
-`page_pool_tests.cpp` makes 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target, in memory and with no device. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's: **the figures are owed** (`W202_PIN_OWED`). The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above. A smaller scene on a device, 256 patches and a field in 16 KiB pages, holds the summary's block, which reads the buffers, to the plan, which is arithmetic, streamed from host memory, from containers at a quarter budget, and traced.
+`page_pool_tests.cpp` makes 2,048 patches of 32 triangles, each a mesh of its own, beside one field of 32,768, at the default page target, in memory and with no device. Its slots, a slot's bytes and the streams uploaded whole are pinned in the test, whose message prints them with the quarter budget's. They are arithmetic over the page table, so no state of the machine is in them:
+
+| | rasterized | traced |
+|---|---|---|
+| a slot's payload | 124,252 B | 226,831 B |
+| the pool with no budget, 2,057 slots | 255,586,364 B | 466,591,367 B |
+| the pool at a quarter budget, 2,049 slots | 254,592,348 B | 464,776,719 B |
+| the streams uploaded whole | 1,877,052 B | 3,429,825 B |
+
+The 2,049 meshes make 2,057 pages, 2,049 of them pinned, so **the pool is 136 times what the scene uploads whole, and a quarter of the budget takes 0.4 % off it**. The field alone, 8 pages, has a pool of 951,584 B over 888,708 whole. The case holds the pool to more than eight times the whole streams and the quarter budget's pool to nine tenths of the full one, both of which follow from the arithmetic above. A smaller scene on a device, 256 patches and a field in 16 KiB pages, holds the summary's block, which reads the buffers, to the plan, which is arithmetic, streamed from host memory, from containers at a quarter budget, and traced.
 
 ## What is not measured
 
