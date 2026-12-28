@@ -597,6 +597,7 @@ struct RoomLight {
   f64 direct = 0.0;  // the reference's mean with no bounce
   f64 seeds_apart = 0.0;
   // Printed and never checked (`say_what_parts_them`).
+  u32 worst_pixel = k_pixels;  // the worst one, y * k_width + x; k_pixels where none differs
   u32 differ = 0;      // the pixels whose two pictures are not the same number
   u32 over = 0;        // the pixels past their own allowance
   f64 brighter = 0.0;  // the light of the pixels it is above nothing in, summed
@@ -631,6 +632,7 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
     if (std::fabs(light) / allowed > out.worst) {
       out.worst = std::fabs(light) / allowed;
       out.worst_light = light;
+      out.worst_pixel = p;
     }
   }
   const f64 n = std::max(1.0, static_cast<f64>(out.pixels));
@@ -649,17 +651,24 @@ std::string room_name(u32 room) {
 
 // **What parts two pictures of a dark room, in the mode whose rays follow what the cache learned**
 // (printed; nothing here is checked). With the guide on, a sample's direction is drawn from its
-// cell's shares, so the smallest change of a share can send a ray elsewhere, and two pictures of one
-// room are then two estimates of the same light: the pairing that takes the paths' own noise to
-// zero in every other mode is gone, and a pixel's difference may be that noise and no lamp's light.
-// Two more pictures tell the two apart:
+// cell's shares, so a small change of a share can send a ray elsewhere: two pictures of one room
+// stop being a pair ray for ray and part in places. Where they part, the paths' own noise no longer
+// cancels, and a pixel's difference may be that noise and no lamp's light. Two more pictures help
+// to tell the two apart:
 //
-//   - *the lamp down once more*. Any pixel that differs differs by the order the card's threads
-//     arrive alone, and no bound on one pixel of a pair can be met here for any scene.
+//   - *the lamp down once more*. Nothing is changed, so a pixel that differs differs by the order
+//     the card's threads arrive in.
 //   - *the lamp twice as bright*. A lamp's light is in proportion to it, so of light that came
 //     through a wall the second step (once to twice) is the first (down to once) over again, pixel
-//     by pixel: a likeness of 1. Of two steps that are noise, the likeness is about -1/2, which is
-//     what the picture they share gives two independent differences.
+//     by pixel, and the likeness of the two steps nears 1 where that light stands above the noise.
+//     Steps that are noise are about -1/2 alike where all three pictures lie equally far apart, and
+//     nearer 0 where they have parted little.
+//
+// **The likeness is read with the two sums, the brighter and the darker, never alone**: a leak that
+// falls in rare places can have a noise's likeness, but it only adds. Both signs and a likeness
+// from about -0.7 to about 0 is noise; one sign is a leak whatever the likeness; near 1 is a leak.
+// All of these are over the room, where a leak of a few pixels drowns, so **the worst pixel is
+// printed by itself**: light through the wall gives it a second step about equal to its first.
 void say_what_parts_them(const gfx::Device& device, const std::string& gltf, const RoomView& view,
                          const std::string& mode_name, const Seen& seen, const Truth& truth,
                          const std::vector<f64>& lit, const std::vector<f64>& down) {
@@ -699,7 +708,20 @@ void say_what_parts_them(const gfx::Device& device, const std::string& gltf, con
     MESSAGE(view.name << ", " << mode_name << ", " << room_name(room)
                       << ": the likeness of the two steps "
                       << (scale > 0.0 ? both / scale : 0.0)
-                      << " (1 for a lamp's light, about -0.5 for noise, 0 where a step is nothing)");
+                      << ", read with the brighter and darker sums above: both signs and from "
+                         "about -0.7 to about 0 is noise, one sign is a leak whatever this is, "
+                         "near 1 is a leak (0 too where a step is nothing)");
+    const u32 at = light_in(room, seen, truth, lit, down).worst_pixel;
+    if (at >= k_pixels) {
+      MESSAGE(view.name << ", " << mode_name << ", " << room_name(room)
+                        << ": no pixel differs between lit and down");
+      continue;
+    }
+    MESSAGE(view.name << ", " << mode_name << ", " << room_name(room) << ", the worst pixel, x "
+                      << at % k_width << " y " << at / k_width << ": down " << down[at]
+                      << ", down again " << again[at] << ", lit " << lit[at] << ", twice "
+                      << twice[at] << "; the first step " << lit[at] - down[at] << ", the second "
+                      << twice[at] - lit[at] << " (about equal for a lamp's light)");
   }
 }
 

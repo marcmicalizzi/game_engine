@@ -5406,14 +5406,14 @@ and the guide on, a dark room's mean is within its allowance (2.4e-6 of 1.0e-4 b
 7.3e-5 above) and its worst pixel is not (13.6 and 45.6 times over); every other mode is green. The
 code offers the lamp's light no way across: every surface there is at level 0, the read's widest cell
 is 0.2 m against 0.32 m of wall, the guide holds shares by direction and no light, and the memory
-passes on only how long a point's own cells remember. What the guide does take away is the *pairing*:
-it draws a sample's direction from what its cell learned, so one unit's change in one sum sends later
-rays elsewhere, and the picture with the lamp and the one without become two estimates of the dark
-room's own light, about 2 to 6 % apart at the worst pixel, where the bound allows about 0.1 %. So the
-bound on one pixel is likely no measure of a leak in that mode, though the bound on the mean is. This
-is read from the code and not shown: the case now prints, in that mode, the lamp down drawn twice and
-the lamp twice as bright, which tell noise from light. No bound is changed. What first parts the two
-pictures is not known.
+passes on only how long a point's own cells remember. What the guide does take from is the *pairing*:
+it draws a sample's direction from what its cell learned, so a change in a sum can send a later ray
+elsewhere, and the picture with the lamp and the one without stop being a pair ray for ray and part in
+places, by about 2 to 6 % at the worst pixel, where the bound allows about 0.1 %. So the bound on one
+pixel is likely no measure of a leak in that mode; the mean's alone would pass a leak of some hundreds
+of pixels. This is read from the code and not shown: the case now draws, in that mode, the lamp down
+again and the lamp twice as bright, and prints the rooms' differences and the worst pixel in all four
+pictures. No bound is changed. What first parts the two pictures is not known.
 
 ## The sun's day
 
