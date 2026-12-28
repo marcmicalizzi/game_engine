@@ -73,6 +73,10 @@ static const uint k_gi_out_material = 2u;
 static const uint k_gi_out_sun = 4u;
 static const uint k_gi_out_read = 8u;
 static const uint k_gi_out_shell = 16u;
+// Not a term out: the hit reads the cache by one probe a level (`gi_read_one`;
+// `renderer.gi.hit_read_one`, off; gfx::k_gi_sample_read_one). A constant for the same reason: the
+// walk it replaces leaves the program.
+static const uint k_gi_hit_read_one = 32u;
 bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
 
 // What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
@@ -128,6 +132,71 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
                         normal);
 }
 
+// **A hit's read of the cache by one probe a level** (`renderer.gi.hit_read_one`, off). `gi_read`
+// blends the eight cells round a point, on up to two faces, up to four levels: 8 to 64 probes, a
+// number that differs from ray to ray, so a wave's lanes wait for its longest walk. What a hit
+// brings back is one sample of a mean over many frames, so its read need not be smooth itself, only
+// right on average: the face is drawn by the blend's weight and the corner by its trilinear weight
+// (the point moved by a random part of a cell, then the cell it falls in), and the walk goes up
+// only while the cells it meets are not whole.
+//
+// **A corner with no cell is drawn again** at the same level, `k_gi_read_one_draws` times in all,
+// and then the point's own cell is asked: half the corners round a wall lie off it, where no sample
+// ever lands, and `gi_read` divides by the weight of the cells that are there, which drawing until
+// one is there does too. Sent up a level instead, a dim room read cells metres wide that hold its
+// lit window, and stood brighter than it is. There is no reveal and no measured spread. `taken`
+// and `ratio` are `gi_read`'s.
+#ifndef GI_READ_ONE_DRAWS
+#define GI_READ_ONE_DRAWS 3
+#endif
+static const uint k_gi_read_one_draws = GI_READ_ONE_DRAWS;
+float gi_read_one(ResolveParams* params, float3 position, uint level, uint levels, float3 normal,
+                  bool crown, inout uint rng, out float3 ratio) {
+  ratio = float3(0.0);
+  uint face = k_gi_face_crown;
+  float confident = float(gi_confident(params->gi_flags));
+  if (crown) {
+    confident = min(confident * float(k_gi_crown_weight), 65535.0);
+  } else {
+    float second_size;
+    float largest;
+    const uint second = gi_second_face(normal, second_size, largest);
+    const float w =
+        (params->gi_flags & k_gi_faces) != 0u ? gi_face_blend(largest, second_size) : 0.0;
+    face = rng_next(rng) < w ? second : gi_face(normal);
+  }
+  const int64_t3 mm = gi_point_mm(params->eye, position);
+  const uint last = min(level + levels, k_gi_levels);
+  float remaining = 1.0;
+  float3 acc = float3(0.0);
+  [loop] for (uint l = level; l < last && remaining > k_gi_read_stop; ++l) {
+    const int64_t size = gi_cell_mm(l);
+    uint slot = k_gi_no_slot;
+    [loop] for (uint draw = 0u; draw <= k_gi_read_one_draws && slot == k_gi_no_slot; ++draw) {
+      float3 jitter = float3(0.5);  // the last: the point's own cell
+      if (draw < k_gi_read_one_draws) {
+        const float2 uv = rng_next2(rng);
+        jitter = float3(uv, rng_next(rng));
+      }
+      const int64_t3 at = mm - int64_t3(size / 2) + int64_t3(jitter * float(size));
+      const int64_t3 cell =
+          int64_t3(terrain_floor_div(at.x, size), terrain_floor_div(at.y, size),
+                   terrain_floor_div(at.z, size));
+      slot = gi_find(params->gi_cells, params->gi_count, gi_hash(cell, l, face));
+    }
+    if (slot == k_gi_no_slot) continue;
+    uint samples;
+    const float3 mean = gi_mean(params->gi_cells, params->gi_count, slot, samples);
+    const float share = remaining * min(float(samples) / confident, 1.0);
+    acc += share * mean;
+    remaining -= share;
+  }
+  const float taken = 1.0 - remaining;
+  if (!(taken > 0.0)) return 0.0;
+  ratio = acc / taken;
+  return taken;
+}
+
 // **Stage 1b: the bounce** (`k_gi_bounce`). What a ray brings back: the environment where it
 // escapes; where it hits, the hit point's radiance towards it — its material's albedo (the base
 // colour at level 0, decoded through `hit_visible_entry` and the material table as the reference
@@ -138,6 +207,26 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
 // candidate by its mask at level 0, the opaque proxy's solid clusters, a caster as solid), kept
 // nearest rather than first. `base` is the harmonics' luminance the sample is a ratio to, read only
 // with the shading out (R431).
+//
+// A hit's light is a function of its own, `gi_shade_hit`, over what the ray committed (`GiHit`,
+// with the ray query's own names, so the shading reads one or the other). With GI_SPLIT
+// (gi_split.slang) the hit is kept for another program and brings nothing here.
+struct GiHit {
+  uint geometry;
+  uint instance_id;
+  uint primitive;
+  float2 bary;
+  float t;
+  uint CommittedGeometryIndex() { return geometry; }
+  uint CommittedInstanceID() { return instance_id; }
+  uint CommittedPrimitiveIndex() { return primitive; }
+  float2 CommittedTriangleBarycentrics() { return bary; }
+  float CommittedRayT() { return t; }
+};
+#ifdef GI_SPLIT
+static bool g_gi_deferred = false;
+static GiHit g_gi_found;
+#endif
 float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   RayQuery<RAY_FLAG_NONE> query;
   RayDesc ray;
@@ -195,6 +284,23 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     return float3(base * (query.CommittedRayT() < k_gi_open_near_m ? k_gi_out_near : k_gi_out_hit));
   }
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return gi_environment(params, dir);
+  GiHit found;
+  found.geometry = query.CommittedGeometryIndex();
+  found.instance_id = query.CommittedInstanceID();
+  found.primitive = query.CommittedPrimitiveIndex();
+  found.bary = query.CommittedTriangleBarycentrics();
+  found.t = query.CommittedRayT();
+#ifdef GI_SPLIT
+  g_gi_found = found;
+  g_gi_deferred = true;
+  return float3(0.0);
+#else
+  return gi_shade_hit(params, origin, dir, found);
+#endif
+}
+
+// The light a bounce's hit brings back towards the ray.
+float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit query) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const uint visible_index = hit_visible_entry(params->hit_entries, params->instances,
@@ -333,11 +439,17 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
   float taken = 0.0;
   if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
-    taken =
-        gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye, hit.position,
-                foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level,
-                foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u), hit.normal, ratio,
-                foliage);
+    const uint read_level =
+        foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level;
+    const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u);
+    if (gi_term_out(k_gi_hit_read_one)) {
+      uint rng = rng_seed(g_fade_pixel, gi_now(params), 0x5bd1e995u);
+      taken = gi_read_one(params, hit.position, read_level, read_levels, hit.normal, foliage, rng,
+                          ratio);
+    } else {
+      taken = gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye,
+                      hit.position, read_level, read_levels, hit.normal, ratio, foliage);
+    }
   }
   if (taken > 0.0) {
     ambient = lerp(ambient, ratio * gi_luminance(harmonics), gi_confidence_weight(taken));
@@ -585,6 +697,11 @@ uint gi_trace_and_add(ResolveParams* params, uint2 p, Surface s, InstanceDesc in
       if ((seen & k_gi_cell_following) != 0u) flags |= k_gi_frame_follow;
     }
   }
+#ifdef GI_SPLIT
+  if (g_gi_deferred) {
+    gi_defer_hit(params, p, origin, dir, base, counts, guide, bin, slots, taken, foliage);
+  }
+#endif
   return own;
 }
 

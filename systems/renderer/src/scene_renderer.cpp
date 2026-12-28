@@ -63,6 +63,8 @@
 #include <shaders/deform_trail.spv.h>
 #include <shaders/fold_args.spv.h>
 #include <shaders/frame_encode.spv.h>
+#include <shaders/gi_split.spv.h>
+#include <shaders/gi_split_terrain.spv.h>
 #include <shaders/gi_update.spv.h>
 #include <shaders/gi_update_terrain.spv.h>
 #include <shaders/hiz_build.spv.h>
@@ -781,6 +783,7 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
   gfx::destroy_compute_pipeline(device, half_sun);
   gfx::destroy_compute_pipeline(device, motion);
   gfx::destroy_compute_pipeline(device, gi_sample);
+  gfx::destroy_compute_pipeline(device, gi_shade);
   gfx::destroy_compute_pipeline(device, sun_pass);
   gfx::destroy_compute_pipeline(device, water_reflect);  // R380
   gfx::destroy_compute_pipeline(device, gi_fold);
@@ -1281,6 +1284,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_resolve_classify_spirv_size);
   shaders_.add_embedded("resolve_classify_water", shaders::k_resolve_classify_water_spirv,
                         shaders::k_resolve_classify_water_spirv_size);
+  shaders_.add_embedded("gi_split", shaders::k_gi_split_spirv, shaders::k_gi_split_spirv_size);
+  shaders_.add_embedded("gi_split_terrain", shaders::k_gi_split_terrain_spirv,
+                        shaders::k_gi_split_terrain_spirv_size);
   shaders_.add_embedded("gi_update", shaders::k_gi_update_spirv, shaders::k_gi_update_spirv_size);
   shaders_.add_embedded("gi_update_terrain", shaders::k_gi_update_terrain_spirv,
                         shaders::k_gi_update_terrain_spirv_size);
@@ -1381,9 +1387,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       destroy();
       return false;
     }
-    if (!gfx::create_buffer(device, gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
-                            false, gi_cache_, error)) {
+    // The split's hits behind the cells and the guides (gi_cache.h, "The bounce in two passes").
+    u64 gi_bytes = gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide);
+    gfx::BufferUsage gi_usage = gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+    if (resolved_.gi_split) {
+      gi_bytes += gfx::gi_hit_block_bytes(resolved_.gi_rays_per_frame) * view_count();
+      gi_usage = gi_usage | gfx::BufferUsage::Indirect;
+    }
+    if (!gfx::create_buffer(device, gi_bytes, gi_usage, false, gi_cache_, error)) {
       destroy();
       return false;
     }
@@ -2147,6 +2158,7 @@ SceneRenderer::PipelineSlotRef SceneRenderer::slot_in(Pipelines& p, ScenePipelin
     case ScenePipelineSlot::sun_pass: out.compute = &p.sun_pass; break;
     case ScenePipelineSlot::water_reflect: out.compute = &p.water_reflect; break;
     case ScenePipelineSlot::gi_sample: out.compute = &p.gi_sample; break;
+    case ScenePipelineSlot::gi_shade: out.compute = &p.gi_shade; break;
     case ScenePipelineSlot::gi_fold: out.compute = &p.gi_fold; break;
     case ScenePipelineSlot::vertex_fallback: out.pipeline = &p.vertex_fallback; break;
     case ScenePipelineSlot::expand: out.compute = &p.expand; break;
@@ -3274,7 +3286,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_half_sun = timer_.ms("half sun") + timer_.ms("water reflect");
     last.gpu_motion = timer_.ms("motion") + timer_.ms("motion pool");
     last.gpu_resolve_classify = timer_.ms("resolve classify");
-    last.gpu_gi_trace = timer_.ms("gi sample");
+    last.gpu_gi_trace = timer_.ms("gi sample") + timer_.ms("gi hits");
     last.gpu_gi_fold = timer_.ms("gi fold");
     last.gpu_frame_steps = frame_step_zones_ms();  // R252: every registered step's zone
     for (u32 p = 0; p < frame_pass_count_; ++p)
@@ -8124,9 +8136,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       // `gi sample` and `gi fold` time as they always did.
       for (u32 step = 0; step < gi_steps; ++step) {
         const bool last_step = step + 1 == gi_steps;
-        graph.add_pass(
-            last_step ? "gi sample" : "gi preroll sample", gfx::PassKind::Compute,
-            [&](gfx::PassBuilder& b) {
+        const auto gi_reads = [&](gfx::PassBuilder& b) {
               b.read(rg_vis, gfx::Access::ComputeRead);
               if (cull_on && deform_on) b.read(rg_pair_entries, gfx::Access::ComputeRead);
               if (occlusion) b.read(rg_hiz, gfx::Access::ComputeRead);
@@ -8149,6 +8159,12 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               b.read(rt.blas_data, gfx::Access::RayQueryRead);
               read_clas(b, gfx::Access::RayQueryRead);
               if (rt_cache) b.read(rt.cache_slots, gfx::Access::RayQueryRead);
+        };
+        if (resolved_.gi_split) add_gi_list_reset(graph, rg_gi, views);
+        graph.add_pass(
+            last_step ? "gi sample" : "gi preroll sample", gfx::PassKind::Compute,
+            [&](gfx::PassBuilder& b) {
+              gi_reads(b);
               b.write(rg_gi, gfx::Access::ComputeReadWrite);
             },
             [&, step, last_step](gfx::CommandList cb, gfx::RenderGraph&) {
@@ -8159,7 +8175,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 const gfx::GiStepPush push{
                     view_frames[v].resolve_address, step,
                     sward_gi_step_flags(tlas_references) |  // G268
-                        (resolved_.gi_tile_windows ? gfx::k_gi_step_tiles : 0u)};
+                        (resolved_.gi_tile_windows ? gfx::k_gi_step_tiles : 0u) |
+                        (v << gfx::k_gi_step_view_shift)};
                 cb.push_constants(pipelines.gi_sample.layout, gfx::ShaderStage::Compute, 0,
                                   sizeof(push), &push);
                 const u64 pixels = u64{view_frames[v].width} * view_frames[v].height;
@@ -8178,6 +8195,29 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               }
               if (last_step) timer.end(cb);
             });
+        if (resolved_.gi_split) {
+          graph.add_pass(
+              last_step ? "gi hits" : "gi preroll hits", gfx::PassKind::Compute,
+              [&](gfx::PassBuilder& b) {
+                gi_reads(b);
+                b.read(rg_gi, gfx::Access::IndirectRead);
+                b.write(rg_gi, gfx::Access::ComputeReadWrite);  // last: the fold's barrier
+              },
+              [&, step, last_step](gfx::CommandList cb, gfx::RenderGraph&) {
+                cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.gi_shade.pipeline);
+                bindless.bind(cb, gfx::BindPoint::Compute);
+                if (last_step) timer.begin(cb, "gi hits");
+                for (u32 v = 0; v < views; ++v) {
+                  const gfx::GiStepPush push{view_frames[v].resolve_address, step,
+                                             sward_gi_step_flags(tlas_references) |
+                                                 (v << gfx::k_gi_step_view_shift)};
+                  cb.push_constants(pipelines.gi_shade.layout, gfx::ShaderStage::Compute, 0,
+                                    sizeof(push), &push);
+                  cb.dispatch_indirect(gi_cache_.buffer, gi_hit_block_at(v));
+                }
+                if (last_step) timer.end(cb);
+              });
+        }
         fold_pass(last_step ? "gi fold" : "gi preroll fold", step,
                   (last_step ? gfx::k_gi_step_count : 0u) | (gi_hold ? gfx::k_gi_step_hold : 0u),
                   last_step);

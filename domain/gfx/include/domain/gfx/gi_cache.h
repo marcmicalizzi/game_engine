@@ -761,6 +761,9 @@ inline constexpr u32 k_gi_diagnose_sun = 4u;       // the sun's ray at the hit; 
 inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cache; the fallback light
 inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
 inline constexpr u32 k_gi_diagnose_all = 31u;
+// In the same constant and no term out: `renderer.gi.hit_read_one`, a hit's read of the cache by
+// one probe a level (gi_update.slang, `gi_read_one`).
+inline constexpr u32 k_gi_sample_read_one = 32u;
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient
@@ -1065,6 +1068,27 @@ constexpr u32 gi_guide_count(u32 count) noexcept { return count / 256 < 64 ? 64u
 // The buffer's bytes with the guides behind the cells.
 constexpr u64 gi_buffer_bytes(u32 count, bool guides) noexcept {
   return gi_buffer_bytes(count) + (guides ? u64{gi_guide_count(count)} * k_gi_guide_bytes : 0);
+}
+
+// **The bounce in two passes** (`renderer.gi.split`; renderer.md, "Indirect light", "The bounce in
+// two passes"; gi_split.slang's list). The tracing pass appends each hit to a list behind the
+// guides, one block a view, and the shading pass is dispatched over what it holds.
+struct GiHitListHeader {
+  u32 groups[3] = {0, 1, 1};  // the shading pass's indirect arguments, kept by the appends
+  u32 hits = 0;
+  u32 capacity = 0;
+  u32 block_bytes = 0;  // view v's block starts at v times this
+  u32 pad[10] = {};
+};
+static_assert(sizeof(GiHitListHeader) == 64);
+inline constexpr u32 k_gi_hit_bytes = 48;        // gi_split.slang's rows, 16 bytes each
+inline constexpr u32 k_gi_step_view_shift = 24;  // the view, in `GiStepPush`'s flags
+// The hits a view's block holds: every ray a step may trace, over every view (the trickle's half
+// rounded up to its stride, and the young half with the directions round the eye), so none is
+// dropped however the views share them.
+constexpr u32 gi_hit_capacity(u32 rays) noexcept { return rays + 1024u; }
+constexpr u64 gi_hit_block_bytes(u32 rays) noexcept {
+  return sizeof(GiHitListHeader) + u64{gi_hit_capacity(rays)} * k_gi_hit_bytes;
 }
 
 // A guide's hash from its cell's (`gi_hash` at the guide's level and the surface's face), and its

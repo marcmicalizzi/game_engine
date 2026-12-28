@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "laptop-gi-split",
+  "reason": "the bounce in two passes: record_frame gains the shading pass and its indirect dispatch, and renderer.md the paragraphs of its two settings",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 28,
+    "renderer.record_frame.add_pass": 1,
+    "page:docs/subsystems/renderer.md": 1135,
+    "page:docs/experiments/README.md": 329
+  }
+}

@@ -4181,6 +4181,18 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   each other. The samples are the same ones, since all a sample is drawn from is its window's
   number; what still follows the threads' order is which keys a full bucket keeps and, with
   `renderer.gi.young_rays`, who gets the last of the young half (R500), as in any two runs.
+  **The bounce in two passes** (`renderer.gi.split`, off; `gi_split.slang`): `gi sample` stops at a
+  ray's hit and appends 48 bytes to a list behind the guides, and `gi hits`, dispatched indirectly,
+  lights them a thread a hit, so a lane whose ray escaped does not wait for one that is shading. The
+  list holds every ray a step may trace, so none is dropped. The trickle and the young ray go round
+  one loop, and a young ray is asked for by a pixel whose **own** cell is young, which is not quite
+  who asked before: the picture is not the one-pass form's to the byte.
+  **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one`): the
+  face and the corner are drawn by the weights the full read blends with, up to three times where
+  the corner has no cell, then the point's own. Sent up a level on the first empty corner instead,
+  the village's dim room stood 6 % brighter, since the coarse cells hold its lit window; with the
+  redraws it is under 1 %. The three settings together, 1920x1080 on an RTX 4070 Laptop:
+  [the bounce in two passes](../experiments/bounce-two-passes-2026-12-28.md).
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**

@@ -1584,6 +1584,7 @@ class SceneRenderer {
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;  // `renderer.gi.split`: the hits the sample pass listed
     gfx::ComputePipeline gi_fold;
     // pair_expand.slang: a streamed world's changed pair-table entries, from its instance table.
     gfx::ComputePipeline pair_expand;
@@ -1855,6 +1856,10 @@ class SceneRenderer {
     }
   };
   void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
+  // `renderer.gi.split`: a view's hit list in the cache's buffer, and the lists' headers emptied
+  // before a step (scene_renderer_gi_split.cpp).
+  u64 gi_hit_block_at(u32 view) const noexcept;
+  void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
@@ -1880,6 +1885,7 @@ class SceneRenderer {
     gfx::ComputePipeline half_sun;
     gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;  // `renderer.gi.split`
     gfx::ComputePipeline water_reflect;  // R380, only where the load made its own
     void destroy(const gfx::Device& device) noexcept;
   };
