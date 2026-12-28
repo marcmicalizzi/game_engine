@@ -526,8 +526,8 @@ const RecordMaterializer::Reported* RecordMaterializer::find_reported(const Id12
   wanted.record = record;
   wanted.row = row;
   const Reported* end = reported_.data() + reported_.size();
-  const Reported* at = std::lower_bound(static_cast<const Reported*>(reported_.data()), end, wanted,
-                                        before);
+  const Reported* at =
+      std::lower_bound(static_cast<const Reported*>(reported_.data()), end, wanted, before);
   return at != end && at->record == record && at->row == row ? at : nullptr;
 }
 
