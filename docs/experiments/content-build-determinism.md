@@ -131,7 +131,7 @@ That the content build's output is a function of its input on every toolchain th
 
 ## The repack's two suspects, 2026-12-23
 
-Roadmap G7's first stage, on follow-up 2. **Machine:** a four-core Linux virtual machine, Ubuntu 24.04, Clang 18.1.3 and GCC 13.3.0, glibc 2.39; no Windows and no MSVC. What is compared is bytes, which load does not move. **Both builds here share one C library, so nothing below shows two libraries agreeing**: what was built is the removal of one library call and a pin for the build that has another library.
+Roadmap G7's first stage, on follow-up 2. **Machine:** a four-core Linux virtual machine, Ubuntu 24.04, Clang 18.1.3 and GCC 13.3.0, glibc 2.39; no Windows and no MSVC. What is compared is bytes, which load does not move. **Both builds here share one C library, so nothing below shows two libraries agreeing** but the lines on the tables that say MSVC, added on 2026-12-28 from its first runs: what was built is the removal of one library call and a pin for the build that has another library.
 
 ### The rebake's tables: off the C library, and no entry moved
 
@@ -142,12 +142,13 @@ How far they are from what `pow` made, counted three ways over every entry (exac
 | Compared with | decode, of 256 | encode, of 65,536 |
 |---|---|---|
 | the old code run against glibc 2.39's `pow` | 0 differ | 0 differ |
+| the old code run against MSVC's `pow` (`msvc-debug` and `msvc-release`, 2026-12-28) | 0 | 0 |
 | the old code's own chain of doubles with a correctly rounded `pow` | 0 | 0 |
 | the real transfer function at the entry's exact argument, rounded once | 0 | 0 |
 
-So on glibc a rebaked image is byte for byte what it was, and the new tables are what a correctly rounded `pow` gives. Whether MSVC's `pow` gave these entries too is not known here: the tables' case counts the entries that differ from the running library's `pow` and prints the count, so the first MSVC run says (0 and 0 on glibc). `k_repack_version` is 4 all the same, because a library that rounded one entry the other way baked other bytes under 3, and the key could not tell.
+So on glibc and on MSVC's library a rebaked image is byte for byte what it was, and the new tables are what a correctly rounded `pow` gives. The tables' case counts the entries that differ from the running library's `pow` and prints the count, which is where MSVC's line comes from. `k_repack_version` is 4 all the same, because a library that rounded one entry the other way baked other bytes under 3, and the key could not tell; neither of these two did.
 
-**Pins**, both presets (`linux-clang-debug`, `linux-gcc-release`) agreeing on every word, which is the compiler half and not the library's: the decode table's bytes hash to `0x1a0ebe3a13e6ce9b` and the encode table's to `0x907e97374ebfa124` (`hash_bytes`); held on every toolchain (`rebake_tests.cpp`).
+**Pins**, both presets (`linux-clang-debug`, `linux-gcc-release`) agreeing on every word, which is the compiler half and not the library's: the decode table's bytes hash to `0x1a0ebe3a13e6ce9b` and the encode table's to `0x907e97374ebfa124` (`hash_bytes`); held on every toolchain (`rebake_tests.cpp`), and since 2026-12-28 by MSVC with a C library of its own, in debug and in release.
 
 **The repacked fixture, measured on 2026-12-23 and not pinned.** The mesh is `repack_tests.cpp`'s shredded torus (4,096 triangles, charted on a proxy), repacked with the default options and no job pool; each word is `hash_bytes` over one section's bytes, the four `source` ones before the repack and the rest after it. `linux-clang-debug` (Clang 18.1.3) and `linux-gcc-release` (GCC 13.3.0), both x86-64-v3 on glibc 2.39, printed the same ten words from a case named "atlas: the repacked fixture's sections hash to glibc's values". That case is not in the tree and no test holds these words: this table is a record of one C library's bytes, not an expectation. The fixture's torus is made with `std::sin` and `std::cos` and xatlas's calls are still the library's, so another glibc release, or this one on a CPU without FMA, for which it picks other kernels, may give other words with nothing wrong in the repack; a case that held them on one library alone would say nothing on every other machine. The pinned case comes with roadmap G328, when the bytes are the same everywhere:
 
@@ -199,7 +200,7 @@ The fetched source at the pin (`f700c779`, 2022-07-26; `source/xatlas/xatlas.cpp
 
 **Proposed, and not decided: the forced include, with the guard**, and `det::acos` and `det::atan2` first. Which way is taken is the owner's to choose, since it changes how a fetched library is compiled, and roadmap G328 waits for that. The case for this one: it is the only way that leaves the bytes compiled from the pinned commit's own lines; and its one hazard, a macro that stops covering the source after a pin moves, is the kind a mechanical check closes. It moves the repack's bytes on every platform, so it steps `k_repack_version`, the fixture is pinned with it and not before, and it is finished only when the three props of follow-up 2 are repacked by MSVC and by GCC and compared section by section (roadmap G328).
 
-**Not verified here:** anything on MSVC. The tables' pin and the fixture's unpinned words are glibc's from two compilers; the claim that the tables are one value on every C library rests on the code calling none, which the lint holds, and on IEEE arithmetic, not on a second library having been run.
+**Not verified here:** the repacked fixture on MSVC. Its unpinned words are glibc's from two compilers, and no case prints or holds them, so MSVC's are still to be taken (G328). The tables are: MSVC and its own library gave both pinned hashes on 2026-12-28, so the claim that they are one value on every C library rests on the code calling none, which the lint holds, on IEEE arithmetic, and on two libraries having been run.
 
 ## Caveats
 

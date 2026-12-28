@@ -75,7 +75,8 @@ D3 to_d(Vec3 v) noexcept {
 // the texture module's threshold search at that value: 64 KiB, so a texel's encode stays one
 // lookup. Every step that makes them is IEEE arithmetic and a comparison, so they are the same
 // bytes from every toolchain, and they are the bytes the `pow` tables held wherever `pow` rounds
-// correctly (all 256 and all 65,536 checked against glibc 2.39's, 2026-12-23).
+// correctly (all 256 and all 65,536 checked against glibc 2.39's, 2026-12-23, and MSVC's,
+// 2026-12-28).
 struct SrgbEncodeTable {
   u8 from_linear[65536] = {};
 };

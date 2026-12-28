@@ -128,10 +128,10 @@ TEST_CASE(
 }
 
 // Roadmap G7. The rebake's two sRGB tables are made with no C library call, so their bytes are one
-// value on every toolchain, and this pins it. **What the pin proves here is little**: the two Linux
-// presets that produced it (Clang 18 and GCC 13, 2026-12-23) share one C library, glibc 2.39, so
-// their agreement says nothing about another library. It is there for the build that has another
-// one (MSVC's): that build reproduces these two words, or the tables are not what the row says.
+// value on every toolchain, and this pins it. The two Linux presets that produced it (Clang 18 and
+// GCC 13, 2026-12-23) share one C library, glibc 2.39, so their agreement says nothing about
+// another library. **What the pin proves rests on the build that has another one**: MSVC and its
+// own library gave these two words, in debug and in release, on 2026-12-28.
 TEST_CASE("atlas: the rebake's sRGB tables are the same bytes from every toolchain") {
   const std::span<const f32> decode = texture::srgb_decode_table();
   const std::span<const u8> encode = rebake_srgb_encode_table();
@@ -160,9 +160,9 @@ TEST_CASE("atlas: the rebake's sRGB tables are the same bytes from every toolcha
   }
 
   // Against this C library's `pow`, as the tables were made until G7: how many entries differ and
-  // by how much. Zero and zero on glibc 2.39. A library that rounds an entry the other way shows
-  // here as a count, not a failure, up to what a `pow` within an ulp can move: a decode entry by
-  // one f32 step, an encode entry by one code.
+  // by how much. Zero and zero on glibc 2.39 and on MSVC's library (2026-12-28). A library that
+  // rounds an entry the other way shows here as a count, not a failure, up to what a `pow` within
+  // an ulp can move: a decode entry by one f32 step, an encode entry by one code.
   u32 decode_moved = 0;
   u32 encode_moved = 0;
   for (u32 n = 0; n < 256; ++n) {
