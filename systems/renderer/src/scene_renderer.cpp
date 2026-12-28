@@ -1148,21 +1148,21 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
   // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
   // room is timed by nobody and counted in `FrameGpu::timer_zones_lost`. What holds this sum is
-  // `timer_capacity_tests.cpp`, which draws the fullest frame the module's tests can make and
-  // requires none lost. It was last counted by hand on 2026-11-18, before several of the passes
-  // that stand now. The terms:
-  // - 67, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
-  //   draws, two Hi-Z builds, three pool passes and their three allocations, the software raster,
-  //   six acceleration structure zones, the trace, the resolve, and room to spare. 12 for the
-  //   shadow cascades: their cull and their index expansion, pool pass, allocation and depth
-  //   raster. 2 for a streamed world's table update, 4 for a sky's tables, view, air and sums, 8
-  //   for the frame passes (frame_pass.h: the medium's four, the exposure, the accumulation and the
-  //   hosts' own) and 1 for the encode after them, 6 for the cluster cache's passes and its build,
-  //   1 for the chain's cut past its capacity ("ranges drop"), 2 for the rain (W407: its map's copy
-  //   and its dispatches, one zone for every view), 2 for the meshes the room moves (R222: "mesh
-  //   gather" and "mesh scatter", once a frame whatever the views, in a frame that moves any), 1
-  //   spare. R173's instance passes (the mesh bounds, two a cull pass, two with the cascades) were
-  //   counted into the spare room.
+  // `timer_capacity_tests.cpp`, whose table names every zone of the fullest frame of one view and
+  // which draws that frame and requires none lost. The terms:
+  // - 72, the first view and what a frame has once, counted on 2026-12-27 (R547): 70 in the fullest
+  //   frame, the vertex path's with rays near, the maps far and every pass that is off by default,
+  //   and 2 to spare. 13 for the frame passes: the medium's four, the rain's two, the
+  //   accumulation's two, one each for the exposure, the white balance, the collision, the
+  //   textures' feedback and the encode. 11 for the uploads and the tables: the upload, the two
+  //   copies of a room that moves its meshes (R222), the tables' carry, numbering, copy and
+  //   expansion, the meshes' bounds, the nodes' measure, the morph shapes' cache, the textures'
+  //   residency. 9 for the camera: the nodes' two, the instances and their fold, the cull, the
+  //   index expansion, two draws, the occlusion term's Hi-Z. 4 for the pool's two runs. 9 for the
+  //   cascades: as many for their cull, then their pool's two, their expansion and their raster. 11
+  //   for the chain's seven and its cache's four, in two slot classes; 2 for the far field. 4 for
+  //   the sky. 7 for the half-rate pass, the sun's own, the bounce's two, the water's reflection,
+  //   the classes' and the resolve.
   // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
   // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
   //   whether the load asked for them or not, since a game may switch them in play (R496).
@@ -1171,7 +1171,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
   const u32 timer_zones = desc.timer_zones != 0
                               ? desc.timer_zones
-                              : 67 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
+                              : 72 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
                                     (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
