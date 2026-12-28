@@ -685,14 +685,17 @@ TEST_CASE("engine-content: city makes the committed plan, fragment and yield on 
 // R202's second step: the bakes' convention moved from the shape key into the container's key of
 // a family that bakes a normal, after the shape key; the identity moved alone, and it was
 // 0xdac73586f9b5fff7.
-constexpr u64 k_broadleaf_container_golden = 0x53a925c8adaeab89ull;
+// G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves section 15 alone in all three
+// trees; this one was 0x53a925c8adaeab89.
+constexpr u64 k_broadleaf_container_golden = 0xd796d3419dc811c6ull;
 // sweep-P1 (2026-11-18, MSVC alone): the ancient tree's levels are baked with the coverage kept
 // and fitted, the broadleaf's rule (G121) now its solver's, with `k_ancient_chain_version` in
 // section 15, so its atlases and identity move (the 100 m tree's own comparison: 1.22 to 1.34 of
 // its leaves' coverage plain, 1.00 to 1.10 kept); the broadleaf and the pine do not. It was
 // 0x5b688161bda21d84.
 // R202's second step, as the broadleaf's; it was 0x296290c2811d94b5.
-constexpr u64 k_ancient_container_golden = 0x41de59359a079c19ull;
+// G353, as the broadleaf's; it was 0x41de59359a079c19.
+constexpr u64 k_ancient_container_golden = 0x694736f80f453b39ull;
 // G120 (2026-11-01, MSVC 14.51): a pine, the conifer solver's chain — one three-plane card group a
 // live branch and the star, coverage-kept and fitted to the needles' coverage — at small tiles so
 // a debug run builds it in seconds. Its section 15 carries `k_conifer_chain_version`.
@@ -701,7 +704,8 @@ constexpr u64 k_ancient_container_golden = 0x41de59359a079c19ull;
 // broadleaf's and the ancient tree's did not. R164: the needles' optics and `k_flora_version` 13,
 // as above; it was 0xac0cb951cd8d4dc8.
 // R202's second step, as the broadleaf's; it was 0x72455eb7aef307c4.
-constexpr u64 k_pine_container_golden = 0x988287efe5ef53e7ull;
+// G353, as the broadleaf's; it was 0x988287efe5ef53e7.
+constexpr u64 k_pine_container_golden = 0x709f9918272b6b1full;
 
 TEST_CASE("engine-content: the allometric crowns build the committed bytes on every toolchain") {
   const test::TempDir tmp("engine_content_flora_determinism");

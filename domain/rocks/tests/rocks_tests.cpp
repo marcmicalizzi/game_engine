@@ -334,7 +334,9 @@ TEST_CASE("rocks: the default boulder is the committed bytes on every toolchain"
   // parameters in the generator section spell out; the mesh did not move.
   // G94 supersedes 0xb2611b877ab5bd4e: new geometry and canonical recipe fields.
   // G104 changes the solver cache version; untextured radial geometry remains v8-identical.
-  constexpr u64 k_container = 0x565532020aced4e2ull;
+  // G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves the build key alone; it was
+  // 0x565532020aced4e2.
+  constexpr u64 k_container = 0x540f335e8c6582dbull;
   const assets::MeshData mesh = solve(boulder());
   geometry::ClusterFileData data;
   std::string error;

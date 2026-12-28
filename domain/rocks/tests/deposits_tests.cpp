@@ -252,8 +252,9 @@ TEST_CASE("deposits: mesh identity and cluster container are deterministic") {
   // in the source hash alone, the mesh above unmoved (was 7783980573357481640), and again for its
   // k_deposit_version 10 (edited faces shed nothing; was 13888751263830557499), and for G191's
   // k_deposit_version 11 in the source hash alone (dense patches handed as pieces; was
-  // 14261916470828244392).
-  CHECK(geometry::cluster_file_hash(a) == 15951997956349641803ull);
+  // 14261916470828244392), and for G353's `k_cluster_cache_version` 17 in the build key alone (was
+  // 15951997956349641803).
+  CHECK(geometry::cluster_file_hash(a) == 687472210624763812ull);
   CHECK(geometry::cluster_file_hash(a) == geometry::cluster_file_hash(b));
   CHECK(a.source_hash == deposit_source_hash(p));
   CHECK(a.source_hash == b.source_hash);
