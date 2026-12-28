@@ -983,10 +983,11 @@ TEST_CASE("two-bone ik: the batch form is the single form, pose by pose and chai
 // shortfall differs from the value below, which `linux-clang-debug` (Clang 18, -O0) and
 // `linux-gcc-release` (GCC 13, -O2) both produced on 2026-12-23, at x86-64-v3. A compiler that
 // contracts a multiply-add, reorders a sum, or calls a C library function for any of it moves it.
-// MSVC had not been run when this was pinned; `msvc-debug` gave the same value on 2026-12-28.
+// MSVC had not been run when this was pinned; `msvc-debug` and `msvc-release` both gave the same
+// value on 2026-12-28.
 //
-// A change to the solver's arithmetic moves this on purpose: re-pin it only with both presets'
-// values in hand and equal, and say so in the commit.
+// A change to the solver's arithmetic moves this on purpose: re-pin it only with the values of
+// every preset named above in hand and equal, and say so in the commit.
 TEST_CASE("two-bone ik: the solved bits of a pinned sweep") {
   SweepData data = make_sweep(0x5334'0BEEull, 512);
   std::vector<TwoBoneResult> results(data.targets.size());

@@ -1,7 +1,7 @@
 // Analytic two-bone IK (roadmap S34's first stage). The header says what it promises;
 // docs/subsystems/anim.md, "Two-bone IK", has the derivation. What is worth saying here is why
 // each line is written the way it is, because every one of them decides a bit that the pinned
-// sweep in `ik_tests.cpp` holds two compilers to.
+// sweep in `ik_tests.cpp` holds every compiler to.
 //
 // The arithmetic is +, -, *, / and `std::sqrt` only. No angle is ever formed, so there is no
 // `acos`, `sin` or `cos` to disagree between C libraries, and with floating-point contraction off

@@ -485,9 +485,9 @@ ordinary world, where next to nothing ties, an estimate still executes 7.3 and 7
 instructions than before S152 with the present form, and executed 18.6 and 24.1 % more with the
 first: the look at the next entry's cost and the test for two equal ways are made whether or not
 anything ties. **What the row still owes** is a time. The counts above are instructions, and the
-times were taken beside other builds, so the row is not accepted on them: its first Windows build
-takes a release bench pair of the route search (`nav.graph.estimate`, `nav.graph.estimate_tied` and
-`nav.graph.estimate_all_tied`), before S152 and after, with the machine's state beside it.
+times were taken beside other builds, so the row is not accepted on them: it still owes a
+release bench pair on Windows of the route search (`nav.graph.estimate`, `nav.graph.estimate_tied`
+and `nav.graph.estimate_all_tied`), before S152 and after, with the machine's state beside it.
 
 Three things the build tables say. **Cost is quadratic in the tile's side** at a fixed cell size — 4.5×
 and 4.1× for each doubling — so tile size is the budget's main lever and it costs latency, not
