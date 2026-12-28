@@ -5367,8 +5367,8 @@ scene's variant, which the slot's cache already held, and loaded in 70 s.
 
 ### R463: two rooms and one key
 
-*Written 2026-12-23. The leak below is predicted from the key and not yet seen on a card.* A
-partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
+*Built 2026-12-28 with MSVC and Clang 18 in debug and GCC 13 in release; the cases that need no device
+pass. The leak below is predicted from the key and not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
 **The floors either side of a partition can**, and the ceilings, and the walls square to it: they
 face one way, only the partition's thickness parts them, and nothing in the key knows of a room. At
 the default `renderer.gi.cell_scale`, by the surface's distance from the eye:
@@ -5388,10 +5388,11 @@ the rooms would cross the same way.
 
 **What holds it.** The table: `gi cache key: a partition's two sides are apart, ...`
 (`domain/gfx/tests/gi_cache_key_tests.cpp`, no device), which reads `gi_cache.h`; the shader's key is
-held to that header by value (`gi key probe: ...`, not yet run). The picture: `gi leak: ...`
-(`systems/renderer/tests/gi_leak_tests.cpp`, not yet run), a lamp-lit room, one beside it behind
-0.32 m and one above, in every mode, the lamp's light in the dark rooms held to the reference path
-tracer's at two seeds: from 6 m, and in a closed room under cells wider than the wall, where the
+held to that header by value (`gi key probe: ...`, not yet run on a card). The picture:
+`gi leak: ...` (`systems/renderer/tests/gi_leak_tests.cpp`, its two drawn cases not yet run on a
+card), a lamp-lit room, one beside it behind 0.32 m and one above, in every mode,
+the lamp's light in the dark rooms held to the reference path tracer's at two seeds:
+from 6 m, and in a closed room under cells wider than the wall, where the
 reading says none crosses. It draws with `renderer.gi.cache_mib` at 1024 and `renderer.gi.young_rays`
 off, since it compares two pictures and R500 is open. Each drawn case first requires, by name, the
 cache level its surfaces stand at under the cell scale the renderer resolved. **What no case holds
