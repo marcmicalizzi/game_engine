@@ -35,8 +35,8 @@ using namespace engine;
 using namespace engine::renderer;
 using namespace engine::reflect_bank;
 
-#if ENGINE_WATER_TESTS_DUNES
-
+// The glTF writers, outside the guard below: the cases after it use them in every configuration
+// (T472; water.md, "The water without the capabilities its tests link").
 namespace {
 
 std::string base64(const std::vector<u8>& bytes) {
@@ -116,6 +116,12 @@ std::string box_gltf() {
                 static_cast<u32>(bin.size()), base64(bin).c_str());
   return text;
 }
+
+}  // namespace
+
+#if ENGINE_WATER_TESTS_DUNES
+
+namespace {
 
 // A wide basin of the renderer's ground (no dunes: a bowl 6 m deep, 30 m in radius, in a plain), a
 // body that fills it from its middle at 2 m below the plain, and the box standing on the ground at
@@ -380,7 +386,7 @@ TEST_CASE("water reflect: the mirrored caster volume puts what is above the fram
   CHECK(mirrored[0].stats.shadow_casters > cut[0].stats.shadow_casters);
 }
 
-#endif
+#endif  // ENGINE_WATER_TESTS_DUNES
 
 // ---- A bounce off the ground takes the ground's material too (R69 stage 5) ---------------------
 // The bank whose sand the water reflects as sand (reflect_bank.h, reflect_bank_tests.cpp), with a

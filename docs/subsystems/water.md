@@ -840,6 +840,33 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 
 **Removing it.** `cmake --preset msvc-minimal` (or `-DENGINE_WITH_WATER=OFF`) drops the module and its tests; the module disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`. Everything else builds and passes, and a scene with a `water` block is refused.
 
+**The water without the capabilities its tests link** (T472, 2026-12-27; **the commands are written and not yet run**). The water requires none of `terrain`, `sky` and `scatter`, so it can be built with any one of them off (`volumetrics`, which requires `terrain`, goes off with it). `systems/water/CMakeLists.txt` defines `ENGINE_WATER_TESTS_DUNES` only where all three are targets; a test file guards the cases of the dunes' scenes with it, and whatever a case outside the guard uses is defined outside it. No preset has the water on and one of the three off, so a name left inside a guard shows only here. One build directory is configured three times, so the dependencies are fetched and compiled once. **What each pass proves**: the water's own test files are compiled by the first; the guard is off in all three, so the later two prove the configure and the link, and one that finds nothing to compile is not a fault. Delete `build/water-alone` first to compile from nothing. The first pass is close to a whole compile of what the target needs: on Windows a bare `cmake --preset ... -B` passes none of what `tools/dev.ps1 configure` adds in a worktree (the compiler cache's launcher, the debug information in the object, the shader cache), and on Linux the directory is new, where the compiler cache is expected to miss because debug information records the directory (reasoned, not tested). Hence the job cap on every build line. Nothing removes `build/water-alone` (`tools/dev.ps1 clean` removes a preset's directory alone): delete it when done; in the container it goes with the checkout's volumes, `tools/linux-build.ps1 -Prune`. From the repository's root on Windows, all in one PowerShell process, since the first line brings in the compiler's environment:
+
+```powershell
+tools/dev.ps1 configure -Preset msvc-debug
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=OFF -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=ON && cmake --build build/water-alone -j 8 --target engine_water_tests
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=OFF -DENGINE_WITH_SCATTER=ON && cmake --build build/water-alone -j 8 --target engine_water_tests
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=OFF && cmake --build build/water-alone -j 8 --target engine_water_tests
+```
+
+On Linux, in the shell `tools/linux-build.ps1 -Preset linux-clang-debug -Shell` opens (the script brings the tree over first; the shell takes no build lock, so no other container build may be running, and one that another checkout starts meanwhile does not wait for the shell either), with the script's own [cache arguments](../ci/local-linux.md#the-compiler-cache):
+
+```sh
+water_alone() {
+  cmake --preset linux-clang-debug -B build/water-alone "$@" \
+    -DFETCHCONTENT_BASE_DIR=/deps/water-alone -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
+    -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=/src/tools/ci/fetch-cache.cmake -DENGINE_FETCH_CACHE=/fetch \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+    -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DENGINE_SHADER_CACHE_DIR=/ccache/engine-shaders &&
+  cmake --build build/water-alone -j 8 --target engine_water_tests
+}
+water_alone -DENGINE_WITH_TERRAIN=OFF -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=ON
+water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=OFF -DENGINE_WITH_SCATTER=ON
+water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=OFF
+```
+
+They prove a build and not a run: by reading, the cases that load `content/test-scenes/wind-street` (`wind_street_tests.cpp`, `early_variant_tests.cpp`) fail with `terrain` or `sky` off, because that scene names the dunes and a sky and its read is refused.
+
 ## Not yet
 
 **The open sea's next stages** ([the page](../experiments/ocean-surface.md#the-design); a closed body's waves from the spectrum, which this list named until 2026-11-12, are built: S100 stage B, [The spectrum](#the-spectrum)): TMA's correction to the offshore table near a shore (the train near the shore has had the depth's dispersion since S100), FFT cascades with a displaced near mesh and foam from the Jacobian without history, underwater past [its first form](#an-eye-under-the-water) (swimming, bubbles, plants), a mask for hollows below the level that are not the sea, the plane in the ids and depth channels, and a sea that curves with the planet: roadmap S93.
