@@ -50,6 +50,8 @@ constexpr u32 k_words = 10;
 constexpr const char* k_word_names[k_words] = {
     "x in mm",  "y in mm",  "z in mm", "the level",  "the cell's size",
     "the face", "the hash", "the key", "the bucket", "a crown's hash"};
+// A word's name as a string: doctest prints a `const char*` as its address.
+std::string word_name(u32 w) { return k_word_names[w]; }
 
 // What gi_cache.h makes of the case, in the probe's order.
 void header_words(const KeyCase& c, u32 slots, i64 (&out)[k_words]) {
@@ -172,13 +174,14 @@ TEST_CASE("gi key probe: the shader makes the header's level and face and key of
     for (u32 w = 0; w < k_words; ++w) {
       const i64 got = words[k_words * n + w];
       if (got != want[w] && differ[w]++ < 4) {
-        MESSAGE("case " << n << ", " << k_word_names[w] << ": the shader's " << got
+        MESSAGE("case " << n << ", " << word_name(w) << ": the shader's " << got
                         << ", the header's " << want[w]);
       }
     }
   }
   for (u32 w = 0; w < k_words; ++w) {
-    CAPTURE(k_word_names[w]);
+    const std::string word = word_name(w);
+    CAPTURE(word);
     CHECK(differ[w] == 0u);
   }
   // The cases reach every level and every face, or their agreement says less than it seems to.
