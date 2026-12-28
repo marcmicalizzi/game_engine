@@ -101,9 +101,8 @@ TEST_CASE("give up: a run in which a case has failed ends failed, not skipped") 
   check_cut_short(run, k_failed);
   CHECK_MESSAGE(run.says("in the middle of the case \"gives up\", which neither passed nor failed"),
                 run.output);
-  CHECK_MESSAGE(
-      run.says("Cases ended: 2, of them failed: 1; the first failure was in \"fails\"."),
-      run.output);
+  CHECK_MESSAGE(run.says("Cases ended: 2, of them failed: 1; the first failure was in \"fails\"."),
+                run.output);
 }
 
 TEST_CASE("give up: a run in which nothing has failed is still a skip") {

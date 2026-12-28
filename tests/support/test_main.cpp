@@ -176,7 +176,7 @@ struct RunAccount {
   std::atomic<int> failures_left{0};          // failed asserts it may have before one counts
   std::atomic<bool> allows_failures{false};   // it is may_fail, should_fail or expected_failures
   std::atomic<const char*> first_failed{nullptr};
-  std::atomic<int> asking{0};  // failures between their look for a give-up and their count
+  std::atomic<int> asking{0};          // failures between their look for a give-up and their count
   std::atomic<bool> unwinding{false};  // see `note_an_exception_in_flight`
   std::atomic<bool> ended{false};      // doctest has printed its summary
 };
@@ -277,9 +277,7 @@ class RunListener : public doctest::IReporter {
     g_run.current_failed.store(false);
     g_run.current.store(data.m_name);
   }
-  void test_case_reenter(const doctest::TestCaseData&) override {
-    no_exception_in_flight();
-  }
+  void test_case_reenter(const doctest::TestCaseData&) override { no_exception_in_flight(); }
   void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
     if (!stats.testCaseSuccess) {
       note_failure();
