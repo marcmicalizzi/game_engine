@@ -580,12 +580,13 @@ still grows, bounded by its source's box alone (G355), and so does an unlocked p
 between two materials, each primitive being read alone; a sheet whose two faces are cut along
 different diagonals reads as closed. One mesh holding several buildings is held to each group's box,
 which may span the gap between two. A closed part beside grown open ones is held to a box those have
-widened, inside the source's. A removed part is still scored by what it covered and not by how far away the rest is. A
-far forest tile still stores an error of 0 for the form it takes. **Left for a later stage of the
-row: a tighter bound on the growth of open parts** than the source's box, which keeps a wall inside
-its house and not inside its own side of it, and the sum for open islands, whose errors have the
-same fault and would move every bought tree; `open_short`, below, counts the groups it would touch.
-With it go the measured cost in triangles of a real building and a pile, and pictures of both.
+widened, inside the source's. A removed part is still scored by what it covered and not by how far
+away the rest is. A far forest tile still stores an error of 0 for the form it takes. **Left for a
+later stage of the row: a tighter bound on the growth of open parts** than the source's box, which
+keeps a wall inside its house and not inside its own side of it, and the sum for open islands, whose
+errors have the same fault and would move every bought tree; `open_short`, below, counts the groups
+it would touch. With it go the measured cost in triangles of a real building and a pile, and
+pictures of both.
 
 A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
 `coarsest_triangles`, whatever was asked. Five counts inside `loose_islands` come only with
@@ -656,22 +657,28 @@ well, and its pair refused where that is under the three quarters.
 every way, a crown's leaves, is not fitted to any box, in a pairing or in a giving back, and builds
 the bytes it built before the rule. Three reasons. A crown's coarse cut is what a far forest looks
 like, and that look is not changed by a rule about buildings: the tests' crown, fitted, kept 0.83 of
-its silhouette at its coarsest cut where it keeps 0.96. The silhouette test counts what is covered
-outside the source's outline in a cut's favour, so 0.96 is itself flattering and is no measure to
-tune a fit by. And a crown's cards stand for a volume of leaves, whose area and silhouette are what
-is to hold, and not each card's place. What marks such a group is read from its triangles alone: at
-least eight islands (`k_aggregate_islands`), every one free, with an open edge, no closed part's and
-near enough flat (`k_card_flat`: two equal halves folded by up to 45 degrees), and facings that fill
-a volume. That last is 27 times the determinant of the area-weighted mean of *n n*ᵀ over the group,
-1 where the cards face every way alike and 0 where all the facings lie in one plane, and has to be
-0.25 (`k_cards_scatter`). Having many free open islands does not mark one: a building's boards and
+its silhouette at its coarsest cut, where unfitted the count reads 1.07 (its least at any cut is
+0.96). The silhouette test counts what is covered outside the source's outline in a cut's favour,
+which is how it passes 1, so it flatters and is no measure to tune a fit by. And a crown's cards
+stand for a volume of leaves, whose area and silhouette are what is to hold, and not each card's
+place. What marks such a group is read from its triangles alone: at least eight islands
+(`k_aggregate_islands`), every one free, with an open edge, no closed part's and near enough flat
+(`k_card_flat`: two equal halves folded by up to 45 degrees), and facings that fill a volume. That
+last is 27 times the determinant of the area-weighted mean of *n n*ᵀ over the group, 1 where the
+cards face every way alike and 0 where all the facings lie in one plane, and has to be 0.25
+(`k_cards_scatter`). Having many free open islands does not mark one: a building's boards and
 panels have them too, and with that alone 443 to 2,545 vertices of the four buildings below were
 outside again. Nor does it do to ask it of each part: on the church's roofs flat pieces that face
 every way stand among others in 13 groups, up to 88 % of a group, and with those let go 189 vertices
-were outside. **Its limits**: a crown whose groups hold a twig, a closed card or a leaf bent further
-is fitted like anything else, and flat loose panels facing every way with nothing among them would
-not be. An honest measure of a crown's outline, and a fit of a whole set of cards at once, are owed
-(G361).
+were outside.
+
+**Its limits.** One island that is not a card, a twig, a closed card, a leaf bent further or a card
+cut between two groups, and the whole group is fitted; so are sprays that lie within some 45 degrees
+of level and upright cards that lean less than 20. The other way, thin single-sided panels on a
+hipped roof of 28 degrees or more, where eight or more fill a group with nothing among them, are
+taken for cards and may leave the box, as every part could before this rule; `loose_islands.outside`
+counts them. Whether they should is decided with an honest measure of a crown's outline and a fit of
+a whole set of cards at once, which are owed (G361).
 
 So no vertex a build makes is outside the source, exactly, but for such cards, and without them the
 grid of a mesh is the one its source alone would have. **The price is area, and it is counted**: a
@@ -1001,18 +1008,20 @@ facings at 0.254 and 0.246, folds of 43.6 and 46.4 degrees, and what a regular l
 closed parts beside cards that left the box stay in it. `closed_parts_tests.cpp`, which asks for
 the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle
 short, a card with one face and with two, boxes that touch and that do not); the house and the wall
-below held to a hash of their bytes each way, where the build that is not asked counts no part; a house of 402 boxes and a clad wall of 1,536 boards, no
-vertex of any level outside the source's box, exactly, and none farther from the corner it stands
-for than its level's error, the wall's boards having moved over two metres; 64 slabs whose pairs keep a
-hair under three quarters of their area, every one left alone and counted, and a hair over, grown;
-32 thin plates with no room to grow, each with its two faces wound alike, which the sloppy
+below held to a hash of their bytes each way, where the build that is not asked counts no part; a
+house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outside the source's box,
+exactly, and none farther from the corner it stands for than its level's error, the wall's boards
+having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of their area,
+every one left alone and counted, and a hair over, grown; 32 thin plates with no room to grow, each
+with its two faces wound alike, which the sloppy
 simplifier opens into sheets and a regular level then trims, none of them grown back; such plates
 beside open sheets, a level losing the narrow plates and giving the sheets none of their area; and
-cards and tetrahedra in one group, whose first level keeps both in the source's box. The key takes the word only when it is asked for and there is a loose-island rule
-(`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a
-third time asked for, where only the key's row is its own, and a wall in parts with a part of closed
-boards is built and loaded each way with and without the held borders (`part_borders_tests.cpp` in
-`content_build`, `part_borders_load_tests.cpp`): each option does what it does alone.
+cards and tetrahedra in one group, whose first level keeps both in the source's box. The key takes
+the word only when it is asked for and there is a loose-island rule (`cluster_file_tests.cpp`,
+`content_build_tests.cpp`), `determinism_tests.cpp` builds its fixture a third time asked for, where
+only the key's row is its own, and a wall in parts with a part of closed boards is built and loaded
+each way with and without the held borders (`part_borders_tests.cpp` in `content_build`,
+`part_borders_load_tests.cpp`): each option does what it does alone.
 
 ## Part borders: locked where two parts meet
 
