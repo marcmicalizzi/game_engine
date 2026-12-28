@@ -66,9 +66,9 @@ draws with `ShadowMode::RayTraced` and already skips on a card with no ray queri
 
 Reported on every run, exit 0; an entry whose file no longer has a hit is refused, so the list only
 shrinks. An entry covers its whole file, so a new open in one of these is reported and not refused.
-The opens in them draw pictures that have never been drawn by the untraced tier, so reading could not
-say that moving them is safe. Each needs one run under `titanxp`, and then either the move or a row
-for the fault it shows.
+The opens in them draw pictures that the untraced tier had never drawn, so reading could not say that
+moving them is safe. They were drawn under `titanxp` once, 2026-12-28, with the opens edited in by
+hand, green; what is left is the move.
 
 | File | What waits |
 |---|---|
