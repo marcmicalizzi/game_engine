@@ -80,6 +80,7 @@
 #include <shape_import.h>
 #include <sun_alternate.h>
 #include <texture_feedback.h>
+#include <timer_room.h>
 #include <white_balance_pass.h>
 
 namespace engine::renderer {
@@ -1145,34 +1146,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     rt_guess_estimate_ = scene.rt_frame_estimate() + scene.rt_reference_estimate();
     note_rt_bytes();
   }
-  // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
-  // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
-  // room is timed by nobody and counted in `FrameGpu::timer_zones_lost`. What holds this sum is
-  // `timer_capacity_tests.cpp`, whose table names every zone of the fullest frame of one view and
-  // which draws that frame and requires none lost. The terms:
-  // - 72, the first view and what a frame has once, counted on 2026-12-27 (R547): 70 in the fullest
-  //   frame, the vertex path's with rays near, the maps far and every pass that is off by default,
-  //   and 2 to spare. 13 for the frame passes: the medium's four, the rain's two, the
-  //   accumulation's two, one each for the exposure, the white balance, the collision, the
-  //   textures' feedback and the encode. 11 for the uploads and the tables: the upload, the two
-  //   copies of a room that moves its meshes (R222), the tables' carry, numbering, copy and
-  //   expansion, the meshes' bounds, the nodes' measure, the morph shapes' cache, the textures'
-  //   residency. 9 for the camera: the nodes' two, the instances and their fold, the cull, the
-  //   index expansion, two draws, the occlusion term's Hi-Z. 4 for the pool's two runs. 9 for the
-  //   cascades: as many for their cull, then their pool's two, their expansion and their raster. 11
-  //   for the chain's seven and its cache's four, in two slot classes; 2 for the far field. 4 for
-  //   the sky. 7 for the half-rate pass, the sun's own, the bounce's two, the water's reflection,
-  //   the classes' and the resolve.
-  // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
-  // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
-  //   whether the load asked for them or not, since a game may switch them in play (R496).
-  // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
-  // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
-  // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
-  const u32 timer_zones = desc.timer_zones != 0
-                              ? desc.timer_zones
-                              : 72 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
-                                    (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
+  // **The room the timer has for a frame's zones** (T448): the sum, its terms and why none of it is
+  // to spare are timer_room.h's. A row that adds a timed pass adds its zones there.
+  const u32 timer_zones =
+      desc.timer_zones != 0 ? desc.timer_zones : timer_room(views, frame_zones_);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
     destroy();

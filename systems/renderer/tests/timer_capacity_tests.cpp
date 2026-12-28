@@ -3,9 +3,11 @@
 // nobody: its pass is missing from the buckets and the total is short. What is held here: the
 // frame's record and the summary carry how many zones a frame opened and lost (no device); the
 // fullest frame there is, its features drawn by this module or stood in for, opens the stated
-// number and loses none, which is what holds the sum the renderer sizes its timer by; and a timer
-// one zone too small says so.
+// number and loses none, which is what holds the sum the renderer sizes its timer by
+// (../src/timer_room.h), held to the table exactly with no device; and a timer one zone too small
+// says so.
 
+#include "../src/timer_room.h"
 #include "test_device.h"
 
 #include <core/json/json.h>
@@ -303,7 +305,13 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
 }
 
 // The stated numbers, `renderer.frame.zones` off and on: a pass added to a frame moves them, and
-// `SceneRenderer::create`'s sum with them.
+// the renderer's sum (`timer_room`) with them.
+//
+// **The room is three more, and none of it is to spare.** The table's frame is not a renderer's
+// first, and the first one under a sky also makes the sky's load tables, a zone each. That makes 81
+// and 88 a bound: a new scene's first frame has no table to carry, no pair to shift and no mesh to
+// move, so only a new renderer over a scene another has drawn could reach it, and no case flies
+// one. The room is held to that bound exactly, or a sum one to three short would lose nothing here.
 constexpr u32 k_fullest = 78;
 constexpr u32 k_fullest_published = 85;
 
@@ -440,9 +448,16 @@ TEST_CASE("timer capacity: the summary carries the most a frame opened and lost 
 TEST_CASE("timer capacity: the fullest frame's zones add up to the stated numbers") {
   Vector<Due> due;
   Features with;
-  CHECK(fullest_frame(with, due) == k_fullest_published);
+  const u32 published = fullest_frame(with, due);
+  CHECK(published == k_fullest_published);
   with.published = false;
-  CHECK(fullest_frame(with, due) == k_fullest);
+  const u32 plain = fullest_frame(with, due);
+  CHECK(plain == k_fullest);
+  // The sum the renderer sizes its timer by, for one view: the table's zones and the three of a
+  // first frame, no more and no fewer. A pass added to the table alone is red here, with no card.
+  CHECK(k_sky_load_table_zones == 3u);
+  CHECK(timer_room(1, true) == published + k_sky_load_table_zones);
+  CHECK(timer_room(1, false) == plain + k_sky_load_table_zones);
 
   // The gap's premise, which a device would find out at the end of a flight: the large rock fits
   // neither a small one's run nor what a room full of them leaves, and does fit two of them.
@@ -462,7 +477,7 @@ TEST_CASE("timer capacity: the fullest frame's zones add up to the stated number
 
 // ---- on a device -------------------------------------------------------------------------------
 
-// **What holds the renderer's sum** (`SceneRenderer::create`): the features that add a frame its
+// **What holds the renderer's sum** (`timer_room`): the features that add a frame its
 // zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
 // own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
 // head and its inputs, the resolve by class, the cull by nodes, the occlusion term's Hi-Z, a
@@ -603,6 +618,8 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                             << ", renderer.frame.zones " << std::string(published) << ")");
     REQUIRE(timer.most_zones > 0u);
     CHECK(timer.most_lost == 0u);
+    // The room this frame leaves is a first frame's under a sky: the renderer took the sum, whole.
+    CHECK(timer.capacity == (publishes ? k_fullest_published : k_fullest) + k_sky_load_table_zones);
     // By name first, so that a count that is off says which zone it is off by.
     if (!opened.empty()) {  // published nothing: the names are the other flight's
       MESSAGE("the fullest frame's zones: " << fullest);
