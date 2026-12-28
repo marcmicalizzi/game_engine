@@ -1117,3 +1117,21 @@ TEST_CASE("bodies: a crate falls when the table in the next tile is deleted or m
     CHECK(on_ground);
   }
 }
+
+// The switch over the reasons says what an entity's going does to its neighbours; that its body
+// goes is not one of the things it decides.
+TEST_CASE("bodies: an entity let go for a reason the module has no word for takes its body along") {
+  doc::Document d = empty_document();
+  create(d, 1, ground());
+  create(d, 2, crate({0.0, 3.0, 0.0}));
+  Rig rig;
+  rig.driver.materialize(d);
+  REQUIRE(rig.phys.body_count() == 2);
+  constexpr auto k_unknown = static_cast<sim::LeaveReason>(200);
+  const sim::MaterializationHooks hooks = rig.system.hooks();
+  hooks.dematerialize(hooks.context, ecs::handle_for(rig.entities.world(), rid(2)), k_unknown);
+  CHECK(rig.phys.body_count() == 1);
+  CHECK(rig.system.stats().bodies == 1);
+  CHECK(rig.system.stats().entities == 1);
+  CHECK(rig.body(2).is_null());
+}
