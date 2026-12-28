@@ -175,7 +175,7 @@ void expect_same(const Reference& ref, const support::Graph& graph, const suppor
   for (u32 g = 0; g < report.group_count(); ++g)
     REQUIRE(ids(report.group(g)) == ref.groups[g]);
   REQUIRE(report.broken.size() == ref.broken.size());
-  for (usize i = 0; i < ref.broken.size(); ++i) {
+  for (u32 i = 0; i < ref.broken.size(); ++i) {
     REQUIRE(report.broken[i].from == ref.broken[i].from);
     REQUIRE(report.broken[i].to == ref.broken[i].to);
   }
