@@ -10,7 +10,7 @@
 #include <cmath>
 #include <vector>
 
-namespace detail_ref {
+namespace engine::detail_ref {
 
 inline double share(double repeats_a_pixel, double start, double end) {
   const double t = brdf_ref::clamp01((repeats_a_pixel - start) / (end - start));
@@ -61,4 +61,4 @@ inline double roughness(double base, double factor, double lost) {
   return brdf_ref::filter_roughness(brdf_ref::clamp01(base * factor), 0.5 * lost);
 }
 
-}  // namespace detail_ref
+}  // namespace engine::detail_ref
