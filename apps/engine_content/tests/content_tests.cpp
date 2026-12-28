@@ -15,7 +15,6 @@
 #include <foundation/image/png.h>
 
 #include <doctest/doctest.h>
-#include <part_border_wall.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -25,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <part_border_wall.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -812,8 +812,8 @@ TEST_CASE("engine-content: --atlas repack re-charts the textured material and re
   CHECK(number(detail_row, "pieces") == 0);
   CHECK(number(detail_row, "largest_piece") == 0);
   CHECK(number(detail_row, "shared_vertices") == 0);
-  for (const char* key : {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms",
-                          "conformal_longest_ms"}) {
+  for (const char* key :
+       {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms", "conformal_longest_ms"}) {
     CAPTURE(std::string(key));
     f64 ms = -1.0;
     const JsonValue* value = detail_row.find(key);
@@ -1901,7 +1901,8 @@ TEST_CASE("engine-content: what holding its borders costs a house of thirteen ma
   CHECK(number(held.result, "triangles") == 44128);
   CHECK(number(loose.result, "triangles") == 44128);
   CHECK(number(held.result, "coarsest_triangles") == 11250);
-  CHECK(number(loose.result, "coarsest_triangles") == 517);
+  // 517 until G355 held a grown part to its source's box, which makes other pairs (2026-12-28).
+  CHECK(number(loose.result, "coarsest_triangles") == 492);
   MESSAGE("a house of thirteen materials: "
           << number(held.result, "triangles") << " triangles, "
           << number(*held.result.find("part_borders"), "positions")

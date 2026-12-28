@@ -107,12 +107,11 @@ Built build_wall(const test::PartBorderWall& wall, Locks locks) {
   std::string error;
   for (const PartBorderRange& range : ranges) {
     ClusterLodMesh part;
-    REQUIRE_MESSAGE(
-        build_cluster_lod(
-            wall.positions,
-            std::span<const u32>(wall.indices.data() + range.first_index, range.index_count),
-            options, part, &error, attributes),
-        error);
+    REQUIRE_MESSAGE(build_cluster_lod(wall.positions,
+                                      std::span<const u32>(wall.indices.data() + range.first_index,
+                                                           range.index_count),
+                                      options, part, &error, attributes),
+                    error);
     out.parts.push_back(std::move(part));
   }
   REQUIRE_MESSAGE(merge_cluster_lod(out.parts, out.mesh, &out.part_of_cluster, &error), error);
@@ -247,7 +246,7 @@ TEST_CASE("part borders: any level of one part meets any level of the next") {
     const test::PartBorderWall wall = test::make_part_border_wall(options);
     const test::PartBorderReport held = check(wall, Locks::shared);
     MESSAGE(std::string(c.name) << ": " << held.edges << " border edges, " << held.cuts << " cuts, "
-                   << held.groups << " groups, " << held.levels << " levels");
+                                << held.groups << " groups, " << held.levels << " levels");
     REQUIRE(held.edges > 0);
     REQUIRE(held.edges % 2 == 0);  // every edge and its twin
     REQUIRE(held.levels >= (c.materials == 2 ? 4u : 2u));
@@ -270,8 +269,7 @@ TEST_CASE("part borders: a lock on a later copy of a vertex alone does not hold 
   test::PartBorderWallOptions options;
   options.stepped = true;
   options.split = true;
-  const test::PartBorderReport one =
-      check(test::make_part_border_wall(options), Locks::last_copy);
+  const test::PartBorderReport one = check(test::make_part_border_wall(options), Locks::last_copy);
   REQUIRE(one.edges > 0);
   CHECK(one.cuts_short > 0);
 }
@@ -356,6 +354,7 @@ TEST_CASE("part borders: an open border no other part shares is not held") {
     row += std::to_string(triangles) + ":" + std::to_string(kept) + " ";
   }
   CHECK(fewest < rims.size());
-  // Taken on MSVC, 2026-12-26: every rim is gone at the first coarser level.
-  CHECK(row == "1152:256 576:0 284:0 142:0 74:0 40:0 20:0 ");
+  // Taken on MSVC, 2026-12-28: every rim is gone at the first coarser level. (It read 284, 142, 74,
+  // 40 and 20 until G355 held a grown part to its source's box, which leaves other pairs to make.)
+  CHECK(row == "1152:256 576:0 288:0 144:0 72:0 36:0 20:0 ");
 }

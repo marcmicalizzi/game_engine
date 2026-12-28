@@ -190,7 +190,9 @@ constexpr u32 k_source_path_kind = 14;
 // rule changes none of its triangles), and the same day its second leg renamed the rule in the
 // key (a removed island's error is its covered size; coverage errors for a `MASK` part), which
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
-// section 39 appears. 723 clusters. The empty
+// section 39 appears. 723 clusters. On 2026-12-28 it moved to 17 (G353) and the rule's constant in
+// the key moved with it (G355), and row 15 alone moved again, here and in the two below; they were
+// 0xd2c629572352cde7, 0xd53d63e31bcf7544 and 0xf8a9b0c2d896e8e4. The empty
 // sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 constexpr SectionHash k_golden[] = {
     {1, 0xcf16170acf2289bdull},   // clusters
@@ -206,7 +208,7 @@ constexpr SectionHash k_golden[] = {
     {11, 0x9ca066f1a4ab2eeaull},  // strings
     {12, 0xabbe4b9547eecfedull},  // scalars
     {13, 0x8de2d34a8650a3bcull},  // quantized
-    {15, 0xd2c629572352cde7ull},  // source_hash: the source's hash and the build key
+    {15, 0xecb7e2f68f011c32ull},  // source_hash: the source's hash and the build key
     {16, 0x4e5e346448e74edeull},  // pages
     {17, 0xcac3ebbc6dcebd3aull},  // page_children
     {18, 0x1d46f3ca5f069ef3ull},  // page_scalars
@@ -242,7 +244,7 @@ constexpr SectionHash k_golden_held[] = {
     {8, 0xac91044106ad9272ull},   // cluster_material
     {12, 0xe4ecd440ccb432a8ull},  // scalars
     {13, 0xb1f6c1fd71befef8ull},  // quantized
-    {15, 0xd53d63e31bcf7544ull},  // source_hash: the source's hash and the build key
+    {15, 0x6ed3566be739e52aull},  // source_hash: the source's hash and the build key
     {16, 0xed02e5a0bcc3c24cull},  // pages
     {30, 0x2fe55811e957e7c3ull},  // vertex_ids
 };
@@ -250,7 +252,7 @@ constexpr SectionHash k_golden_held[] = {
 // The one row that is its own when its closed parts are bounded (`--bound-closed-parts`, G351,
 // 2026-12-27, taken on MSVC): the fixture's surface is open, so there is nothing to bound and only
 // the build key differs.
-constexpr SectionHash k_golden_bound = {15, 0xf8a9b0c2d896e8e4ull};  // source_hash
+constexpr SectionHash k_golden_bound = {15, 0x36612f6f867d626eull};  // source_hash
 
 // The positions a build says it held.
 u64 positions_held(const Output& built) {

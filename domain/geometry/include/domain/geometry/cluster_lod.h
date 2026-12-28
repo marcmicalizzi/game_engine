@@ -221,6 +221,8 @@ struct AggregateStats {
   u32 by_islands = 0;       // coarsened by removing islands and growing their neighbours
   u32 sloppy = 0;           // took the sloppy fallback
   u32 islands_removed = 0;  // by the island rule, all levels
+  // These two are the islands that got new corners. One that spans the source's box and keeps its
+  // own is in neither, and in `cut_short`.
   u32 islands_grown = 0;
   u32 islands_restored = 0;  // open islands a regular result shrank, grown back to their area
   u32 vertices_added = 0;    // the grown islands' corners: positions no source vertex has

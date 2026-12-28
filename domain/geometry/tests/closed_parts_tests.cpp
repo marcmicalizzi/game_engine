@@ -100,8 +100,8 @@ struct LooseParts {
     const u32 first = positions.size();
     for (const auto& at : outline) {
       vertex(at[0], at[1], z, false);
-      uvs.push_back(Vec2{static_cast<f32>(at[0] + 1024) / 2048.0f,
-                         static_cast<f32>(at[1] + 320) / 2048.0f});
+      uvs.push_back(
+          Vec2{static_cast<f32>(at[0] + 1024) / 2048.0f, static_cast<f32>(at[1] + 320) / 2048.0f});
     }
     for (u32 k = 1; k + 1 < 8; ++k)
       triangle(first, first + k, first + k + 1);
@@ -537,9 +537,11 @@ TEST_CASE("closed parts: the bytes of a build that is asked and of one that is n
   // the builder gave these meshes before it had the rule: the house 0.457 m outside its box, the
   // wall 2.858. Every part has been held to the source's box since (G355; geometry.md, "A grown
   // island stays inside its source"), asked or not, and no vertex of either is outside.
-  const Pin pins[] = {{"house, not asked", &house, false, 0x5e0494850abee104ull},
+  // The two not asked were taken again for that, 2026-12-28 (they were 0x5e0494850abee104 and
+  // 0xc1236590745062a6, and are those again with the hold taken out).
+  const Pin pins[] = {{"house, not asked", &house, false, 0x795b8cdaf4f7aca3ull},
                       {"house, asked", &house, true, 0x6291b35acfdaa51eull},
-                      {"clad wall, not asked", &wall, false, 0xc1236590745062a6ull},
+                      {"clad wall, not asked", &wall, false, 0x1313069b242cf4cbull},
                       {"clad wall, asked", &wall, true, 0x4d6018a15ec33a30ull}};
   for (const Pin& pin : pins) {
     CAPTURE(pin.name);
@@ -583,8 +585,7 @@ TEST_CASE("closed parts: a clad wall's error holds the sum of its boards' moves"
   // there, where a corner is 1.5 m from its place, and by 12 at the fifth, where it is 2.4 m. That
   // is for growth with no box; here a move back into the box and a squeeze onto it are travel too,
   // so the distance does not say which doubling a board is at. Measured, a corner goes 9.359 m
-  // (5.260 m in a build that is not asked, before that one was held to the source's box), and
-  // without the sum it goes 2.484 times its error.
+  // (7.506 m in a build that is not asked), and without the sum it goes 2.484 times its error.
   LooseParts wall;
   make_clad_wall(wall);
   REQUIRE(wall.closed_count == 1536);

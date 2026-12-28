@@ -642,9 +642,12 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     h = add(h, lod.mesh.triangles);
     return add(h, lod.mesh.quantized);
   };
-  // Both taken on MSVC, 2026-12-27, from the builder as it was before G351's rule.
-  constexpr u64 k_crown_bytes = 0x65cb326777c03e90ull;
-  constexpr u64 k_needles_bytes = 0x3092e4cab79347b8ull;
+  // Both taken on MSVC, 2026-12-28, when grown parts were held to the source's box (G355): before
+  // it 43 vertices of the crown stood up to 0.284 m outside and 12 of the needles' 0.050. They were
+  // 0x65cb326777c03e90 and 0x3092e4cab79347b8, the builder's from before G351's rule, and are those
+  // again with the hold taken out.
+  constexpr u64 k_crown_bytes = 0x67c8ca7c4f71f152ull;
+  constexpr u64 k_needles_bytes = 0x320f717742117ad9ull;
   Islands crown, needles;
   make_crown(2400, 1.5, 7, crown);
   make_needles(3000, 1.5, 0.2, 0.002, 13, needles);
@@ -664,9 +667,10 @@ TEST_CASE("aggregate lod: a mesh of open parts builds the bytes it built") {
     REQUIRE(lod.aggregate.islands_grown > 0);
     CHECK(lod.aggregate.closed_grown == 0);
     CHECK(lod.aggregate.closed_left == 0);
-    // The moves are added up only where the build was asked: the needles have a group whose error
-    // is under a sum, and only the asked build knows of it.
-    CHECK((lod.aggregate.open_short > 0) == (bounded && !is_crown));
+    // The moves are added up only where the build was asked: each mesh has a group whose error is
+    // under a sum, and only the asked build knows of it. (The crown has them since G355: a card's
+    // move back into the source's box adds to the sum, and a level's error takes one level's.)
+    CHECK((lod.aggregate.open_short > 0) == bounded);
     const u64 bytes = bytes_of(lod);
     std::snprintf(line, sizeof line,
                   "%s: 0x%016llx; %u of %u groups' errors are under the sum of a part's moves",

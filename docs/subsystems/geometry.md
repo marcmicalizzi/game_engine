@@ -625,8 +625,11 @@ Otherwise:
    included, where an island that fits counts for what `grow_least` says.
 4. **A pair whose survivor could have under three quarters of the area of both is not made**
    (`k_island_area_kept`, the closed part's measure, above): both stay drawn, and the group goes on
-   as it does there. The growth is fitted before the other part is removed, so nothing is undone. A
-   regular level's giving back has no pair to leave: the area is gone, and the part takes what fits.
+   as it does there. The growth is fitted before the other part is removed, so nothing is undone.
+   Where so few pairs are left that the level would keep over 0.85 of the group's triangles, the
+   rule makes no level at all and the whole group goes to the regular simplifier, or the sloppy one,
+   which thins every part of it, those of the refused pairs too. A regular level's giving back has
+   no pair to leave: the area is gone, and the part takes what fits.
 
 **Why each axis for itself.** The axis with no room is most often the thin one: boards all as thick
 as their wall, pavers on a flat tile, pickets of one height. With one scale for the whole part, as
@@ -649,10 +652,11 @@ A part whose one free axis is askew to its plane gains less than the factor too,
 well, and its pair refused where that is under the three quarters.
 
 So no vertex a build makes is outside the source, exactly, and the grid of a mesh is the one its
-source alone would have. **The price is area, and it is counted**: a part given at least three
-quarters and less than the whole is one of `cut_short`, and what it is short of goes to
-`area_lost_m2`. A part that spans the box on every axis keeps its own vertices, and what it was to
-have is all short. No error says any of it. And **shape**: a stretched part is not the part scaled,
+source alone would have. **The price is area, and it is counted**: a part given less than the whole
+is one of `cut_short`, and what it is short of goes to `area_lost_m2`. A pairing gives it three
+quarters or more; a regular level's giving back has no such floor. A part that spans the box on
+every axis keeps its own vertices, and what it was to have is all short. No error says any of it.
+And **shape**: a stretched part is not the part scaled,
 and where one axis alone is free it takes the whole of the growth, up to the ratio of the areas; the
 error admits to the move. **Its normals turn with it** (`turn_normals`): a flat part oblique to the
 axes is turned by a stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by
@@ -687,18 +691,35 @@ before it reads in `stats` how far it had gone.
 Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
 every group the rule was tried on; `cut_short`, the parts given less than their area; and
 `area_lost_m2`, what those are short of. They are summed over the groups of every level and the
-primitives in their order, so they say how often and how much and are not the area a cut lacks.
+primitives in their order, so they say how often and how much and are not the area a cut lacks. A
+regular level is counted before it is known to be kept, so the last two can hold a level that was
+then refused and is never drawn. `islands_grown` and `islands_restored` are the parts that got new
+corners: one that spans the box on every axis gets none and is in `cut_short` alone.
 `stats` does not print them: a container keeps its levels and not what they were to have been.
 
-**What is not established** (2026-12-27): it is written, and not built or run. The figures of the
-tests are by hand: the edge slab of a 1,024 m tile of 60 m slabs would stand 12.4 m outside after
-one pairing and 30 after two; a sheet of 60 m square in a box 70 by 80 becomes the box, 5,600 m² of
-its pair's 7,200; a board leaning through its wall's thickness grows by 1.495 along the wall's two
-other axes and keeps the pair's area. Whether real imports hold such corners, and how far out, is
-not measured (`stats` says it of those already built); nor the area their coarse cuts draw before
-and after, and how much of it is cut short; nor which of the tests' golden bytes move; nor what it
-does to the coarse levels of an imported tree, whose outermost leaves are the parts it moves in; nor
-the build time.
+**What it did to four real buildings** (2026-12-28, MSVC, a debug build): three town houses and a
+church's roofs, 5,458 to 55,353 triangles, built with the rule on and no other option, before and
+after. *Grid* is the step of the mesh's one position grid; *coarsest* the triangles no cut goes under.
+
+| | outside before | farthest | after | grid, mm | coarsest | pairs left | cut short | area lost |
+|---|---|---|---|---|---|---|---|---|
+| house of 5,458 | 1,154 | 4.14 m | 0 | 0.294 to 0.175 | 297 to 281 | 5 | 3 | 1.4 m² |
+| house of 10,127 | 2,115 | 1.71 m | 0 | 0.299 to 0.290 | 405 to 429 | 1 | 3 | 0.9 m² |
+| house of 21,631 | 4,294 | 9.85 m | 0 | 0.374 to 0.298 | 387 to 483 | 1 | 2 | 0.8 m² |
+| church roofs | 1,927 | 5.69 m | 0 | 0.974 to 0.884 | 377 to 356 | 0 | 4 | 2.8 m² |
+
+Their cuts at 3 to 1,000 m draw the area they drew to within half a hundredth of the source's, and
+the root pages stay at one. The third house's coarsest form is a quarter larger; why was not looked
+into. The builds took 2 to 6 % more time and one 3 % less, beside other work.
+
+**What it costs a crown.** The tests' crown of 2,400 loose cards keeps all its area at every cut, and
+its silhouette falls at the last two: 0.93 of the finest's at 38 triangles of 4,800 and **0.83 at the
+coarsest, 20**, where it was 0.96 or more. Moved back inside the box, the few large cards that are
+left overlap. Over 75 triangles it is 0.99 or more. That is past the 0.85 the test asks for.
+
+**What is not established** (2026-12-28): what it does to the coarse levels of a real imported tree,
+whose outermost leaves are the parts it moves in; what any of it looks like; how much larger a far
+forest's meshes get.
 
 ### A group simplified to nothing
 
@@ -1021,13 +1042,14 @@ positions held (`part_borders`) and the triangles no cut goes under (`coarsest_t
 is the row that would let a border thin. Measured on one made-up house (`content_tests.cpp`,
 2026-12-26): 44,128 triangles on an eighth-of-a-unit lattice in thirteen materials, plaster, corner
 stones, a course and three rings round every opening, 5,416 positions held. Its coarsest cut is
-11,250 triangles, where the same house with its borders free goes down to 517; what is held for
+11,250 triangles, where the same house with its borders free goes down to 492; what is held for
 the finished groups (above) adds nothing to it. **So up to about two triangles stay for every held
 position, at every distance**, and the cost follows the count of positions the parts share: 1.98 a
 position on that house. A coarser lattice holds fewer positions and keeps a larger share of its mesh.
 Three real town houses of 5,458 to 21,631 triangles and 10 to 13 materials (2026-12-27) hold 85, 289
 and 342 positions and end at 308, 797 and 934 triangles where they end at 297, 405 and 387 with their
-borders free: 0.13, 1.36 and 1.60 a position.
+borders free: 0.13, 1.36 and 1.60 a position. (Taken before grown parts were held to the source's
+box, which moved the last three to 281, 429 and 483.)
 
 **The far forest takes no mesh over its limit, and this is why the rule is off.** It draws a streamed
 instance past the last ring by its coarsest cut, and a mesh whose coarsest cut is over
@@ -1272,7 +1294,7 @@ alone, as the rest of the far form is: an import built with `--part-borders` has
 borders its parts share ([part borders](#part-borders-locked-where-two-parts-meet)), and any other
 locked nothing and its roots are only its coarsest form. One in many materials pays for it: no
 far form of it draws less than its held borders ask, and the roots of a made-up house in thirteen
-materials are 11,250 of its 44,128 triangles where they were 517 with the borders free (2026-12-26;
+materials are 11,250 of its 44,128 triangles where they are 492 with the borders free (2026-12-28;
 its cuts were measured, not its far form, and no real import was). It locks more than the builder
 did — each
 part's coarsest vertices — which alone cost the forest tile 15 % more triangles at level 0 (61,738 to
