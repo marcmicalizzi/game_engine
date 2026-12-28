@@ -404,13 +404,12 @@ TEST_CASE("engine-content: ruins laid block by block are the committed blocks on
 // hold on every toolchain. A change to the plan's or the grammar's rules or draws moves them; say
 // so in the commit and take the new numbers from a failing run's messages.
 //
-// Taken on Clang 18 (linux-clang-debug) and reproduced by GCC 13 (linux-gcc-release) on 2026-09-25,
-// and by MSVC (msvc-debug) on 2026-12-24.
-//
-// PIN-OWED(P26): city::k_generator_version went from 1 to 2 and hash_plan starts from the key that
-// holds it, so this is version 1's value; take the new one from this case's failure message.
-constexpr u64 k_city_plan_golden = 0x32c30ea2fc92c422ull;
-// These two hash the proxies and the yield's counts, never the plan's key or the version.
+// The plan's is city::k_generator_version 2's (roadmap P26), since hash_plan starts from the key
+// that holds it: the same from MSVC (msvc-debug and msvc-release), Clang 18 (linux-clang-debug) and
+// GCC 13 (linux-gcc-release) on 2026-12-28.
+constexpr u64 k_city_plan_golden = 0x20c7773ad8f033d6ull;
+// These two hash the proxies and the yield's counts, never the plan's key or the version. Taken on
+// Clang 18 and reproduced by GCC 13 on 2026-09-25, and by MSVC (msvc-debug) on 2026-12-24.
 constexpr u64 k_city_fragment_golden = 0x1c9ac28f0ac7f795ull;
 constexpr u64 k_city_yield_golden = 0x84abd2d90209a7f4ull;
 
