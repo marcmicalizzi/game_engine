@@ -13,6 +13,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -512,6 +513,14 @@ struct ResolvedSettings {
   // measurement and a wrong picture by design. 0 with the cache off. A swap that moves it makes
   // the renderer again, as every field here does.
   u32 gi_diagnose = 0;
+  // `renderer.gi.hit_read_one` (R562): a bounce's hit reads the cache by one probe a level, drawn
+  // at random, in place of the eight cells round it: cheaper, and biased. False, the default,
+  // leaves the pipeline as it was.
+  bool gi_hit_read_one = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the two above.
+  u32 gi_sample_word() const noexcept {
+    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
+  }
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,

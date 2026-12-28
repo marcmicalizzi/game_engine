@@ -751,9 +751,9 @@ inline constexpr u32 k_gi_memory_hold_frames = 48;
 
 // **The sample pass with its terms out** (R431; `renderer.gi.diagnose`;
 // docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong picture by design:
-// the specialization constant of gi_update.slang's sample entry alone, 0 in the module and set by
-// no pipeline whose word is 0. Each bit takes one term out of the program and leaves what the
-// second half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.
+// the specialization constant of the bounce's sample pass alone, 0 in the module and set by no
+// pipeline whose word is 0. Each bit takes one term out of the program and leaves what the second
+// half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.
 inline constexpr u32 k_spec_gi_sample_diagnose = 431u;
 inline constexpr u32 k_gi_diagnose_shading = 1u;   // all after the ray commits; the ray, the writes
 inline constexpr u32 k_gi_diagnose_material = 2u;  // the hit's ground and textures; a grey, lit
@@ -761,6 +761,10 @@ inline constexpr u32 k_gi_diagnose_sun = 4u;       // the sun's ray at the hit; 
 inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cache; the fallback light
 inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
 inline constexpr u32 k_gi_diagnose_all = 31u;
+// In the same constant and no term out: a hit's read of the cache by one probe a level (R562;
+// `renderer.gi.hit_read_one`; gi_update.slang, `gi_read_one`), a cheaper read and a biased one.
+inline constexpr u32 k_gi_sample_read_one = 32u;
+static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient

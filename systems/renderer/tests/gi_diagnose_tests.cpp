@@ -7,6 +7,9 @@
 // word. That each term out still traces its rays is gi_cache_tests.cpp's case, and that each is
 // another program to the driver hit_lamps_tests.cpp's; both need a device.
 //
+// A second bit rides in that constant and is no term out: a hit's read of the cache by one probe
+// (`renderer.gi.hit_read_one`, R562), held here the same two ways.
+//
 // And the same two questions of the pass's other switch, the order it takes its windows in
 // (`renderer.gi.tile_windows`, R561): that the setting reaches the step's flags, and that the
 // shader's flag and order are the header's. That the two orders draw one picture is
@@ -165,6 +168,57 @@ TEST_CASE("gi diagnose: the word reaches the bounce's sample pipeline and no oth
   CHECK_FALSE(past_the_bits);  // no sixth term
 }
 
+// R562. The setting is a bit of the same constant beside the terms: given to the sample pipeline
+// and no other, and with it off the pipelines are described as they were. Seen to fail with the bit
+// left out of `ResolvedSettings::gi_sample_word`.
+TEST_CASE("gi one probe: the setting gives the sample pipeline its bit and no other pipeline") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.gi.hit_read_one=false,renderer.gi.diagnose=0,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce,renderer.gi.diagnose=0"));
+  const ResolvedSettings base = resolved_on(true);
+  REQUIRE(base.gi_mode == GiMode::Bounce);
+  CHECK_FALSE(base.gi_hit_read_one);  // off by default
+  CHECK(base.gi_sample_word() == 0u);
+  for (const u32 terms : {0u, gfx::k_gi_diagnose_sun, gfx::k_gi_diagnose_all}) {
+    INFO("terms out " << terms);
+    REQUIRE(tunables::apply_overrides("renderer.gi.hit_read_one=true,renderer.gi.diagnose=" +
+                                      std::to_string(terms)));
+    const ResolvedSettings one = resolved_on(true);
+    CHECK(one.gi_hit_read_one);
+    CHECK(settings_change(base, one) == SettingsChange::rebuild);  // read at load
+    CHECK(one.gi_sample_word() == (terms | gfx::k_gi_sample_read_one));
+    const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
+        ScenePipelineFacts{}, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
+        ScenePipelineFacts{}, one, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(without.size() == with.size());
+    u32 samples = 0;
+    for (u32 i = 0; i < with.size(); ++i) {
+      const gfx::Specialization& now = with[i].specialization;
+      const gfx::Specialization& was = without[i].specialization;
+      REQUIRE(with[i].slot == without[i].slot);
+      CHECK(times_given(was, gfx::k_spec_gi_sample_diagnose) == 0u);
+      if (with[i].slot != ScenePipelineSlot::gi_sample) {
+        CHECK(same_constants(now, was));
+        continue;
+      }
+      ++samples;
+      gfx::Specialization expected = was;
+      expected.set(gfx::k_spec_gi_sample_diagnose, terms | gfx::k_gi_sample_read_one);
+      CHECK(same_constants(now, expected));
+    }
+    CHECK(samples == 1u);
+  }
+  // With the cache off, or on a device that cannot trace it, the setting is nothing.
+  CHECK_FALSE(resolved_on(false).gi_hit_read_one);
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=off"));
+  CHECK_FALSE(resolved_on(true).gi_hit_read_one);
+}
+
 // Reads the source tree, so a packaged run without one says so and passes nothing.
 TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's file reads them") {
   const std::string dir =
@@ -188,13 +242,16 @@ TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's
                   {"k_gi_out_material = ", gfx::k_gi_diagnose_material},
                   {"k_gi_out_sun = ", gfx::k_gi_diagnose_sun},
                   {"k_gi_out_read = ", gfx::k_gi_diagnose_read},
-                  {"k_gi_out_shell = ", gfx::k_gi_diagnose_shell}};
+                  {"k_gi_out_shell = ", gfx::k_gi_diagnose_shell},
+                  {"k_gi_hit_read_one = ", gfx::k_gi_sample_read_one}};  // R562: no term out
   const std::string id_text = "[vk::constant_id(";
   u32 ids_found = 0;
   u32 values_found = 0;
   u32 tests_found = 0;
+  u32 one_probe_tests = 0;  // R562: the choice of the hit's read
   for (const std::string& line : read_lines(update)) {
     if (line.find("gi_term_out(k_gi_out_") != std::string::npos) ++tests_found;
+    if (line.find("gi_term_out(k_gi_hit_read_one)") != std::string::npos) ++one_probe_tests;
     const std::size_t id_at = line.find(id_text);
     if (id_at != std::string::npos && line.find("k_gi_sample_diagnose") != std::string::npos) {
       CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_gi_sample_diagnose);
@@ -210,8 +267,10 @@ TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's
     }
   }
   CHECK(ids_found == 1u);
-  CHECK(values_found == 5u);
+  CHECK(values_found == 6u);
   CHECK(tests_found == 5u);  // one test a term
+  CHECK(one_probe_tests == 1u);
+  CHECK((gfx::k_gi_sample_read_one & every) == 0u);
 
   // The resolve includes most of these files; a test of the word in one of them would put the
   // constant in its modules and change their bytes.

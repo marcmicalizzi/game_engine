@@ -4187,6 +4187,15 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   frame, and by how much more than two runs do is not measured. With the young half off and a cache
   so large that none is full, both orders draw the same bytes (`gi cache: the windows in blocks
   draw the same bytes, frame by frame`), and the shader's order is held to the header's as text.
+  **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one`): the
+  face and the corner are drawn by the weights the full read blends with, up to three times where the
+  corner has no cell, then the point's own. **It is a cheaper read and a biased one**, a look to be
+  judged against its cost. Two cells of equal weight and light 1, one whole and one with a tenth of
+  the samples that read it whole, under a whole coarser cell of light 4: the full read weighs the
+  thin cell by its samples and answers 1.25 (1.05 with `renderer.gi.reveal`, the default); the one
+  probe meets it half the time, sends nine tenths of that up, and answers 2.35 on average. A cell
+  with no sample folded is no cell to it (`gi_find_folded`), as to the full read: whether one made
+  in this step stands when a hit asks is the threads' order.
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**

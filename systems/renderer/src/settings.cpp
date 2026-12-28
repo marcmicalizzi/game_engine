@@ -826,6 +826,13 @@ tunables::Int gi_diagnose{
     "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
     "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
     "default, none (frame-waits-on-the-card.md section 20; read at load)"};
+tunables::Bool gi_hit_read_one{
+    "renderer.gi.hit_read_one", false,
+    "A bounce's hit reads the world-space cache by one probe a level, its cell and face drawn at "
+    "random by the weights the full read blends with, instead of eight cells a face a level: fewer "
+    "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
+    "more of its share to the coarser cells than the full read does; acts under "
+    "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -1491,6 +1498,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
+  out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =

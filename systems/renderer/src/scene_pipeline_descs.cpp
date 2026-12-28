@@ -219,7 +219,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
     sample.specialization =
-        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_diagnose);
+        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_sample_word());
     out.push_back(sample);
     ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
     fold.bindless_set = true;
