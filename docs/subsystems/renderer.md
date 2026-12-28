@@ -3531,9 +3531,9 @@ form against the lobe summed ([the form](../experiments/highlight-horizon.md#the
 [as the shader has it](../experiments/highlight-horizon.md#the-form-in-single-precision)). The sky is one
 read of the frame's table along the lobe, at the horizon where the lobe looks down, and both are scaled by
 what the scene let through at the normal. So at roughness 1 under a frame's sky the sky's side is one read
-along the normal and not the cosine mean of the upper half; a wider read for that side alone is a later look.
-The design's blend by alpha towards `along_lobe`'s light is not in the form: the two ramps stand for it, and
-it put up to 0.086 of the ground back on a level floor (computed, 2026-12-27), which has none now. The
+along the normal, not the cosine mean of the upper half. On level ground with no occlusion map under the
+stand-in's sky `horizon` equals `off`, to rounding: every reflection is sky, and that sky is one radiance. So
+the film's case brings a twilight sky of its own, and proves the film under that one sky. The
 opening's share, the exchange, the film's line and what is left alone are `along_lobe`'s, and so is the
 light a ray's fade ends in. What a pixel pays, at `horizon` alone: for the share three arc tangents and four
 roots; one more evaluation of the ambient, at the normal; under a frame's sky the lobe's direction, a root,

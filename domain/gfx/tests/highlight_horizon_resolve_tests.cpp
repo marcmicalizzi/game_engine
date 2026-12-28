@@ -774,7 +774,11 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
     CHECK_MESSAGE(moved == 0u, moved << " of " << asked << " answers read the loud half");
   }
   // **The premises, with no device**, on the smooth metal, whose picture is the highlight alone:
-  // each light a resolve could take in place of the right one, and how far out it would be.
+  // each light a resolve could take in place of the right one, and how far out it would be. The
+  // last, `from_loud_half`, is no light a resolve could take: its read of the sky gives the frame's
+  // ground under level and never the table (`sky_environment`, sky.slang), so one that did not lift
+  // the lobe would show that ground, which no number here measures. It says that the table's half
+  // under the horizon is loud enough to be seen by whatever did read it.
   for (u32 i = 0; i < 2; ++i) {
     const Quad& quad = k_quads[i];
     const FrameSky& sky = skies[i];
@@ -787,7 +791,7 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
     int from_along = 0;
     int from_stand_in = 255;  // the least: the stand-in's two colours in place of the frame's
     int from_no_night = 0;
-    int from_unlifted = 0;  // the table read where the lobe looks, under the horizon too
+    int from_loud_half = 0;  // the table itself read where the lobe looks under the horizon
     for (u32 y = 2; y < k_size; y += 5) {
       for (u32 x = 2; x < k_size; x += 5) {
         Point at;
@@ -807,10 +811,10 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
             std::max(from_no_night, apart(right, right - specular * sky.sky.night * at.share));
         if (lobe.y >= 0.0) continue;
         ++down;
-        const ref::Dvec3 unlifted = sref::view_radiance(sky.sky, sky.tables, lobe);
+        const ref::Dvec3 loud = sref::view_radiance(sky.sky, sky.tables, lobe);
         const ref::Dvec3 taken = sref::view_radiance(sky.sky, sky.tables, lifted(lobe));
-        from_unlifted =
-            std::max(from_unlifted, apart(right, right + specular * (unlifted - taken) * at.share));
+        from_loud_half =
+            std::max(from_loud_half, apart(right, right + specular * (loud - taken) * at.share));
       }
     }
     MESSAGE(std::string(quad.name)
@@ -819,8 +823,8 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
             << most << "; the horizon's picture is up to " << from_off << " of 255 from off, "
             << from_along << " from along_lobe, at least " << from_stand_in
             << " from the stand-in's colours, up to " << from_no_night
-            << " from one with no night, up to " << from_unlifted
-            << " from the table read under the horizon");
+            << " from one with no night, up to " << from_loud_half
+            << " from the table's loud half, read under the horizon");
     REQUIRE(points > 100u);
     REQUIRE(from_off > k_seen);
     REQUIRE(from_along > k_seen);
@@ -831,7 +835,7 @@ TEST_CASE("material resolve: the horizon's light under a frame's sky is its tabl
       REQUIRE(most > 0.8);
       REQUIRE(down > 50u);
       REQUIRE(down < points - 50u);
-      REQUIRE(from_unlifted > k_seen);
+      REQUIRE(from_loud_half > k_seen);
     } else {
       REQUIRE(down == 0u);
     }

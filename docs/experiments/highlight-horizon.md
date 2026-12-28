@@ -500,8 +500,10 @@ constant. Three cases, each with its premises worked out first with no device:
 - *Under a frame's sky*, a table made up for the case with its ground, its harmonics and a night. On the wall
   the lobe looks under the horizon at 209 of 423 points. The horizon's picture is up to 47 from `off` and 46
   from `along_lobe` there, 43 and 39 on the floor; at least 15 and 42 from the stand-in's two colours; up to 9
-  from one with no night; and up to 146 on the wall from a table read under the horizon, where the case has put
-  a loud light. The references read none of that light: made a hundred times louder, it changes none of their
+  from one with no night. The table's half under the horizon holds a loud light, there to show a wrong read of
+  the table itself: up to 146 on the wall. That is no fault the resolve could have. Its read of the sky gives
+  the frame's ground under level, so one that did not lift the lobe would show that ground, which no premise
+  measures. The references read none of the loud light: made a hundred times louder, it changes none of their
   answers by a bit. With it in the two rows just over the table's own horizon too, which look a little under
   level, 1,045 of the wall's 6,345 answers took a share.
 
@@ -512,12 +514,12 @@ the horizon ahead of the eye. Under the stand-in's sky it would show nothing: ev
 ground is sky, and that sky is one radiance, the ambient's own. At the twilight what a wrong exchange would
 leave is at least 0.0071 of a filmed pixel's blue, over 3,970 pixels, where half floats could hide 0.001.
 
-**What it costs in code** (msvc-debug's SPIR-V, before and after): the two largest modules,
-`visibility_resolve_rt_water_terrain_stochastic` 8,565,236 to 8,591,052 bytes and
-`visibility_resolve_rt_water_terrain` 8,150,256 to 8,167,456, 0.3 and 0.2 per cent, and as much more in every
-module of the family whether the setting is on or not. Their compiles' peaks, 2,832 and 2,640 MiB, are where
-they were; `visibility_resolve_water_terrain_march`'s went from 1,478 to 1,510, still under the 1,536 at which
-a compile takes the shader pool.
+**What it costs in code** (msvc-debug's SPIR-V, before and after), whether the setting is on or not. Three
+modules were measured: `visibility_resolve_rt_water_terrain_stochastic` 8,565,236 to 8,591,052 bytes,
+`visibility_resolve_rt_water_terrain` 8,150,256 to 8,167,456 and `visibility_resolve_water_terrain_march`
+6,608,136 to 6,625,336, 0.3, 0.2 and 0.3 per cent; the family's others were not. The compiles' peaks went from
+2,832 to 2,832 MiB, 2,620 to 2,640 and 1,478 to 1,510, the last still under the 1,536 at which a compile takes
+the shader pool.
 
 **The light it mixes.** The ground is the frame's one radiance for the lower half, and the sky one radiance
 over the whole lobe: the frame's sky table read along R458's direction, or at the horizon under that
