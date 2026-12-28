@@ -438,10 +438,10 @@ void measure(i64 which, Rig& rig, Vector<Entry>& list) {
         "again_commit_kib=%.1f again_card_kib=%.1f again_ms=%.3f again_ms_spread=%.3f "
         "again_cached=%u/%u\n",
         static_cast<long long>(which), e.name.c_str(), static_cast<f64>(e.spirv_bytes) / 1024.0,
-        e.first_commit, e.first_card, e.first_ms, e.first_cached ? 1 : 0,
-        median_of(e.freed_commit), spread_of(e.freed_commit), median_of(e.freed_heap),
-        median_of(e.freed_card), median_of(e.again_commit), median_of(e.again_card),
-        median_of(e.again_ms), spread_of(e.again_ms), e.again_cached, repeats);
+        e.first_commit, e.first_card, e.first_ms, e.first_cached ? 1 : 0, median_of(e.freed_commit),
+        spread_of(e.freed_commit), median_of(e.freed_heap), median_of(e.freed_card),
+        median_of(e.again_commit), median_of(e.again_card), median_of(e.again_ms),
+        spread_of(e.again_ms), e.again_cached, repeats);
   }
   std::fflush(stdout);
 }
@@ -484,9 +484,10 @@ void run_hold(bench::State& state) {
     return;
   }
   if (list_id != 0 && test::detail::environment(k_env_cache).empty()) {
-    std::printf("pipeline-hold case=%lld skipped: %s names no directory, and this list compiles a "
-                "heavy resolve cold without one\n",
-                static_cast<long long>(which), k_env_cache);
+    std::printf(
+        "pipeline-hold case=%lld skipped: %s names no directory, and this list compiles a "
+        "heavy resolve cold without one\n",
+        static_cast<long long>(which), k_env_cache);
     return;
   }
   const std::string names = list_id == 9   ? named
@@ -553,8 +554,8 @@ void run_hold(bench::State& state) {
   list_options.diagnose = resolve_diagnose_of(resolved);
   list_options.classes = resolve_classes_tunable();
   Vector<Entry> list;
-  for (const ScenePipelineDesc& desc : describe_scene_pipelines(
-           facts, resolved, list_options, gfx::Format::R8G8B8A8Unorm)) {
+  for (const ScenePipelineDesc& desc :
+       describe_scene_pipelines(facts, resolved, list_options, gfx::Format::R8G8B8A8Unorm)) {
     // The smoke run's three: small modules, both kinds every tier makes.
     if (bench::smoke_mode() && desc.slot != ScenePipelineSlot::fold &&
         desc.slot != ScenePipelineSlot::hiz && desc.slot != ScenePipelineSlot::vertex)
