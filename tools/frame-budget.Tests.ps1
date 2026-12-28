@@ -250,6 +250,13 @@ Test-That 'like is within half the size either way and a rise under the floor is
   $c.Common -eq 1 -and (Test-Near $c.MedianMs 1.1) -and $c.EveryPassUpUnlike -eq 1 -and $c.OnePassUp -eq 0 -and $c.SomePassesUp -eq 1 -and
     $c.TotalUp -eq 4 -and (Test-Near $c.TotalUpMedianMs 2.5)
 }
+# Four timed passes, two of them up by 1.1 ms on ten frames. The size is the middle of 0, 0, 1.1 and 1.1,
+# 0.55, which is over the floor, so it is the least rise, 0, that keeps the frame from being common.
+$c = Get-CommonRise -Frames (New-PassFrames 200 { param($i, $p) $p['sw'] = 0.2; if ($i -lt 10) { Add-Rise $p 1.1 0 1.1 } })
+Test-That 'half the passes up is no common rise though the middle of the rises is over the floor' {
+  ($c.Passes -join ' ') -eq 'cull hw resolve sw' -and $c.Common -eq 0 -and $c.SomePassesUp -eq 10 -and $c.OnePassUp -eq 0 -and $c.EveryPassUpUnlike -eq 0 -and
+    $c.TotalUp -eq 10 -and (Test-Near $c.TotalUpMedianMs 2.2)
+}
 # Three repeats of 100 frames with a burst in the second alone: a frame's figure is its repeats' median.
 $repeats = @((New-PassFrames 100)) + @((New-PassFrames 100 { param($i, $p) if ($i -ge 50 -and $i -lt 55) { Add-Rise $p 1.1 } } 1)) + @((New-PassFrames 100 { } 2))
 $c = Get-CommonRise -Frames $repeats -Rows @((New-Row 'gpu_ms.cull' 'median' 0.3 0.38), (New-Row 'gpu_ms.cull' 'p99' 0.6 0.58))
