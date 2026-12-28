@@ -17,10 +17,12 @@ namespace {
 #if ENGINE_PLATFORM_WINDOWS
 const std::string_view k_echo[] = {"cmd.exe", "/c", "echo", "hello", "world"};
 const std::string_view k_exit3[] = {"cmd.exe", "/c", "exit", "3"};
+const std::string_view k_exit3_in_a_write[] = {"cmd.exe", "/c", "exit", "3"};
 const std::string_view k_sort[] = {"sort"};
 #else
 const std::string_view k_echo[] = {"sh", "-c", "echo hello world"};
 const std::string_view k_exit3[] = {"sh", "-c", "exit 3"};
+const std::string_view k_exit3_in_a_write[] = {"sh", "-c", "head -c 1 >/dev/null; exit 3"};
 const std::string_view k_sort[] = {"sort"};
 #endif
 
@@ -78,14 +80,16 @@ TEST_CASE("process: a write to a child that has exited returns false, and only t
   CHECK(p.wait() == 3);
 }
 
-// The child goes while the write is under way, or before it: 4 MiB is more than a pipe holds on
-// either platform, so with a child that reads nothing the write cannot finish and ends when the
-// child does. On Linux the call that was cut short returns the bytes it had placed and raises
-// SIGPIPE all the same, so the signal has to be held off for every pass of the write's loop.
+// The child goes while the write is under way: 4 MiB is more than a pipe holds on either platform,
+// so the write cannot finish and ends when the child does. On Linux the call that was cut short
+// returns the bytes it had placed and raises SIGPIPE all the same, so the signal has to be held off
+// for every pass of the write's loop. There the child waits for a first byte before it goes, or it
+// could be gone before the write began, which is the case above. On Windows it reads nothing and
+// may be gone first; the write fails either way.
 TEST_CASE("process: a write its child does not live to take returns false") {
-  Process p;
-  REQUIRE(p.spawn(k_exit3));
   const std::string big(usize{4} << 20, 'x');
+  Process p;
+  REQUIRE(p.spawn(k_exit3_in_a_write));
   CHECK_FALSE(p.write(big));
   CHECK(p.wait() == 3);
 }
