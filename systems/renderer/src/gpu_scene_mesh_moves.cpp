@@ -40,8 +40,9 @@ namespace {
 tunables::Int meshes_compact_clusters{
     "renderer.meshes.compact_clusters", 0, 0, 65'536,
     "Clusters of resident meshes the room may move between two frames to make a run for a mesh its "
-    "free total would hold, at most (an eighth of the arena at most). What a move copies through "
-    "comes out of renderer.meshes.budget_mib. 0: the room never moves a mesh"};
+    "free total would hold, at most (and an eighth of the clusters the whole budget would hold at "
+    "most, about a seventh of the arena left). What a move copies through comes out of "
+    "renderer.meshes.budget_mib. 0: the room never moves a mesh"};
 
 }  // namespace
 
@@ -137,14 +138,13 @@ bool MeshMover::create(GpuScene& scene, std::string* error) {
 void MeshMover::destroy(GpuScene& scene) noexcept {
   const MeshMoveStats& s = scene.mesh_moves_;
   if (s.refused_clusters + s.refused_run + s.refused_materials + s.refused_material_run != 0) {
-    ENGINE_LOG_INFO(log_renderer, "mesh room's refusals over the run",
-                    log::field("clusters", s.refused_clusters),
-                    log::field("run_of_clusters", s.refused_run),
-                    log::field("materials", s.refused_materials),
-                    log::field("run_of_materials", s.refused_material_run),
-                    log::field("plans", s.plans), log::field("meshes_moved", s.meshes),
-                    log::field("clusters_moved", s.clusters),
-                    log::field("instances_rewritten", s.instances), log::field("waited", s.waited));
+    ENGINE_LOG_INFO(
+        log_renderer, "mesh room's refusals over the run",
+        log::field("clusters", s.refused_clusters), log::field("run_of_clusters", s.refused_run),
+        log::field("materials", s.refused_materials),
+        log::field("run_of_materials", s.refused_material_run), log::field("plans", s.plans),
+        log::field("meshes_moved", s.meshes), log::field("clusters_moved", s.clusters),
+        log::field("instances_rewritten", s.instances), log::field("waited", s.waited));
   }
   scene.mesh_moves_ = MeshMoveStats{};  // once: a second `destroy` says nothing
   if (scene.mesh_mover_ == nullptr) return;
@@ -232,11 +232,10 @@ MeshRun MeshMover::slide(GpuScene& scene, u32 wanted) {
   }
   std::sort(m.residents.begin(), m.residents.end(),
             [](const MeshPlace& a, const MeshPlace& b) { return a.first < b.first; });
-  const MeshRun answer =
-      plan_mesh_moves(ClusterRun{arena_first, room.clusters},
-                      std::span<const MeshPlace>(m.residents.data(), m.residents.size()),
-                      std::span<const ClusterRun>(m.written.data(), m.written.size()), wanted,
-                      m.bound, m.moves);
+  const MeshRun answer = plan_mesh_moves(
+      ClusterRun{arena_first, room.clusters},
+      std::span<const MeshPlace>(m.residents.data(), m.residents.size()),
+      std::span<const ClusterRun>(m.written.data(), m.written.size()), wanted, m.bound, m.moves);
   u64 total = 0;
   for (const MeshMove& move : m.moves)
     total += move.count;
@@ -321,6 +320,7 @@ MeshRun MeshMover::slide(GpuScene& scene, u32 wanted) {
   stats.meshes += m.moves.size();
   stats.clusters += total;
   scene.mesh_use_.staged_bytes += total * sizeof(geometry::ClusterDesc);
+  scene.pending_geometry_bytes_ += total * sizeof(geometry::ClusterDesc);  // the frame's upload
   return answer;
 }
 
@@ -375,13 +375,13 @@ void add_mesh_move_passes(gfx::RenderGraph& graph, const GpuScene& scene, gfx::G
         timer.begin(cb, "terrain upload");
         const MeshMover::Batch& batch = mover->handed;
         for (u32 s = 0; s < mover->stream_count; ++s) {
-          cb.copy_buffer(mover->scratch.buffer, mover->streams[s].buffer,
-                         std::span<const gfx::BufferCopy>(batch.scatter[s].data(),
-                                                          batch.scatter[s].size()));
+          cb.copy_buffer(
+              mover->scratch.buffer, mover->streams[s].buffer,
+              std::span<const gfx::BufferCopy>(batch.scatter[s].data(), batch.scatter[s].size()));
         }
-        cb.copy_buffer(batch.staging, mover->clusters,
-                       std::span<const gfx::BufferCopy>(batch.clusters.data(),
-                                                        batch.clusters.size()));
+        cb.copy_buffer(
+            batch.staging, mover->clusters,
+            std::span<const gfx::BufferCopy>(batch.clusters.data(), batch.clusters.size()));
         timer.end(cb);
       });
 }

@@ -30,6 +30,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <cstring>
 #include <span>
 #include <string>
 #include <tile_mesh_fixture.h>
@@ -877,8 +878,7 @@ void fragment(Rig& rig, PlacementMeshData& guest) {
   PlacementMeshData small;
   REQUIRE_MESSAGE(load_placement_mesh(filler(), rig.data.mesh_options, small, rig.error),
                   rig.error);
-  REQUIRE_MESSAGE(load_placement_mesh(rock(3), rig.data.mesh_options, guest, rig.error),
-                  rig.error);
+  REQUIRE_MESSAGE(load_placement_mesh(rock(3), rig.data.mesh_options, guest, rig.error), rig.error);
   const u32 small_clusters = small.lod.mesh.clusters.size();
   const u32 guest_clusters = guest.lod.mesh.clusters.size();
   MESSAGE("a rock of " << guest_clusters << " clusters, a filler of " << small_clusters
@@ -943,8 +943,8 @@ void moved_room_draws_the_same(const gfx::Device& device, const test::TempDir& t
   REQUIRE(moved.scene.mesh_mover() != nullptr);
   const GpuScene::MeshRoom room = moved.scene.mesh_room();
   // The scratch is inside the budget.
-  CHECK(room.bytes <= (u64{2} << 20) + u64{room.slots} * 64 +
-                          u64{room.materials} * sizeof(gfx::ResolveMaterial));
+  CHECK(room.bytes <=
+        (u64{2} << 20) + u64{room.slots} * 64 + u64{room.materials} * sizeof(gfx::ResolveMaterial));
   PlacementMeshData guest;
   fragment(moved, guest);
   u32 before[3];
@@ -1105,6 +1105,563 @@ TEST_CASE("mesh room: the compaction's scratch is counted with the tiles and not
   const PlaceBytes place = s.place_bytes();
   CHECK(place.geometry == buffers - (arenas - scratch));
   CHECK(place.tiles >= arenas);
+}
+
+// ---- a mesh retired, one slid and one admitted between two frames (R222 over R441) ----
+
+namespace {
+
+// The rocks of the gap, by mesh slot of the room. The arena holds them in the order `edge`, `post`,
+// `a`, `b`, `filler`, and fillers behind until it takes no more; the edge and the post are fillers.
+constexpr u32 k_gap_a = 0;
+constexpr u32 k_gap_b = 1;
+constexpr u32 k_gap_filler = 2;
+constexpr u32 k_gap_edge = 3;
+constexpr u32 k_gap_post = 4;
+
+struct GapRocks {
+  PlacementMeshData a;       // retired in the gap
+  PlacementMeshData b;       // slid, onto the run `a` had
+  PlacementMeshData c;       // admitted, behind `b` and over where `b` was
+  PlacementMeshData early;   // admitted into `a`'s run before the room is asked for one
+  PlacementMeshData filler;  // retired with `a`, and what fills the arena
+};
+
+u32 clusters_of(const PlacementMeshData& data) { return data.lod.mesh.clusters.size(); }
+
+bool load_gap_rocks(const SceneData& data, GapRocks& out, std::string& error) {
+  const auto load = [&](u32 tile, u32 grid, PlacementMeshData& into) {
+    scene_gen::PlacementMesh mesh = rock(tile);
+    mesh.recipe =
+        test::tile_rock_recipe(static_cast<i32>(tile % 2), static_cast<i32>(tile / 2), grid);
+    return load_placement_mesh(mesh, data.mesh_options, into, error);
+  };
+  return load(0, k_grid, out.a) && load(1, 28, out.b) && load(2, 28, out.c) &&
+         load(2, 20, out.early) &&
+         load_placement_mesh(filler(), data.mesh_options, out.filler, error);
+}
+
+// What the gap needs of the rocks' lengths, by name: a case whose rocks do not have it is empty.
+void require_gap_lengths(const GapRocks& r) {
+  const u32 a = clusters_of(r.a);
+  const u32 b = clusters_of(r.b);
+  const u32 c = clusters_of(r.c);
+  const u32 early = clusters_of(r.early);
+  const u32 small = clusters_of(r.filler);
+  MESSAGE("clusters: a " << a << ", b " << b << ", c " << c << ", early " << early << ", a filler "
+                         << small);
+  REQUIRE(b > a);           // slid by less than its length: over its own old place
+  REQUIRE(c > a);           // neither hole holds c,
+  REQUIRE(c > small);       // nor what is left behind the last filler,
+  REQUIRE(c <= a + small);  // and the two together do
+  REQUIRE(early > small);   // past the edge's hole,
+  REQUIRE(early <= a);      // and into a's
+}
+
+// The rocks into an empty room, in the arena's order, and fillers until it takes no more. The
+// slots taken are the first so many.
+u32 lay_out_gap(Rig& rig, const GapRocks& r) {
+  const u32 first_mesh = rig.scene.mesh_room().first_mesh;
+  const auto admit = [&](u32 slot, const PlacementMeshData& data) {
+    REQUIRE_MESSAGE(rig.renderer.admit_mesh(first_mesh + slot, data, &rig.error), rig.error);
+  };
+  admit(k_gap_edge, r.filler);
+  admit(k_gap_post, r.filler);
+  admit(k_gap_a, r.a);
+  admit(k_gap_b, r.b);
+  admit(k_gap_filler, r.filler);
+  u32 slots = 5;
+  while (rig.scene.mesh_fits(clusters_of(r.filler), GpuScene::mesh_materials(r.filler))) {
+    REQUIRE(slots < rig.scene.mesh_room().slots);
+    admit(slots++, r.filler);
+  }
+  REQUIRE(rig.scene.mesh_first_cluster(first_mesh + k_gap_b) ==
+          rig.scene.mesh_first_cluster(first_mesh + k_gap_a) + clusters_of(r.a));
+  REQUIRE(rig.scene.mesh_first_cluster(first_mesh + k_gap_filler) ==
+          rig.scene.mesh_first_cluster(first_mesh + k_gap_b) + clusters_of(r.b));
+  return slots;
+}
+
+ClusterRun run_of(const Rig& rig, u32 slot) {
+  const u32 mesh = rig.scene.mesh_room().first_mesh + slot;
+  return ClusterRun{rig.scene.mesh_first_cluster(mesh), rig.scene.mesh_cluster_count(mesh)};
+}
+
+bool overlap(const ClusterRun& a, const ClusterRun& b) {
+  return a.first < b.first + b.count && b.first < a.first + a.count;
+}
+
+// The pairs of resident meshes, of the first `slots`, that share a cluster of the arena.
+u32 shared_runs(const Rig& rig, u32 slots) {
+  u32 shared = 0;
+  for (u32 s = 0; s < slots; ++s)
+    for (u32 o = s + 1; o < slots; ++o)
+      shared += overlap(run_of(rig, s), run_of(rig, o)) ? 1u : 0u;
+  return shared;
+}
+
+// The copies staged since the last call, as `record_frame` takes them, and no frame recorded.
+void take_copies(Rig& rig, const gfx::Device& device, GpuScene::TerrainUpdate& out) {
+  rig.scene.terrain_prepare(0, out);
+  for (gfx::BufferResource& staging : out.retire)
+    gfx::destroy_buffer(device, staging);
+  out.retire.clear();
+}
+
+// Every mesh out of the room, with nothing staged for it.
+void empty_room(Rig& rig, const gfx::Device& device, u32 slots) {
+  const GpuScene::MeshRoom room = rig.scene.mesh_room();
+  for (u32 s = 0; s < slots; ++s) {
+    if (rig.scene.mesh_resident(room.first_mesh + s))
+      REQUIRE_MESSAGE(rig.renderer.retire_mesh(room.first_mesh + s, &rig.error), rig.error);
+  }
+  GpuScene::TerrainUpdate dropped;
+  take_copies(rig, device, dropped);
+  REQUIRE(rig.scene.mesh_use().largest_free == room.clusters);
+}
+
+// Bytes that are not the mesh's own once a frame's copies have landed.
+struct Astray {
+  u64 slid = 0;      // of the run the slid mesh has now, in every stream
+  u64 admitted = 0;  // of what the admitted mesh staged, read where the mesh is now
+};
+
+// **The frame's copies carried out on the host**: a byte for each the arena's streams hold on the
+// card, whose value is the mesh it belongs to. The gather, the scatter and the admission's upload
+// in the frame's order, or with `upload_first` in the other one. What the scene says of each mesh
+// is where it was when the last frame drew it (`slid_from`; the admitted mesh was nowhere) and
+// where it is now.
+Astray replay(const GpuScene& scene, const ClusterRun& slid_from, const ClusterRun& slid_to,
+              const ClusterRun& admitted_to, const PendingGeometry& uploads, bool upload_first) {
+  constexpr u8 k_slid = 1;
+  constexpr u8 k_admitted = 2;
+  const MeshMover& mover = *scene.mesh_mover();
+  const MeshMover::Batch& batch = mover.handed;
+  const u64 arena = scene.mesh_room().clusters;
+  const u64 arena_first = mover.streams[0].base / sizeof(geometry::ClusterLodDesc);
+  // The streams a move carries through the scratch, and the descriptors behind them.
+  struct Side {
+    gfx::BufferHandle buffer;
+    u64 base = 0;
+    u64 stride = 0;
+    Vector<u8> bytes;
+  };
+  Side sides[MeshMover::k_streams + 1];
+  const u32 descriptors = mover.stream_count;
+  for (u32 s = 0; s < mover.stream_count; ++s) {
+    sides[s].buffer = mover.streams[s].buffer;
+    sides[s].base = mover.streams[s].base;
+    sides[s].stride = mover.streams[s].stride;
+  }
+  sides[descriptors].buffer = mover.clusters;
+  sides[descriptors].base = arena_first * sizeof(geometry::ClusterDesc);
+  sides[descriptors].stride = sizeof(geometry::ClusterDesc);
+  for (u32 s = 0; s <= descriptors; ++s) {
+    Side& side = sides[s];
+    side.bytes.resize(static_cast<u32>(arena * side.stride), u8{0});
+    std::memset(side.bytes.data() + (slid_from.first - arena_first) * side.stride, k_slid,
+                static_cast<usize>(slid_from.count * side.stride));
+  }
+  Vector<u8> scratch(static_cast<u32>(mover.scratch.size), u8{0});
+
+  // A region of `side` as bytes of the host, and inside the arena.
+  const auto at = [](Side& side, u64 offset, u64 size) {
+    REQUIRE(offset >= side.base);
+    REQUIRE(offset - side.base + size <= side.bytes.size());
+    return side.bytes.data() + (offset - side.base);
+  };
+  const auto move = [&] {
+    for (u32 s = 0; s < mover.stream_count; ++s) {
+      for (const gfx::BufferCopy& c : batch.gather[s]) {
+        REQUIRE(c.dst_offset + c.size <= scratch.size());
+        std::memcpy(scratch.data() + c.dst_offset, at(sides[s], c.src_offset, c.size),
+                    static_cast<usize>(c.size));
+      }
+    }
+    for (u32 s = 0; s < mover.stream_count; ++s) {
+      for (const gfx::BufferCopy& c : batch.scatter[s]) {
+        REQUIRE(c.src_offset + c.size <= scratch.size());
+        std::memcpy(at(sides[s], c.dst_offset, c.size), scratch.data() + c.src_offset,
+                    static_cast<usize>(c.size));
+      }
+    }
+    for (const gfx::BufferCopy& c : batch.clusters)  // patched and staged by the CPU
+      std::memset(at(sides[descriptors], c.dst_offset, c.size), k_slid, static_cast<usize>(c.size));
+  };
+  const auto side_of = [&](gfx::BufferHandle buffer) {
+    u32 s = 0;
+    while (s <= descriptors && sides[s].buffer != buffer)
+      ++s;
+    return s;  // past the descriptors: the materials, which no move carries
+  };
+  const auto upload = [&] {
+    for (const GeometryCopy& c : uploads) {
+      const u32 s = side_of(c.dst);
+      if (s > descriptors) continue;
+      std::memset(at(sides[s], c.region.dst_offset, c.region.size), k_admitted,
+                  static_cast<usize>(c.region.size));
+    }
+  };
+  if (upload_first) {
+    upload();
+    move();
+  } else {
+    move();
+    upload();
+  }
+
+  Astray astray;
+  const auto count = [](const u8* bytes, u64 size, u8 tag) {
+    u64 others = 0;
+    for (u64 b = 0; b < size; ++b)
+      others += bytes[b] != tag ? 1u : 0u;
+    return others;
+  };
+  if (slid_to.count != 0) {
+    for (u32 s = 0; s <= descriptors; ++s) {
+      Side& side = sides[s];
+      const u64 size = slid_to.count * side.stride;
+      astray.slid += count(at(side, side.base + (slid_to.first - arena_first) * side.stride, size),
+                           size, k_slid);
+    }
+  }
+  // Where the admission's run began when it staged: a move planned since would have taken it on.
+  u64 staged_first = 0;
+  for (const GeometryCopy& c : uploads) {
+    if (side_of(c.dst) == descriptors)
+      staged_first = c.region.dst_offset / sizeof(geometry::ClusterDesc);
+  }
+  for (const GeometryCopy& c : uploads) {
+    const u32 s = side_of(c.dst);
+    if (s > descriptors) continue;
+    Side& side = sides[s];
+    const u64 now =
+        c.region.dst_offset - staged_first * side.stride + admitted_to.first * side.stride;
+    astray.admitted += count(at(side, now, c.region.size), c.region.size, k_admitted);
+  }
+  return astray;
+}
+
+// **The lists.** A room that records no frame, whose copies are taken as a frame takes them: what
+// it hands over for a gap, and what that leaves in the arena when it is carried out in the order
+// the frame records it, and in the other order, which has to be wrong or the case shows nothing.
+void gap_hands_over(const gfx::Device& device, const test::TempDir& tmp) {
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=2"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=4096"));
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(device, describe(tmp, false), plain(), true), rig.error);
+  GapRocks rocks;
+  REQUIRE_MESSAGE(load_gap_rocks(rig.data, rocks, rig.error), rig.error);
+  require_gap_lengths(rocks);
+  const u32 first_mesh = rig.scene.mesh_room().first_mesh;
+  const u32 a = clusters_of(rocks.a);
+  const u32 b = clusters_of(rocks.b);
+  const u32 c = clusters_of(rocks.c);
+  const u32 early = clusters_of(rocks.early);
+  const u32 small = clusters_of(rocks.filler);
+  const u32 materials = GpuScene::mesh_materials(rocks.c);
+  REQUIRE(rig.scene.mesh_mover() != nullptr);
+  const MeshMover& mover = *rig.scene.mesh_mover();
+  REQUIRE(mover.bound >= small + early + b);  // one plan is never cut short here
+  const MeshMoveStats& stats = rig.scene.mesh_moves();
+  // The rooms' rocks in, and their copies taken: twice, since the staging ring gives a frame's
+  // share back when the frame after it takes its own.
+  const auto lay_out = [&] {
+    const u32 slots = lay_out_gap(rig, rocks);
+    GpuScene::TerrainUpdate landed;
+    take_copies(rig, device, landed);
+    take_copies(rig, device, landed);
+    return slots;
+  };
+  const auto retire = [&](u32 slot) {
+    REQUIRE_MESSAGE(rig.renderer.retire_mesh(first_mesh + slot, &rig.error), rig.error);
+  };
+  const auto admit = [&](u32 slot, const PlacementMeshData& data) {
+    REQUIRE_MESSAGE(rig.renderer.admit_mesh(first_mesh + slot, data, &rig.error), rig.error);
+  };
+
+  {
+    INFO("a retired, b slid, c admitted");
+    const u32 slots = lay_out();
+    const ClusterRun hole = run_of(rig, k_gap_a);
+    const ClusterRun was = run_of(rig, k_gap_b);
+    retire(k_gap_a);
+    retire(k_gap_filler);
+    REQUIRE_FALSE(rig.scene.mesh_fits(c, materials));
+    const MeshMoveStats before = stats;
+    REQUIRE(rig.renderer.make_mesh_run(c, materials, 0, 0) == MeshRun::made);
+    REQUIRE(stats.plans - before.plans == 1);
+    REQUIRE(stats.meshes - before.meshes == 1);
+    CHECK(stats.clusters - before.clusters == b);
+    admit(k_gap_a, rocks.c);
+    const ClusterRun slid = run_of(rig, k_gap_b);
+    const ClusterRun admitted = run_of(rig, k_gap_a);
+    REQUIRE(slid.first == hole.first);
+    REQUIRE(slid.count == was.count);
+    REQUIRE(admitted.first == slid.first + slid.count);
+    REQUIRE(overlap(slid, was));      // over its own old place, which one copy cannot do
+    REQUIRE(overlap(admitted, was));  // and c over it too, or the order would not matter
+    CHECK(shared_runs(rig, slots) == 0);
+
+    GpuScene::TerrainUpdate frame;
+    take_copies(rig, device, frame);
+    const MeshMover::Batch& batch = mover.handed;
+    // b alone, whole: a region a stream out of its old run, one into its new, one of descriptors.
+    REQUIRE(mover.stream_count >= 5);
+    const u64 arena_first = mover.streams[0].base / sizeof(geometry::ClusterLodDesc);
+    for (u32 s = 0; s < mover.stream_count; ++s) {
+      CAPTURE(s);
+      const MeshMover::Stream& stream = mover.streams[s];
+      REQUIRE(batch.gather[s].size() == 1);
+      REQUIRE(batch.scatter[s].size() == 1);
+      CHECK(batch.gather[s][0].src_offset ==
+            stream.base + (was.first - arena_first) * stream.stride);
+      CHECK(batch.gather[s][0].dst_offset == batch.scatter[s][0].src_offset);
+      CHECK(batch.scatter[s][0].dst_offset ==
+            stream.base + (slid.first - arena_first) * stream.stride);
+      CHECK(batch.gather[s][0].size == b * stream.stride);
+      CHECK(batch.scatter[s][0].size == b * stream.stride);
+    }
+    REQUIRE(batch.clusters.size() == 1);
+    CHECK(batch.clusters[0].dst_offset == slid.first * sizeof(geometry::ClusterDesc));
+    CHECK(batch.clusters[0].size == b * sizeof(geometry::ClusterDesc));
+    REQUIRE(frame.geometry.size() > 0);
+    CHECK(shared_bytes(frame.geometry) == 0);
+
+    const Astray right = replay(rig.scene, was, slid, admitted, frame.geometry, false);
+    CHECK(right.slid == 0);
+    CHECK(right.admitted == 0);
+    const Astray wrong = replay(rig.scene, was, slid, admitted, frame.geometry, true);
+    MESSAGE("with the upload first " << wrong.slid << " bytes of b's run are not b's");
+    REQUIRE(wrong.slid > 0);
+    empty_room(rig, device, slots);
+  }
+  {
+    INFO("a retired, b slid and then retired itself, c admitted where b had gone");
+    const u32 slots = lay_out();
+    const ClusterRun was = run_of(rig, k_gap_b);
+    retire(k_gap_a);
+    retire(k_gap_filler);
+    REQUIRE(rig.renderer.make_mesh_run(c, materials, 0, 0) == MeshRun::made);
+    const ClusterRun slid = run_of(rig, k_gap_b);
+    REQUIRE(slid.first < was.first);
+    retire(k_gap_b);
+    admit(k_gap_a, rocks.c);
+    const ClusterRun admitted = run_of(rig, k_gap_a);
+    REQUIRE(admitted.first == slid.first);
+    CHECK(shared_runs(rig, slots) == 0);
+    GpuScene::TerrainUpdate frame;
+    take_copies(rig, device, frame);
+    // The slide's copies go with nothing (R441's list is the upload's): they land first.
+    REQUIRE_FALSE(mover.handed.empty());
+    CHECK(replay(rig.scene, was, ClusterRun{}, admitted, frame.geometry, false).admitted == 0);
+    REQUIRE(replay(rig.scene, was, ClusterRun{}, admitted, frame.geometry, true).admitted > 0);
+    empty_room(rig, device, slots);
+  }
+  {
+    // A mesh admitted before the question: its bytes are not on the card until the frame, so no
+    // plan may read them. The run asked for is one only a plan that moves it would make.
+    INFO("a retired, a mesh admitted into its run, and then the room asked for one");
+    const u32 slots = lay_out();
+    const ClusterRun hole = run_of(rig, k_gap_a);
+    const ClusterRun was = run_of(rig, k_gap_b);
+    retire(k_gap_edge);
+    retire(k_gap_a);
+    retire(k_gap_filler);
+    admit(k_gap_a, rocks.early);
+    REQUIRE(run_of(rig, k_gap_a).first == hole.first);
+    const u32 wanted = small + (a - early) + small;
+    const MeshMoveStats before = stats;
+    CHECK(rig.renderer.make_mesh_run(wanted, materials, 0, 0) == MeshRun::moving);
+    CHECK(stats.plans == before.plans);
+    CHECK(stats.waited - before.waited == 1);
+    CHECK(run_of(rig, k_gap_a).first == hole.first);
+    CHECK(shared_runs(rig, slots) == 0);
+    GpuScene::TerrainUpdate frame;
+    take_copies(rig, device, frame);
+    const Astray astray =
+        replay(rig.scene, was, run_of(rig, k_gap_b), run_of(rig, k_gap_a), frame.geometry, false);
+    CHECK(astray.slid == 0);
+    CHECK(astray.admitted == 0);
+    // Once a frame has taken its copies it moves like any other: the post, it and b.
+    const u64 plans = stats.plans;
+    const u64 meshes = stats.meshes;
+    CHECK(rig.renderer.make_mesh_run(wanted, materials, 0, 0) == MeshRun::made);
+    CHECK(stats.plans - plans == 1);
+    CHECK(stats.meshes - meshes == 3);
+    CHECK(shared_runs(rig, slots) == 0);
+    empty_room(rig, device, slots);
+  }
+}
+
+// **The picture.** `a` and `b` drawn, then the gap, then four frames of `b` and `c`: a room that
+// was never full and never moved a mesh draws the same depth, colour and ids.
+void gap_draws_the_same(const gfx::Device& device, const test::TempDir& tmp,
+                        const RenderSettings& settings) {
+  // Tile 1's rock is b and tile 2's is c, wherever each room has them.
+  const auto admit = [](Rig& rig, u32 tile, u32 slot, const PlacementMeshData& data) {
+    REQUIRE_MESSAGE(
+        rig.renderer.admit_mesh(rig.scene.mesh_room().first_mesh + slot, data, &rig.error),
+        rig.error);
+    rig.slot_of_tile[tile] = slot;
+  };
+  const u32 after[2] = {1, 2};
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=256"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=0"));
+  Rig still;
+  REQUIRE_MESSAGE(still.build(device, describe(tmp, false), settings, true), still.error);
+  REQUIRE(still.scene.mesh_mover() == nullptr);
+  GapRocks rocks;
+  REQUIRE_MESSAGE(load_gap_rocks(still.data, rocks, still.error), still.error);
+  require_gap_lengths(rocks);
+  admit(still, 1, 1, rocks.b);
+  admit(still, 2, 2, rocks.c);
+  REQUIRE_MESSAGE(still.hand_over(after), still.error);
+  CapturedFrame want;
+  REQUIRE_MESSAGE(still.shoot(want), still.error);
+
+  REQUIRE(tunables::apply_overrides("renderer.meshes.budget_mib=2"));
+  REQUIRE(tunables::apply_overrides("renderer.meshes.compact_clusters=4096"));
+  Rig moved;
+  REQUIRE_MESSAGE(moved.build(device, describe(tmp, false), settings, true), moved.error);
+  REQUIRE(moved.scene.mesh_mover() != nullptr);
+  const u32 first_mesh = moved.scene.mesh_room().first_mesh;
+  const u32 clusters = clusters_of(rocks.c);
+  const u32 materials = GpuScene::mesh_materials(rocks.c);
+  REQUIRE(moved.scene.mesh_mover()->bound >= clusters_of(rocks.b));
+  const u32 slots = lay_out_gap(moved, rocks);
+  moved.slot_of_tile[0] = k_gap_a;
+  moved.slot_of_tile[1] = k_gap_b;
+  const u32 before[2] = {0, 1};
+  REQUIRE_MESSAGE(moved.hand_over(before), moved.error);
+  CapturedFrame got;
+  for (u32 f = 0; f < 3; ++f)
+    REQUIRE_MESSAGE(moved.shoot(got), moved.error);
+
+  // The gap: no frame from here until the tail names c.
+  const ClusterRun hole = run_of(moved, k_gap_a);
+  const ClusterRun was = run_of(moved, k_gap_b);
+  const u32 without_a[1] = {1};
+  REQUIRE_MESSAGE(moved.hand_over(without_a), moved.error);
+  REQUIRE_MESSAGE(moved.renderer.retire_mesh(first_mesh + k_gap_a, &moved.error), moved.error);
+  REQUIRE_MESSAGE(moved.renderer.retire_mesh(first_mesh + k_gap_filler, &moved.error), moved.error);
+  REQUIRE_FALSE(moved.scene.mesh_fits(clusters, materials));
+  REQUIRE(moved.renderer.make_mesh_run(clusters, materials, 0, 0) == MeshRun::made);
+  const MeshMoveStats& stats = moved.scene.mesh_moves();
+  REQUIRE(stats.plans == 1);
+  REQUIRE(stats.meshes == 1);
+  CHECK(stats.instances == 2);  // tile 1's two, whose pairs name b's clusters
+  admit(moved, 2, k_gap_a, rocks.c);
+  REQUIRE_MESSAGE(moved.hand_over(after), moved.error);
+  REQUIRE(run_of(moved, k_gap_b).first == hole.first);
+  REQUIRE(overlap(run_of(moved, k_gap_b), was));
+  REQUIRE(overlap(run_of(moved, k_gap_a), was));
+  CHECK(shared_runs(moved, slots) == 0);
+
+  // Four frames: every table set is flipped to, and the last draw with nothing staged.
+  for (u32 f = 0; f < 4; ++f) {
+    REQUIRE_MESSAGE(moved.shoot(got), moved.error);
+    const Difference d = compare(want, still, got, moved);
+    MESSAGE("frame " << f << " after the gap: " << d.depth << " depths, " << d.color << " colours, "
+                     << d.ids << " ids over " << d.rock_pixels << " rock pixels");
+    CHECK(d.rock_pixels > 2000);
+    CHECK(d.depth == 0);
+    CHECK(d.color == 0);
+    CHECK(d.ids == 0);
+  }
+  std::string why;
+  CHECK_MESSAGE(moved.scene.validate_tables(&why), why);
+}
+
+}  // namespace
+
+// No device: that the rocks of the case below are of the lengths it needs, and what the plan says
+// of the two gaps, the second with a copy waiting and without one.
+TEST_CASE("mesh room: the rocks of a gap with a slide in it leave the one window it needs") {
+  test::register_tile_rocks();
+  test::TempDir tmp{"engine_renderer_mesh_room_gap_lengths"};
+  SceneData data;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(describe(tmp, false), data, error), error);
+  GapRocks rocks;
+  REQUIRE_MESSAGE(load_gap_rocks(data, rocks, error), error);
+  require_gap_lengths(rocks);
+  const u64 a = clusters_of(rocks.a);
+  const u64 b = clusters_of(rocks.b);
+  const u64 c = clusters_of(rocks.c);
+  const u64 early = clusters_of(rocks.early);
+  const u64 small = clusters_of(rocks.filler);
+  constexpr u64 k_arena = 1000;
+  constexpr u64 k_bound = k_arena / 8;
+  REQUIRE(small + early + b <= k_bound);
+  const u64 at_a = 2 * small;
+  const u64 at_b = at_a + a;
+  const u64 at_rest = at_b + b + small;
+  // What stays behind the filler that goes, until less than a filler is free.
+  Vector<MeshPlace> residents;
+  const auto rest = [&] {
+    u32 slot = 5;
+    for (u64 at = at_rest; at + small <= k_arena; at += small)
+      residents.push_back(MeshPlace{slot++, at, small});
+  };
+  const auto plan = [&](std::span<const ClusterRun> written, u64 wanted, Vector<MeshMove>& moves) {
+    return plan_mesh_moves(ClusterRun{0, k_arena},
+                           std::span<const MeshPlace>(residents.data(), residents.size()), written,
+                           wanted, k_bound, moves);
+  };
+  Vector<MeshMove> moves;
+  moves.reserve(16);
+  residents.push_back(MeshPlace{k_gap_edge, 0, small});
+  residents.push_back(MeshPlace{k_gap_post, small, small});
+  residents.push_back(MeshPlace{k_gap_b, at_b, b});
+  rest();
+  REQUIRE(plan({}, c, moves) == MeshRun::made);
+  REQUIRE(moves.size() == 1);
+  CHECK(moves[0].slot == k_gap_b);
+  CHECK(moves[0].from == at_b);
+  CHECK(moves[0].to == at_a);
+
+  residents.clear();
+  residents.push_back(MeshPlace{k_gap_post, small, small});
+  residents.push_back(MeshPlace{k_gap_a, at_a, early});
+  residents.push_back(MeshPlace{k_gap_b, at_b, b});
+  rest();
+  const u64 wanted = small + (a - early) + small;
+  const ClusterRun written[1] = {ClusterRun{at_a, early}};
+  CHECK(plan(written, wanted, moves) == MeshRun::none);
+  CHECK(moves.size() == 0);
+  REQUIRE(plan({}, wanted, moves) == MeshRun::made);
+  CHECK(moves.size() == 3);  // the waiting copy is what stands in its way
+}
+
+// **Everything that can happen to the arena between two frames, in one gap**: a mesh goes, its
+// neighbour is slid onto its run, and another comes in where the neighbour was. The slide's copies
+// and the admission's are in two passes that write the same bytes, so the picture rests on their
+// order, which is the order `SceneRenderer::record_frame` adds them in. First the lists, replayed
+// on the host in both orders; then the picture, rasterized and traced.
+//
+// Not shown here: a missing barrier. A device that carries copies out as they were recorded draws
+// the right picture without one, and a capture waits for its frame, so none is in flight beside it.
+TEST_CASE("mesh room: a mesh retired, one slid and one admitted between two frames") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const CompactRestore restore;
+  test::TempDir tmp{"engine_renderer_mesh_room_gap"};
+  gap_hands_over(gpu.device, tmp);
+  gap_draws_the_same(gpu.device, tmp, plain());
+  if (!gpu.traces()) {
+    MESSAGE(gpu.device.adapter().name << " has no cluster acceleration structures; raster alone");
+    return;
+  }
+  RenderSettings traced;
+  traced.raster = RasterMode::RayTrace;
+  traced.shadows = ShadowMode::RayTraced;
+  traced.shadow_casters = true;
+  traced.occlusion = false;
+  gap_draws_the_same(gpu.device, tmp, traced);
 }
 
 TEST_CASE("mesh room: an admitted mesh is traced like the prefix") {

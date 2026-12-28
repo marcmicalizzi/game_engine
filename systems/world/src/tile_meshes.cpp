@@ -532,10 +532,9 @@ renderer::MeshRun TileMeshes::make_run(u32 slot) {
   if (sink_.make_run == nullptr || slot >= entries_.size() || entries_[slot] == nullptr)
     return renderer::MeshRun::none;
   Entry& entry = *entries_[slot];
-  const renderer::MeshRun run =
-      sink_.make_run(sink_.context, entry.clusters, entry.materials,
-                     reserved_clusters_ - entry.reserved_clusters,
-                     reserved_materials_ - entry.reserved_materials);
+  const renderer::MeshRun run = sink_.make_run(sink_.context, entry.clusters, entry.materials,
+                                               reserved_clusters_ - entry.reserved_clusters,
+                                               reserved_materials_ - entry.reserved_materials);
   if (run == renderer::MeshRun::made) {
     entry.run_waits = 0;
     ++stats_.runs_made;

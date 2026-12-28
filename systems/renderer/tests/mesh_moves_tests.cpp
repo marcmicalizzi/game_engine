@@ -144,8 +144,9 @@ TEST_CASE("mesh moves: nothing a copy not yet recorded writes is moved or landed
   CHECK(plan_mesh_moves(arena, places(residents), runs(written), 10, 64, moves) == MeshRun::made);
   REQUIRE(moves.size() == 1);
   CHECK(moves[0].slot == 1);
-  // A mesh written into the free run in front of mesh 1 came and went in the gap: its copy still
-  // lands there. What is left is mesh 2's window.
+  // A run written in front of mesh 1 this gap, whose mesh is gone again. Its copies went with it
+  // (R441), and the run is in no plan until the frame all the same. What is left is mesh 2's
+  // window.
   written.push_back(ClusterRun{12, 2});
   CHECK(plan_mesh_moves(arena, places(residents), runs(written), 10, 64, moves) == MeshRun::made);
   REQUIRE(moves.size() == 1);

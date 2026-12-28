@@ -65,12 +65,11 @@ void connect_scene_meshes(PlacementTiles& placements, renderer::SceneRenderer& r
   config.takes_per_commit = mesh_takes_per_commit_tunable();
   config.refused_wait = mesh_refused_wait_tunable();
   config.waiting_bytes = mesh_waiting_bytes_tunable();
-  placements.set_meshes(
-      config,
-      TileMeshSink{&renderer, &mesh_fits, &mesh_admit, &mesh_retire, &mesh_texture,
-                   &mesh_release_texture, &mesh_texture_resident, &mesh_held, &mesh_textures_ready,
-                   &mesh_make_run},
-      jobs);
+  placements.set_meshes(config,
+                        TileMeshSink{&renderer, &mesh_fits, &mesh_admit, &mesh_retire,
+                                     &mesh_texture, &mesh_release_texture, &mesh_texture_resident,
+                                     &mesh_held, &mesh_textures_ready, &mesh_make_run},
+                        jobs);
 }
 
 void add_scene_consumers(World& world, GroundTiles* ground, PlacementTiles* placements) {

@@ -531,8 +531,8 @@ struct Fragmented : Recorder {
 
 // R222 (world.md, "A run is made before a tile yields"): a mesh the room refuses asks for a run
 // before anything a farther tile draws is given up; one that is made lets it in at that commit; one
-// under way is waited for, with nothing withheld, built again or yielded, for so many commits and no
-// more; and a whole commit, which settles the scene, waits for none.
+// under way is waited for, with nothing withheld, built again or yielded, for so many commits and
+// no more; and a whole commit, which settles the scene, waits for none.
 TEST_CASE("tile meshes: a run is made before a farther tile yields, and waited for a while") {
   test::TempDir tmp{"engine_world_tile_meshes_run"};
   const renderer::SceneData scene = scene_of(tmp, R"({"reach":6,"n":10})");
@@ -581,8 +581,8 @@ TEST_CASE("tile meshes: a run is made before a farther tile yields, and waited f
       CHECK(told.retirements == 0);
       waited += s.run_waits != before ? 1u : 0u;
     }
-    MESSAGE(waited << " commits waited for a run, " << s.run_waits << " counted, "
-                   << told.asks << " asked");
+    MESSAGE(waited << " commits waited for a run, " << s.run_waits << " counted, " << told.asks
+                   << " asked");
     CHECK(waited >= TileMeshes::k_run_waits);
     // The wait ran out: the room's refusal withholds, as it does with no run to make.
     CHECK(placements.stats().mesh_starved > 0);
