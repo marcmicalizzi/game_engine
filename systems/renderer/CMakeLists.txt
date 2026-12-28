@@ -430,6 +430,8 @@ if(TARGET engine_renderer_bench)
   add_test(NAME bench.renderer.gpu
     COMMAND engine_renderer_bench --smoke --quiet --no-pin --filter=renderer.pipeline_hold)
   set_tests_properties(bench.renderer.gpu PROPERTIES LABELS "bench")
+  # Its name is no module's bench, so what it runs is said here (T279; tools.affected checks it).
+  engine_test_starts(bench.renderer.gpu engine_renderer_bench)
   engine_test_waits_for_gpu(bench.renderer.gpu)
   set_property(TEST bench.renderer.gpu APPEND PROPERTY ENVIRONMENT "ENGINE_GPU_LOCK_ON_DEVICE=1"
                                                                    "ENGINE_PIPELINE_CACHE=0")
