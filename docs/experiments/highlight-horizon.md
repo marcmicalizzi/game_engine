@@ -1,7 +1,7 @@
 # A rough metal in shade: the horizon in its highlight
 
 Roadmap R539, stages 1a and 1b (2026-12-28). **Read, derived and summed; the overlap widened by two ramps
-chosen; built into the resolve with MSVC behind a setting that is off, and not drawn yet.** A sum of
+chosen; built into the resolve behind a setting that is off, and not drawn yet.** A sum of
 the engine's own lobe and three closed forms, with three treatments of the rough end and three forms that
 know the surface's F0, are in `domain/gfx/tests`. Their case prints how far each form is from the sum, and
 [the form the resolve draws](#the-form-chosen) is taken from those tables. How the shader has it is
@@ -433,7 +433,7 @@ What it costs:
 **What it decides.** The form goes into the resolve as value 2 of the constant 458
 (`renderer.ambient.highlight` at `horizon`), behind that setting and **off by default**, at
 the primary surface alone, with the sky read along the lobe. Pictures decide whether it is ever on: no card
-has drawn it, stage 1b is built with MSVC alone, and the tables that choose it are MSVC's alone, not yet
+has drawn it, stage 1b is not built with GCC yet, and the tables that choose it are MSVC's alone, not yet
 printed by GCC or Clang. A traced hit and a clear coat follow it. A ray
 carried further for metals is R71's glossy stage. In single precision the form needs care beside this
 double, near a level floor above all: there the two horizons are nearly one plane, and the arc tangents'
@@ -453,8 +453,8 @@ degrees and cannot see it:
 
 ### The form in single precision
 
-Stage 1b, written 2026-12-27, built with MSVC and its cases with no device green 2026-12-28; no card has run
-it. The shader is `domain/gfx/shaders/highlight_horizon.slang` and its twin on the CPU
+Stage 1b, written 2026-12-27, built with MSVC and Clang, its cases with no device green on both, 2026-12-28;
+no card has run it. The shader is `domain/gfx/shaders/highlight_horizon.slang` and its twin on the CPU
 `domain/gfx/include/domain/gfx/highlight_horizon.h`, the same operations in the same order.
 
 **What it is asked in.** Five numbers of the surface (`HighlightHorizonFrame`): n·v; the length of the view
@@ -548,7 +548,7 @@ light alone, a wall the horizon band's, and a surface turned to the sun the glow
 radiance there is no difference from F0 0.2 up. Blending the sky's side alone towards a wider read would
 keep a level floor whole. It is a later look, to be weighed with pictures, and is not built.
 
-**What is owed**: the build and the tables with Clang and GCC; every case above that draws, on a card; the
+**What is owed**: the build with GCC; the tables as Clang and GCC print them; every case above that draws, on a card; the
 cost; and the pictures.
 
 ## Not found
