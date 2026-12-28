@@ -865,11 +865,10 @@ TEST_CASE("nav: jump link parameters and inputs that cannot be used are refused"
   weightless.max_jump_distance = 1.2f;
   CHECK_FALSE(validate(weightless));
   // No field takes a negative or a value that is not a number.
-  for (f32 JumpLinkParams::*field :
+  for (f32 JumpLinkParams::* field :
        {&JumpLinkParams::jump_speed, &JumpLinkParams::gravity, &JumpLinkParams::run_speed,
         &JumpLinkParams::max_jump_distance, &JumpLinkParams::max_drop_height,
-        &JumpLinkParams::drop_reach, &JumpLinkParams::sample_step,
-        &JumpLinkParams::link_spacing}) {
+        &JumpLinkParams::drop_reach, &JumpLinkParams::sample_step, &JumpLinkParams::link_spacing}) {
     JumpLinkParams odd;
     odd.*field = -1.0f;
     CHECK_FALSE(validate(odd));
