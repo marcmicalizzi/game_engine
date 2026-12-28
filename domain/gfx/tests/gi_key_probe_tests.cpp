@@ -48,7 +48,7 @@ static_assert(sizeof(ProbeParams) == 24);
 
 constexpr u32 k_words = 10;
 constexpr const char* k_word_names[k_words] = {
-    "x in mm", "y in mm", "z in mm", "the level",  "the cell's size",
+    "x in mm",  "y in mm",  "z in mm", "the level",  "the cell's size",
     "the face", "the hash", "the key", "the bucket", "a crown's hash"};
 
 // What gi_cache.h makes of the case, in the probe's order.

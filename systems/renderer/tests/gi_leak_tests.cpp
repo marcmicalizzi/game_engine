@@ -229,8 +229,9 @@ bool write_rooms(const test::TempDir& dir, const std::vector<Quad>& quads, std::
   };
   const std::string count = ",\"count\":" + n(vertices);
   const std::string accessors =
-      "{\"bufferView\":0,\"componentType\":5126" + count + ",\"type\":\"VEC3\",\"min\":" +
-      corner(lo) + ",\"max\":" + corner(hi) + "},{\"bufferView\":1,\"componentType\":5126" + count +
+      "{\"bufferView\":0,\"componentType\":5126" + count +
+      ",\"type\":\"VEC3\",\"min\":" + corner(lo) + ",\"max\":" + corner(hi) +
+      "},{\"bufferView\":1,\"componentType\":5126" + count +
       ",\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126" + count +
       ",\"type\":\"VEC2\"},{\"bufferView\":3,\"componentType\":5125,\"count\":" + n(indices) +
       ",\"type\":\"SCALAR\"}";
@@ -242,8 +243,8 @@ bool write_rooms(const test::TempDir& dir, const std::vector<Quad>& quads, std::
       "\"material\":0}]}],\"materials\":[{\"name\":\"plaster\",\"pbrMetallicRoughness\":{"
       "\"baseColorFactor\":[0.5,0.5,0.5,1],\"metallicFactor\":0,\"roughnessFactor\":1}}],"
       "\"buffers\":[{\"byteLength\":" +
-      n(bytes.size()) + ",\"uri\":\"rooms.bin\"}],\"bufferViews\":[" + views +
-      "],\"accessors\":[" + accessors + "]}";
+      n(bytes.size()) + ",\"uri\":\"rooms.bin\"}],\"bufferViews\":[" + views + "],\"accessors\":[" +
+      accessors + "]}";
   path = dir.file("rooms.gltf");
   return io::write_file(path, json) == io::Status::Ok;
 }
@@ -276,17 +277,18 @@ enum ViewIndex : u32 { k_view_6m, k_view_70m, k_view_450m, k_view_in_b, k_view_i
 RoomView view_of(u32 index) {
   switch (index) {
     case k_view_6m:
-      return {"6 m", true, k_middle + Dvec3{0.0, 2.0, 3.0}, k_middle, 0.70, 0.02f,
-              k_dark_b | k_dark_c, true};
+      return {
+          "6 m", true, k_middle + Dvec3{0.0, 2.0, 3.0}, k_middle, 0.70, 0.02f, k_dark_b | k_dark_c,
+          true};
     case k_view_70m:
-      return {"70 m", true, along_street(70.0), k_middle, 2.6 / 70.0, 1.0f, k_dark_b | k_dark_c,
-              true};
+      return {"70 m",     true, along_street(70.0),  k_middle,
+              2.6 / 70.0, 1.0f, k_dark_b | k_dark_c, true};
     case k_view_450m:
-      return {"450 m", true, along_street(450.0), k_middle, 2.6 / 450.0, 1.0f, k_dark_b | k_dark_c,
-              true};
+      return {"450 m",     true, along_street(450.0), k_middle,
+              2.6 / 450.0, 1.0f, k_dark_b | k_dark_c, true};
     case k_view_in_b:
-      return {"in the dark room", false, {1.7, 1.2, -0.4}, {0.4, 0.3, -1.3}, 0.70, 0.02f, k_dark_b,
-              false};
+      return {"in the dark room", false, {1.7, 1.2, -0.4}, {0.4, 0.3, -1.3}, 0.70, 0.02f,
+              k_dark_b,           false};
     default:
       return {"in the lit room", false, {-1.3, 1.2, -0.4}, {0.0, 0.3, -1.3}, 0.70, 0.02f, 0u, true};
   }
