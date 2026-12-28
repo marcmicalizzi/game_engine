@@ -168,8 +168,8 @@ score to apply them to. This module has none.
 `hashed` (`k_determinism`). The graph does not depend on the order it was described in; the
 state is integers; a query's outcome does not depend on the order memory was visited in, since
 paths break a round at a time and shares go by id order; `State::hash` covers the graph, every
-element's state and every path's capacity and is pinned over a seeded frame on Clang and GCC; the
-same number from MSVC is owed. Byte order is little-endian on every supported platform, as
+element's state and every path's capacity and is pinned over a seeded frame, the same number from
+Clang, GCC and, since 2026-12-28, MSVC. Byte order is little-endian on every supported platform, as
 `core/hash` assumes. The module starts no thread, so no answer depends on how many there are: a
 built `Graph` is only read, and any number of threads may query their own `State`s against it,
 but one `State` is one thread's at a time.
@@ -200,7 +200,7 @@ but one `State` is one thread's at a time.
   unsound-as-built cases, damage after damage, it ends in the same statuses, depths, loads and
   capacities as the rule evaluated over the whole graph each round, with the same rounds, groups
   and broken paths.
-- A pinned hash over a seeded frame, the same on Clang and GCC.
+- A pinned hash over a seeded frame, the same on Clang, GCC and MSVC.
 - The default strengths are the cited figures.
 
 **Public API.** `include/domain/support/support.h`: `Graph::build` from an `ObjectDesc` and
