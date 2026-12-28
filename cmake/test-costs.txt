@@ -64,7 +64,7 @@ engine_content city_tests.cpp 38  # b108-msvc-debug
 engine_content masks_check_tests.cpp 27  # b108-msvc-debug
 engine_content texture_tests.cpp 18  # b108-msvc-debug
 engine_content rocks_tests.cpp 16  # b108-msvc-debug
-engine_content static_kit_tests.cpp 16  # b108-msvc-debug
+engine_content static_kit_tests.cpp 57  # 2026-12-28-msvc-debug, beside other work
 engine_content micromaps_tests.cpp 11  # b108-msvc-debug
 engine_content ruins_tests.cpp 10  # b108-msvc-debug
 engine_content clip_tests.cpp 9  # b108-msvc-debug
