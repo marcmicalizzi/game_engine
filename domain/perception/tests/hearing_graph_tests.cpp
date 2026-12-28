@@ -505,7 +505,7 @@ TEST_CASE("perception: the order tiles streamed in changes nothing that is heard
 TEST_CASE("perception: a seeded world's events hash to a pinned value on every toolchain") {
   // Sixty-four events at seeded places and levels over the walled field, every listener asked,
   // at a cap that some floods reach. The pin is the heard sets and loudnesses of all of them:
-  // GCC and Clang reproduce it (and MSVC must), since every number in it is an integer from
+  // GCC, Clang and MSVC (2026-12-28) reproduce it, since every number in it is an integer from
   // centimetres and the deterministic table.
   World world;
   REQUIRE(world.build(walled_field(), 4, 4));
