@@ -365,8 +365,8 @@ TEST_CASE("world layers: a document with no switch streams and is stored as it w
     bare.scheduler.step();
     bound.scheduler.step();
     bare.look_from(x, 0.0f);
-    REQUIRE(bound.switches.refresh(bound.scheduler.tick(), bound.scheduler.game_time(), report,
-                                   error));
+    REQUIRE(
+        bound.switches.refresh(bound.scheduler.tick(), bound.scheduler.game_time(), report, error));
     REQUIRE(bound.switches.apply_requested(bound.scheduler.tick(), bound.scheduler.game_time(),
                                            report, error));
     bound.look_from(x, 0.0f);
@@ -612,10 +612,10 @@ TEST_CASE("world layers: a replay switches at the recorded tick from the door al
     run.scheduler.step();
     note(run, held);
     if (t != 10 && t != 20 && t != 30) continue;
-    REQUIRE_MESSAGE(run.switches.apply_through(door, sim::DoorOrigin::Player, Rig::fire(t == 20),
-                                               run.scheduler.tick(), run.scheduler.game_time(),
-                                               report, error),
-                    error);
+    REQUIRE_MESSAGE(
+        run.switches.apply_through(door, sim::DoorOrigin::Player, Rig::fire(t == 20),
+                                   run.scheduler.tick(), run.scheduler.game_time(), report, error),
+        error);
     CHECK(report.switched == 2);
   }
   REQUIRE(door.entries().size() == 3);
@@ -922,8 +922,8 @@ TEST_CASE("world layers: a switch that asks for OnceLeft is refused by name on e
   for (u32 call = 0; call < 2; ++call) {
     CAPTURE(call);  // the second is refused as well: a refused edit is not forgotten
     error.clear();
-    CHECK_FALSE(rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report,
-                                     error));
+    CHECK_FALSE(
+        rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report, error));
     CHECK(says(error, "OnceLeft"));
     CHECK(says(error, "'village.before'"));
     CHECK(rig.switches.shown(id_of(k_before_switch)));
@@ -932,9 +932,8 @@ TEST_CASE("world layers: a switch that asks for OnceLeft is refused by name on e
   }
   // With the policy that is built, the rest of the edit is followed.
   set_in(d, k_base, k_before_switch, "timing", JsonValue("AtOnce"));
-  REQUIRE_MESSAGE(rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report,
-                                       error),
-                  error);
+  REQUIRE_MESSAGE(
+      rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report, error), error);
   CHECK(report.switched == 1);
   CHECK_FALSE(rig.holds(k_hut));
 }
@@ -962,9 +961,9 @@ TEST_CASE("world layers: an edit of a switch is followed and the game's word sta
   LayerSwitchReport report;
   std::string error;
   auto refresh = [&] {
-    REQUIRE_MESSAGE(rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report,
-                                         error),
-                    error);
+    REQUIRE_MESSAGE(
+        rig.switches.refresh(rig.scheduler.tick(), rig.scheduler.game_time(), report, error),
+        error);
   };
   // An edit of something else is not one.
   set_in(d, k_base, k_rock, "name", JsonValue("boulder"));

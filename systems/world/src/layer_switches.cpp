@@ -107,9 +107,9 @@ void LayerSwitches::hide(Vector<std::string>&& hidden, sim::MaterializeReport& r
       if (defining_layer(document, id, defines) && defines == layer) ids.push_back(id);
     }
   }
-  report = driver.regate(document, ids,
-                         binding_.ring != nullptr ? sim::MaterializeScope::live()
-                                                  : sim::MaterializeScope::whole());
+  report = driver.regate(
+      document, ids,
+      binding_.ring != nullptr ? sim::MaterializeScope::live() : sim::MaterializeScope::whole());
 }
 
 // ---- reading ------------------------------------------------------------------------------------
