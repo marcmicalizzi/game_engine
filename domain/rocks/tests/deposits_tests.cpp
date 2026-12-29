@@ -657,16 +657,20 @@ TEST_CASE("deposits: an image named from the material root gives one key from tw
   }
 }
 // The other half of the same rule: a path beside the scene, or an absolute one, is refused by name
-// when the entry opens, because a recipe could hold either only as a folder of the machine.
+// when the entry opens, because a recipe could hold either only as a folder of the machine. So is a
+// `pack:` name that would leave the material root. The sentence says which layer, the path as it
+// was given, the one form taken and the mend.
 TEST_CASE("deposits: an image that is not a material pack's is refused by name") {
   const test::TempDir scratch("deposits-plain-image");
   const std::string dir = scratch.path();
   scene_gen::Context c;
+  c.where = "scene.json: placements 3";
   c.dir = dir;
   c.ddc = dir;
   c.ground = ground(cliff);
   c.tile_size = 16;
-  const std::string plain[2] = {"own/n.png", scratch.file("own/n.png")};
+  const std::string plain[4] = {"own/n.png", scratch.file("own/n.png"), "pack:../n.png",
+                                "pack:C:/n.png"};
   for (const std::string& path : plain) {
     DepositLayer named = layer();
     named.patch.material.base_color = "pack:own/c.png";
@@ -675,6 +679,14 @@ TEST_CASE("deposits: an image that is not a material pack's is refused by name")
     REQUIRE(refused.desc != nullptr);
     std::string error;
     CHECK_FALSE(refused.desc->open(schema::to_json(named), c, &refused.state, &error));
-    CHECK(error.rfind("deposits: patch.material.normal names \"" + path + "\"", 0) == 0);
+    CAPTURE(error);
+    const std::string layer_named = "scene.json: placements 3: deposits layer: ";
+    const std::string path_given = "patch.material.normal is \"" + path + "\"";
+    const std::string form = "taken only as pack:<its path from the material root>";
+    const std::string mend = "put the file under a material root and name it by its pack";
+    CHECK(error.rfind(layer_named, 0) == 0);
+    CHECK(error.find(path_given) != std::string::npos);
+    CHECK(error.find(form) != std::string::npos);
+    CHECK(error.find(mend) != std::string::npos);
   }
 }

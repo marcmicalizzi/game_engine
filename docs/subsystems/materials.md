@@ -163,10 +163,14 @@ means nothing, so until G364 they made every image absolute against the scene's 
 recipe is what the mesh is keyed by, so the key, and the image name in the container, held that folder:
 the same scene in two places built every such mesh twice, and a `pack:` name was joined onto the folder
 too and found no file. The name now goes into the recipe as the layer spells it, and one layer read
-from two roots is one recipe and one key. Any other path is **refused by name when the scene opens**
-(`ledges: material.normal names "…"`): relative to nothing, two scenes that each hold a `normal.png`
-would share one key and the second would draw the first's, and absolute it is the machine's folder
-again. An image of a scene's own goes into the pack; no tracked scene names one. A far tile's
+from two roots is one recipe and one key. Any other path is **refused by name when the scene opens**,
+in one sentence that says the entry and its layer, the path as it was given, the form that is taken and
+the mend (`…: ledges layer "scarp": material.normal is "own/n.png", and an image here is taken only as
+pack:<its path from the material root>: put the file under a material root and name it by its pack`):
+relative to nothing, two scenes that each hold a `normal.png` would share one key and the second would
+draw the first's, and absolute it is the machine's folder again. So is a `pack:` name that would leave
+the root (`materials::stays_in_pack`, the manifest's own rule): it would enter the key and find no file.
+An image of a scene's own goes under a material root; no tracked scene names one. A far tile's
 recipe still lists its members by the path their files would have, so its key does hold the
 derived-data root's place.
 

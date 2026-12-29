@@ -793,21 +793,32 @@ TEST_CASE("ledges generator: an image named from the material root gives one key
   }
 
   // A path beside the scene, or an absolute one, is refused by name: a recipe could hold either
-  // only as a folder of the machine.
+  // only as a folder of the machine. The deposits' sentence, with this layer's name in it.
   const std::string dir = scratch.path();
   scene_gen::Context context;
+  context.where = "scene.json: placements 3";
   context.dir = dir;
   context.ddc = dir;
   context.ground = ground_of(slope);
   context.tile_size = 64.0f;
-  const std::string plain[2] = {"own/h.png", scratch.file("own/h.png")};
+  const std::string plain[4] = {"own/h.png", scratch.file("own/h.png"), "pack:../h.png",
+                                "pack:C:/h.png"};
   for (const std::string& path : plain) {
     LedgeLayer named = layer;
+    named.name = "scarp";
     named.material.height = path;
     Opened refused;
     refused.desc = desc;
     CHECK_FALSE(desc->open(schema::to_json(named), context, &refused.state, &error));
-    CHECK(error.rfind("ledges: material.height names \"" + path + "\"", 0) == 0);
+    CAPTURE(error);
+    const std::string layer_named = "scene.json: placements 3: ledges layer \"scarp\": ";
+    const std::string path_given = "material.height is \"" + path + "\"";
+    const std::string form = "taken only as pack:<its path from the material root>";
+    const std::string mend = "put the file under a material root and name it by its pack";
+    CHECK(error.rfind(layer_named, 0) == 0);
+    CHECK(error.find(path_given) != std::string::npos);
+    CHECK(error.find(form) != std::string::npos);
+    CHECK(error.find(mend) != std::string::npos);
   }
 }
 

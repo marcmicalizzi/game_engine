@@ -702,8 +702,8 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   // G364: an image goes into the recipes as the pack names it, so a recipe, which its mesh is keyed
   // by, is the same bytes wherever the scene, the pack and the derived-data root stand.
   std::string why;
-  if (!detail::images_from_pack(e->layer.patch.material, "deposits: patch.material", why))
-    return refused(error, why);
+  const detail::LayerBlock block{context.where, "deposits layer", {}, "patch.material"};
+  if (!detail::images_from_pack(e->layer.patch.material, block, why)) return refused(error, why);
   e->world_seed = context.world_seed;
   if (e->layer.cell_m != 0.0f) {
     if (!open_cells(*e, context, why)) return refused(error, why);

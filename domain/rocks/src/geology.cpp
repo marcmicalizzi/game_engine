@@ -312,7 +312,7 @@ bool material_factors_in_range(const RockMaterial& m, std::string& error) {
   }
   return true;
 }
-bool images_from_pack(const RockMaterial& m, std::string_view block, std::string& error) {
+bool images_from_pack(const RockMaterial& m, const LayerBlock& at, std::string& error) {
   struct Slot {
     const char* name;
     const std::optional<std::string>* image;
@@ -324,13 +324,26 @@ bool images_from_pack(const RockMaterial& m, std::string_view block, std::string
                         {"height", &m.height}};
   for (const Slot& slot : slots) {
     const std::optional<std::string>& image = *slot.image;
-    if (!image.has_value() || image->empty() || materials::is_pack_image(*image)) continue;
-    error = std::string(block);
+    if (!image.has_value() || image->empty() || materials::stays_in_pack(*image)) continue;
+    error.clear();
+    if (!at.where.empty()) {
+      error += at.where;
+      error += ": ";
+    }
+    error += at.layer;
+    if (!at.name.empty()) {
+      error += " \"";
+      error += at.name;
+      error += '"';
+    }
+    error += ": ";
+    error += at.block;
     error += '.';
     error += slot.name;
-    error += " names \"" + *image + "\", which is not a material pack's image: write ";
+    error += " is \"" + *image + "\", and an image here is taken only as ";
     error += materials::k_pack_image_prefix;
-    error += "<its path from the material root>, so the recipe holds no folder of this machine";
+    error += "<its path from the material root>: ";
+    error += "put the file under a material root and name it by its pack";
     return false;
   }
   return true;
