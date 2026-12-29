@@ -92,6 +92,22 @@ void stand_still_on_a_fault() {
 void fail_past_the_framework() { (void)::raise(SIGBUS); }
 #endif
 
+// The first fault is handed on to a handler that never ends the process, and a second thread fails
+// after it.
+void fail_on_a_second_thread(void (*fail)()) {
+  leave_no_core();
+  end_this_run_in_a_minute();
+  stand_still_on_a_fault();
+  REQUIRE(platform::report_faults_before_others());
+  std::thread second([fail] {
+    while (!g_standing_still.load())
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    fail();
+  });
+  fault_write();
+  second.join();
+}
+
 }  // namespace
 
 TEST_CASE("passes") {
@@ -147,20 +163,13 @@ TEST_CASE("faults again inside the engine's own line") {
   g_after = 1;
 }
 
-// The first fault is handed on to a handler that never ends the process, and a second thread fails
-// after it.
 TEST_CASE("fails on a second thread while the first stands still") {
-  leave_no_core();
-  end_this_run_in_a_minute();
-  stand_still_on_a_fault();
-  REQUIRE(platform::report_faults_before_others());
-  std::thread second([] {
-    while (!g_standing_still.load())
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    fail_past_the_framework();
-  });
-  fault_write();
-  second.join();
+  fail_on_a_second_thread(fail_past_the_framework);
+}
+
+// The second failure is of the kind the first was, so the handler that stands still would take it.
+TEST_CASE("faults on a second thread while the first stands still") {
+  fail_on_a_second_thread(fault_write);
 }
 
 #if defined(_WIN32)

@@ -161,7 +161,6 @@ Text<256> g_second;  // the one line a second fault inside the hook writes
 std::atomic<const char*> g_note{nullptr};
 Text<1536> g_note_line;
 std::atomic<bool> g_passes_on{false};  // the line's owner hands the fault on
-std::atomic<bool> g_told{false};       // and has written the whole line
 // How long another thread's fault waits for a first one that is handed on. This file ends the
 // process after any other, but the handler that one went to may allocate and take locks, and the
 // thread that waits may be the one holding them. Past this the waiting thread ends the process with
@@ -476,9 +475,10 @@ void claim(DWORD code) noexcept {
 }
 
 // The same for a fault that is handed on: whether this thread writes the line. Not twice, so what
-// this thread does after it, an abort() in the next handler for one, goes straight on. Another's
-// waits for the first line to be whole, because the handler it goes on to may end the process; a
-// line that is not whole after `k_second_fault_wait_ms` never will be, and the process ends here.
+// this thread does after it, an abort() in the next handler for one, goes straight on. Another
+// thread's never goes on: the process is the first fault's to end, and the handler that one went to
+// may take a lock that the first holds (doctest's filter does), where this thread would stand with
+// one the first needs. It waits, and ends the process here if nothing has by then.
 bool claim_to_pass_on(DWORD code) noexcept {
   const DWORD self = ::GetCurrentThreadId();
   DWORD expected = 0;
@@ -487,11 +487,9 @@ bool claim_to_pass_on(DWORD code) noexcept {
     g_passes_on.store(true, std::memory_order_release);
     return true;
   }
-  const ULONGLONG start = ::GetTickCount64();
-  while (expected != self && !g_told.load(std::memory_order_acquire)) {
-    if (::GetTickCount64() - start >= k_second_fault_wait_ms)
-      ::TerminateProcess(::GetCurrentProcess(), code);
-    ::Sleep(1);
+  if (expected != self) {
+    ::Sleep(k_second_fault_wait_ms);
+    ::TerminateProcess(::GetCurrentProcess(), code);
   }
   return false;
 }
@@ -705,7 +703,6 @@ LONG WINAPI fault_filter_first(EXCEPTION_POINTERS* info) {
       describe_exception(info);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    g_told.store(true, std::memory_order_release);
   }
   if (const LPTOP_LEVEL_EXCEPTION_FILTER next = g_next_filter.load()) return next(info);
   finish(g_code);
@@ -715,7 +712,6 @@ void __cdecl on_abort_first(int signal) {
   if (claim_to_pass_on(k_abort_exit)) {
     describe_call(k_after_abort_message, abort_name(), nullptr, k_abort_exit,
                   failed_assertion() != nullptr);
-    g_told.store(true, std::memory_order_release);
   }
   const AbortHandler next = g_next_abort.load();
   if (next == nullptr) finish(k_abort_exit);
@@ -725,7 +721,6 @@ void __cdecl on_abort_first(int signal) {
 [[noreturn]] void on_terminate_first() noexcept {
   if (claim_to_pass_on(k_abort_exit)) {
     describe_call("", "std::terminate()", nullptr, k_abort_exit, false);
-    g_told.store(true, std::memory_order_release);
   }
   if (const std::terminate_handler next = g_next_terminate.load()) next();
   std::abort();
@@ -1220,31 +1215,29 @@ bool claim_to_pass_on(pid_t self) noexcept {
   return true;
 }
 
-// Another thread's fault waits for the first line to be whole, because the handler it goes on to
-// may end the process. False for a line that is not whole after `k_second_fault_wait_ms`: it never
-// will be, and the process is this thread's to end.
-bool wait_until_told() noexcept {
+// Another thread's fault never goes on: the process is the first fault's to end, and the handler
+// that one went to may need a lock this thread holds. This is its wait, and once it is over the
+// process is this thread's to end.
+void wait_for_the_first() noexcept {
   const i64 start = monotonic_ms();
-  while (!g_told.load(std::memory_order_acquire)) {
-    if (monotonic_ms() - start >= k_second_fault_wait_ms) return false;
+  while (monotonic_ms() - start < k_second_fault_wait_ms) {
     const timespec nap{0, 1'000'000};
     (void)::nanosleep(&nap, nullptr);
   }
-  return true;
 }
 
 void on_signal_first(int sig, siginfo_t* info, void* context) {
   const pid_t self = thread_id();
   if (claim_to_pass_on(self)) {
     describe_signal(sig, info, context, self);
-    g_told.store(true, std::memory_order_release);
-  } else if (g_owner.load(std::memory_order_acquire) != self && !wait_until_told()) {
+  } else if (g_owner.load(std::memory_order_acquire) != self) {
+    wait_for_the_first();
     default_action(sig);
     return;
   }
   // Handed on once. A handler that faults before it has put back what stood before it comes here
   // again, and would for ever: that fault ends the process.
-  if (g_owner.load(std::memory_order_acquire) == self && g_handed_on.exchange(true)) {
+  if (g_handed_on.exchange(true)) {
     default_action(sig);
     return;
   }
