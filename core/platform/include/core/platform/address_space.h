@@ -120,10 +120,10 @@ u64 resident_estimate(const void* p, u64 bytes, u32 max_samples) noexcept;
 // **Not in a sanitizer build off Windows** (roadmap T535): an AddressSanitizer, ThreadSanitizer or
 // MemorySanitizer runtime (`ENGINE_FAULT_UNDER_SANITIZER`, crash.h) answers `malloc` with an
 // allocator of its own, so the C runtime's heaps hold none of the process's blocks and `mallinfo2`
-// says 0, which is no figure. Such a build asks nothing: `allocator_replaced` is true, `valid` is
-// false and every figure stays 0. On Windows the heaps are asked in every build, and
-// `allocator_replaced` is never set; what they count under `msvc-asan` is not established
-// (platform.md, "Where the commit is").
+// has no figure to give (it said 0 under AddressSanitizer; the other two were not run). Such a
+// build asks nothing: `allocator_replaced` is true, `valid` is false and every figure stays 0. On
+// Windows the heaps are asked in every build, and `allocator_replaced` is never set; what they
+// count under `msvc-asan` is not established (platform.md, "Where the commit is").
 struct HeapTotals {
   bool valid = false;               // the figures below were read
   bool allocator_replaced = false;  // they cannot be: a sanitizer's allocator answers `malloc`
