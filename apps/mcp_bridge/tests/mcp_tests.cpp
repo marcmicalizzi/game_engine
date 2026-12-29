@@ -1710,10 +1710,27 @@ TEST_CASE("mcp: capture and benchmark and compare renders into the workspace or 
   CHECK(str(again, "scene") == scene);
   CHECK(at(at(again, "loaded"), "reused") == JsonValue(true));
   CHECK(str(again, "name") == "capture-002");
-  // And by id.
+  // And by id, from a camera of the call's own. The answer names the frame's eye as the result
+  // file does (T242): three numbers, f64 to the last bit, which a tenth through a float is not.
   const JsonValue& by_id = ok(mcp.tool(
-      "capture", "{\"scene\":\"" + scene + "\",\"width\":64,\"height\":48,\"name\":\"by-id\"}"));
+      "capture", "{\"scene\":\"" + scene +
+                     "\",\"width\":64,\"height\":48,\"name\":\"by-id\","
+                     "\"camera\":{\"position\":[0.1,9.5,14.0625],\"target\":[0,0,0]}}"));
   CHECK(str(by_id, "name") == "by-id");
+  const JsonValue& eye = at(by_id, "eye");
+  REQUIRE((eye.is_array() && eye.size() == 3));
+  const f64 position[3] = {0.1, 9.5, 14.0625};
+  for (usize a = 0; a < 3; ++a) {
+    f64 said = 0.0;
+    REQUIRE(eye[a].get_f64(said));
+    CHECK(said == position[a]);
+  }
+  std::ifstream result_file(path_of_uri(str(at(by_id, "files"), "result")), std::ios::binary);
+  const std::string result_text((std::istreambuf_iterator<char>(result_file)),
+                                std::istreambuf_iterator<char>());
+  JsonValue whole;
+  REQUIRE_MESSAGE(parse_json(result_text, whole).ok, result_text);
+  CHECK(at(whole, "eye") == eye);
 
   // compare takes the URIs capture returned.
   const JsonValue& compared =

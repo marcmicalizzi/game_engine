@@ -1,3 +1,5 @@
+// engine-lint: allow-test-device-profile every shot has traced shadows, on any rasterizer
+//
 // What is under the water is seen, on a GPU (docs/subsystems/water.md, "What is under the water";
 // roadmap S86): a pool filling a basin of the renderer's ground, drawn through the renderer's
 // reader and the resolve's ray-traced water module with the refraction ray on and off

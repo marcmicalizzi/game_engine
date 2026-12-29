@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T317",
+  "reason": "The rule that a test opens its device as the run's device profile asks (test-device-profile) is one line of the rules every author reads, with the page it links holding the rest",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": -42,
+    "page:AGENTS.md": 278,
+    "page:docs/subsystems/water_live.md": -2
+  }
+}

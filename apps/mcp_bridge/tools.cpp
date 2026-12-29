@@ -1280,6 +1280,9 @@ void run_capture(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   out.data.set("width", JsonValue(width));
   out.data.set("height", JsonValue(height));
   out.data.set("covered", JsonValue(covered));
+  // The f64 position the frame was drawn from, as the host wrote it (T242): what the points of
+  // `position_from_eye` are added to, so an agent that reads them needs no second file.
+  if (const JsonValue* eye = r.find("eye"); eye != nullptr) out.data.set("eye", *eye);
   out.data.set("integrator", JsonValue(text_of(r, "integrator", "realtime")));
   if (stats != nullptr) {
     out.data.set("visible_pairs", JsonValue(uint_of(*stats, "visible_pairs")));
@@ -3143,10 +3146,11 @@ constexpr ToolDef k_tools[] = {
      "schema.types engine.methods", true, false, true, &schema_list_schema, &run_list_schema},
     {"capture", "Capture a frame",
      "Render one frame offscreen into the workspace: color as PNG, and any of ids (the entity-ID "
-     "buffer: instance, cluster and triangle per pixel), depth and normals. Give load (a mesh, a "
-     "scene file or a procedural scene, with render settings) or the scene id an earlier render "
-     "call returned; the same load twice is loaded once. Returns file:// URIs to read with your "
-     "own tools, never pixels.",
+     "buffer: instance, cluster and triangle per pixel), depth and normals, and to measure with, "
+     "as raw f32: depth_m (metres along the view's axis) and position_from_eye (the point under "
+     "the pixel from the result's eye). Give load (a mesh, a scene file or a procedural scene, "
+     "with render settings) or the scene id an earlier render call returned; the same load twice "
+     "is loaded once. Returns file:// URIs to read with your own tools, never pixels.",
      "render.load render.capture", false, false, true, &schema_capture, &run_capture},
     {"benchmark", "Benchmark a scene",
      "Render a scene for a number of frames with the camera still, or fly a camera path, and "

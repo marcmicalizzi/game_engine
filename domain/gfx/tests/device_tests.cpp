@@ -21,6 +21,7 @@ namespace {
 // features with the adapter's own report, which a profile would make disagree on purpose.
 bool open_device(gfx::Device& device) {
   std::string error;
+  // engine-lint: allow-test-device-profile compares the device with its adapter's own report
   gfx::DeviceOptions options;
   options.validation = false;
   if (!device.create(options, &error)) {

@@ -75,7 +75,50 @@ std::string codes_json(const CapturedFrame& frame, std::string_view light_file) 
          "],\"max\":" + highest + "],\"counts\":" + counts + "]}\n";
 }
 
+// The header of a measured channel (T242): `words` f32 a pixel named by `channels`, measured as
+// `measure` says. The eye is written to seventeen digits, which read back to the same f64.
+std::string measured_header(const CapturedFrame& frame, std::string_view file, const char* format,
+                            u32 words, const char* channels, const char* measure) {
+  char eye[128] = {};
+  std::snprintf(eye, sizeof(eye), "[%.17g,%.17g,%.17g]", frame.eye.x, frame.eye.y, frame.eye.z);
+  return std::string("{\"format\":\"") + format + "\",\"file\":\"" + std::string(file) +
+         "\",\"width\":" + std::to_string(frame.width) +
+         ",\"height\":" + std::to_string(frame.height) +
+         ",\"type\":\"f32\",\"byte_order\":\"little\",\"words_per_pixel\":" +
+         std::to_string(words) + ",\"channels\":" + channels +
+         ",\"order\":\"row_major_top_first\",\"unit\":\"m\",\"measure\":\"" + measure +
+         "\",\"empty\":\"+infinity\",\"covered\":" + std::to_string(frame.covered) +
+         ",\"eye\":" + eye + "}\n";
+}
+
+// A measured channel's two files, the numbers and the header.
+bool write_measured(const std::string& path, const std::string& header_path,
+                    std::span<const f32> words, const std::string& header, std::string& error) {
+  io::Status status = write_bytes(
+      path, std::string_view(reinterpret_cast<const char*>(words.data()), words.size_bytes()));
+  if (status != io::Status::Ok) {
+    error = cannot_write(path, status);
+    return false;
+  }
+  status = write_bytes(header_path, header);
+  if (status != io::Status::Ok) {
+    error = cannot_write(header_path, status);
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
+
+std::string depth_m_header(const CapturedFrame& frame, std::string_view file) {
+  return measured_header(frame, file, "engine.renderer.depth_m.v1", 1, "[\"depth_m\"]",
+                         "along the view's axis");
+}
+
+std::string position_from_eye_header(const CapturedFrame& frame, std::string_view file) {
+  return measured_header(frame, file, "engine.renderer.position_from_eye.v1", 3,
+                         "[\"x\",\"y\",\"z\"]", "from the eye along the world's axes");
+}
 
 std::string id_buffer_header(const CapturedFrame& frame, std::string_view ids_file) {
   char text[512] = {};
@@ -228,6 +271,27 @@ bool write_capture(std::string_view dir, std::string_view base, const CapturedFr
       }
     }
   }
+  if (!frame.depth_m.empty()) {
+    const std::string file = stem + ".depth_m.bin";
+    out.depth_m = join(dir, file);
+    out.depth_m_header = join(dir, stem + ".depth_m.json");
+    if (!write_measured(out.depth_m, out.depth_m_header,
+                        std::span<const f32>(frame.depth_m.data(), frame.depth_m.size()),
+                        depth_m_header(frame, file), error)) {
+      return false;
+    }
+  }
+  if (!frame.position_from_eye.empty()) {
+    const std::string file = stem + ".position_from_eye.bin";
+    out.position_from_eye = join(dir, file);
+    out.position_from_eye_header = join(dir, stem + ".position_from_eye.json");
+    if (!write_measured(
+            out.position_from_eye, out.position_from_eye_header,
+            std::span<const f32>(frame.position_from_eye.data(), frame.position_from_eye.size()),
+            position_from_eye_header(frame, file), error)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -250,6 +314,14 @@ Vector<std::string> capture_file_names(const CapturedFrame& frame, std::string_v
   if (!frame.light.empty()) {
     names.push_back(stem + ".exr");
     if (frame.codes.bits != 0) names.push_back(stem + ".codes.json");
+  }
+  if (!frame.depth_m.empty()) {
+    names.push_back(stem + ".depth_m.bin");
+    names.push_back(stem + ".depth_m.json");
+  }
+  if (!frame.position_from_eye.empty()) {
+    names.push_back(stem + ".position_from_eye.bin");
+    names.push_back(stem + ".position_from_eye.json");
   }
   return names;
 }

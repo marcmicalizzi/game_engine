@@ -22,6 +22,7 @@
 #include <systems/renderer/scene_wind.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 #if __has_include(<shaders/gust_probe.spv.h>)
 #include <shaders/gust_probe.spv.h>
@@ -854,7 +855,7 @@ TEST_CASE("water gusts: the resolve reads the ripples' bit and the gust word as 
 #if __has_include(<shaders/gust_probe.spv.h>)
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }

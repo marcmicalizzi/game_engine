@@ -3725,7 +3725,7 @@ the eye — floor-divided by the cell's size. **Sizes** are 25 mm at level 0 dou
 level 8, every one a divisor of the 64 m world cell, so a scene moved by whole cells moves every key
 by whole cells of its own; **the level** is the smallest whose cell is at least
 `renderer.gi.cell_scale` (0.004) times the distance from the view's eye, about ten pixels at
-3840×2160 and 90°: 25 mm to 6 m, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 1.6 km. **The face** of
+3840×2160 and 90°: 25 mm to 6 m, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 800 m. **The face** of
 the normal's dominant axis (±x, ±y, ±z) is in the key, so a wall's two sides, a floor and the wall
 standing on it never share a cell; the dominant axis rather than the octant because a floor's
 interpolated normals straddle every octant boundary of +y and none of its faces'. The hash's low word
@@ -5607,6 +5607,76 @@ hold compiles one pipeline on one thread (565 s here for the variant with water 
 and a run ended before it exits saves none of it: without the water the cut drew the village
 scene's variant, which the slot's cache already held, and loaded in 70 s.
 
+### R463: two rooms and one key
+
+*Built and drawn 2026-12-28 (RTX 5090): the shader's key is the header's, and of the pictures one mode
+from 6 m was red under a bound since changed, below, and not drawn again under the new one. The leak predicted here for coarser cells is not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
+**The floors either side of a partition can**, and the ceilings, and the walls square to it: they
+face one way, only the partition's thickness parts them, and nothing in the key knows of a room. At
+the default `renderer.gi.cell_scale`, by the surface's distance from the eye:
+
+| Apart by | One key can hold both | The trilinear read reaches over |
+|---|---|---|
+| 0.1 m | past 25 m | past 12.5 m |
+| 0.2 m | past 50 m | past 25 m |
+| 0.3 m | past 50 m | past 50 m |
+| 2.6 m, two floors one over the other | past 400 m | past 400 m |
+
+A young cell is read from the three coarser levels too, and those reach over 0.1 and 0.2 m at any
+distance and over 0.3 m past 6.25 m. **Both rooms must be seen**: a surface no eye has met in 240
+frames has no cell, so a closed lit room gives nothing. A lamp reaches a cell only at a bounce's hit
+([`renderer.lights.hits`](#what-a-traced-hit-is-lit-by), off by default); the sun's light in one of
+the rooms would cross the same way.
+
+**What holds it.** The table: `gi cache key: a partition's two sides are apart, ...`
+(`domain/gfx/tests/gi_cache_key_tests.cpp`, no device), which reads `gi_cache.h`; the shader's key is
+held to that header by value (`gi key probe: ...`). The picture:
+`gi leak: ...` (`systems/renderer/tests/gi_leak_tests.cpp`), a lamp-lit room, one beside it behind 0.32 m and one above, in every mode,
+the lamp's light in the dark rooms held to the reference path tracer's at two seeds:
+from 6 m, and in a closed room under cells wider than the wall, where the
+reading says none crosses. It draws with `renderer.gi.cache_mib` at 1024 and `renderer.gi.young_rays`
+off, since it compares two pictures and R500 is open. Each drawn case first requires, by name, the
+cache level its surfaces stand at under the cell scale the renderer resolved. **What no case holds
+yet**: at 70 m (one 40 cm cell over the partition) and 450 m (one 3.2 m cell over all three floors)
+it says some does, with the hits lit and shadowed; those two pictures, under the same bound, close
+R487, which mends the key or the read. Off, the sky alone and the bounce without lamps bring none of the lamp's light to any cell.
+`unshadowed` lights hits through walls by its definition, and there the case asks that the light be
+seen.
+
+**The guided mode's bound, and what it no longer holds** (2026-12-28). Under the bound on one pixel the
+mode with the measured read, the memory and the guide was red from 6 m: a dark room's mean within its
+allowance (2.4e-6 of 1.0e-4 beside, -5.1e-7 of 7.3e-5 above), its worst pixel 13.6 and 45.6 times past
+its own; every other mode was green. It is not the lamp's light. The code offers that no way across:
+every surface there is at level 0, the read's widest cell is 0.2 m against 0.32 m of wall, and the
+guide holds shares by direction and no light. What the guide takes away is the *pairing*: it draws a
+direction from what its cell learned, so one unit's change in a sum sends a later ray elsewhere, and
+the picture with the lamp and the one without are no pair pixel by pixel. Measured the same day (RTX
+5090), with the lamp drawn down again and at twice its light:
+
+- **Two draws of one lamp differ in 0 pixels**, in all three dark rooms: only the lamp's strength parts
+  the pictures.
+- **At both red pixels the second step goes the other way**: it takes back a third of the first beside
+  (+0.00097 then -0.00030) and all of it above (+0.00164 then -0.00163), where the light reads 0.028656
+  with the lamp down, 0.028656 down again, 0.0302938 lit and 0.0286611 at twice the lamp. A lamp's light
+  would step up twice alike.
+- **The two steps' likeness is -0.34 beside and -0.54 above**, pixel by pixel over the room. Three
+  pictures drawn apart from each other give -0.5; light gives nearly +1.
+
+So in that mode the same allowance is held over every block of 16 by 16 pixels, the block's light
+summed with its sign, by both steps of the lamp; the mean's bound stays in every mode and the pixel's
+in every other. No number is wider than before; the measure is weaker for a single pixel. **It no
+longer holds a pixel alone, nor a thin line of light.** Where the reference finds nothing a pixel's
+allowance is 5/4096 of its light, 0.12 %. A pixel alone in a whole block may be up to 256 times past
+that, 31 % brighter, where the block's pixels are alike; one darker than the rest of its block may be
+further past (about 520 times, 65 % brighter, for one like the red pixel above in a block at that
+room's mean). A line one pixel wide puts 16 pixels in each whole block it runs straight across, so
+among pixels alike each may be up to 16 times past, 2 % brighter, and the line as long as the room. The
+mean stops none of these: where every block is within its allowance, the room is too. Nor does a block
+stop a patch over the corner of four as soon as one inside it (it may be up to four times the size),
+and noise of the other sign in a block is taken off a leak's light. A measure
+sharp to a pixel is R578, and until it closes the guide does not become a default. What first parts
+the pictures is not known.
+
 ## The sun's day
 
 *A scene that names a sky takes its sun, its moon and its sky from it instead, on the world's clock ([The sky](#the-sky)); everything in this section is the stand-in's, which every other scene still draws, to the bit.*
@@ -6613,7 +6683,7 @@ The `sky_is_clear` path is also why the reference's background is now written fr
 
 ## Capture channels, and the id encoding
 
-`CaptureChannels` asks for any of four, and `CapturedFrame` carries what came back.
+`CaptureChannels` asks for any of these, and `CapturedFrame` carries what came back.
 
 | Channel | Form | Notes |
 |---|---|---|
@@ -6621,16 +6691,24 @@ The `sky_is_clear` path is also why the reference's background is now written fr
 | `ids` | three `u32` per pixel | instance, cluster, triangle; `0xFFFFFFFF` in all three where the scene did not cover the pixel |
 | `depth` | `f32` per pixel | reversed-Z clip depth, 0 where nothing covered it, plus the covered range as `depth_min`/`depth_max` |
 | `normals` | RGB8 | the world normal encoded `n * 0.5 + 0.5` |
+| `depth_m` | `f32` per pixel | metres along the view's axis; +infinity where nothing covered it (T242) |
+| `position_from_eye` | three `f32` per pixel | the point under the pixel from the frame's eye, along the world's axes, in metres; +infinity in all three where nothing covered it (T242) |
 
 A capture is always in the **target's** pixels, whatever the layout: the walk is per view, a pixel inside a view's rectangle reads that view's region of the visibility buffer, a pixel no view covers is empty, and a Panini view's pixels go through the same map the resolve used (`panini_source_pixel`, the CPU mirror of the shader's), so an id names what is under that pixel of the picture rather than of the source.
 
 **The id channel is the plan's entity-ID buffer** ([04 §4.2](../plan/04-renderer.md#42-frame-architecture), [10 §10.2](../plan/10-roadmap-risks.md#102-phases) Phase 1), and it is resolved rather than raw on purpose. The visibility buffer holds `depth << 32 | (pair << 8 | triangle)`, where `pair` is the scene's (instance, cluster) pair index ([gfx](gfx.md), "The tie rule"; it was the frame's visible-list entry until 2026-09-24, which a capture had to read the list back to decode). A capture decodes it with the scene alone — `GpuScene::pair_cluster`, a binary search over the instances' `first_pair` and the mesh's `first_cluster`, the inverse of the cull pass's arithmetic — and writes the (instance, cluster, triangle). That is the number an agent can act on ("which instance is under this pixel"), and it is stable across rasterizers, runs, frames and LOD cuts. The no-cull case, where the list is null and the rasterizers draw instance 0's clusters in index order, names cluster *i* as pair *i* and decodes it that way.
 
-`--raster direct` writes no visibility buffer — it draws mesh shaders straight to color with a depth buffer — so asking it for `ids` or `depth` is an **error with a message**, not a buffer of nothing.
+`--raster direct` writes no visibility buffer — it draws mesh shaders straight to color with a depth buffer — so asking it for `ids`, `depth` or either measured channel is an **error with a message**, not a buffer of nothing. On a device without mesh shaders the same request is the vertex path's, and every channel is answered.
 
-`normals` costs a second frame: the normal is what the resolve reconstructs, and only the resolve knows it, so the renderer renders again in the normals view mode and reads the color back. `ids` and `depth` come out of the visibility buffer of the first frame and cost one blocking readback each.
+`normals` costs a second frame: the normal is what the resolve reconstructs, and only the resolve knows it, so the renderer renders again in the normals view mode and reads the color back. The channels of the visibility buffer come out of the first frame's, in one blocking readback between them.
 
-**On disk** (`write_capture`, which engine-host calls and the module's tests check) the channels are `<base>.png`, `<base>.ids.bin` + `<base>.ids.json`, `<base>.depth.png`, and `<base>.normals.png`. The id buffer is a raw little-endian `u32` array with a JSON header beside it rather than an image, because it is data to be indexed (`(y * width + x) * 3`) and any lossy or reordered image form would make a pixel's instance number unreadable:
+**The channels a tool measures with** (T242). `depth_m` and `position_from_eye` are worked out on the CPU, at the readback, from the depth the visibility word holds and the view it was drawn through (`seen_point`, `view_set.h`): no pass, no shader and no buffer is added, and a capture that asks for neither does nothing new. The projection has no far plane, so depth is `znear / w` and `w` is the distance **along the view's axis**, not along the pixel's ray; for the length of the ray take the length of `position_from_eye`. In a surround each pixel's `depth_m` is along its own monitor's axis, while the points are in one frame whichever monitor they are seen in. The point is where the pixel's own ray, the sub-pixel offset in it, reaches that distance.
+
+*What they see* is the visibility buffer, as `ids` and `depth` do. A water's mesh is its surface and not its bed; the open sea's plane past its outline ([water](water.md#to-the-horizon)) and whatever a [frame pass](#frame-passes) or the overlay draws are not in it, so there the number is what stands behind, or infinity. `--raster sw` by itself leaves out a triangle whose box is over 64×64 pixels in area, in the picture and in every channel: measure with another mode.
+
+*The position is relative and the eye is beside it.* The card holds no absolute position ([ADR-0053](../adr/0053-world-positions-are-f64-and-the-gpu-sees-none.md)) and a float 400 km out steps by 3 cm, so the point stays an `f32` offset from the eye and `CapturedFrame::eye` is the camera's position in `f64`, which every capture carries: a world position is their sum, taken in `f64`. *Nothing is infinity*, because zero would be the eye and any other number a wall. *How good it is* is the rasterizers' own: they snap a triangle's corners to a part of a pixel, so on a surface seen edge-on a millimetre is not to be had, and `measured_capture_tests.cpp` holds every rasterizer and the ray path to 2 mm of a wall whose faces are known, 419 km from the origin and up to 13 m from the eye. Where those faces stand from the camera, and how many pixels can be judged by them, is measured from the scene's own data by a case that needs no device, and the case that draws requires it before it judges anything. `read_last_frame` reads both as it reads the ids, but refuses them once `update_views` or a resize has moved the views past the frame, since a depth is metres only through its own projection.
+
+**On disk** (`write_capture`, which engine-host calls and the module's tests check) the channels are `<base>.png`, `<base>.ids.bin` + `<base>.ids.json`, `<base>.depth.png`, `<base>.normals.png`, and `<base>.depth_m.bin` and `<base>.position_from_eye.bin` with a `.json` each. The id buffer is a raw little-endian `u32` array with a JSON header beside it rather than an image, because it is data to be indexed (`(y * width + x) * 3`) and any lossy or reordered image form would make a pixel's instance number unreadable:
 
 ```json
 {"format":"engine.renderer.ids.v1","file":"shot.ids.bin","width":400,"height":300,
@@ -6639,7 +6717,16 @@ A capture is always in the **target's** pixels, whatever the layout: the walk is
  "empty":4294967295,"covered":47213}
 ```
 
-Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because the engine's own encoder writes 8 bits per channel and a depth channel is looked at far more often than it is measured — a measurement takes the ids beside it or the `f32` array in `CapturedFrame`. Adding a 16-bit path to `foundation/image` is the obvious next step if that stops being true.
+Depth is an 8-bit gray PNG normalized over the frame's own covered range (black is both "not covered" and the far end), because it is there to be looked at; a measurement takes `depth_m`. The measured channels are raw little-endian `f32`, rows from the top and no padding, `words_per_pixel` of them a pixel (1 and 3), so pixel (x, y) begins at word `(y * width + x) * words_per_pixel`; +infinity is the bits `0x7F800000`:
+
+```json
+{"format":"engine.renderer.position_from_eye.v1","file":"shot.position_from_eye.bin","width":400,
+ "height":300,"type":"f32","byte_order":"little","words_per_pixel":3,"channels":["x","y","z"],
+ "order":"row_major_top_first","unit":"m","measure":"from the eye along the world's axes",
+ "empty":"+infinity","covered":47213,"eye":[419072.125,9.5,-14.0625]}
+```
+
+The `eye` is written to seventeen digits, which read back to the same `f64`, so the two files place a pixel in the world by themselves. The header is told by its `format`, like the ids', and is no schema type; nothing in the engine reads either file, and the cases read them back to the bit. Not an EXR: the engine's writes and reads half floats, which step by a quarter of a metre at 300 m, and a float form of it would be a second one for this caller alone, where any tool reads a plain array.
 
 ## The frame capture
 
@@ -9238,7 +9325,7 @@ What stays a host's: where the world's tiles come from (engine-view's world ring
 - `systems/renderer/page_pool.h` — `PagePoolPlan`, `plan_page_pool`, `pool_payload_bytes`: a streamed scene's slots and bytes from its page table and budget, no device.
 - `systems/renderer/page_source.h` — `k_page_loads`, `k_page_reads`, `PageSource` (the interface the streamer reads pages through), `FilePageSource`, `attach_page_source`, `paged_stream_bytes`: where a streamed page's bytes come from, and the call that releases the host streams once they come from a file.
 - `systems/renderer/scene_renderer.h` — `GpuMemory`, `ViewStats`, `FrameStats` (including `instances`, `pairs`, `hole_pairs`, `table_slots`, `table_pairs`, `gpu_tables`, `gpu_pair_expand`, `terrain_upload_bytes` and `gpu_terrain_upload`), `TileStats`, `RtStats`, `Stats` (including `last`, `folded`, `rt` and `tiles`), `FrameDesc` (including `rt_complete`, `world_time_s` and `sky_time_s`), `SceneRenderer` (including `sample_gpu_memory`, `views()`, `scene()` and `set_dynamic_instances`, by blocks).
-- `systems/renderer/capture.h` — `CaptureChannels`, `CapturedFrame`, `CaptureFiles`, `write_capture`, `id_buffer_header`, `k_no_id`, `k_id_words`.
+- `systems/renderer/capture.h` — `CaptureChannels`, `CapturedFrame`, `CaptureFiles`, `write_capture`, `id_buffer_header`, `depth_m_header`, `position_from_eye_header`, `k_no_id`, `k_id_words`, `k_no_surface_m`.
 - `systems/renderer/overlay.h` — `OverlayVertex`, `OverlayCommand`, `OverlayDrawData`, `OverlayDrawParams` (mirrors `shaders/overlay.slang`), `OverlayPass` ([The overlay](#the-overlay)). `scene_renderer.h` adds `FrameDesc::overlay`, `SceneRenderer::overlay`, `remove_overlay_texture`, `read_last_frame` ([Picking](#picking)) and `move_instances` ([Moving an instance](#moving-an-instance)); `gpu_scene.h` adds `GpuScene::place_instances`.
 - `systems/renderer/lighting.h` — `FrameLighting`, `frame_lighting`, `LightingOptions` (including `sun_intensity`), `lighting_options` (with the frame's `sky_time_s`), `sun_direction`, and the sun's day: `SunArc`, `sun_arc`, `sun_on_arc`, `sun_intensity`, `sun_rate_tunable`, `k_default_sun_arc_tilt_deg`, `k_sun_day_s`, `k_sun_twilight_deg` ([The sun's day](#the-suns-day)); `k_frame_lights`: the sun (where `RenderSettings` or the `renderer.sun.*` tunables start it, and its day takes it), the sky, the two point lights (standing still unless `orbit_lights`) and the ray bias, in one place because the resolve and the reference have to agree about them.
 - `systems/renderer/shadow_cascades.h` — `ShadowFit`, `ShadowCascades`, `fit_shadow_cascades`, `shadow_map_params`, `k_shadow_bias_texels`, `k_shadow_max_slope`, `k_shadow_normal_offset_texels`, `k_shadow_near_ratio`: the sun's cascades fit to a frame's camera and layout, on the CPU (see [Cascaded shadow maps](#cascaded-shadow-maps)). The settings' `ShadowMode::Cascaded`, `k_default_shadow_cascades`, `k_default_shadow_map`, `k_max_shadow_map` and `resolved_shadow_name` are in `settings.h`.

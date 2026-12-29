@@ -42,7 +42,8 @@ TestProfile judge_test_profile(std::string_view profile, std::string_view test_r
                                std::string_view scratch_root, bool run_exists);
 
 // The requirement rows a profile reports absent: `baseline` the mesh shader, `titanxp` the TITAN
-// Xp's absences, anything else a comma-separated list of rows — the renderer tests' table.
+// Xp's absences, anything else a comma-separated list of rows. The one table: a test or a bench
+// that wants a tier's rows asks here for them (docs/ci/test-device-profile.md).
 DeviceOverrides test_profile_overrides(std::string_view profile);
 
 // The overrides this process's device opens with: the profile's when it is honoured, none

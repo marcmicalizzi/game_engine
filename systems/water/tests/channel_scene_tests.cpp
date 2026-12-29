@@ -18,6 +18,7 @@
 #include <systems/water/channel.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <cmath>
@@ -62,7 +63,7 @@ constexpr const char* k_brook = R"([{"name": "brook",
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -198,7 +199,7 @@ TEST_CASE("water channel: the channel moves with the world's clock, and nothing 
   REQUIRE(write_channel_scene(path, k_brook));
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   const f64 times[3] = {10.0, 10.0, 11.5};
   ChannelShot shots[3];
   shoot_channel(device, path, tmp.file("ddc"), times, 3, shots);
@@ -408,7 +409,7 @@ TEST_CASE("water channel: a fall's foot in the pool is whiter than the pool's wa
   REQUIRE(write_plunge_scene(path));
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   ChannelShot with;
   ChannelShot without;
   shoot_plunge(device, path, tmp.file("ddc"), true, with);
@@ -477,7 +478,7 @@ TEST_CASE("water channel: nothing on the channel repeats a period later") {
   REQUIRE(write_channel_scene(path, k_brook));
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   // One flow-phase period apart (8 s): S96's ripples drew the same bytes; the flow map's copies
   // restart at a new place every cycle, so the channel's picture is a different one. What moves
   // is compared, not the picture, whose still part (the banks' shallows, the sky's gradient) is

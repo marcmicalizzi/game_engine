@@ -18,6 +18,7 @@
 #include <systems/water/channel.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #if __has_include(<shaders/clast_probe.spv.h>)
 #include <shaders/clast_probe.spv.h>
 #endif
@@ -335,7 +336,7 @@ TEST_CASE("water channel flume: the shader's wave is its double mirror's, and of
 #if __has_include(<shaders/clast_probe.spv.h>)
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }

@@ -15,7 +15,7 @@ Twenty-four exits, as of `main` on 2026-11-18 with the batch of that day's branc
 | # | Exit | What leaves | Known today | ADR-0033 asks | Here |
 |---|---|---|---|---|---|
 | 1 | `render.capture`, `color` | a PNG under a writable root, or kept in memory | nothing | built restricted for the view; the policy in the capture's provenance (decisions 2, 4) | instantiation, provenance |
-| 2 | `render.capture`, `ids`, `depth`, `normals` | three more files, and the ids header | nothing | diagnostics obey the colour's policy (decision 5) | instantiation |
+| 2 | `render.capture`, `ids`, `depth`, `normals`, `depth_m`, `position_from_eye` | a file each, and a header beside the ids and each of the last two (T242) | nothing | diagnostics obey the colour's policy (decision 5) | instantiation |
 | 3 | `render.capture` with `integrator: reference` | the path tracer's picture of the same scene | nothing | as 1 | instantiation |
 | 4 | `GET /capture/<id>[/ids]` on the listener | a kept capture, to any connection that authenticated and knows the id | nothing; served whoever made it | a capture is seen under the viewer's policy (decision 4) | refusals |
 | 5 | the browser shell's viewport | a stream of kept captures (4) | nothing | as 4 | refusals |

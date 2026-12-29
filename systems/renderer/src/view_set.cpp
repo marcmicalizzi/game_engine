@@ -271,6 +271,35 @@ bool panini_source_pixel(const ViewSet& set, const View& view, u32 x, u32 y, u32
   return source_x < view.source_width && source_y < view.source_height;
 }
 
+SeenPoint seen_point(const View& view, u32 x, u32 y, f32 depth) noexcept {
+  // The pixel's centre in clip space, as ray_visibility.slang and the rasterizers' viewport have
+  // it; the frame's sub-pixel offset is in `clip_to_ray` already.
+  const f64 ndc_x = (static_cast<f64>(x) + 0.5) / static_cast<f64>(view.source_width) * 2.0 - 1.0;
+  const f64 ndc_y = 1.0 - (static_cast<f64>(y) + 0.5) / static_cast<f64>(view.source_height) * 2.0;
+  // `clip_to_ray * (ndc, 0, 1)`: depth 0 is the point at infinity, so xyz is the direction
+  // (view_ray.slang), of no particular length.
+  const auto ray = [&](usize row) noexcept {
+    return static_cast<f64>(view.clip_to_ray.at(row, 0)) * ndc_x +
+           static_cast<f64>(view.clip_to_ray.at(row, 1)) * ndc_y +
+           static_cast<f64>(view.clip_to_ray.at(row, 3));
+  };
+  const f64 rx = ray(0);
+  const f64 ry = ray(1);
+  const f64 rz = ray(2);
+  // Row 2 of the view-projection is (0, 0, 0, znear) and row 3 the view's axis with no constant:
+  // the projection has no far plane and the eye is the origin. A shear for the offset touches
+  // neither.
+  const f64 w = static_cast<f64>(view.view_proj.at(2, 3)) / static_cast<f64>(depth);
+  const f64 along = static_cast<f64>(view.view_proj.at(3, 0)) * rx +
+                    static_cast<f64>(view.view_proj.at(3, 1)) * ry +
+                    static_cast<f64>(view.view_proj.at(3, 2)) * rz;
+  const f64 reach = w / along;
+  SeenPoint out;
+  out.depth_m = static_cast<f32>(w);
+  out.from_eye = narrow(DVec3{rx * reach, ry * reach, rz * reach});
+  return out;
+}
+
 Vec3 camera_forward(const Camera& camera) noexcept {
   const DVec3 d = camera.target - camera.position;
   const f64 n = length(d);
@@ -295,6 +324,7 @@ void ViewSet::update(const Camera& camera, f32 offset_x, f32 offset_y) noexcept 
       camera.fov_y < 3.14159265f) {
     lay_out_surround(camera.fov_y);
   }
+  eye_ = camera.position;
   const Vec3 forward = camera_forward(camera);
   Vec3 right = normalize(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
   Vec3 up = cross(right, forward);

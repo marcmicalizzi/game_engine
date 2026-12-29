@@ -1068,6 +1068,7 @@ class SceneRenderer {
   // view and changes nothing about the frame.
   const ViewSet& update_views(const Camera& camera) noexcept {
     views_.update(camera);
+    views_ahead_ = true;
     return views_;
   }
   const Stats& stats() const noexcept { return stats_; }
@@ -1313,6 +1314,9 @@ class SceneRenderer {
   // draws them): that frame's picture as `capture` would read it after drawing it, with no frame
   // drawn — which is how a replay's marker and `--capture-every` read their frame without feeding
   // the history a second draw. The normals are never read: they are a frame of their own.
+  // **`depth_m` and `position_from_eye`** (T242) as `ids` and `depth`, but refused once
+  // `update_views` or a resize has moved the views past the frame: a depth is metres only through
+  // the projection it was drawn with.
   bool read_last_frame(const CaptureChannels& channels, CapturedFrame& out,
                        std::string* error = nullptr);
 
@@ -2167,6 +2171,10 @@ class SceneRenderer {
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
+  // `views_` is not the last frame's any more: `update_views` or a resize came after it. The
+  // measured channels read a depth through the views it was drawn with, so they are refused (T242).
+  bool views_ahead_ = false;
+  WorldPos last_eye_{};  // the eye of the frame last accepted, wherever `views_` stands now
   FoldListener fold_listener_ = nullptr;  // set_fold_listener (T378)
   void* fold_context_ = nullptr;
   FrameSky frame_sky_;

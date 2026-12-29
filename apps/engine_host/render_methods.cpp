@@ -1069,8 +1069,14 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
         channels.depth = true;
       } else if (name == "normals") {
         channels.normals = true;
+      } else if (name == "depth_m") {
+        channels.depth_m = true;
+      } else if (name == "position_from_eye") {
+        channels.position_from_eye = true;
       } else {
-        error = invalid("channels take color, ids, depth, or normals; got '" + name + "'");
+        error = invalid(
+            "channels take color, ids, depth, normals, depth_m, or position_from_eye; got '" +
+            name + "'");
         return false;
       }
     }
@@ -1131,6 +1137,7 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
     shot.width = picture.width;
     shot.height = picture.height;
     shot.color = std::move(picture.color);
+    shot.eye = frame.camera.position;
     out.integrator = "reference";
     out.samples = picture.samples;
     out.trace_ms = picture.trace_ms;
@@ -1191,6 +1198,7 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   out.covered = shot.covered;
   out.depth_min = shot.depth_min;
   out.depth_max = shot.depth_max;
+  out.eye = shot.eye;
   if (!files.color.empty()) out.files.insert_or_assign("color", file_uri(files.color));
   if (!files.ids.empty()) {
     out.files.insert_or_assign("ids", file_uri(files.ids));
@@ -1199,6 +1207,15 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   }
   if (!files.depth.empty()) out.files.insert_or_assign("depth", file_uri(files.depth));
   if (!files.normals.empty()) out.files.insert_or_assign("normals", file_uri(files.normals));
+  if (!files.depth_m.empty()) {
+    out.files.insert_or_assign("depth_m", file_uri(files.depth_m));
+    out.files.insert_or_assign("depth_m_header", file_uri(files.depth_m_header));
+  }
+  if (!files.position_from_eye.empty()) {
+    out.files.insert_or_assign("position_from_eye", file_uri(files.position_from_eye));
+    out.files.insert_or_assign("position_from_eye_header",
+                               file_uri(files.position_from_eye_header));
+  }
   // The named parts the ids show (G225; assets.md, "Named parts"): a census by part, and what a
   // client picks a pixel's part by.
   if (!shot.ids.empty()) {
@@ -2162,7 +2179,7 @@ void add_render_methods(protocol::Dispatcher& d) {
                                          protocol::RenderCaptureResult>>(
           "render.capture",
           "Render one frame of a loaded scene offscreen and write the asked-for channels (color, "
-          "ids, depth, normals) as files."),
+          "ids, depth, normals, depth_m, position_from_eye) as files."),
       &capture_leaves_files));
   d.add(protocol::read_only(protocol::method<
                             protocol::RenderBenchmarkParams, protocol::RenderBenchmarkResult,

@@ -870,6 +870,71 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   $root = New-Fixture
   Set-FixtureFile $root 'apps/engine_view/game_props.cpp' "void show(scene::Scene const& shown);`nbool GameProps::from_json(const JsonValue& root, std::string& error);`n"
   Test-That 'a scene::Scene const& parameter names no const, and from_json(const is not a read' { (Invoke-Lint $root).Code -eq 0 }
+
+  # `test-device-profile` (T317; docs/ci/test-device-profile.md): a test's device opens as the run's
+  # profile asks. Each way a case gives it passes: the shared header, gfx's own with options of the
+  # case's, the renderer's, overrides assigned by hand or in the braces, a tier named by the table.
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "gfx::Device device;`nif (!test::open_device(device, error)) return;`n"
+  Set-FixtureFile $root 'domain/gfx/tests/cache_tests.cpp' "gfx::Device device;`ngfx::DeviceOptions options;`noptions.pipeline_cache_dir = dir;`nif (!gfx_test::open_device(device, options)) return;`n"
+  Set-FixtureFile $root 'systems/renderer/tests/tie_tests.cpp' "gfx::Device device;`ngfx::DeviceOptions options = renderer_test::device_options();`nREQUIRE(device.create(options, &error));`n"
+  Set-FixtureFile $root 'systems/nets/tests/draw_tests.cpp' "gfx::DeviceOptions options;`noptions.overrides = gfx::test_device_overrides();`ngfx::DeviceOptions titan;`ntitan.overrides = gfx::test_profile_overrides(`"titanxp`");`nauto o = gfx::DeviceOptions{.overrides = gfx::test_device_overrides()};`n"
+  Test-That 'a device opened with the run''s profile, each way a case gives it, passes' { (Invoke-Lint $root).Code -eq 0 }
+
+  # What is not a test's device: a comment, a default read, a function that returns options, a bench
+  # and engine code.
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "// device.create(gfx::DeviceOptions{}, &error) was the old way`nCHECK_FALSE(gfx::DeviceOptions{}.validation);`ngfx::DeviceOptions tier() { return renderer_test::device_options(); }`nconst auto f = [] () -> gfx::DeviceOptions { return tier(); };`n"
+  Set-FixtureFile $root 'systems/scatter/bench/scene_bench.cpp' "bool ok = device.create(gfx::DeviceOptions{}, &error);`n"
+  Set-FixtureFile $root 'apps/engine_view/device.cpp' "gfx::DeviceOptions options;`nbool ok = device.create(options, &error);`n"
+  Test-That 'a comment, a default''s read, a function''s result, a bench and engine code are not reported' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "gfx::Device device;`nif (!device.create(gfx::DeviceOptions{}, &error)) return;`n"
+  Test-Reports 'a device opened with empty options is reported with its file and line' $root 'systems/scatter/tests/scene_tests.cpp:2: [test-device-profile]'
+  Test-Reports 'and the message names the way to open one' $root 'test::open_device (<test_gpu_device.h>)'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/gpu.h' "bool traces(const gfx::DeviceOptions& options = {});`n"
+  Test-Reports 'an empty default argument is reported' $root 'systems/scatter/tests/gpu.h:1: [test-device-profile]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "gfx::Device probe;`nREQUIRE(probe.create(`n    {}, &error));`n"
+  Test-Reports 'a create from bare braces, broken after its parenthesis, is reported at its first line' $root 'systems/scatter/tests/scene_tests.cpp:2: [test-device-profile]'
+
+  # The profile given to one case's `options` is not the next case's of the same name.
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "gfx::DeviceOptions options;`noptions.overrides = gfx::test_device_overrides();`nREQUIRE(a.create(options, &error));`ngfx::DeviceOptions options;`noptions.overrides.absent.push_back(`"geometryShader`");`nREQUIRE(b.create(options, &error));`n"
+  Test-Reports 'options declared bare and never given the profile are reported at their declaration' $root 'systems/scatter/tests/scene_tests.cpp:4: [test-device-profile]'
+  Test-That 'and the case before, which gave its own, is not' { -not (Invoke-Lint $root).Out.Contains('scene_tests.cpp:1: [test-device-profile]') }
+
+  $root = New-Fixture
+  # The markers stand below the first five lines, where one would opt the whole file out.
+  $below = "#include <a.h>`n#include <b.h>`n#include <c.h>`n#include <d.h>`n#include <e.h>`n"
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "// engine-lint: allow-test-device-profile the refraction ray is the case's subject`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`n")
+  Test-That 'an allow-test-device-profile marker with its reason on the line above opts a case out' { (Invoke-Lint $root).Code -eq 0 }
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "REQUIRE(probe.create(gfx::DeviceOptions{}, &error));  // engine-lint: allow-test-device-profile asks the card itself`n")
+  Test-That 'and one on the line itself' { (Invoke-Lint $root).Code -eq 0 }
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' ($below + "// engine-lint: allow-test-device-profile the refraction ray is the case's subject`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`nREQUIRE(probe.create(gfx::DeviceOptions{}, &error));`n")
+  Test-Reports 'and neither covers the line after' $root 'systems/scatter/tests/scene_tests.cpp:8: [test-device-profile]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "// The device's own report.`n// engine-lint: allow-test-device-profile the cases are about the device`n`n`n`n`ngfx::DeviceOptions options;`n"
+  Test-That 'the marker in a file''s first five lines opts the file out' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/scatter/tests/scene_tests.cpp' "gfx::Device device;`n// engine-lint: allow-test-device-profile`nREQUIRE(device.create(gfx::DeviceOptions{}, &error));`n"
+  Test-Reports 'an allow-test-device-profile marker with no reason is reported' $root 'systems/scatter/tests/scene_tests.cpp:3: [test-device-profile] an allow-test-device-profile marker says why'
+
+  # A file on the rule's Pending list is reported and does not fail; once mended, its entry is refused.
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/water/tests/channel_relief_tests.cpp' "REQUIRE(device.create(gfx::DeviceOptions{}, &error));`n"
+  Test-That 'a file on the Pending list is reported and does not fail the lint' {
+    $r = Invoke-Lint $root
+    $r.Code -eq 0 -and $r.Out.Contains('systems/water/tests/channel_relief_tests.cpp:1: [test-device-profile]')
+  }
+  Set-FixtureFile $root 'systems/water/tests/channel_relief_tests.cpp' "REQUIRE(device.create(renderer_test::device_options(), &error));`n"
+  Test-Reports 'a Pending entry whose file is mended is refused' $root 'systems/water/tests/channel_relief_tests.cpp: [test-device-profile] is on the rule''s Pending list and the rule finds nothing in it any more'
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

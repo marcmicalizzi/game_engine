@@ -1055,7 +1055,13 @@ struct RenderCaptureParams @version(4) {
   width: u32 = 1280
   height: u32 = 720
   /// Any of "color", "ids", "depth", "normals"; empty means ["color"]. `ids` and `depth` come
-  /// out of the visibility buffer, which `"raster":"direct"` does not write.
+  /// out of the visibility buffer, which `"raster":"direct"` does not write. And the two a tool
+  /// measures with (roadmap T242), out of the same buffer: "depth_m", the distance in metres along
+  /// the view's axis (not along the pixel's ray), one f32 a pixel; and "position_from_eye", the
+  /// point under the pixel less the result's `eye`, along the world's axes, three f32. Raw
+  /// little-endian files with a JSON header each; +infinity where the scene covers nothing. A
+  /// channel's name is a value and not a field, so a new one is no version of this type: a host
+  /// older than a name refuses it by name.
   channels: string[]
   /// Directory the files go in, created when absent.
   out_dir: string
@@ -1082,7 +1088,7 @@ struct RenderCaptureParams @version(4) {
   /// Keep the colour PNG and the id buffer in the host's memory, under `RenderCaptureResult.capture`,
   /// for a client of the host's listener to fetch (`GET /capture/<id>`, docs/subsystems/net.md)
   /// without a file path. The host keeps the last eight. With an empty `out_dir` nothing is written
-  /// to disk.
+  /// to disk, so the other channels, which are files, need one.
   keep: bool = false @since(4)
 }
 
@@ -1252,7 +1258,7 @@ struct RenderCapturePart @version(1) {
   clusters: u32[]
 }
 
-struct RenderCaptureResult @version(4) {
+struct RenderCaptureResult @version(5) @additive(5) {
   width: u32 = 0
   height: u32 = 0
   /// Pixels the scene covered. Zero for a reference capture, which has no visibility buffer to
@@ -1261,7 +1267,8 @@ struct RenderCaptureResult @version(4) {
   /// The covered depth range the depth PNG is normalized over (reversed-Z clip depth).
   depth_min: f32 = 0
   depth_max: f32 = 0
-  /// Channel name to file URI: "color", "ids", "ids_header", "depth", "normals".
+  /// Channel name to file URI: "color", "ids", "ids_header", "depth", "normals", "depth_m",
+  /// "depth_m_header", "position_from_eye", "position_from_eye_header".
   files: map<string, string>
   /// The id buffer's header, so a client that has the bytes needs no second read.
   ids_header: string
@@ -1285,6 +1292,10 @@ struct RenderCaptureResult @version(4) {
   /// With the `ids` channel: the named parts the frame shows, by instance and part (see
   /// `RenderCapturePart`); empty for a scene whose meshes name none.
   parts: RenderCapturePart[] @since(4)
+  /// The world position the frame was drawn from, in f64 (roadmap T242): `camera.position`, said
+  /// again as what a `position_from_eye` is added to. The point under a pixel is `eye` plus its
+  /// three floats, added in f64.
+  eye: worldpos @since(5) @unit(m)
 }
 
 /// Parameters of `render.benchmark`. Without `camera_path` the camera is held still for every

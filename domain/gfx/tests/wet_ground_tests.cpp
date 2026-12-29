@@ -3,6 +3,7 @@
 // over albedo x saturation x porosity x film; s = 0 the dry sample's bits; the roughness curve
 // monotone and bounded; the fringe's curve.
 
+#include "raster_path.h"
 #include "wet_reference.h"
 
 #include <core/math/math.h>
@@ -24,10 +25,7 @@ namespace wr = engine::gfx::wet_reference;
 TEST_CASE("gfx: the wet ground's response agrees with its double reference") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);
@@ -321,10 +319,7 @@ TEST_CASE("gfx: the bed's shade is one where only the water over it changes") {
 TEST_CASE("gfx: the wet ground's top agrees with its double reference") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);

@@ -8,6 +8,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -56,7 +57,7 @@ std::string swash_scene(f32 wind, f32 wet_m, bool open) {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -125,11 +126,7 @@ u32 luma(const CapturedFrame& f, u32 p) {
 // TITAN-Xp-like case has the same rows): the vertex path and the cascaded shadow maps.
 gfx::DeviceOptions titan_xp_like() {
   gfx::DeviceOptions options;
-  for (const char* row :
-       {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-        "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
-    options.overrides.absent.push_back(row);
-  }
+  options.overrides = gfx::test_profile_overrides("titanxp");
   return options;
 }
 
@@ -357,7 +354,7 @@ TEST_CASE("water swash: a sea that comes in at an angle is a function of the clo
   const test::TempDir tmp("water_bay");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   BayShots sea, swell;
   shoot_bay(device, tmp, "sea", "", sea);
   shoot_bay(device, tmp, "swell",
@@ -716,11 +713,11 @@ TEST_CASE("water swash: the sheet on the sand is one surface across the mesh's e
   {
     gfx::Device probe;
     std::string error;
-    REQUIRE_MESSAGE(probe.create(gfx::DeviceOptions{}, &error), error);
+    REQUIRE_MESSAGE(probe.create(renderer_test::device_options(), &error), error);
     traced = probe.features().ray_query;
     probe.destroy();
   }
-  check_sheet(gfx::DeviceOptions{}, "this GPU");
+  check_sheet(renderer_test::device_options(), "this GPU");
   if (traced) check_sheet(titan_xp_like(), "the TITAN Xp's absences");
 }
 

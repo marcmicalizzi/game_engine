@@ -1,5 +1,6 @@
 #include "device_waits.h"
 #include "pipeline_recorder.h"
+#include "validation.h"
 #include "volk_instance.h"
 
 #include <core/base/assert.h>
@@ -55,8 +56,6 @@ namespace {
 ENGINE_LOG_CATEGORY_DEFINE(log_device, "gfx.device");
 ENGINE_LOG_CATEGORY_DEFINE(log_validation, "gfx.validation");
 
-constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
-
 struct ExtensionSet {
   Vector<VkExtensionProperties> available;
   Vector<const char*> enabled;
@@ -86,17 +85,42 @@ bool has_layer(const char* name) {
   return false;
 }
 
+// Whether an installed layer brings the instance extension `extension` itself. The loader's own
+// list (a null layer name) does not show what a layer brings.
+bool layer_offers(const char* layer, const char* extension) {
+  u32 count = 0;
+  vkEnumerateInstanceExtensionProperties(layer, &count, nullptr);
+  Vector<VkExtensionProperties> offered(count);
+  vkEnumerateInstanceExtensionProperties(layer, &count, offered.data());
+  for (const VkExtensionProperties& e : offered) {
+    if (std::strcmp(e.extensionName, extension) == 0) return true;
+  }
+  return false;
+}
+
+detail::MessageSeverity severity_of(VkDebugUtilsMessageSeverityFlagBitsEXT severity) noexcept {
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0)
+    return detail::MessageSeverity::error;
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0)
+    return detail::MessageSeverity::warning;
+  return detail::MessageSeverity::other;
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                               VkDebugUtilsMessageTypeFlagsEXT,
                                               const VkDebugUtilsMessengerCallbackDataEXT* data,
-                                              void*) {
+                                              void* user) {
   const std::string_view message = data->pMessage != nullptr ? data->pMessage : "";
   const std::string_view id = data->pMessageIdName != nullptr ? data->pMessageIdName : "";
+  // The device's count (R536), handed over only where the validation layer is active.
+  if (user != nullptr) {
+    static_cast<detail::ValidationCounter*>(user)->note(severity_of(severity), id);
+  }
   if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
     ENGINE_LOG_ERROR(log_validation, "validation error", log::field("id", id),
                      log::field("message", message));
   } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0 &&
-             id != "Loader Message") {
+             id != detail::k_loader_message) {
     ENGINE_LOG_WARN(log_validation, "validation warning", log::field("id", id),
                     log::field("message", message));
   } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0) {
@@ -641,6 +665,9 @@ struct Device::Impl {
   DeviceLostHandler lost_handler = nullptr;
   void* lost_context = nullptr;
   std::atomic<bool> lost{false};
+  // The validation layer's messages (R536). The messenger holds its address, and the instance,
+  // which may still speak while it is destroyed, goes before this does.
+  detail::ValidationCounter validation_messages;
 };
 
 Device::~Device() { destroy(); }
@@ -919,6 +946,22 @@ bool Device::lost() const noexcept {
   return impl_ != nullptr && impl_->lost.load(std::memory_order_acquire);
 }
 
+// The messenger is what counts: a layer with no messenger (DeviceOptions::debug_messenger off, or a
+// loader without debug utils) is active and unheard.
+ValidationMessages Device::validation_messages() const noexcept {
+  if (impl_ == nullptr) return {};
+  ValidationMessages out = impl_->validation_messages.read();
+  out.counted = impl_->features.validation && impl_->handles.messenger != VK_NULL_HANDLE;
+  return out;
+}
+
+ValidationMessages Device::take_validation_messages() noexcept {
+  if (impl_ == nullptr) return {};
+  ValidationMessages out = impl_->validation_messages.take();
+  out.counted = impl_->features.validation && impl_->handles.messenger != VK_NULL_HANDLE;
+  return out;
+}
+
 void Device::report_lost(DeviceLostAt at, u64 value, u64 last_submitted, u64 last_completed,
                          bool simulated) const noexcept {
   if (impl_ == nullptr) return;
@@ -993,15 +1036,27 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   };
 
   // ---- instance ----
-  Vector<const char*> layers;
+  // Nothing is asked of the loader about the layer unless validation is on, nor about what the
+  // layer brings unless its synchronization checks are (validation.h, R536).
+  detail::ValidationOffer offer;
   if (options.validation) {
-    if (has_layer(k_validation_layer)) {
-      layers.push_back(k_validation_layer);
-      impl->features.validation = true;
-    } else {
-      ENGINE_LOG_WARN(log_device,
-                      "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+    offer.layer = has_layer(detail::k_validation_layer);
+    if (offer.layer && options.synchronization_validation) {
+      offer.validation_features =
+          layer_offers(detail::k_validation_layer, detail::k_validation_features_extension);
     }
+  }
+  const detail::ValidationPlan validation =
+      detail::plan_validation(options.validation, options.synchronization_validation, offer);
+  const Vector<const char*>& layers = validation.layers;
+  impl->features.validation = !layers.empty();
+  if (options.validation && layers.empty()) {
+    ENGINE_LOG_WARN(log_device,
+                    "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+  }
+  if (validation.sync == detail::SyncChecks::not_offered) {
+    ENGINE_LOG_WARN(log_device,
+                    "synchronization validation requested but the layer does not offer it");
   }
   u32 instance_extension_count = 0;
   vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
@@ -1032,6 +1087,10 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // instance without it presents exactly as before, sRGB non-linear only.
   h.swapchain_colorspace = options.instance_extension_count > 0 &&
                            instance_extensions.enable_if_available("VK_EXT_swapchain_colorspace");
+  // The layer's own, so not looked for in the loader's list; empty unless its checks are asked for.
+  for (const char* name : validation.extensions) {
+    instance_extensions.enabled.push_back(name);
+  }
 
   VkApplicationInfo app{};
   app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -1046,6 +1105,8 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
                                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
   messenger_info.pfnUserCallback = &debug_callback;
+  // With no layer there is nothing to count, and the messenger is made exactly as it always was.
+  if (impl->features.validation) messenger_info.pUserData = &impl->validation_messages;
   VkInstanceCreateInfo instance_info{};
   instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   instance_info.pApplicationInfo = &app;
@@ -1054,9 +1115,21 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   instance_info.enabledExtensionCount = instance_extensions.enabled.size();
   instance_info.ppEnabledExtensionNames = instance_extensions.enabled.data();
   if (debug_utils) instance_info.pNext = &messenger_info;  // covers create/destroy too
+  // The layer's synchronization checks, asked for in the instance's own chain.
+  const VkValidationFeatureEnableEXT sync_checks =
+      VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+  VkValidationFeaturesEXT validation_features{};
+  if (validation.sync == detail::SyncChecks::enable) {
+    validation_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+    validation_features.pNext = instance_info.pNext;
+    validation_features.enabledValidationFeatureCount = 1;
+    validation_features.pEnabledValidationFeatures = &sync_checks;
+    instance_info.pNext = &validation_features;
+  }
   if (const VkResult r = vkCreateInstance(&instance_info, nullptr, &h.instance); r != VK_SUCCESS) {
     return fail("vkCreateInstance", r);
   }
+  impl->features.synchronization_validation = validation.sync == detail::SyncChecks::enable;
   volkLoadInstanceOnly(h.instance);
   detail::set_device_instance(h.instance);
   if (debug_utils) {

@@ -19,6 +19,7 @@
 #include <systems/volumetrics/volumetrics.h>
 
 #include <doctest/doctest.h>
+#include <test_gpu_device.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -101,7 +102,7 @@ struct Rig {
     desc.cache = false;
     // Before the device, which holds the machine's GPU lock while it is open.
     if (!load_scene(desc, data, error)) return false;
-    if (!device.create(gfx::DeviceOptions{}, &error)) {
+    if (!test::open_device(device, error)) {
       skipped = "no Vulkan device: " + error;
       return false;
     }

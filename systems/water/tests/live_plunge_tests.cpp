@@ -23,6 +23,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <cmath>
@@ -155,7 +156,7 @@ namespace {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -305,7 +306,7 @@ TEST_CASE("water: a fall's foot at a live body's edge draws white water on the l
   const test::TempDir tmp("water_live_plunge_picture");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   PlungeShot wet_with;
   PlungeShot wet_without;
   PlungeShot film_with;

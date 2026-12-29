@@ -1,5 +1,6 @@
 // The requirements table (domain/gfx/requirements.h) and the three machine profiles the engine
 // has never run on, simulated here on whatever device this machine has.
+// engine-lint: allow-test-device-profile the cases are about the table and profiles of their own
 //
 // Every GPU the engine has run on is one RTX 5090 with one NVIDIA driver. The three machines
 // waiting for it are a 2014 Kepler laptop (Vulkan 1.2 at best, so the renderer must refuse it

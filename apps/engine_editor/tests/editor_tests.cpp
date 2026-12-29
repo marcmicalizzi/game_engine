@@ -32,6 +32,7 @@
 #include <doctest/doctest.h>
 #include <test_desktop.h>
 #include <test_environment.h>
+#include <test_gpu_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -53,14 +54,20 @@ using namespace engine;
 
 TEST_CASE(
     "engine-editor: an authored ground streams through the stock viewport at zero time rate") {
-  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) return;
+  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) {
+    MESSAGE("skipped: no tiled ground in this build");
+    return;
+  }
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!test::open_device(device, error)) {
     MESSAGE(error);
     return;
   }
-  if (!device.features().buffer_int64_atomics) return;
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: no 64-bit buffer atomics here");
+    return;
+  }
   const test::TempDir tmp("editor_authored_terrain");
   REQUIRE(io::write_file(tmp.file("AGENTS.md"), "test cache root\n") == io::Status::Ok);
   Vector<f32> heights(65 * 65);
@@ -626,7 +633,7 @@ TEST_CASE("engine-editor: a pick finds the record, and a moved translation moves
   const test::TempDir tmp("engine_editor_pick");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -729,7 +736,7 @@ TEST_CASE("engine-editor: the panels reach the picture through the renderer's ov
   const test::TempDir tmp("engine_editor_overlay");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -845,7 +852,7 @@ TEST_CASE(
   const test::TempDir tmp("engine_editor_gizmo");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -1879,7 +1886,7 @@ TEST_CASE("engine-editor: a rotate drag previews, then commits one turn; keys sw
   const test::TempDir tmp("engine_editor_rotate");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -2444,7 +2451,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
   }
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }

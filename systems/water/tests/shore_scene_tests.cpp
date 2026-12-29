@@ -9,6 +9,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -57,7 +58,7 @@ std::string basin_scene(f32 wet_m, f32 foam_m) {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -199,7 +200,7 @@ TEST_CASE("water shore: the wet band darkens the ground at the waterline, and on
   const test::TempDir tmp("water_shore_wet");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   Restore restore;
   // The film reflects the stand-in sky, the one light the bound below knows; what it does with the
   // water's traced reflection of the scene is reflect_scene_tests.cpp's.
@@ -297,11 +298,7 @@ TEST_CASE("water shore: a still body's shore draws no foam, whatever its foam_m"
   // On the GPU as it is and, where it has ray queries, as the TITAN Xp (the vertex path, the
   // cascaded maps, the water modules without the ray), as swash_scene_tests.cpp's cases run.
   gfx::DeviceOptions titan;
-  for (const char* row :
-       {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-        "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
-    titan.overrides.absent.push_back(row);
-  }
+  titan.overrides = gfx::test_profile_overrides("titanxp");
   for (u32 tier = 0; tier < (traced ? 2u : 1u); ++tier) {
     const test::TempDir tmp("water_shore_foam");
     gfx::Device device;

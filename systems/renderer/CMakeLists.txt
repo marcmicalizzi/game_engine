@@ -170,6 +170,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/coverage_census_tests.cpp
                     # W430: what a frame reaches, counted with no device.
                     tests/reach_census_tests.cpp
+                    # T242: a capture's metres and eye-relative points against a wall that is known.
+                    tests/measured_capture_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.
@@ -183,6 +185,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.
                     tests/reference_lamps_tests.cpp
+                    # R463: a lamp's light kept out of the room beside it and the one above it.
+                    tests/gi_leak_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
                     # R253: the mirror cut's switch, and the least of an image; no device.
@@ -441,6 +445,25 @@ engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read
                                           bench/authored_params_bench.cpp bench/lamps_bench.cpp
                                           bench/wind_places_bench.cpp  # W231: a turn of the wind
                                           bench/terrain_tiles_bench.cpp)
+# R404: what a live pipeline holds, by entry (docs/experiments/pipelines-before-the-first-frame.md,
+# "What a live pipeline holds"). It opens a device, so its smoke run is a test of its own,
+# bench.renderer.gpu, labelled `gpu` and taking the GPU lock per device as bench.gfx does; the
+# module's other rows open none and stay in bench.renderer, outside the GPU chains, where this
+# bench's cases say so and return. The modules are read through the build's manifest, as the shader
+# library's test does.
+if(TARGET engine_renderer_bench)
+  target_sources(engine_renderer_bench PRIVATE bench/pipeline_hold_bench.cpp)
+  target_compile_definitions(engine_renderer_bench PRIVATE
+    ENGINE_SHADER_MANIFEST="${CMAKE_BINARY_DIR}/shaders/manifest.json")
+  add_test(NAME bench.renderer.gpu
+    COMMAND engine_renderer_bench --smoke --quiet --no-pin --filter=renderer.pipeline_hold)
+  set_tests_properties(bench.renderer.gpu PROPERTIES LABELS "bench")
+  # Its name is no module's bench, so what it runs is said here (T279; tools.affected checks it).
+  engine_test_starts(bench.renderer.gpu engine_renderer_bench)
+  engine_test_waits_for_gpu(bench.renderer.gpu)
+  set_property(TEST bench.renderer.gpu APPEND PROPERTY ENVIRONMENT "ENGINE_GPU_LOCK_ON_DEVICE=1"
+                                                                   "ENGINE_PIPELINE_CACHE=0")
+endif()
 if(TARGET engine_renderer_tests AND TARGET engine::sky AND TARGET engine::terrain)
   target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SKY_TESTS_TERRAIN=1)
 endif()

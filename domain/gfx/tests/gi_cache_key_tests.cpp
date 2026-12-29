@@ -1,7 +1,8 @@
 // The world-space cache's key (gi_cache.h; R69; docs/subsystems/renderer.md, "Indirect light: the
 // world-space cache"): no device. The shader's key is the same functions operation for operation
-// (gi_cache.slang), and `gi cache: a scene moved by whole cells draws the same bytes with the cache
-// on` (systems/renderer) holds the two together on the GPU.
+// (gi_cache.slang), and gi_key_probe_tests.cpp holds the two together by value on the GPU. `gi
+// cache: a scene moved by whole cells draws the same bytes with the cache on` (systems/renderer)
+// compares the shader's pictures with each other.
 
 #include <domain/gfx/crown_prior.h>
 #include <domain/gfx/gi_cache.h>
@@ -94,6 +95,113 @@ TEST_CASE("gi cache key: faces, buckets and keys") {
   CHECK(gi_bucket_of(a, count) % k_gi_bucket == 0);
   CHECK(gi_bucket_of(a, count) < count);
   CHECK(gi_cell_count(100) == k_gi_bucket);
+}
+
+namespace {
+
+// **Two surfaces that face the same way and must share no light** (R463;
+// docs/subsystems/renderer.md, "R463: two rooms and one key"): the floors, the ceilings or the
+// walls square to a partition, either side of one `gap_mm` thick, and as well one floor over
+// another, `gap_mm` the rise between them. Along the axis that crosses the partition the lit
+// surface ends at `lit` and the dark one starts at `lit + gap_mm`; the two other coordinates can be
+// the same, and the face is.
+
+// Whether some place of the partition on the cells' grid puts the two edges in one cell of `level`.
+bool one_key(i64 gap_mm, u32 level) {
+  const i64 size = gi_cell_mm(level);
+  for (i64 lit = 0; lit < size; ++lit) {
+    if (gi_floor_div(lit, size) == gi_floor_div(lit + gap_mm, size)) return true;
+  }
+  return false;
+}
+
+// Whether some place of it lets a point of the dark surface read a cell the lit one is in: the read
+// is trilinear, so it takes the cell whose centre is next below the point too (`gi_read_level`:
+// base = floor((p - size / 2) / size), its weight never zero), and that cell holds lit surface
+// where it starts under the lit surface's end.
+bool read_reaches(i64 gap_mm, u32 level) {
+  const i64 size = gi_cell_mm(level);
+  for (i64 lit = 0; lit < size; ++lit) {
+    const i64 dark = lit + gap_mm;
+    if (gi_floor_div(dark - size / 2, size) * size < lit) return true;
+  }
+  return false;
+}
+
+// The first level at which `test` holds; `k_gi_levels` where none does.
+u32 first_level(bool (*test)(i64, u32), i64 gap_mm) {
+  u32 level = 0;
+  while (level < k_gi_levels && !test(gap_mm, level))
+    ++level;
+  return level;
+}
+
+// The farthest a surface of `level` stands from the eye, in metres, at the default cell scale: past
+// it the next level's cells begin.
+f32 level_ends_m(u32 level) { return static_cast<f32>(gi_cell_mm(level)) * 0.001f / 0.004f; }
+
+}  // namespace
+
+TEST_CASE("gi cache key: a partition's two sides are apart, the floors either side of it are not") {
+  // The partition's own two sides, and a slab's top against its underside: opposite normals are
+  // different faces, and the face is in the key, at every level and wherever they stand.
+  CHECK(gi_face(1.0f, 0.0f, 0.0f) != gi_face(-1.0f, 0.0f, 0.0f));
+  CHECK(gi_face(0.0f, 1.0f, 0.0f) != gi_face(0.0f, -1.0f, 0.0f));
+  for (u32 level = 0; level < k_gi_levels; ++level) {
+    CHECK(gi_hash(3, 1, -2, level, gi_face(1.0f, 0.0f, 0.0f)) !=
+          gi_hash(3, 1, -2, level, gi_face(-1.0f, 0.0f, 0.0f)));
+    CHECK(gi_hash(3, 1, -2, level, gi_face(0.0f, 1.0f, 0.0f)) !=
+          gi_hash(3, 1, -2, level, gi_face(0.0f, -1.0f, 0.0f)));
+  }
+
+  // What faces the same way on both sides is parted by the distance alone, so the cell's size
+  // decides, and the distance from the eye decides that. `key` and `read` are the first levels at
+  // which one key holds both and at which the read of one takes the other's cell; past `key_m` and
+  // `read_m` metres the surface's own level is that one. The sizes, the level's rule, the faces and
+  // the hash are gi_cache.h's own functions, so a change to them moves this table, and is meant to.
+  // Two things are restated here, because the header has no function for them, and are moved by
+  // hand: where the read's eight cells start (`read_reaches`; gi_cache.slang, `gi_read_level`) and
+  // the default of `renderer.gi.cell_scale`, 0.004, which is the renderer's.
+  struct Row {
+    i64 gap_mm;
+    u32 key;
+    f32 key_m;
+    u32 read;
+    f32 read_m;
+  };
+  const Row rows[] = {
+      {100, 3, 25.0f, 2, 12.5f},    // a partition of 0.1 m: 20 cm cells, and 10 cm ones by the read
+      {200, 4, 50.0f, 3, 25.0f},    // of 0.2 m: 40 cm, 20 cm
+      {300, 4, 50.0f, 4, 50.0f},    // of 0.3 m: 40 cm both ways
+      {320, 4, 50.0f, 4, 50.0f},    // the partition of gi_leak_tests.cpp (systems/renderer)
+      {1920, 7, 400.0f, 6, 200.0f}  // that file's two floors, one room's rise apart: 3.2 m, 1.6 m
+  };
+  for (const Row& row : rows) {
+    CAPTURE(row.gap_mm);
+    CHECK(first_level(one_key, row.gap_mm) == row.key);
+    CHECK(first_level(read_reaches, row.gap_mm) == row.read);
+    CHECK(level_ends_m(row.key - 1) == doctest::Approx(row.key_m));
+    CHECK(level_ends_m(row.read - 1) == doctest::Approx(row.read_m));
+    CHECK(gi_level(row.key_m * 0.999f, 0.004f) == row.key - 1);
+    CHECK(gi_level(row.key_m * 1.001f, 0.004f) == row.key);
+    CHECK(gi_level(row.read_m * 0.999f, 0.004f) == row.read - 1);
+    CHECK(gi_level(row.read_m * 1.001f, 0.004f) == row.read);
+    // Once wide enough, always: a coarser cell never parts what a finer one held together.
+    for (u32 level = 0; level < k_gi_levels; ++level) {
+      CHECK(one_key(row.gap_mm, level) == (level >= row.key));
+      CHECK(read_reaches(row.gap_mm, level) == (level >= row.read));
+    }
+  }
+
+  // The ladder reads up to three levels past the surface's own while its cells are young, so a
+  // partition of 0.1 or 0.2 m is reached over at any distance, and one of 0.3 m past 6.25 m. At
+  // 0.32 m, and under 6.25 m, no level the ladder reads reaches: gi_leak_tests.cpp's nearest view.
+  CHECK(read_reaches(100, k_gi_ladder - 1));
+  CHECK(read_reaches(200, k_gi_ladder - 1));
+  CHECK_FALSE(read_reaches(300, k_gi_ladder - 1));
+  CHECK(read_reaches(300, k_gi_ladder));
+  CHECK_FALSE(read_reaches(320, k_gi_ladder - 1));
+  CHECK(level_ends_m(0) == doctest::Approx(6.25f));
 }
 
 TEST_CASE("gi cache key: the stride keeps a frame inside its rays") {
