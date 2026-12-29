@@ -164,6 +164,121 @@ TEST_CASE("loose cards: what a regular level gives back to them is held to no bo
   }
 }
 
+TEST_CASE("loose cards: a closed part a level has opened is not a card") {
+  // Three cards that span the whole box facing along each axis, and beside them two closed plates of
+  // the same outline, a 64th of a metre thick, whose two faces are wound alike
+  // (`closed_parts_tests.cpp` has why such a plate opens; its charts are there for the regular
+  // simplifier, which moves no corner where two meet). At the finest level nothing has room, so
+  // every pair is left, and the sloppy simplifier brings each plate down to a sheet of two
+  // triangles, which differs from a card in nothing but what it stands for. The next level tells
+  // them apart by that alone: with the closed parts bounded the group is not loose cards and its
+  // cards are held to the box, and in a build that is not asked no part is known for a closed one
+  // and the same group is let out.
+  //
+  // The numbers are the sloppy simplifier's. It counts a plate's two faces until it drops one, so
+  // it sees 42 triangles at any grid that parts the planes, against a target of 45, and 8 more for
+  // each plate a grid parts the faces of: it ends at a fine grid with every plate a sheet. At the
+  // target exactly it would stop at the first coarse grid, where cards run together.
+  constexpr Vec2 k_whole[4] = {{0.0f, 0.0f}, {6.0f, 0.0f}, {6.0f, 6.0f}, {0.0f, 6.0f}};
+  constexpr u32 k_plate = 16;  // vertices
+  constexpr f32 k_thick = 1.0f / 64.0f;
+  Vector<Vec3> positions;
+  Vector<Vec2> uvs;
+  Vector<u32> indices;
+  // A corner of the outline, on a plane of its own facing along `facing`.
+  const auto corner = [&](u32 facing, f32 plane, Vec2 at, Vec2 uv) {
+    f32 p[3];
+    p[facing] = plane;
+    p[(facing + 1) % 3] = at.x;
+    p[(facing + 2) % 3] = at.y;
+    positions.push_back(Vec3{p[0], p[1], p[2]});
+    uvs.push_back(uv);
+  };
+  const auto quad = [&](u32 a, u32 b, u32 c, u32 d) {
+    for (const u32 v : {a, b, c, a, c, d})
+      indices.push_back(v);
+  };
+  for (u32 facing = 0; facing < 3; ++facing) {
+    for (const f32 plane : {3.5f, 4.5f}) {
+      const u32 first = positions.size();
+      for (u32 ring = 0; ring < 4; ++ring) {  // the lower face, the upper, the rim's two edges
+        for (u32 k = 0; k < 4; ++k) {
+          const Vec2 at = k_whole[k];
+          const f32 r = static_cast<f32>(ring);
+          corner(facing, ring % 2 == 0 ? plane : plane + k_thick, at,
+                 ring < 2 ? Vec2{(at.x + 8.0f * r) / 16.0f, at.y / 16.0f}
+                          : Vec2{static_cast<f32>(k) / 16.0f, r / 4.0f});
+        }
+      }
+      quad(first, first + 1, first + 2, first + 3);
+      quad(first + 4, first + 5, first + 6, first + 7);
+      for (u32 k = 0; k < 4; ++k) {
+        const u32 next = (k + 1) % 4;
+        quad(first + 8 + k, first + 8 + next, first + 12 + next, first + 12 + k);
+      }
+    }
+  }
+  const u32 plates = positions.size() / k_plate;
+  for (u32 facing = 0; facing < 3; ++facing) {
+    for (const f32 plane : {0.5f, 1.5f, 5.5f}) {
+      const u32 first = positions.size();
+      for (const Vec2 at : k_whole)
+        corner(facing, plane, at, Vec2{at.x / 16.0f, at.y / 16.0f});
+      quad(first, first + 1, first + 2, first + 3);
+    }
+  }
+  AttributeSource attributes;
+  attributes.uvs = std::span<const Vec2>(uvs.data(), uvs.size());
+  for (const bool bounded : {true, false}) {
+    CAPTURE(bounded);
+    ClusterLodOptions asked;
+    asked.max_vertices = 24;
+    asked.bound_closed_parts = bounded;
+    ClusterLodMesh lod;
+    std::string error;
+    REQUIRE_MESSAGE(build_cluster_lod(positions, indices, imported_lod_options(asked), lod, &error,
+                                      attributes),
+                    error);
+    CHECK_MESSAGE(validate_cluster_lod(lod, indices, &error), error);
+    REQUIRE(lod.level_cluster_counts.size() > 2);
+    REQUIRE(lod.aggregate.sloppy > 0);
+
+    // What the first level draws of each part and in how many groups, and what the second has
+    // outside the box.
+    Vector<u32> drawn(plates + 9, 0u);
+    u32 group = ~0u, groups = 0, outside = 0;
+    for (u32 c = 0; c < lod.mesh.clusters.size(); ++c) {
+      const ClusterDesc& desc = lod.mesh.clusters[c];
+      const u32 level = lod.lod[c].level;
+      if (level == 1 && lod.lod[c].group != group) {
+        group = lod.lod[c].group;
+        ++groups;
+      }
+      for (u32 t = desc.triangle_offset;
+           level == 1 && t < desc.triangle_offset + desc.triangle_count; ++t) {
+        const u32 v = lod.mesh.vertex_source[desc.vertex_offset +
+                                             ClusterMesh::unpack(lod.mesh.triangles[t], 0)];
+        const u32 cards = plates * k_plate;
+        ++drawn[v < cards ? v / k_plate : plates + (v - cards) / 4];
+      }
+      for (u32 v = desc.vertex_offset;
+           level == 2 && v < desc.vertex_offset + desc.vertex_count; ++v) {
+        const Vec3 p = lod.mesh.vertices[v];
+        outside += std::min({p.x, p.y, p.z}) < 0.0f || std::max({p.x, p.y, p.z}) > 6.0f ? 1u : 0u;
+      }
+    }
+    MESSAGE(lod.level_cluster_counts.size()
+            << " levels, " << lod.aggregate.by_islands << " groups by islands, "
+            << lod.aggregate.regular << " regular, " << lod.aggregate.sloppy << " sloppy; " << groups
+            << " groups at the first level, " << outside << " vertices of the second outside");
+    // The premise: one group of fifteen sheets of two triangles, six of them opened plates.
+    REQUIRE(groups == 1);
+    for (const u32 triangles : drawn)
+      REQUIRE(triangles == 2);
+    CHECK((outside > 0) == !bounded);
+  }
+}
+
 TEST_CASE("loose cards: a closed part beside cards that left the box does not follow them") {
   // The closed parts bounded (geometry.md, "A closed part stays inside its group's box").
   // Thirty-two cards as above, and far along x as many tetrahedra 3 m across that stand on the

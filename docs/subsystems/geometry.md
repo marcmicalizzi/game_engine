@@ -988,8 +988,9 @@ degrees, a crown still, and by 90, which is not; and
 `measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
 image, and with a mask that keeps nothing. `loose_cards_tests.cpp` holds what counts as a crown's
 loose cards from both sides, on one group each: eight cards and seven, one with a corner locked,
-facings at 0.254 and 0.246, folds of 43.6 and 46.4 degrees, and what a regular level gives back; and
-closed parts beside cards that left the box stay in it. `closed_parts_tests.cpp`, which asks for
+facings at 0.254 and 0.246, folds of 43.6 and 46.4 degrees, what a regular level gives back, and
+closed plates a level has opened, no cards where closed parts are bounded; and closed parts beside
+cards that left the box stay in it. `closed_parts_tests.cpp`, which asks for
 the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle
 short, a card with one face and with two, boxes that touch and that do not); the house and the wall
 below held to a hash of their bytes each way, where the build that is not asked counts no part; a
