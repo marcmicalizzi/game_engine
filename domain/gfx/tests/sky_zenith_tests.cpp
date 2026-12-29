@@ -172,9 +172,9 @@ constexpr f64 k_table_factor = 1.02;
 
 // **The marched zenith at each point the case checks, cd/m^2: the mirror's own, and no source's.**
 // Its formulas summed by hand twice on 2026-12-25, by two scripts written apart, and held so that a
-// change of the model shows even inside the published bound. They were never compiled or run here.
-// **The builder's first run confirms them, and a difference outside the tolerance is a finding to
-// report, not a pin to move quietly.**
+// change of the model shows even inside the published bound. The case has since run on
+// MSVC, GCC and Clang (2026-12-27) and confirms them. **A difference outside the tolerance is a
+// finding to report, not a pin to move quietly.**
 struct PinnedZenith {
   f64 turbidity;
   f64 elevation_deg;

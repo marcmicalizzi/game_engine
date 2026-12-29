@@ -64,6 +64,8 @@ engine_module(NAME renderer LAYER systems
           # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
           src/water_channel_flume.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
+          # W216: a wind field's built tiles, kept under the derived-data root and read back.
+          src/wind_tile_cache.cpp
           # W365: a live body's lobe by a flume's runs, its switch and its constant.
           src/water_live_slope.cpp
           # R274: a live body's flow drawn, its switch and its constant.
@@ -303,6 +305,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The trees posed on a pool: every worker count the serial loop's bytes.
                     tests/flora_poser_tests.cpp
                     tests/wind_places_tests.cpp
+                    # W216: a wind field's built tiles kept and read back, on the CPU; no device.
+                    tests/wind_tile_cache_tests.cpp
                     # The streamed trees' budget: records counted once, the nearest tiles first (R137).
                     tests/tail_budget_tests.cpp
                     # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).

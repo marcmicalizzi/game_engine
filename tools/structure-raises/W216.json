@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W216",
+  "reason": "W216: wind_field.md says where a built tile is kept, what its key is made of and which cases hold its edges, and what a kept file is refused for, which takes the page past the default of 100,000 bytes; the text belongs beside the build and the runners it describes",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/wind_field.md": 1398
+  }
+}
