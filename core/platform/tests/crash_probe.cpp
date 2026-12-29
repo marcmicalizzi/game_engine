@@ -114,6 +114,19 @@ TEST_CASE("writes through a bad pointer on a thread") {
   worker.join();
 }
 
+// Two passes of one case, and doctest takes its handlers out and puts them back between them.
+TEST_CASE("writes through a bad pointer in its second subcase") {
+  leave_no_core();
+  SUBCASE("the first lives") {
+    const int after = g_after;
+    CHECK(after == 0);
+  }
+  SUBCASE("the second faults") {
+    fault_write();
+    g_after = 1;
+  }
+}
+
 TEST_CASE("aborts") {
   leave_no_core();
   std::abort();

@@ -38,6 +38,7 @@ bool holds(const std::string& text, std::string_view what) {
   return text.find(what) != std::string::npos;
 }
 
+// `name` is doctest's filter: one case, or several with commas between, run in the file's order.
 Ended run_case(const std::string& name) {
   const std::string exe = test::app_path(ENGINE_PLATFORM_CRASH_PROBE_PATH);
   REQUIRE_MESSAGE(test::path_exists(exe), exe);
@@ -113,6 +114,35 @@ TEST_CASE("test crash: a case that dies of a fault names itself and the fault's 
   // What, the address, the instruction as module plus offset, the thread and a stack.
   CHECK(holds(line, "writing 0x10 at engine_platform_crash_probe"));
   CHECK(holds(line, "(main)"));
+  CHECK(holds(line, "passed on; stack: engine_platform_crash_probe"));
+}
+
+// doctest puts its handlers in anew for every case and every pass of one, so the engine's have to
+// go in front of them anew: with an install made once, only the first pass of a run would have the
+// line, and every case above would still hold.
+TEST_CASE("test crash: a case that dies after another has passed names itself and the place") {
+  const std::string name = "writes through a bad pointer";
+  const Ended ended = run_case("passes," + name);
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  CHECK(holds(ended.report, "1 passed | 1 failed"));
+  check_names_the_case(ended, name);
+  const std::string line = fault_line(ended);
+  CHECK(holds(line, "writing 0x10 at engine_platform_crash_probe"));
+  CHECK(holds(line, "passed on; stack: engine_platform_crash_probe"));
+}
+
+TEST_CASE("test crash: a case that dies in its second subcase names itself and the place") {
+  const std::string name = "writes through a bad pointer in its second subcase";
+  const Ended ended = run_case(name);
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  CHECK(holds(ended.report, "the second faults"));
+  check_names_the_case(ended, name);
+  const std::string line = fault_line(ended);
+  CHECK(holds(line, "writing 0x10 at engine_platform_crash_probe"));
   CHECK(holds(line, "passed on; stack: engine_platform_crash_probe"));
 }
 
