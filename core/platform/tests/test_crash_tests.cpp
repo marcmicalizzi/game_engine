@@ -171,6 +171,20 @@ TEST_CASE("test crash: a case that aborts names itself and the call's stack") {
   CHECK(holds(line, "engine_platform_crash_probe"));
 }
 
+// On Windows a handler of its own answers, on the thread that runs the cases; on Linux it is the
+// abort's, and the line still says which of the two it was.
+TEST_CASE("test crash: a case that terminates names itself and says so") {
+  const Ended ended = run_case("terminates");
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  check_names_the_case(ended, "terminates");
+  const std::string line = fault_line(ended);
+  CHECK(holds(line, "std::terminate()"));
+  CHECK(holds(line, "passed on; stack: "));
+  CHECK(holds(line, "engine_platform_crash_probe"));
+}
+
 // The line is lost, being what the second fault stopped; what doctest says and how the run ends are
 // not.
 TEST_CASE("test crash: a fault inside the engine's own line still reaches doctest") {

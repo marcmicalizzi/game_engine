@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <thread>
 
 #if defined(_WIN32)
@@ -130,6 +131,11 @@ TEST_CASE("writes through a bad pointer in its second subcase") {
 TEST_CASE("aborts") {
   leave_no_core();
   std::abort();
+}
+
+TEST_CASE("terminates") {
+  leave_no_core();
+  std::terminate();
 }
 
 // The note is read inside the engine's handler, so this faults there a second time.
