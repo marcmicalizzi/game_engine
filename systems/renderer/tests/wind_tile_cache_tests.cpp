@@ -292,6 +292,15 @@ Said said(const CaptureLog& capture, std::string_view message, std::string_view 
   });
   return out;
 }
+// How many warnings or worse the renderer said, whatever their words.
+u32 warned(const CaptureLog& capture) {
+  u32 n = 0;
+  capture.sink.for_each(0, [&n](const log::RingSink::Entry& entry) {
+    if (entry.level >= log::Level::Warn && std::string_view(entry.category->name()) == "renderer")
+      ++n;
+  });
+  return n;
+}
 constexpr std::string_view k_unkept_line =
     "a built wind tile could not be kept, the next load builds it";
 constexpr std::string_view k_refused_line = "a kept wind tile is not its key's, and is built again";
@@ -849,6 +858,7 @@ TEST_CASE("wind tiles kept: a refused rename is one warning and a count and neve
     CHECK(kept().builds.load() - builds == (load == 1u ? 4u : 1u));
     const Said where = said(capture, k_unkept_line, "path");
     CHECK(where.times == 1u);
+    CHECK(warned(capture) == 1u);  // and no other, in any words
     CHECK(where.level == log::Level::Warn);
     CHECK(where.text == blocked);
     CHECK(said(capture, k_unkept_line, "status").text == io::status_name(refusal));
@@ -871,6 +881,7 @@ TEST_CASE("wind tiles kept: a refused rename is one warning and a count and neve
   CHECK(ran.written == 2u);
   CHECK(ran.unwritten == 2u);
   CHECK(said(capture, k_unkept_line, "path").times == 1u);
+  CHECK(warned(capture) == 1u);
 }
 
 // **A file longer than any tile is refused by its length** (W456), before a byte of it is asked
