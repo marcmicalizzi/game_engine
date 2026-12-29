@@ -165,8 +165,8 @@ TEST_CASE("loose cards: what a regular level gives back to them is held to no bo
 }
 
 TEST_CASE("loose cards: a closed part a level has opened is not a card") {
-  // Three cards that span the whole box facing along each axis, and beside them two closed plates of
-  // the same outline, a 64th of a metre thick, whose two faces are wound alike
+  // Three cards that span the whole box facing along each axis, and beside them two closed plates
+  // of the same outline, a 64th of a metre thick, whose two faces are wound alike
   // (`closed_parts_tests.cpp` has why such a plate opens; its charts are there for the regular
   // simplifier, which moves no corner where two meet). At the finest level nothing has room, so
   // every pair is left, and the sloppy simplifier brings each plate down to a sheet of two
@@ -269,8 +269,9 @@ TEST_CASE("loose cards: a closed part a level has opened is not a card") {
     }
     MESSAGE(lod.level_cluster_counts.size()
             << " levels, " << lod.aggregate.by_islands << " groups by islands, "
-            << lod.aggregate.regular << " regular, " << lod.aggregate.sloppy << " sloppy; " << groups
-            << " groups at the first level, " << outside << " vertices of the second outside");
+            << lod.aggregate.regular << " regular, " << lod.aggregate.sloppy << " sloppy; "
+            << groups << " groups at the first level, " << outside
+            << " vertices of the second outside");
     // The premise: one group of fifteen sheets of two triangles, six of them opened plates.
     REQUIRE(groups == 1);
     for (const u32 triangles : drawn)
