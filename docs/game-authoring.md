@@ -633,7 +633,7 @@ plus the refusals that need the build. 61 checks, 127 s in `msvc-debug` on 2026-
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it passes with a sentence and runs nothing where the
 build has no hotload capability. **`tools.game_sdk_refusals` needs no build** (T481, T484, T488, 2026-12-29: 370 checks, four of
-them T489's on the two tests' declarations and on `-Part`, 366 s on a shared machine): a copy of the exporter in a stand-in repository inside a scratch directory is
+them T489's on the two tests' declarations and on `-Part`, 345 to 358 s over three runs on a shared machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
 its files, and two neighbours whose names begin alike, each with `-Force` and without, and every file,

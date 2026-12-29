@@ -3680,7 +3680,7 @@ capture from each side is still to show. **Not off**, every resolve pipeline is 
 a second read of the occlusion map where it has one. The setting is read when the pipelines are chosen,
 so it is set before the renderer is made.
 
-**Under a film of water** (roadmap R540, 2026-12-27; its card case green, not yet seen red without the
+**Under a film of water** (roadmap R540, 2026-12-27; its card case green, and red without the
 mend). The film's mirror stands in place of its share of the ground's highlight
 ([the swash](water.md#the-swash)), and the resolve went on taking out the light about the normal after
 this switch had put the light along the lobe in: under a sky brighter than the ground, wet ground lost
