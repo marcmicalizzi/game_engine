@@ -884,11 +884,12 @@ TEST_CASE("wind tiles kept: a refused rename is one warning and a count and neve
   CHECK(warned(capture) == 1u);
 }
 
-// **A file longer than any tile is refused by its length** (W456), before a byte of it is asked
-// for: the largest tile a scene may ask for, 512 by 512 cells of four slices, its heights and a
-// mebibyte are 68,419,584 bytes. Each file here is a good tile's, lengthened by the file system
-// (`resize_file`, which writes none of the zeros it adds), so its length alone is wrong: at the
-// bound it is read and refused by the length its header says, a byte past it by the bound.
+// **A file longer than any tile is refused by its length** (W456): the largest tile a scene may ask
+// for, 512 by 512 cells of four slices, its heights and a mebibyte are 68,419,584 bytes. Each file
+// here is a good tile's, lengthened by the file system (`resize_file`, which writes none of the
+// zeros it adds), so its length alone is wrong: at the bound it is read and refused by the length
+// its header says, a byte past it by the bound. The reader asks for no byte of that one, which is
+// not seen here: only which check refused it is.
 TEST_CASE("wind tiles kept: a file longer than any tile is refused by its length and built again") {
   REQUIRE(k_kept_registered);
   kept_reset();
