@@ -27,6 +27,7 @@
 #include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <domain/anim/clip.h>
+#include <domain/anim/ik.h>
 #include <domain/anim/skeleton.h>
 #include <foundation/bench/bench.h>
 
@@ -297,4 +298,117 @@ ENGINE_BENCH_ARGS(anim_clip_sample_keys, "anim.clip.sample.keys", 4, 31, 61, 241
     if (time > f.clip.duration) time -= f.clip.duration;
   }
   state.set_items(u64{k_clip_joints} * 3);
+}
+
+// --- two-bone IK -------------------------------------------------------------------------------
+
+// What placing a limb's end costs (S34's first stage): the analytic two-bone solve, four limbs a
+// character, on the humanoid tree above (the arms hang five joints under the root, the legs one,
+// so the rows carry both lengths of the walk that finds the frame above a limb). Solves a second
+// is the row's rate column: one item is one limb of one character.
+//
+// **The targets alternate between two sets**, so every solve moves its limb. Solving for the
+// same target twice would make the second solve the identity, which costs the same arithmetic
+// (nothing in the solver is skipped when there is nothing to do) but would let a later early-out
+// look free here. Both sets are inside every limb's reach, where a walking character's are; the
+// clamp's two other arms are a compare and an assignment each.
+namespace {
+
+constexpr u32 k_limbs = 4;
+// The humanoid tree's limbs: upper, lower, end. The arms are 5-9 and 10-14 with a shoulder
+// first; the legs are 15-18 and 19-22.
+constexpr anim::TwoBoneChain k_limb_chains[k_limbs] = {
+    {6, 7, 8, anim::TwoBoneEnd::KeepLocal},
+    {11, 12, 13, anim::TwoBoneEnd::KeepLocal},
+    {15, 16, 17, anim::TwoBoneEnd::KeepModel},
+    {19, 20, 21, anim::TwoBoneEnd::KeepModel},
+};
+
+struct IkCrowd {
+  anim::Skeleton skeleton;   // the tree's parents; the poses carry everything else
+  Vector<Vec3> translation;  // `count` poses of k_joints, end to end: the pose pool's shape
+  Vector<Quat> rotation;
+  Vector<Vec3> scale;
+  Vector<anim::TwoBoneTarget> targets[2];  // count * k_limbs each, pose-major
+  Vector<anim::TwoBoneResult> results;
+  u32 count = 0;
+
+  explicit IkCrowd(u32 instances) : count(instances) {
+    skeleton.resize(k_joints);
+    fill_parents(skeleton.parents, true);
+    translation.reserve(count * k_joints);
+    rotation.reserve(count * k_joints);
+    scale.reserve(count * k_joints);
+    for (u32 i = 0; i < count; ++i) {
+      const Rig rig(true, i);
+      for (u32 j = 0; j < k_joints; ++j) {
+        translation.push_back(rig.pose.translation[j]);
+        rotation.push_back(rig.pose.rotation[j]);
+        scale.push_back(rig.pose.scale[j]);
+      }
+      Vector<Mat4> model(k_joints, Mat4::identity());
+      anim::local_to_model(rig.skeleton, rig.pose, std::span<Mat4>(model.data(), model.size()));
+      for (u32 c = 0; c < k_limbs; ++c) {
+        const anim::TwoBoneChain& chain = k_limb_chains[c];
+        const Vec4 root = model[static_cast<u32>(chain.root)].c[3];
+        const f32 bones = length(rig.pose.translation[static_cast<u32>(chain.mid)]) +
+                          length(rig.pose.translation[static_cast<u32>(chain.end)]);
+        const f32 t = static_cast<f32>(i * k_limbs + c) * 0.61f;
+        for (u32 set = 0; set < 2; ++set) {
+          // A direction that is a fixed function of the index, different for the two sets, and a
+          // radius at 0.55 and 0.8 of the bones' summed length: inside the reach, off the fold.
+          const Vec3 dir = normalize(
+              Vec3{0.3f + 0.1f * t, set == 0 ? -1.0f : -0.6f, set == 0 ? 0.4f : -0.5f - 0.05f * t});
+          anim::TwoBoneTarget target;
+          target.position =
+              Vec3{root.x, root.y, root.z} + dir * (bones * (set == 0 ? 0.55f : 0.8f));
+          target.pole = Vec3{0.2f, 0.1f, 1.0f};
+          targets[set].push_back(target);
+        }
+      }
+    }
+    results.assign(count * k_limbs, anim::TwoBoneResult{});
+  }
+
+  anim::PoseView poses() noexcept {
+    return anim::PoseView(std::span<Vec3>(translation.data(), translation.size()),
+                          std::span<Quat>(rotation.data(), rotation.size()),
+                          std::span<Vec3>(scale.data(), scale.size()));
+  }
+
+  void solve(u32 set) noexcept {
+    anim::solve_two_bone_batch(
+        skeleton, std::span<const anim::TwoBoneChain>(k_limb_chains, k_limbs),
+        std::span<const anim::TwoBoneTarget>(targets[set].data(), targets[set].size()), poses(),
+        std::span<anim::TwoBoneResult>(results.data(), results.size()));
+  }
+};
+
+}  // namespace
+
+// One character's four limbs, everything in L1: the solve's arithmetic with no bandwidth in it.
+ENGINE_BENCH(anim_ik_two_bone_one, "anim.ik.two_bone.one") {
+  static IkCrowd one(1);
+  u32 set = 0;
+  while (state.keep_running()) {
+    one.solve(set);
+    bench::keep(one.rotation[k_joints - 1]);
+    bench::keep(one.results[k_limbs - 1]);
+    set ^= 1u;
+  }
+  state.set_items(k_limbs);
+}
+
+// 256 characters' limbs through the batch form, poses end to end as the pose pool keeps them:
+// 1024 solves an iteration, the rate a tick's foot and hand placement would be planned from.
+ENGINE_BENCH(anim_ik_two_bone_crowd, "anim.ik.two_bone.crowd") {
+  static IkCrowd many(crowd());
+  u32 set = 0;
+  while (state.keep_running()) {
+    many.solve(set);
+    bench::keep(many.rotation[usize{many.count} * k_joints - 1]);
+    bench::keep(many.results[usize{many.count} * k_limbs - 1]);
+    set ^= 1u;
+  }
+  state.set_items(u64{many.count} * k_limbs);
 }

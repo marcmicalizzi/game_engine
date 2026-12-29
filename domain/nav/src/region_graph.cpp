@@ -43,6 +43,14 @@ Vec3 portal_point(const TilePortal& a, const TilePortal& b) noexcept {
   return Vec3(along, y, axis);
 }
 
+// Which of two crossings is the lesser place: by x, then z, then y. It settles what cost does not,
+// because where a crossing stands is a fact of the world and which was seen first is not (S152).
+bool place_less(Vec3 a, Vec3 b) noexcept {
+  if (a.x != b.x) return a.x < b.x;
+  if (a.z != b.z) return a.z < b.z;
+  return a.y < b.y;
+}
+
 // Two stretches of the same border join when they overlap along it and their heights meet. The
 // height test is what keeps the two landings of a stairwell that share a tile border from being
 // welded into one region: they overlap perfectly in plan and not at all in y.
@@ -103,15 +111,31 @@ void RegionGraph::unlink_node(u32 index) {
   edges_[index].clear();
 }
 
+// One edge per pair, its crossing the first one offered. Links are offered after the border and by
+// id, the order refresh_pair() names, so a link between two regions a border already joins adds
+// nothing, and which link comes first is not a matter of history.
 void RegionGraph::connect(u32 a, u32 b, Vec3 point) {
   if (a == b) return;
   for (const Edge& edge : edges_[a]) {
-    // One edge per pair, and the first cause offered is its crossing. Every caller offers causes
-    // in the one order refresh_pair() names, so which one is first is not a matter of history.
     if (edge.node == b) return;
   }
   edges_[a].push_back(Edge{b, point});
   edges_[b].push_back(Edge{a, point});
+}
+
+// One edge per pair, its crossing the lesser place of the doorways the two regions share. The
+// first found would be the first in the lesser tile's list, which is the order that tile's
+// polygons came in and not where a doorway stands (S152).
+void RegionGraph::connect_border(u32 a, u32 b, Vec3 point) {
+  for (Edge& edge : edges_[a]) {
+    if (edge.node != b) continue;
+    if (!place_less(point, edge.point)) return;
+    edge.point = point;
+    for (Edge& back : edges_[b])
+      if (back.node == a) back.point = point;
+    return;
+  }
+  connect(a, b, point);
 }
 
 void RegionGraph::disconnect(u32 a, u32 b) {
@@ -227,9 +251,8 @@ void RegionGraph::link_tile_to_neighbours(TileCoord coord) {
 }
 
 void RegionGraph::link_border(TileCoord a, u8 side) {
-  // A border is always read from the tile with the lower coordinate. Two regions can meet in more
-  // than one stretch and the first found is the crossing, so reading it from whichever tile
-  // landed last would let the order of arrival choose.
+  // A border is always read from the tile with the lower coordinate. Which doorway of several is
+  // the crossing does not rest on that: connect_border() keeps the lesser place (S152).
   if (side == 0 || side == 3) {
     link_border(neighbour_of(a, side), opposite_side(side));
     return;
@@ -253,7 +276,7 @@ void RegionGraph::link_border(TileCoord a, u8 side) {
       if (static_cast<u32>(pa.region) >= entry_a->nodes.size() ||
           static_cast<u32>(pb.region) >= entry_b->nodes.size())
         continue;
-      connect(entry_a->nodes[pa.region], entry_b->nodes[pb.region], portal_point(pa, pb));
+      connect_border(entry_a->nodes[pa.region], entry_b->nodes[pb.region], portal_point(pa, pb));
     }
   }
 }
@@ -394,28 +417,66 @@ bool RegionGraph::estimate_distance(Vec3 from, Vec3 to, f32& out) const {
   }
   ++visit_epoch_;
   heap_.clear();
+  tied_.clear();
 
   g_score_[start] = 0.0f;
   entry_point_[start] = from;
   visit_stamp_[start] = visit_epoch_;
 
   // The heap holds (f as float bits) << 32 | node. Every f is finite and non-negative, so its
-  // IEEE-754 bit pattern orders the same way the number does and one integer comparison sorts
-  // the queue — no comparator, no pair, no allocation.
-  auto push = [&](f32 f_score, u32 node_index) {
+  // IEEE-754 bit pattern orders the same way the number does and one integer comparison settles
+  // any two entries: no pair, no allocation. Among entries that tie in f that comparison goes by
+  // the node's index, which says only when the region arrived, so it is not the last word:
+  // `take_least` settles those by place as they leave (S152).
+  const auto push = [this](f32 f_score, u32 node_index) {
     u32 bits = 0;
     std::memcpy(&bits, &f_score, sizeof(bits));
     heap_.push_back((static_cast<u64>(bits) << 32) | node_index);
     std::push_heap(heap_.begin(), heap_.end(), std::greater<u64>{});
   };
+  const auto pop = [this]() {
+    std::pop_heap(heap_.begin(), heap_.end(), std::greater<u64>{});
+    const u64 entry = heap_.back();
+    heap_.pop_back();
+    return entry;
+  };
+
+  // The rule: the least f, then the region's tile (`TileCoord`'s own order), then its component.
+  // It is total over the live nodes, so the walk, and the estimate, are a function of the world.
+  const RegionNode* const nodes = nodes_.data();
+  const auto later = [nodes](u64 a, u64 b) noexcept {
+    if (((a ^ b) >> 32) != 0) return a > b;
+    const RegionNode& node_a = nodes[static_cast<u32>(a)];
+    const RegionNode& node_b = nodes[static_cast<u32>(b)];
+    if (node_a.coord != node_b.coord) return node_a.coord > node_b.coord;
+    return node_a.component > node_b.component;
+  };
+  // Takes the least entry by that rule. One whose f nothing in the heap shares is the least as it
+  // stands. Otherwise every entry of the least f moves to `tied_`, a heap by the rule itself, and
+  // the first of that is taken; the rest wait there, and an entry pushed since at their f or below
+  // joins them before the next is taken. So `tied_` holds every entry of the least f whenever it
+  // is popped, and an entry moves at most once, however many tie.
+  const auto take_least = [&]() {
+    if (tied_.empty()) {
+      const u64 entry = pop();
+      if (heap_.empty() || ((heap_[0] ^ entry) >> 32) != 0) [[likely]]
+        return entry;
+      tied_.push_back(entry);
+    }
+    while (!heap_.empty() && (heap_[0] >> 32) <= (tied_[0] >> 32)) {
+      tied_.push_back(pop());
+      std::push_heap(tied_.begin(), tied_.end(), later);
+    }
+    std::pop_heap(tied_.begin(), tied_.end(), later);
+    const u64 entry = tied_.back();
+    tied_.pop_back();
+    return entry;
+  };
 
   push(distance(from, nodes_[start].centroid), start);
 
-  while (!heap_.empty()) {
-    std::pop_heap(heap_.begin(), heap_.end(), std::greater<u64>{});
-    const u64 top = heap_.back();
-    heap_.pop_back();
-    const u32 current = static_cast<u32>(top & 0xFFFFFFFFu);
+  while (!heap_.empty() || !tied_.empty()) {
+    const u32 current = static_cast<u32>(take_least());
     // A node can sit in the heap more than once, because a cheaper way in is found after it was
     // pushed. The stamp is the "already expanded" mark that keeps the second copy free.
     if (closed_stamp_[current] == visit_epoch_) continue;
@@ -430,7 +491,11 @@ bool RegionGraph::estimate_distance(Vec3 from, Vec3 to, f32& out) const {
       if (closed_stamp_[edge.node] == visit_epoch_) continue;
       const f32 tentative = g_score_[current] + distance(entry_point_[current], edge.point);
       const bool seen = visit_stamp_[edge.node] == visit_epoch_;
-      if (seen && g_score_[edge.node] <= tentative) continue;
+      // Of two equal ways in, the one whose crossing is the lesser place, not the first seen.
+      if (seen &&
+          (g_score_[edge.node] < tentative ||
+           (g_score_[edge.node] == tentative && !place_less(edge.point, entry_point_[edge.node]))))
+        continue;
       visit_stamp_[edge.node] = visit_epoch_;
       g_score_[edge.node] = tentative;
       entry_point_[edge.node] = edge.point;
