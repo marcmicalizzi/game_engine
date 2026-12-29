@@ -1,6 +1,8 @@
 # A device whose extensions could not be listed: a design (T531, 2026-12-29)
 
-**A design, from reading the code. Nothing is built or run, and nothing is chosen.** File and line are as the files stood on this date. The rule for lists is on [the gfx page](../subsystems/gfx.md) ("Every list of Vulkan's is read by one rule", T529).
+**2026-12-29: (a) is chosen and written as T533, with the adapters' report asking once as well.** What follows is the design as it was made, before that change.
+
+**A design, from reading the code.** File and line are as the files stood before T533. The rule for lists is on [the gfx page](../subsystems/gfx.md) ("Every list of Vulkan's is read by one rule", T529).
 
 **In short.** A device's creation asks for the same list twice. When the first answer fails and the second succeeds, the device is made as if the card had no extensions, and one warning says so. A failure that lasts is refused already, by the second. So the question is only about a failure that passes. This page recommends reading the list once, so that its failure is always the refusal that exists today.
 
