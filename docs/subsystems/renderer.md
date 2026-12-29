@@ -3569,9 +3569,9 @@ reading each view's own `ResolveParams`):
   most `renderer.gi.rays_per_frame` (two million; at 3840×2160 the stride is 9, 921,600 rays, and
   young cells may take the budget's other half; 5 and 1.66 million with `renderer.gi.young_rays`
   off). The pixel is decoded and reconstructed as the resolve does it, its cell found at its level
-  **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it — the shadow rays'
-  own query (`shadow_ray_blocked`, the same masks, micromaps, opaque proxy and caster bit, offset by
-  the same `ray_offset`). A ray that escapes carries `sky_environment` along its direction — the
+  **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it —
+  the shadow rays' own query (`shadow_ray_blocked`, the same masks, micromaps, opaque proxy and
+  caster bit, offset by the same `ray_offset`). A ray that escapes carries `sky_environment` along its direction — the
   sky-view table above the horizon, so the air's Rayleigh blue reaches the shade through the cache,
   and the ground the sky's frame lights below it, which is what the reference tracer's escaped rays
   carry — and one that hits carries nothing (stage 1a: the sky's visibility). The ratio is added in
