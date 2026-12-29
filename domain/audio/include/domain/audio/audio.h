@@ -51,6 +51,7 @@
 #include <domain/audio/mixer.h>
 #include <domain/audio/spatial.h>
 #include <domain/audio/stream.h>
+#include <domain/audio/submix.h>
 
 #include <schemas/audio.h>
 

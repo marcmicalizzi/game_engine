@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S41",
+  "reason": "The page gains the section on submixes and their low-pass: the filter derived, its bound, the fold order and what a frame keeps, which no other page can hold",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/audio.md": 10195
+  }
+}

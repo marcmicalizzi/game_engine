@@ -293,7 +293,8 @@ and the reason the cache key names nothing about the machine. What holds it:
   table was typed right, not a dependency on the library. The lint's `libm` rule (roadmap T248,
   [geometry](geometry.md#the-same-bytes-from-every-toolchain)) refuses a C library transcendental
   in this module's engine code; the one reviewed use is the build report's PSNR, which no byte of
-  a texture reads.
+  a texture reads. `domain/atlas`'s rebake reads these tables too (roadmap G7), so a change to one
+  steps `k_repack_version` as well ([atlas](atlas.md#determinism)).
 - **The filter is a polynomial**, evaluated with IEEE arithmetic in one order; with contraction off
   tree-wide every compiler computes the same floats. Normalizing a normal is a division by a
   `sqrt`, which IEEE requires to be correctly rounded.
@@ -1722,9 +1723,6 @@ occlusion slots and the transform's rotation are held to the CPU reference in
 - **Emissive surfaces as lights.** Radiance only in both integrators ("Emissive"); next-event
   estimation towards emissive triangles belongs with area lights.
 - **A KTX2 exporter** ([ADR-0036](../adr/0036-built-textures-in-the-engines-own-container.md)).
-- **`domain/atlas`'s rebake** still uses `std::pow` for its sRGB tables, which is one reason a
-  repacked container is not yet the same bytes everywhere ([atlas](atlas.md#determinism)); these
-  tables are the fix waiting for it.
 
 A cached mesh may carry embedded source images and texture keys from an older
 builder. Scene cache preparation derives the current key from each embedded source

@@ -164,6 +164,7 @@ TEST_CASE(
     const Vec2 uv = mesh.uvs[mesh.indices[i]];
     REQUIRE((uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f));
   }
+  CHECK(mesh.vertex_ids.empty());  // the fixture carries no canonical ids, and the repack adds none
 
   // No triangle is stretched across the atlas: the charts are packed side by side, so their
   // triangles' UV areas add up to less than the atlas (atlas.md rule 7: a face whose corners

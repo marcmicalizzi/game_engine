@@ -419,9 +419,11 @@ struct BuildingRules @version(2) @additive(2) {
   elevator_floors: u32 = 5
   units_per_elevator: u32 = 60
   workplaces_per_elevator: u32 = 250
-  /// A structural bay's largest span: a frame, a house's walls, a warehouse's portal frame.
+  /// A structural bay's largest span in a frame. SOURCE-OWED: 9 m is a choice (roadmap P75).
   max_span: f32 = 9 @unit(m)
+  /// The same between a house's walls. SOURCE-OWED: 7 m is a choice (roadmap P75).
   max_span_house: f32 = 7 @unit(m)
+  /// The same under a warehouse's portal frame. SOURCE-OWED: 30 m is a choice (roadmap P75).
   max_span_hall: f32 = 30 @unit(m)
   door_width: f32 = 0.9 @unit(m)
   entrance_width: f32 = 1.4 @unit(m)
@@ -429,9 +431,11 @@ struct BuildingRules @version(2) @additive(2) {
   window_width: f32 = 1.4 @unit(m)
   window_sill: f32 = 0.9 @unit(m)
   window_head: f32 = 2.3 @unit(m)
-  /// A double bed and the clearance on its side and foot.
+  /// A double bed's width. SOURCE-OWED: 1.6 m is a choice (roadmap P75).
   bed_width: f32 = 1.6 @unit(m)
+  /// A double bed's length. SOURCE-OWED: 2.0 m is a choice (roadmap P75).
   bed_length: f32 = 2.0 @unit(m)
+  /// The clearance on the bed's side and foot. SOURCE-OWED: 0.6 m is a choice (roadmap P75).
   bed_clearance: f32 = 0.6 @unit(m)
   /// Area per workplace: offices, shops, industry.
   office_area: f32 = 10 @unit(m)

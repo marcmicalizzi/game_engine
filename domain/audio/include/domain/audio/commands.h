@@ -46,6 +46,8 @@ enum class CommandKind : u8 {
   SetBusGain,   // one bus's gain; `bus` names it
   SetNoise,     // a shaped-noise voice's seed, nine gains and movable band (noise_voice.h)
   StrikeNoise,  // one of a shaped-noise voice's resonators struck: a bubble (S113)
+  // A submix's low-pass; `bus` names the submix (submix.h; S41).
+  SetBusLowpass,
 };
 
 // Voice flags, in `Command::flags` and in the audio thread's voice.
@@ -122,6 +124,12 @@ struct StrikePayload {
   u32 life;
 };
 
+// `BusLowpass`, flattened (8 bytes): the two coefficients, so the audio thread computes no tangent.
+struct LowpassPayload {
+  f32 g;  // 0: none
+  f32 a;
+};
+
 union CommandPayload {
   PlayPayload play;
   ParamsPayload params;
@@ -130,12 +138,13 @@ union CommandPayload {
   BusPayload bus;
   NoisePayload noise;
   StrikePayload strike;
+  LowpassPayload lowpass;
 };
 
 struct alignas(64) Command {
   CommandKind kind = CommandKind::Play;
   u8 channels = 0;  // Play: 1 or 2
-  u8 bus = 0;       // Play, SetParams, SetBusGain
+  u8 bus = 0;       // Play, SetParams, SetBusGain, SetBusLowpass
   u8 flags = 0;     // Play, SetParams: k_voice_*
   u32 slot = 0;
   u32 generation = 0;
