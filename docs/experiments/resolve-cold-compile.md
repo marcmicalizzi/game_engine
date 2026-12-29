@@ -288,4 +288,4 @@ Tip less base, in the order flown: the resolve's median -0.016 and -0.013 ms, it
 | rt | 767 / 1,704,296 | 734 / 1,658,308 | 734 / 1,658,308 |
 | plain | 402 / 712,236 | 403 / 701,640 | 403 / 701,640 |
 
-Every module that includes the decals' text lost bytes. A peak moves in steps of about 32 MiB, so one step says nothing. The untraced march module still stands over the pool's line of 1,536 and has no row as a heavy one: with every one of these terms compiled out it measured 1,542.
+Every module that reaches the decals' walk lost bytes. Six include the text and never reach it, and are the bytes they were: `visibility_resolve_rt_terrain_stochastic_sky`, `resolve_classify`, `resolve_classify_water`, `resolve_half_sun`, `sun_alternate` and `sun_volume_trace`. A peak moves in steps of about 32 MiB, so one step says nothing. The untraced march module still stands over the pool's line of 1,536 and has no row as a heavy one: with every one of these terms compiled out it measured 1,542.
