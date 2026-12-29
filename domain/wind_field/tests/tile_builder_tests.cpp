@@ -431,35 +431,42 @@ TEST_CASE("wind_field: what a tile's build does not read moves no key") {
 
 // **One key is one tile's bytes**, at the edge of what the key leaves out: a tower walked away from
 // a small tile 20 m a step until the key is the key without it, and the tile built with it there is
-// the tile built with none. A box left out of the key one step too soon fails here.
+// the tile built with none. A box left out of the key one step too soon fails here. The tower
+// leaves the sectors' grids last; a slender mast, whose zones are short and whose blending reach is
+// three of its heights, leaves the blending heights last, so each of the two readings is an edge.
 TEST_CASE("wind_field: a box the key leaves out changes no byte of the tile") {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   REQUIRE(builder != nullptr);
-  gfx::WindFieldBox boxes[2] = {{16.0, 16.0, 4.0, 4.0, 1.0, 0.0, 0.0, 8.0},
-                                {16.0, 16.0, 6.0, 6.0, 1.0, 0.0, 0.0, 16.0}};
-  gfx::WindFieldBuildDesc one = reach_tile(std::span<const gfx::WindFieldBox>(boxes, 1), 0, 8);
-  one.nz = 8;
-  gfx::WindFieldBuildDesc two = one;
-  two.boxes = std::span<const gfx::WindFieldBox>(boxes, 2);
-  const u64 alone = key_of(one);
-  REQUIRE(alone != 0u);
-  u32 read_at = 0;
-  for (u32 step = 2; step < 100; ++step) {
-    boxes[1].x = 16.0 + 20.0 * step;
-    if (key_of(two) == alone) break;
-    read_at = step;
+  constexpr gfx::WindFieldBox k_walked[2] = {{16.0, 16.0, 6.0, 6.0, 1.0, 0.0, 0.0, 16.0},
+                                             {16.0, 16.0, 2.0, 2.0, 1.0, 0.0, 0.0, 60.0}};
+  for (const gfx::WindFieldBox& walked : k_walked) {
+    INFO("a box ", walked.top_y, " m tall");
+    gfx::WindFieldBox boxes[2] = {{16.0, 16.0, 4.0, 4.0, 1.0, 0.0, 0.0, 8.0}, walked};
+    gfx::WindFieldBuildDesc one = reach_tile(std::span<const gfx::WindFieldBox>(boxes, 1), 0, 8);
+    one.nz = 8;
+    gfx::WindFieldBuildDesc two = one;
+    two.boxes = std::span<const gfx::WindFieldBox>(boxes, 2);
+    const u64 alone = key_of(one);
+    REQUIRE(alone != 0u);
+    u32 read_at = 0;
+    for (u32 step = 2; step < 100; ++step) {
+      boxes[1].x = 16.0 + 20.0 * step;
+      if (key_of(two) == alone) break;
+      read_at = step;
+    }
+    REQUIRE(key_of(two) == alone);
+    CHECK(read_at >= 2u);  // the walk began where the box is read
+    MESSAGE("a box ", walked.top_y, " m tall is in a 32 m tile's key to ", 20u * read_at,
+            " m from its middle");
+    gfx::WindFieldTile a, b;
+    std::string error;
+    REQUIRE(builder->build(one, a, nullptr, &error));
+    REQUIRE(builder->build(two, b, nullptr, &error));
+    REQUIRE(a.cells.size() == b.cells.size());
+    REQUIRE(a.blend_m.size() == b.blend_m.size());
+    CHECK(std::memcmp(a.cells.data(), b.cells.data(), a.cells.size() * sizeof(gfx::WindCell)) == 0);
+    CHECK(std::memcmp(a.blend_m.data(), b.blend_m.data(), a.blend_m.size()) == 0);
   }
-  REQUIRE(key_of(two) == alone);
-  CHECK(read_at >= 2u);  // the walk began where the tower is read
-  MESSAGE("a 16 m tower is in a 32 m tile's key to ", 20u * read_at, " m from its middle");
-  gfx::WindFieldTile a, b;
-  std::string error;
-  REQUIRE(builder->build(one, a, nullptr, &error));
-  REQUIRE(builder->build(two, b, nullptr, &error));
-  REQUIRE(a.cells.size() == b.cells.size());
-  REQUIRE(a.blend_m.size() == b.blend_m.size());
-  CHECK(std::memcmp(a.cells.data(), b.cells.data(), a.cells.size() * sizeof(gfx::WindCell)) == 0);
-  CHECK(std::memcmp(a.blend_m.data(), b.blend_m.data(), a.blend_m.size()) == 0);
 }
 
 // **The key is the same number from every toolchain**, since a derived-data root is shared between
