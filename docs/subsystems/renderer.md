@@ -4186,9 +4186,14 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   young half (`renderer.gi.young_rays`, on by default), which keys a full bucket keeps, and which
   a full probe of the guide's four slots does (`renderer.gi.guide`). Two runs of one order differ
   there by chance; this setting changes the order itself, so its winners shift the same way every
-  frame, and by how much more than two runs do is not measured. With the young half off and a cache
-  so large that none is full, both orders draw the same bytes (`gi cache: the windows in blocks
-  draw the same bytes, frame by frame`), and the shader's order is held to the header's as text.
+  frame. With the young half off and a cache so large that none is full, both orders draw the same
+  bytes: the device case (`gi cache: the windows in blocks draw the same bytes, frame by frame`)
+  and flights at 3840x2160 on an RTX 5090 on 2026-12-28 say so. **Equal bytes are shown with the
+  young half off alone; at the defaults the setting is a change of picture**: one frame there was
+  one picture in three flights without it and another in the three with it. It took about 0.04 ms
+  off `gi sample`, an upper bound from a loaded machine; [the flights and the
+  times](../experiments/bounce-two-passes-2026-12-28.md#the-windows-in-blocks-at-3840x2160). The
+  shader's order is held to the header's as text.
   **The bounce in two passes** (R564, `renderer.gi.split`, off; `gi_split.slang`): `gi sample` stops
   at a ray's hit and appends it to a list behind the guides, and `gi hits`, dispatched indirectly,
   lights them a thread a hit, so a lane whose ray escaped does not wait for one that is shading. **It

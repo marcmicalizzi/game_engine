@@ -5,9 +5,10 @@ hit and a biased one) and `renderer.gi.tile_windows` (R561) cost and look like t
 the wind is what makes a room's bounce restless. All three are off by default
 ([renderer](../subsystems/renderer.md), "Indirect light").
 
-**The machine**: an RTX 4070 Laptop GPU (8 GB), driver 621.47, 50 to 67 °C, no other GPU work,
-`msvc-release`, offscreen at 1920x1080, `--raster rt --shadows rt --rt-budget-mib 1024`, accumulation
-on. No test suite, no other card and no window was run for this page.
+**The machine**, for all but [the section on another
+card](#the-windows-in-blocks-at-3840x2160): an RTX 4070 Laptop GPU (8 GB), driver 621.47, 50 to 67 °C, no
+other GPU work, `msvc-release`, offscreen at 1920x1080, `--raster rt --shadows rt --rt-budget-mib 1024`,
+accumulation on. No test suite and no window was run for these figures.
 
 ## What the pass costs
 
@@ -107,8 +108,44 @@ its own frame 499, which has noise of its own):
 | one pass, calm | 0.51 | 0.36 | 0.25 | 0.19 |
 | the three settings, calm | 0.50 | 0.34 | 0.22 | 0.16 |
 
+## The windows in blocks at 3840x2160
+
+`renderer.gi.tile_windows` (R561) alone, on 2026-12-28, on an RTX 5090, `msvc-release`, offscreen,
+`--raster rt --shadows rt`, accumulation off. The device case, `gi cache: the windows in blocks draw the
+same bytes, frame by frame`, is green in debug and in release. Built with the flag left out of the push,
+and again with a row's number wrong inside its block, it is red in that case alone; with the order's test
+taken out of the shader it stays green, as it should, and the case that reads the order as text is red.
+
+**The bytes with the young half off** (`renderer.gi.young_rays=false`, a cache of 1,024 MiB):
+`rock-field`, `lantern-street` and `beach`, each at 2,000,000 and 1,100,000 rays a frame, six flights a row,
+three without the setting and three with it. In every row the last picture and frames 39, 79 and 119 are
+one picture in all six, and every frame's `gi cache` line (rays, samples, dropped, cells and the rest) is
+one text. `rock-field` dropped up to 36 samples in a frame at the larger budget and up to 5 at the smaller,
+in all six alike, so a bucket was full there and the bytes were equal all the same. The condition stays as
+the page states it, no bucket full: it is more than this run needed, and nothing says the next would not.
+
+**The bytes at the defaults**, the young half on: on `beach` frames 39, 119 and the last are one picture in
+all six flights, and frame 79 is one picture for the three without the setting and another for the three
+with it. There the order moves the picture, and repeatably; the first count to differ is the samples
+dropped in one frame, 625 against 624, a full bucket's race. On `rock-field` the three without it already
+differ among themselves, so it says nothing of the order. Hashes were compared and not pixels, so by how
+much the pictures differ is not known.
+
+**The time**, `renderer.gi.mode=bounce` and the other bounce settings at their defaults: ms, the median of
+200 frames, then the median of five flights a side.
+
+| | `gi sample` off | on | the GPU's frame off | on |
+|---|---|---|---|---|
+| `lantern-street` | 0.2672 | 0.2313 | 1.8312 | 1.7988 |
+| `rock-field` | 0.3837 | 0.3395 | 3.3418 | 3.2992 |
+
+**Upper bounds and not costs**: by day on a loaded machine, no flight found it quiet within its 20 s wait,
+with other programs on 24 to 64 % of the CPU, 14.6 to 18.6 GB of memory free, and builds and a
+container running. The engine as it was before the setting read 0.2675 and 0.3827 between them. A time
+on a quiet machine is owed.
+
 ## What this does not cover
 
-One card, one room, one hour of the day, and no light that changes fast: a longer memory answers a lamp
-or a door later, and that was not measured. The grass scene and the variant of the village are not in
-the tree. A look is the owner's to accept, so the settings stay off.
+One card but for the section above, one room, one hour of the day, and no light that changes fast: a
+longer memory answers a lamp or a door later, and that was not measured. The grass scene and the variant
+of the village are not in the tree. A look is the owner's to accept, so the settings stay off.

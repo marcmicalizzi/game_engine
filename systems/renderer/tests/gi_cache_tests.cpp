@@ -1492,6 +1492,7 @@ TEST_CASE("gi cache: the windows in blocks draw the same bytes, frame by frame")
   constexpr u32 k_flights = 3;
   std::vector<CapturedFrame> shots[k_flights];
   std::vector<GiStats> counts[k_flights];
+  u32 preroll = 0;
   for (u32 m = 0; m < k_flights; ++m) {
     const ScopedTunable tiles("renderer.gi.tile_windows", m == 1 ? "true" : "false");
     Rig rig;
@@ -1501,6 +1502,7 @@ TEST_CASE("gi cache: the windows in blocks draw the same bytes, frame by frame")
     REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
     REQUIRE_FALSE(rig.resolved.gi_young_rays);
     CHECK(rig.resolved.gi_tile_windows == (m == 1));
+    preroll = rig.resolved.gi_preroll;
     FrameDesc frame;
     for (u32 i = 0; i < k_frames; ++i) {
       frame.frame_index = i;
@@ -1533,9 +1535,12 @@ TEST_CASE("gi cache: the windows in blocks draw the same bytes, frame by frame")
       CHECK(counts[m][i].cells == counts[0][i].cells);
     }
   }
-  MESSAGE("a stride of " << k_stride << " over " << k_wide << " by " << k_high << ": at most "
-                         << sampled << " samples of " << k_windows << " windows a frame; "
-                         << changed << " colour steps between frames, summed over the run");
+  // A step takes at most one sample a window; the first frame's count holds its pre-roll's too.
+  MESSAGE("a stride of " << k_stride << " over " << k_wide << " by " << k_high << ": " << k_windows
+                         << " windows a step; at most " << sampled
+                         << " samples in a frame's count, where the first frame's holds " << preroll
+                         << " pre-roll steps besides its own; " << changed
+                         << " colour steps between frames, summed over the run");
   CHECK(changed > 0);
   CHECK(sampled > 0u);
 }
