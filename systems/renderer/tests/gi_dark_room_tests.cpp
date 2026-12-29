@@ -396,7 +396,7 @@ f64 without_air(f64 stopped, f64 exposure) {
 
 struct Reading {
   f64 mean = 0.0;   // codes, over every pixel's red, green and blue
-  f64 light = 0.0;  // the same pixels' light, a share of white: this adds up, and codes do not
+  f64 light = 0.0;  // the same pixels' light, a share of white, before the transfer curve
   f64 worst = 0.0;  // the brightest channel of any pixel, in codes
   u32 x = 0;
   u32 y = 0;
@@ -673,9 +673,11 @@ TEST_CASE("gi dark room: a report of what lights a sealed room by term that deci
   MESSAGE(
       "dark room, how to read it: every line is the whole picture's mean, its light as a share of "
       "white and its brightest channel, drawn with one term out; what the term's absence takes is "
-      "how much of the room's light it brings. The shares of light add up and the codes do not. A "
-      "negative share is a term whose absence lets more light in. Black is 0.00 codes. Nothing "
-      "here is asserted, and "
+      "how much of the room's light it brings. Compare terms by their share of the light, not by "
+      "codes, which the display's curve bends. The hit fallback's share is part of what the bounce "
+      "brings, not beside it. A negative share is a term whose absence lets more light in. The air "
+      "could not be separated by a setting: none takes it out alone, so its line is arithmetic on "
+      "a frame stopped before it. Black is 0.00 codes. Nothing here is asserted, and "
       << k_width << "x" << k_height << " is no measure of another resolution's cache");
 
   Reading bounce_off;  // the first mode's picture: what every other mode reads with the bounce off
