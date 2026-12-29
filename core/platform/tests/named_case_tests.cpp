@@ -23,8 +23,14 @@ struct Child {
   i32 code = -1;
 };
 
+// Set for a child, which never starts one of its own: were the filter ever to choose nothing out, the
+// child would run the cases below as well, and each of them would start this executable again.
+constexpr const char* k_child_env = "ENGINE_NAMED_CASE_CHILD";
+
 // This executable with `pattern` in the variable and `more` on its command line.
 Child run_self(const std::string& pattern, std::string_view more = {}) {
+  REQUIRE(test::detail::environment(k_child_env).empty());
+  const test::ScopedEnv mark(k_child_env, "1");
 #if defined(_WIN32)
   const std::string self = platform::executable_directory() + "/engine_platform_tests.exe";
 #else
