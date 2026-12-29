@@ -13,6 +13,7 @@
 // for its mesh and no frame is handed an instance of a mesh that is not there.
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
+#include <core/memory/memory.h>
 #include <core/profiling/startup_trace.h>
 #include <systems/renderer/scene.h>
 #include <systems/world/placement_tiles.h>
@@ -957,6 +958,72 @@ TEST_CASE("tile meshes: built on the job system, a tile waits and no tail names 
       drawn += placements.tile_instances(TileCoord{-4 + dx, z}).size() == 2;
   }
   CHECK(drawn == 9);
+  CHECK(told.violations == 0);
+}
+
+// T497 (world.md, "A tile's meshes: residency by reference"): each list a build fills is swapped
+// with a held twin at the next one (`stage`), and what a tile lets go is kept for the next tile. So
+// a twin with no room grew at a tile's second build, on the frame's thread, which over a path flown
+// twice is a frame of the second flight. The one tile is built, drawn, let go and built again, each
+// build taken from the job between two updates (`settle_within`) and that call's allocations on
+// this thread counted: the first makes the room of both sides, though its tile only waits then,
+// and the second makes none. The mesh lingers throughout, so the second build finds it.
+TEST_CASE("tile meshes: a tile built again after it was let go allocates nothing as it is taken") {
+  test::TempDir tmp{"engine_world_tile_meshes_again"};
+  const renderer::SceneData scene = scene_of(tmp, R"({"reach":4,"n":10})");
+  jobs::JobSystem pool(jobs::JobSystemConfig{
+      .performance_workers = 1, .efficiency_workers = 1, .pin_threads = false});
+  Recorder told;
+  PlacementTiles placements;
+  PlacementTilesConfig config;
+  config.ring_count = 1;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_meshes(room(16, 1u << 20, 100'000), told.sink(), &pool);
+  placements.set_build_jobs(&pool);
+  placements.set_run_sink(&Recorder::runs, &told);
+  World world(ring(0.5f));  // the observer's tile alone
+  add_scene_consumers(world, nullptr, &placements);
+  const TileCoord tile{0, 0};
+  u64 tick = 0;
+  // One update asks for the tile and starts its job; what taking it allocates is the answer.
+  const auto take_build = [&](u64 builds) {
+    step(world, placements, at(0, 0), tick++, 1);
+    REQUIRE(placements.stats().jobs == builds);
+    REQUIRE(placements.stats().collected == builds - 1);
+    const u64 before = mem::allocations_on_thread();
+    const bool settled = placements.settle_within(60'000);
+    const u64 made = mem::allocations_on_thread() - before;
+    REQUIRE(settled);
+    REQUIRE(placements.stats().collected == builds);
+    return made;
+  };
+
+  const u64 first = take_build(1);
+  REQUIRE(first > 0);  // a tile's first build does allocate, and is counted
+  const u64 tile_room = placements.room_bytes();
+  for (u32 tries = 0; tries < 60'000 && placements.tile_instances(tile).empty(); ++tries) {
+    step(world, placements, at(0, 0), tick++, 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  const usize drawn = placements.tile_instances(tile).size();
+  REQUIRE(drawn == 2);
+  REQUIRE(told.admissions == 1);
+
+  // Past the entry's reach, where no tile is occupied: the tile is let go and nothing takes its
+  // place, and its mesh stays in.
+  step(world, placements, at(100, 0), tick++, 1);
+  REQUIRE(placements.tile_instances(tile).empty());
+  REQUIRE(placements.meshes().stats().lingering == 1);
+
+  const u64 second = take_build(2);
+  REQUIRE(placements.tile_instances(tile).size() == drawn);  // the same size, and drawn at once
+  REQUIRE(told.admissions == 1);
+  CHECK(second == 0);
+  CHECK(placements.room_bytes() == tile_room);  // both sides had it when the first was taken
+  MESSAGE("allocations as a build is taken: " << first << " for the first, " << second
+                                              << " for the second; " << tile_room
+                                              << " bytes of room");
   CHECK(told.violations == 0);
 }
 
