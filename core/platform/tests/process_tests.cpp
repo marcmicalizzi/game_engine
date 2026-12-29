@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstdio>
 #include <string>
 
 #if !ENGINE_PLATFORM_WINDOWS
@@ -70,11 +71,14 @@ TEST_CASE("process: exit codes and read_all") {
 
 // Roadmap T422. The child is waited for before the write, so this is no race: its end of the pipe
 // is closed every time. On Windows WriteFile fails and always did; on POSIX the same write raises
-// SIGPIPE, whose default action ended this test executable before `write` could return.
+// SIGPIPE, whose default action ended this test executable before `write` could return. A process
+// that ends so loses what doctest had still to print, so this case and the next say on stderr,
+// which is not buffered, that they are about to write.
 TEST_CASE("process: a write to a child that has exited returns false, and only that") {
   Process p;
   REQUIRE(p.spawn(k_exit3));
   REQUIRE(p.wait() == 3);
+  std::fputs("process_tests: about to write to a child that has exited\n", stderr);
   CHECK_FALSE(p.write("nobody reads this\n"));
   CHECK_FALSE(p.write("nor this\n"));  // nor does a later one end the process
   CHECK(p.wait() == 3);
@@ -90,6 +94,7 @@ TEST_CASE("process: a write its child does not live to take returns false") {
   const std::string big(usize{4} << 20, 'x');
   Process p;
   REQUIRE(p.spawn(k_exit3_in_a_write));
+  std::fputs("process_tests: about to write to a child that goes during the write\n", stderr);
   CHECK_FALSE(p.write(big));
   CHECK(p.wait() == 3);
 }
@@ -117,6 +122,9 @@ TEST_CASE("process: a refused write leaves the caller's SIGPIPE as it was") {
 
   struct sigaction before{};
   REQUIRE(::sigaction(SIGPIPE, nullptr, &before) == 0);
+  // An ignored signal is inherited across exec, and under a parent that ignores this one the two
+  // cases above pass with no guard at all.
+  REQUIRE(before.sa_handler == SIG_DFL);
   REQUIRE_FALSE(blocked());
   CHECK_FALSE(p.write("x"));
   CHECK_FALSE(blocked());
