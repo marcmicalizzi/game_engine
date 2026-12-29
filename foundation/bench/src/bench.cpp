@@ -590,10 +590,13 @@ int run(const Options& options, Vector<Result>* results) {
         start_known = true;
         break;
       }
+      // A machine without the lock's directory goes round the same way and has nothing to give back.
+      const bool held_it = turn.held_since_ns != 0;
       release_lock();
       ++turn.handed_back;
-      std::fprintf(stderr,
-                   "bench: no longer quiet with the gpu lock in hand, so it is given back: %s\n",
+      std::fprintf(stderr, "bench: no longer quiet %s: %s\n",
+                   held_it ? "with the gpu lock in hand, so it is given back"
+                           : "at the last look, with no gpu lock to give back",
                    describe(turn.last).c_str());
       pause_before_look();
     }
