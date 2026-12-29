@@ -45,11 +45,11 @@ struct Place {
 // One layer's form on disk, by the layer's name.
 struct StoredLayer {
   bool partitioned = false;
-  // Partitioned: the index as index.json holds it, and where it files each id — what a save
-  // needs to know which tile a changed record left, and to write the next index without
-  // rebuilding it from the whole layer.
+  // Partitioned: the index as index.json holds it — what a save needs to know which tile a
+  // changed record left, and to write the next index without rebuilding it from the whole layer.
+  // Where it files an id is asked of its own sorted lists (document_store.cpp, "Where the kept
+  // index files an id"): no map from id to place is kept beside it.
   LayerIndex index;
-  HashMap<ObjectId, Place> places;
 };
 
 struct StoredState {

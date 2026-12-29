@@ -127,6 +127,7 @@ struct FakeSystem {
   Vector<EntityHandle> promoted;
   Vector<EntityHandle> demoted;
   Vector<EntityHandle> dropped;
+  LeaveReason why = LeaveReason::Removed;  // what the last of them was told
   u64 summarized_from = 0;
   u64 summarized_to = 0;
   u64 summarized_seed = 0;
@@ -155,8 +156,10 @@ struct FakeSystem {
     (void)to;
     self->demoted.push_back(entity);
   }
-  static void dematerialize(void* context, EntityHandle entity) {
-    static_cast<FakeSystem*>(context)->dropped.push_back(entity);
+  static void dematerialize(void* context, EntityHandle entity, LeaveReason reason) {
+    auto* self = static_cast<FakeSystem*>(context);
+    self->dropped.push_back(entity);
+    self->why = reason;
   }
   static void summarize(void* context, const SummarizeInterval& interval) {
     auto* self = static_cast<FakeSystem*>(context);
@@ -473,8 +476,11 @@ TEST_CASE("scheduler: tier changes drive the materialization hooks") {
   REQUIRE(system.demoted.size() == 1);
   CHECK(system.demoted[0] == EntityHandle{200});
 
-  scheduler.dematerialize(std::span<const EntityHandle>(entities.data(), entities.size()));
+  scheduler.dematerialize(std::span<const EntityHandle>(entities.data(), entities.size()),
+                          LeaveReason::Unloaded);
   CHECK(system.dropped.size() == 3);  // the null handle is not a row to tear down
+  const bool as_given = system.why == LeaveReason::Unloaded;
+  CHECK(as_given);
 }
 
 TEST_CASE("scheduler: a hook only sees the tiers it declared") {

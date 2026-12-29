@@ -30,15 +30,32 @@ struct StoredPath {
   std::string path;   // as the record spells it
 };
 
-// Whether records of `type` hold a path a host opens: `engine.scene.MeshPlacement` (`mesh`) and
-// `engine.terrain.Heightfield` (`source`, and each ground material layer's `base_color`, `normal`,
-// `roughness`, `mask` and `height`) — the two record types `systems/doc_scene` opens files from
-// (doc_scene.h). No other `@kind(record)` type names a file today; a reader that opens a path from
-// another adds it here and to its own admission in the same commit.
+// **Which of a record's strings are paths is what its schema says** (`@path`, schemas/README.md;
+// roadmap T206): a field marked `@path`, at any depth of the record's type, and nothing else — no
+// table of types here and no guess from how a string looks. `engine.scene.MeshPlacement.mesh`,
+// `engine.terrain.Heightfield.source` and each ground material layer's `base_color`, `normal`,
+// `roughness`, `mask` and `height` are the ones marked today, the fields `systems/doc_scene` opens
+// (doc_scene.h); a reader that opens a path from another field marks it in its schema in the same
+// commit, and this file, the write's check and the subject digest of a review item follow. A
+// property the record's type does not declare and a `json` field's value hold no path; what a
+// record of a type this build has not registered names is not known here, which is not the same
+// answer, and `stored_paths` tells the two apart.
+//
+// Whether records of `type` (a current or a former name) can hold a path, as far as this build
+// knows: false for a type it has not registered.
 bool holds_stored_paths(std::string_view type) noexcept;
-// Every path `object` holds, in field order; nothing for a deleted record or another type. An
-// empty string is no path (the reader leaves a placement with an empty `mesh` out and counts it).
-void stored_paths(const doc::ResolvedObject& object, Vector<StoredPath>& out);
+// Every path `object` holds into `out`, in its type's field order (`schema::visit_path_fields`);
+// nothing for a deleted record. An empty string is no path (the reader leaves a placement with an
+// empty `mesh` out and counts it). False, with `out` empty, when the record names a type this
+// build has not registered, so which files it names cannot be said here; true with `out` empty is
+// a record that names none. A deleted record, and one that names no type at all, answer true: they
+// say the same on every host.
+bool stored_paths(const doc::ResolvedObject& object, Vector<StoredPath>& out);
+// The same for a record as one layer holds it — its own properties, which a stronger layer may
+// hide from the composed record — read as `composed_type` when the layer's record names no type
+// of its own (an override).
+bool stored_paths(const doc::ObjectRecord& own, std::string_view composed_type,
+                  Vector<StoredPath>& out);
 
 // The rule at the write: every path the records `ids` hold in `document` — as it is composed now,
 // and as layer `layer`, the one the commands wrote, holds them, since a stronger layer's value
@@ -47,7 +64,8 @@ void stored_paths(const doc::ResolvedObject& object, Vector<StoredPath>& out);
 // gave roots (the engine's own writers, a test of the document alone), the stored form alone
 // (`io::check_stored_path_form`). False with `error` the answer every refused path gets
 // (`path_not_found`: 1003, `data.reason` "path", `data.field` the record's field) and
-// `data.object` the record's id; a deleted record and a record of another type pass.
+// `data.object` the record's id; a deleted record and a record of another type pass, one of a type
+// this build has not registered among them.
 bool check_stored_paths(const io::Roots* roots, const doc::Document& document, u32 layer,
                         std::span<const doc::ObjectId> ids, std::string_view document_dir,
                         RpcError& error);

@@ -56,6 +56,10 @@ struct Field {
   uint16_t since = 1;
   bool transient = false;
   bool deprecated = false;
+  // `@path`: the field's string names a file, or each string of its array, map or optional does
+  // (schemas/README.md, "`@path`"). It reaches C++ as `FieldFlag::path`, which is what a reader of
+  // a record's files asks instead of guessing from a string's look.
+  bool path = false;
   // `@unit(<symbol>)`: the physical unit the field's number is in. Only read by a `materialize`
   // row, which converts when the two sides it joins declare different units of one dimension.
   std::string unit;

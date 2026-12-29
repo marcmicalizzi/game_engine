@@ -4,11 +4,13 @@
 // and two hosts writing one directory's ledger at once without losing a write.
 #include <core/json/json.h>
 #include <core/log/log.h>
+#include <core/schema/type_info.h>
 #include <domain/protocol/clients.h>
 #include <domain/protocol/dir_watch.h>
 #include <domain/protocol/events.h>
 #include <domain/protocol/listener.h>
 #include <domain/protocol/policy.h>
+#include <domain/protocol/record_paths.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
 #include <domain/protocol/side_file.h>
@@ -1286,7 +1288,16 @@ std::string crate_glb(const char* tag) {
   return glb_bytes(std::string(R"({"asset":{"version":"2.0"},"extras":")") + tag + "\"}");
 }
 
+// The test schema's record with more path fields than a placement has (`decal`, `decals`,
+// `renders`) and two that are not paths (`caption`, `notes`): protocol_test_types.schema.
+constexpr const char* k_exhibit = "engine.protocol.test.Exhibit";
+// A type no schema of this process declares, for a record this host does not know the type of.
+constexpr const char* k_unknown = "engine.protocol.test.NotRegistered";
+
 struct DigestWorld {
+  // The subject's type: a scene's placement, whose `mesh` its schema marks a path, unless a case
+  // needs more fields that name files.
+  const char* type = "engine.scene.MeshPlacement";
   Id128 node = Id128::from_parts(0x20, 1);
   Id128 placement = Id128::from_parts(0x20, 2);
   std::string mesh;  // the asset's native path, for a case to rewrite
@@ -1307,7 +1318,7 @@ struct DigestWorld {
     cmds.push_back(obj(
         {{"kind", JsonValue("CreateObject")},
          {"id", JsonValue(hex(placement))},
-         {"type", JsonValue("engine.scene.MeshPlacement")},
+         {"type", JsonValue(type)},
          {"parent", JsonValue(hex(node))},
          {"value", obj({{"name", JsonValue("crate")}, {"mesh", JsonValue("props/crate.glb")}})}}));
     (void)h.ok("doc.apply", obj({{"commands", cmds}, {"attribution", who("setup", "director")}}));
@@ -1499,9 +1510,9 @@ TEST_CASE("ledger: a host that cannot see a subject's file says so, and never ca
 
 // Root names are portable and their places are not (protocol.md, "Which strings are files"): two
 // hosts may both have roots named `tests` and `content` and still not admit the same files. The
-// item records the stored spellings of the files its raise read as files, so a host that cannot
-// admit one of them says it cannot compare and refuses a person's close, whatever names its roots
-// have; and one that lacks a root by name says so too. The document is `w/world`; the file its
+// record's type says which of its strings are files, so a host that cannot admit one of them says
+// it cannot compare and refuses a person's close, whatever names its roots have; and one that lacks
+// a root by name says so too. The document is `w/world`; the file its
 // record names, `../../c/rock.png`, is under A's `content` and under neither of B's roots.
 TEST_CASE(
     "ledger: two hosts with the same root names in different places compare only what both read") {
@@ -1520,6 +1531,7 @@ TEST_CASE(
   REQUIRE(a.roots.add("content", (scratch / "c").string(), false) == io::Status::Ok);
   a.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(a, dir);
   w.set(a, w.placement, "decal", JsonValue("../../c/rock.png"));
   a.stdio();
@@ -1855,6 +1867,7 @@ TEST_CASE("ledger: past the files bound a digest collects and answers a handful 
   Host h;
   h.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(h, dir);
   const JsonValue item = at(at(w.raise(h, "Agent"), "reviews")[0], "id");
   const std::filesystem::path props = std::filesystem::path(dir) / "props";
@@ -1875,7 +1888,7 @@ TEST_CASE("ledger: past the files bound a digest collects and answers a handful 
   CHECK(at(now, "unreadable")[3].as_string() == "99997 more past protocol.review.subject_files");
   CHECK(num(at(now, "assets")) == 4);
 
-  // Record-named strings past the bound: one entry too, and the glTF's names, with no room left,
+  // Record-named files past the bound: one entry too, and the glTF's names, with no room left,
   // are counted and never collected.
   JsonValue decals = JsonValue::array();
   for (u32 i = 0; i < 10; ++i)
@@ -2076,45 +2089,198 @@ TEST_CASE("ledger: a .glb padded with NUL is followed, and each broken header re
   }
 }
 
-// A string a record holds that no host could admit as a file — a URL, text with a colon, a root no
-// host has, a climb out of every root — digests as one constant line for that string and never
-// makes the digest incomparable (protocol.md, "Which strings are files"), so it blocks neither a
-// raise nor a person's close; an entry the raiser listed in `subject.assets` stays strict.
-TEST_CASE("ledger: a string no host could admit never blocks a raise or a close") {
+// Which of a record's strings are files is what its type's fields say (`@path`; protocol.md,
+// "Which strings are files"; roadmap T206), never how a string looks. A string in a field that is
+// no path — or in a property the type does not declare — is no file whatever it looks like: a
+// name with an extension, a URL, text with a colon, a root no host has, a climb out of every root.
+// It is part of the record's composed line and nothing more, so it blocks neither a raise nor a
+// person's close; an entry the raiser listed in `subject.assets` stays strict.
+TEST_CASE("ledger: a string in a field that is no path is no file, whatever it looks like") {
   test::TempDir tmp("protocol_ledger_not_files");
   const std::string dir = tmp.file("doc");
   Host h;
   h.roles(k_roles);
   h.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(h, dir);
+  {
+    std::ofstream(std::filesystem::path(dir) / "props" / "lid.glb", std::ios::binary) << "lid";
+  }
   h.stdio();
-  const JsonValue item = at(w.raise(h), "reviews")[0];  // a person's
-  w.set(h, w.placement, "source",
+  const JsonValue raised = w.raise(h);  // a person's
+  const JsonValue item = at(raised, "reviews")[0];
+  CHECK(num(at(at(raised, "subject"), "assets")) == 1);  // the mesh
+  // A file that is there, named where no field says path: not read, not counted.
+  w.set(h, w.placement, "caption", JsonValue("props/lid.glb"));
+  w.set(h, w.placement, "notes",
         strings({"https://example.invalid/crate.png", "fixed: see ruins.png", "x://a.png",
-                 "../../../climb.png"}));
+                 "../../../climb.png", "props/lid.glb"}));
+  w.set(h, w.placement, "undeclared", JsonValue("props/lid.glb"));
   h.bind(5, "person-at-desk", "person", "reviewer");
   const JsonValue now = opened_detail(h, at(item, "id"));
   CHECK(at(now, "comparable").as_bool());
   CHECK(at(now, "outside").size() == 0);
+  CHECK(at(now, "unreadable").size() == 0);
+  CHECK(num(at(now, "assets")) == 1);
+  CHECK(num(at(now, "asset_bytes")) == w.mesh_bytes);
+  CHECK_FALSE(at(now, "same").as_bool());  // the record's own line moved, which the detail says
   const JsonValue closed = h.review("review.close", obj({{"review", at(item, "id")},
                                                          {"resolution", JsonValue("Accepted")},
                                                          {"revision", at(item, "revision")},
                                                          {"digest", at(now, "digest")},
                                                          {"attribution", who("person")}}));
   CHECK(at(closed, "state").as_string() == "Closed");
-  // The same strings there before a raise: it stands.
+  // The same strings there before a raise: it stands, and records the mesh alone.
   h.stdio();
-  (void)w.raise(h, "Agent");
+  const JsonValue again = at(w.raise(h, "Agent"), "reviews")[0];
+  REQUIRE(at(again, "raised_files").size() == 1);
+  CHECK(at(again, "raised_files")[0].as_string() == "props/crate.glb");
   JsonValue error;
   CHECK(h.fails("review.raise", w.raise_params("Agent", strings({"https://example.invalid/a.png"})),
                 &error) == codes::k_invalid_argument);
   CHECK(reason_of(error) == "subject not readable here");
 }
 
-// A record's string the guess takes for a file and whose admitted place holds a folder
-// (`renders/v1.2`) was never a file: it digests as the string's constant line, the one a host that
-// does not admit it writes, so the raise stands, a detail compares, and two hosts agree on it
+// What the guess by an extension missed, a field that says path reads (protocol.md, "Which strings
+// are files"; roadmap T206): a name with no extension and an extension of more than eight
+// characters are files, read and hashed, recorded by the raise, and a rewrite of one refuses the
+// close; a path past the length a listed entry may have is read by no host, so no raise is made
+// over it.
+TEST_CASE("ledger: a path field's file is read whatever its name looks like") {
+  test::TempDir tmp("protocol_ledger_any_name");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  h.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(h, dir);
+  const std::filesystem::path root(dir);
+  std::filesystem::create_directories(root / "terrain");
+  {
+    std::ofstream(root / "terrain" / "height", std::ios::binary) << "heights";
+  }
+  {
+    std::ofstream(root / "terrain" / "grid.heightfield-v1", std::ios::binary) << "grid";
+  }
+  w.set(h, w.placement, "decal", JsonValue("terrain/height"));
+  w.set(h, w.placement, "decals", strings({"terrain/grid.heightfield-v1"}));
+  const JsonValue raised = w.raise(h, "Agent");
+  const JsonValue item = at(raised, "reviews")[0];
+  const JsonValue& stamped = at(raised, "subject");
+  CHECK(num(at(stamped, "assets")) == 3);
+  CHECK(num(at(stamped, "asset_bytes")) == w.mesh_bytes + 7 + 4);
+  CHECK(at(stamped, "unreadable").size() == 0);
+  REQUIRE(at(item, "raised_files").size() == 3);
+  CHECK(at(item, "raised_files")[1].as_string() == "terrain/grid.heightfield-v1");
+  CHECK(at(item, "raised_files")[2].as_string() == "terrain/height");
+  CHECK(at(opened_detail(h, at(item, "id")), "same").as_bool());
+
+  // The extensionless file rewritten at the same length: the close is refused.
+  {
+    std::ofstream(root / "terrain" / "height", std::ios::binary) << "HEIGHTS";
+  }
+  JsonValue error;
+  CHECK(h.fails("review.close",
+                obj({{"review", at(item, "id")},
+                     {"resolution", JsonValue("Accepted")},
+                     {"digest", at(item, "raised_digest")},
+                     {"attribution", who("reviewer")}}),
+                &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject moved");
+
+  // A path of 1,200 bytes: past the 1,024 a subject's file may be spelled in.
+  std::string deep;
+  for (u32 i = 0; i < 300; ++i)
+    deep += "abc/";
+  deep += "x.png";
+  w.set(h, w.placement, "decal", JsonValue(deep));
+  CHECK(h.fails("review.raise", w.raise_params("Agent"), &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  const JsonValue now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  REQUIRE(at(now, "outside").size() == 1);
+  CHECK(at(now, "outside")[0].as_string() == deep);
+}
+
+// The case the guess left open (protocol.md, "Which strings are files"; roadmap T206): a file
+// reference a record comes to hold after the raise, on a host whose roots cannot admit it. The
+// raise never read it, so nothing the item records says it is a file; the record's type does. The
+// host that cannot admit it answers it outside its roots and refuses a person's close, where it
+// used to digest one constant line and let a person close over a file their host never read. A
+// writes the record under its `content` root; B has no such root.
+TEST_CASE("ledger: a path a record holds since the raise is a file on a host that cannot read it") {
+  test::TempDir tmp("protocol_ledger_after_raise");
+  const std::filesystem::path scratch(tmp.path());
+  const std::string dir = (scratch / "w" / "world").string();
+  std::filesystem::create_directories(scratch / "c");
+  {
+    std::ofstream(scratch / "c" / "rock.png", std::ios::binary) << "png";
+  }
+  Host a;
+  a.roles(k_roles);
+  a.roots = io::Roots{};
+  REQUIRE(a.roots.add("tests", (scratch / "w").string(), true) == io::Status::Ok);
+  REQUIRE(a.roots.add("content", (scratch / "c").string(), false) == io::Status::Ok);
+  a.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(a, dir);
+  a.stdio();
+  const JsonValue raised = a.ok("review.raise", w.raise_params("Human"));
+  const JsonValue item = at(raised, "reviews")[0];
+  REQUIRE(at(item, "raised_files").size() == 1);  // the mesh: the raise read nothing else
+  // After the raise: a file under `content`, which A's roots admit at the write.
+  w.set(a, w.placement, "decal", JsonValue("content://rock.png"));
+
+  // A reads it: the subject changed since the raise, and A compares.
+  const JsonValue here = opened_detail(a, at(item, "id"));
+  CHECK(at(here, "comparable").as_bool());
+  CHECK_FALSE(at(here, "same").as_bool());
+  CHECK(num(at(here, "asset_bytes")) == w.mesh_bytes + 3);
+
+  // B cannot: outside its roots, not comparable, and a person's close with B's own fresh detail
+  // is refused, never accepted over a file B did not read.
+  Host b;
+  b.roles(k_roles);
+  b.roots = io::Roots{};
+  REQUIRE(b.roots.add("tests", (scratch / "w").string(), true) == io::Status::Ok);
+  b.open(dir, false);
+  b.bind(5, "person-at-desk", "person", "reviewer");
+  const JsonValue there = opened_detail(b, at(item, "id"));
+  CHECK_FALSE(at(there, "comparable").as_bool());
+  CHECK_FALSE(at(there, "same").as_bool());
+  REQUIRE(at(there, "outside").size() == 1);
+  CHECK(at(there, "outside")[0].as_string() == "content://rock.png");
+  JsonValue error;
+  CHECK(b.fails("review.close",
+                obj({{"review", at(item, "id")},
+                     {"resolution", JsonValue("Accepted")},
+                     {"revision", at(item, "revision")},
+                     {"digest", at(there, "digest")},
+                     {"attribution", who("person")}}),
+                &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  // Nor does B raise over it: whoever asks a person to judge runs where the thing can be seen.
+  b.stdio();
+  CHECK(b.fails("review.raise", w.raise_params("Agent"), &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  REQUIRE(at(at(error, "data"), "entries").size() == 1);
+  CHECK(at(at(error, "data"), "entries")[0].as_string() == "content://rock.png");
+
+  // The person at A, who saw it, closes at what A's detail showed.
+  a.bind(5, "person-at-desk", "person", "reviewer");
+  const JsonValue closed = a.review("review.close", obj({{"review", at(item, "id")},
+                                                         {"resolution", JsonValue("Accepted")},
+                                                         {"revision", at(item, "revision")},
+                                                         {"digest", at(here, "digest")},
+                                                         {"attribution", who("person")}}));
+  CHECK(at(closed, "state").as_string() == "Closed");
+}
+
+// A record's path whose admitted place holds a folder (`renders/v1.2`) holds no file to hash: it
+// digests as one constant line, so the raise stands and a detail compares; a host that does not
+// admit the path cannot tell a folder from a file there, and says it is outside its roots
 // (protocol.md, "Which strings are files"). A record-named file that became a folder after its
 // raise is that line too, which is not the file's hash: the close is `subject moved`.
 TEST_CASE("ledger: a record's string naming a folder digests as no file, and the raise stands") {
@@ -2128,6 +2294,7 @@ TEST_CASE("ledger: a record's string naming a folder digests as no file, and the
   REQUIRE(a.roots.add("content", (scratch / "c").string(), false) == io::Status::Ok);
   a.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(a, dir);
   std::filesystem::create_directories(scratch / "doc" / "renders" / "v1.2");
   w.set(a, w.placement, "renders", strings({"renders/v1.2", "content://shots/v1.3"}));
@@ -2143,14 +2310,17 @@ TEST_CASE("ledger: a record's string naming a folder digests as no file, and the
   CHECK(at(here, "comparable").as_bool());
   CHECK(at(here, "same").as_bool());
 
-  // A second host with no `content` root: the string it does not admit is the same line.
+  // A second host with no `content` root: the path it does not admit is outside its roots (it
+  // cannot see that a folder is there), and the folder it does admit is the same line.
   Host b;
   b.roots = io::Roots{};
   REQUIRE(b.roots.add("tests", scratch.string(), true) == io::Status::Ok);
   b.open(dir, false);
   const JsonValue there = opened_detail(b, at(item, "id"));
-  CHECK(at(there, "comparable").as_bool());
-  CHECK(at(there, "digest").as_string() == stamp);
+  CHECK_FALSE(at(there, "comparable").as_bool());
+  REQUIRE(at(there, "outside").size() == 1);
+  CHECK(at(there, "outside")[0].as_string() == "content://shots/v1.3");
+  CHECK(at(there, "digest").as_string() != stamp);
 
   const JsonValue closed = a.review("review.close", obj({{"review", at(item, "id")},
                                                          {"resolution", JsonValue("Accepted")},
@@ -2184,6 +2354,7 @@ TEST_CASE("ledger: a record's string under a regular file is missing, and the ra
   Host h;
   h.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(h, dir);
   w.set(h, w.placement, "decal", JsonValue("props/crate.glb/x.png"));
   const JsonValue raised = h.ok("review.raise", w.raise_params("Agent"));
@@ -2196,6 +2367,206 @@ TEST_CASE("ledger: a record's string under a regular file is missing, and the ra
   CHECK(at(now, "comparable").as_bool());
   CHECK(at(now, "same").as_bool());
   CHECK(at(now, "not_comparable").size() == 0);
+}
+
+// A record whose type this host has not registered may name files the host does not know of
+// (protocol.md, "Which strings are files"; roadmap T206), so a subject holding one, or hanging
+// under one, is not comparable there, and says the type and the record: never the silent answer of
+// a type that names no file. The digest of the rest is still answered.
+TEST_CASE("ledger: a subject holding a record of a type not registered here does not compare") {
+  // The premise: this process has not registered the one type, has registered the others, and the
+  // registered subject's type holds the path field the case fills.
+  REQUIRE(schema::Registry::global().resolve(k_unknown) == nullptr);
+  REQUIRE(schema::Registry::global().resolve("engine.world.Node") != nullptr);
+  REQUIRE(schema::Registry::global().resolve(k_exhibit) != nullptr);
+  REQUIRE(holds_stored_paths(k_exhibit));
+
+  test::TempDir tmp("protocol_ledger_unregistered");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  h.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(h, dir);
+  {
+    std::ofstream(std::filesystem::path(dir) / "props" / "lamp.png", std::ios::binary) << "lamp";
+  }
+  const Id128 lamp = Id128::from_parts(0x20, 3);
+  const Id128 grove = Id128::from_parts(0x20, 4);
+  const auto apply = [&](JsonValue cmds) {
+    const JsonValue done =
+        h.ok("doc.apply", obj({{"commands", cmds}, {"attribution", who("agent", "director")}}));
+    REQUIRE_MESSAGE(at(done, "committed").as_bool(), write_json(done));
+    REQUIRE(num(at(done, "applied")) == static_cast<i64>(cmds.size()));
+  };
+  const auto create = [&](Id128 id, const char* type, JsonValue value) {
+    return obj({{"kind", JsonValue("CreateObject")},
+                {"id", JsonValue(hex(id))},
+                {"type", JsonValue(type)},
+                {"parent", JsonValue(hex(w.node))},
+                {"value", std::move(value)}});
+  };
+  const auto lamp_as = [&](const char* type) {
+    return create(lamp, type,
+                  obj({{"name", JsonValue("lamp")}, {"mesh", JsonValue("props/lamp.png")}}));
+  };
+  // The lamp made again under the same id, the same but for its type.
+  const auto retype_lamp = [&](const char* type) {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(obj({{"kind", JsonValue("DeleteObject")}, {"id", JsonValue(hex(lamp))}}));
+    cmds.push_back(lamp_as(type));
+    apply(std::move(cmds));
+  };
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(lamp_as(k_exhibit));
+    apply(std::move(cmds));
+  }
+  JsonValue params = w.raise_params("Agent");
+  {
+    JsonValue subject = at(params, "subject");
+    subject.set("records", strings({hex(w.placement).c_str(), hex(lamp).c_str()}));
+    params.set("subject", std::move(subject));
+  }
+
+  // Registered types alone: the raise stands, both files are read, and the detail compares.
+  const JsonValue raised = h.ok("review.raise", params);
+  const JsonValue item = at(raised, "reviews")[0];
+  const std::string stamp(at(item, "raised_digest").as_string());
+  CHECK(num(at(at(raised, "subject"), "assets")) == 2);
+  JsonValue now = opened_detail(h, at(item, "id"));
+  CHECK(at(now, "comparable").as_bool());
+  CHECK(at(now, "same").as_bool());
+  CHECK(at(now, "not_comparable").size() == 0);
+
+  // The lamp becomes a record of the type this host does not know: the subject does not compare,
+  // and one entry names the type and the record. It is no file, so no list of files holds it, and
+  // what the known record names is read and digested as before.
+  retype_lamp(k_unknown);
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  CHECK_FALSE(at(now, "same").as_bool());
+  const std::string entry =
+      "record " + hex(lamp) + " of type " + k_unknown + " (not registered on this host)";
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() == entry);
+  CHECK(at(now, "outside").size() == 0);
+  CHECK(at(now, "unreadable").size() == 0);
+  CHECK(at(now, "digest").as_string().size() == 64);
+  CHECK(num(at(now, "records")) == 3);  // the two and their node
+  CHECK(num(at(now, "assets")) == 1);   // the crate's mesh
+  CHECK(num(at(now, "asset_bytes")) == w.mesh_bytes);
+
+  // A close is refused with that detail's own digest, and so is a raise, each naming the type.
+  JsonValue error;
+  CHECK(h.fails("review.close",
+                obj({{"review", at(item, "id")},
+                     {"resolution", JsonValue("Accepted")},
+                     {"digest", at(now, "digest")},
+                     {"attribution", who("reviewer")}}),
+                &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  CHECK(at(error, "message").as_string().find(k_unknown) != std::string_view::npos);
+  REQUIRE(at(at(error, "data"), "entries").size() == 1);
+  CHECK(at(at(error, "data"), "entries")[0].as_string() == entry);
+  CHECK(h.fails("review.raise", params, &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "subject not readable here");
+  CHECK(at(error, "message").as_string().find(k_unknown) != std::string_view::npos);
+  REQUIRE(at(at(error, "data"), "entries").size() == 1);
+  CHECK(at(at(error, "data"), "entries")[0].as_string() == entry);
+
+  // The lamp as it was: comparable, and the stamp's own digest.
+  retype_lamp(k_exhibit);
+  now = opened_detail(h, at(item, "id"));
+  CHECK(at(now, "comparable").as_bool());
+  CHECK(at(now, "same").as_bool());
+  CHECK(at(now, "digest").as_string() == stamp);
+
+  // An ancestor is part of the subject, so one of the unknown type counts, though the subject names
+  // no record of that type.
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(create(grove, k_unknown, obj({{"name", JsonValue("grove")}})));
+    for (const Id128 id : {w.placement, lamp}) {
+      cmds.push_back(obj({{"kind", JsonValue("SetParent")},
+                          {"id", JsonValue(hex(id))},
+                          {"parent", JsonValue(hex(grove))}}));
+    }
+    apply(std::move(cmds));
+  }
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() ==
+        "record " + hex(grove) + " of type " + k_unknown + " (not registered on this host)");
+
+  // Two records of the one unknown type, the grove and the lamp, are one entry: the type is said
+  // once, by the first of them in id order, which is the lamp.
+  retype_lamp(k_unknown);
+  now = opened_detail(h, at(item, "id"));
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  CHECK(num(at(now, "records")) == 4);  // the crate, the lamp, the grove and the node
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() == entry);
+}
+
+// The record the judged layer holds itself is read by its own type (protocol.md, "Which strings are
+// files"; roadmap T206), so one of a type this host has not registered counts even where a stronger
+// layer deletes the record and the composed one says nothing of it.
+TEST_CASE("ledger: a judged layer's own record of a type not registered here does not compare") {
+  REQUIRE(schema::Registry::global().resolve(k_unknown) == nullptr);
+  REQUIRE(schema::Registry::global().resolve("engine.world.Node") != nullptr);
+  REQUIRE(holds_stored_paths(k_exhibit));
+
+  test::TempDir tmp("protocol_ledger_unregistered_layer");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  h.open(dir, true);
+  DigestWorld w;
+  w.type = k_exhibit;
+  w.make(h, dir);
+  const auto apply = [&](JsonValue cmds) {
+    const JsonValue done =
+        h.ok("doc.apply", obj({{"commands", cmds}, {"attribution", who("agent", "director")}}));
+    REQUIRE_MESSAGE(at(done, "committed").as_bool(), write_json(done));
+    REQUIRE(num(at(done, "applied")) == static_cast<i64>(cmds.size()));
+  };
+  const JsonValue gone =
+      obj({{"kind", JsonValue("DeleteObject")}, {"id", JsonValue(hex(w.placement))}});
+
+  JsonValue params = w.raise_params("Agent");
+  {
+    JsonValue subject = at(params, "subject");
+    subject.set("layer", at(at(h.ok("doc.layers"), "layers")[0], "name"));
+    params.set("subject", std::move(subject));
+  }
+  const JsonValue item = at(h.ok("review.raise", params), "reviews")[0];
+  CHECK(at(opened_detail(h, at(item, "id")), "comparable").as_bool());
+
+  // The crate made again in the judged layer with the unknown type, then deleted by a layer over
+  // it: the composed record is gone, and the judged layer's own still stands.
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(gone);
+    cmds.push_back(obj({{"kind", JsonValue("CreateObject")},
+                        {"id", JsonValue(hex(w.placement))},
+                        {"type", JsonValue(k_unknown)},
+                        {"parent", JsonValue(hex(w.node))},
+                        {"value", obj({{"mesh", JsonValue("props/crate.glb")}})}}));
+    apply(std::move(cmds));
+  }
+  (void)h.ok("doc.add_layer", obj({{"name", JsonValue("late")}, {"edit", JsonValue(true)}}));
+  {
+    JsonValue cmds = JsonValue::array();
+    cmds.push_back(gone);
+    apply(std::move(cmds));
+  }
+  const JsonValue now = opened_detail(h, at(item, "id"));
+  REQUIRE(at(now, "gone").size() == 1);  // the premise: no composed record says the type
+  CHECK_FALSE(at(now, "comparable").as_bool());
+  REQUIRE(at(now, "not_comparable").size() == 1);
+  CHECK(at(now, "not_comparable")[0].as_string() ==
+        "record " + hex(w.placement) + " of type " + k_unknown + " (not registered on this host)");
 }
 
 // A pass is thrown away only when the subject moved (protocol.md, "What it costs"): an edit of a
@@ -2405,6 +2776,7 @@ TEST_CASE("ledger: a subject past a digest's bound is refused at the raise, and 
   Host h;
   h.open(dir, true);
   DigestWorld w;
+  w.type = k_exhibit;
   w.make(h, dir);
   JsonValue error;
 

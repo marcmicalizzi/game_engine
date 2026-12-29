@@ -231,6 +231,16 @@ bool unit_bearing(const TypeExpr& t) {
          t.name == "vec3" || t.name == "vec4" || is_f64_vector_primitive(t.name);
 }
 
+// What a `@path` can sit on: a string, or an optional, an array, a fixed array or a map's values of
+// them. Anything else holds no string for the marking to be about; a struct's own fields say which
+// of them are paths, so the marking is not written on a field of a struct type.
+bool path_bearing(const TypeExpr& t) {
+  if (t.kind == TypeExpr::Kind::FixedArray || t.kind == TypeExpr::Kind::Optional ||
+      t.kind == TypeExpr::Kind::Array || t.kind == TypeExpr::Kind::Map)
+    return path_bearing(*t.element);
+  return t.kind == TypeExpr::Kind::Primitive && t.name == "string";
+}
+
 // The kinds a converted row can write: floats and float vectors, where scaling is exact to the
 // field's own precision. An integer would round, so a unit change into one is refused.
 bool float_based(const TypeExpr& t) {
@@ -604,12 +614,23 @@ bool resolve(Model& model, std::vector<std::string>& errors) {
         if (f.since == 0) errors.push_back(err(f.loc, "@since must be at least 1"));
         for (const Attribute& a : f.attrs) {
           if (a.name != "since" && a.name != "transient" && a.name != "deprecated" &&
-              a.name != "doc" && a.name != "unit" && a.name != "alias") {
+              a.name != "doc" && a.name != "unit" && a.name != "alias" && a.name != "path") {
             errors.push_back(err(a.loc, "unknown field attribute '@" + a.name + "'"));
           }
           if (a.name == "unit" && a.args.size() != 1) {
             errors.push_back(err(a.loc, "@unit takes one unit symbol"));
           }
+          if (a.name == "path" && !a.args.empty()) {
+            errors.push_back(err(a.loc, "@path takes no argument"));
+          }
+        }
+        if (f.path && !path_bearing(f.type)) {
+          errors.push_back(err(f.loc, "@path on '" + f.name + "', which is " + idl_type(f.type) +
+                                          " and holds no string to name a file"));
+        }
+        if (f.path && f.transient) {
+          errors.push_back(err(
+              f.loc, "@path on '" + f.name + "', which is @transient: no record ever carries it"));
         }
         if (!f.unit.empty()) {
           if (find_unit(f.unit) == nullptr) {

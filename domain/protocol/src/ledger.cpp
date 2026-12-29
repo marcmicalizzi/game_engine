@@ -1010,8 +1010,9 @@ RpcError name_not_followed_error(const std::string& spelled) {
                     std::move(data));
 }
 
-// A subject naming files outside this host's roots: `entries` by their spelling, and for a bound
-// passed `bound`, `limit` and `figure`, as the raise's refusal gives them.
+// A subject this host cannot read in full: `entries`, the files outside its roots or not read, by
+// their spelling, and the records of a type it has not registered, as the digest answers them; and
+// for a bound passed `bound`, `limit` and `figure`, as the raise's refusal gives them.
 RpcError not_readable_here_error(const Vector<std::string>& entries, std::string message,
                                  const DigestOver* over = nullptr) {
   JsonValue data = JsonValue::object();
@@ -1042,10 +1043,9 @@ bool digest_passes(Context& ctx, const std::string& session_id, DigestFor use, F
     if (session == nullptr) return false;
     ReviewSubject subject;
     u64 revision = 0;
-    RaisedFiles raised;
-    if (!first(*session, subject, raised, revision, error)) return false;
+    if (!first(*session, subject, revision, error)) return false;
     SubjectPlan plan;
-    compose_subject(ctx, *session, subject, raised, bounds, plan);
+    compose_subject(ctx, *session, subject, bounds, plan);
     plan.refuse_over = use == DigestFor::raise;
     if (use == DigestFor::raise && !plan.over.empty()) {
       error = over_error(plan.over[0]);
@@ -1069,6 +1069,15 @@ bool digest_passes(Context& ctx, const std::string& session_id, DigestFor use, F
       return true;
     };
     if (outside_refused()) return false;
+    // Nor over a record whose type this host has not registered: it may name files this host does
+    // not know of, and the item would be stamped over what its digest never saw.
+    if (use == DigestFor::raise && !plan.unregistered.empty()) {
+      error = not_readable_here_error(
+          plan.unregistered, "the subject covers " + plan.unregistered[0] +
+                                 ", so which files it names is not known here: raise it on a host "
+                                 "that has registered the type of every record it covers");
+      return false;
+    }
     const SessionManager::DigestReadHook hook = ctx.sessions->digest_read_hook();
     void* const hook_context = ctx.sessions->digest_read_context();
     without_dispatch_lock(ctx, [&] {
@@ -1121,7 +1130,7 @@ bool digest_passes(Context& ctx, const std::string& session_id, DigestFor use, F
     bool moved = !same_document(session, plan);
     if (moved && session == plan.session) {
       SubjectPlan again;
-      compose_subject(ctx, *session, subject, raised, bounds, again);
+      compose_subject(ctx, *session, subject, bounds, again);
       moved = !same_subject(plan, again);
     }
     if (!moved) {
@@ -1199,8 +1208,7 @@ bool review_raise(Context& ctx, const ReviewRaiseParams& params, ReviewsResult& 
   };
   // Every refusal that reads no file, before the digest reads any (protocol.md, "What it costs"):
   // the subject's layer and records, the session's gate on writes, and the ledger's bounds.
-  const auto first = [&](Session& session, ReviewSubject& subject, RaisedFiles& raised,
-                         u64& revision, RpcError& e) {
+  const auto first = [&](Session& session, ReviewSubject& subject, u64& revision, RpcError& e) {
     const doc::Document& d = session.document();
     if (!params.subject.layer.empty() && d.find_layer(params.subject.layer) < 0) {
       e = make_error(codes::k_not_found, "no layer named " + params.subject.layer);
@@ -1219,8 +1227,6 @@ bool review_raise(Context& ctx, const ReviewRaiseParams& params, ReviewsResult& 
         !ledger_has_room(vfs, doc::DocumentStore::path_of(session.dir(), k_ledger_file), e))
       return false;
     subject = params.subject;
-    raised = RaisedFiles{};
-    raised.raising = true;  // a raise records what it reads as files; it reads no list
     return update_ledger(
         vfs, session, true, false, revision,
         [&](LedgerFile& ledger, bool& write, RpcError& e2) {
@@ -1363,8 +1369,7 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
     return true;
   };
   io::Vfs& vfs = ctx.sessions->vfs();
-  const auto first = [&](Session& session, ReviewSubject& subject, RaisedFiles& raised,
-                         u64& revision, RpcError& e) {
+  const auto first = [&](Session& session, ReviewSubject& subject, u64& revision, RpcError& e) {
     if (!session.may_write_side_files(e)) return false;
     u64 ledger_revision = 0;
     return update_ledger(
@@ -1375,8 +1380,6 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
           if (r == nullptr || !closable(*r, e2)) return false;
           // An item's subject never changes after the raise: the one read is the one checked.
           subject = r->subject;
-          raised.recorded = !r->raised_digest.empty();
-          raised.spellings = r->raised_files;
           // The item's own revision, not the ledger's: a write about another item or a task
           // moves nothing this close rests on.
           revision = r->revision;
@@ -1420,9 +1423,9 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
           if (!params.digest.empty() && !seen_now.comparable) {
             e2 = not_readable_here_error(
                 seen_now.not_comparable,
-                "review item " + std::to_string(r->id) + " names " + seen_now.not_comparable[0] +
-                    ", which this host could not read: close it on a host that can read every "
-                    "file it names");
+                "review item " + std::to_string(r->id) + " covers " + seen_now.not_comparable[0] +
+                    ", which this host cannot compare: close it on a host that has registered the "
+                    "type of every record it covers and can read every file it names");
             return false;
           }
           if (!params.digest.empty() && params.digest != seen_now.digest) {
@@ -1466,11 +1469,9 @@ bool review_close(Context& ctx, const ReviewCloseParams& params, ReviewsResult& 
     s = ctx.sessions->require(params.session, error);
     if (s == nullptr) return false;
     ReviewSubject subject;
-    RaisedFiles raised;
     u64 revision = 0;
     bool moved = false;
-    if (!first(*s, subject, raised, revision, error) ||
-        !decide(*s, seen_now, revision, moved, error))
+    if (!first(*s, subject, revision, error) || !decide(*s, seen_now, revision, moved, error))
       return false;
   } else if (!digest_passes(ctx, params.session, DigestFor::close, first, decide, seen_now, s,
                             error, nullptr, &past_bounds)) {
@@ -1560,12 +1561,9 @@ bool review_list(Context& ctx, const ReviewListParams& params, ReviewsResult& ou
   // lock); the ledger read again under the dispatch lock says whether the item it answers is the
   // one the pass composed for.
   // With no filter beside it the detail answers its item, which `find_review` found.
-  const auto first = [&](Session& session, ReviewSubject& subject, RaisedFiles& raised,
-                         u64& revision, RpcError& e) {
+  const auto first = [&](Session& session, ReviewSubject& subject, u64& revision, RpcError& e) {
     if (!list(session, out.ledger_revision, e)) return false;
     subject = out.reviews[0].subject;
-    raised.recorded = !out.reviews[0].raised_digest.empty();
-    raised.spellings = out.reviews[0].raised_files;
     revision = out.reviews[0].revision;  // the item's own, not the ledger's
     return true;
   };

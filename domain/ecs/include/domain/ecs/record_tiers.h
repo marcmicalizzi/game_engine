@@ -117,7 +117,7 @@ class RecordTiers {
   static sim::EntityHandle materialize_hook(void* context, const sim::EntityRecord& record,
                                             u8 tier);
   static void tier_hook(void* context, sim::EntityHandle entity, u8 from, u8 to);
-  static void dematerialize_hook(void* context, sim::EntityHandle entity);
+  static void dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason reason);
   static void tick(sim::SystemContext& context, sim::Batch batch);
 
   void report(const Id128& id, sim::EntityHandle entity, u8 tier, Report what);

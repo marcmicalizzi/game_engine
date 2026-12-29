@@ -452,6 +452,16 @@ bool merge_layers(const Layer& base, const Layer& ours, const Layer& theirs, Mer
 bool merge_layers(const Layer& base, const Layer& ours, const Layer& theirs,
                   const MergeOptions& options, MergeResult& out, std::string* error) {
   ENGINE_PROFILE_ZONE_NAMED("doc.merge");
+  // A side deletes a record by not holding it, and a layer loaded in part does not hold what it
+  // left on disk (doc.md, "A layer loaded in part"): the merge would drop the other side's deletion
+  // of such a record unsaid, or delete it from a layer that has it.
+  for (const Layer* side : {&base, &ours, &theirs}) {
+    if (!side->partly_loaded()) continue;
+    set_error(error, "layer '" + side->name() +
+                         "' is loaded in part, and a record in a tile that was not loaded cannot "
+                         "be told from one it deleted: a layer is merged with every tile open");
+    return false;
+  }
   Merger merger(base, ours, theirs, options, out);
   return merger.run(error);
 }

@@ -26,6 +26,7 @@ engine_schema_library(NAME sim_test_types
 engine_module_tests(NAME sim
   SOURCES tests/timing_wheel_tests.cpp tests/fast_forward_tests.cpp tests/tier_tests.cpp
           tests/scheduler_tests.cpp tests/static_table_tests.cpp tests/materialize_tests.cpp
+          tests/materialize_gate_tests.cpp
           tests/door_tests.cpp tests/size_table.cpp
   DEPS jobs sim_test_types)
 

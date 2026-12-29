@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S147",
+  "reason": "The page gains the section on why an entity goes, the reason the materialization hooks are now given, with who decides it and from what, and its tests; it stood just under the default for a page.",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/sim.md": 443
+  }
+}

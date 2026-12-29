@@ -121,7 +121,8 @@ sim::MaterializationHooks MuscleSimSystem::hooks() noexcept {
   row.materialize = [](void* context, const sim::EntityRecord& record, u8) {
     return static_cast<MuscleSimSystem*>(context)->materialize(record);
   };
-  row.dematerialize = [](void* context, sim::EntityHandle entity) {
+  // The slot is given back whichever reason the entity goes for.
+  row.dematerialize = [](void* context, sim::EntityHandle entity, sim::LeaveReason) {
     static_cast<MuscleSimSystem*>(context)->dematerialize(entity);
   };
   return row;

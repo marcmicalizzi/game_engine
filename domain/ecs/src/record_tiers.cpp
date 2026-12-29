@@ -109,7 +109,9 @@ void RecordTiers::tier_hook(void* context, sim::EntityHandle entity, u8 /*from*/
   if (live.is_valid()) self->report(id_of(live), entity, to, Report::Tier);
 }
 
-void RecordTiers::dematerialize_hook(void* context, sim::EntityHandle entity) {
+// The row goes whichever reason the entity goes for, and its tier with it: a record whose tile
+// comes back enters at the tier it is materialized at.
+void RecordTiers::dematerialize_hook(void* context, sim::EntityHandle entity, sim::LeaveReason) {
   auto* self = static_cast<RecordTiers*>(context);
   // The entity store's row lets go last, so the entity still carries its name here.
   const flecs::entity live = entity_of(*self->world_, entity);

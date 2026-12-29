@@ -63,7 +63,7 @@ struct WorldBodies::Installed {
   static sim::EntityHandle materialize(void* context, const sim::EntityRecord& record, u8 tier);
   static void promote(void* context, sim::EntityHandle entity, u8 from, u8 to);
   static void demote(void* context, sim::EntityHandle entity, u8 from, u8 to);
-  static void dematerialize(void* context, sim::EntityHandle entity);
+  static void dematerialize(void* context, sim::EntityHandle entity, sim::LeaveReason reason);
 };
 
 // Called from inside a materialization, so between ticks: the systems join the scheduler's table
@@ -105,9 +105,11 @@ void WorldBodies::Installed::demote(void* context, sim::EntityHandle entity, u8 
   if (self->made != nullptr) self->made->hooks.demote(self->made->hooks.context, entity, from, to);
 }
 
-void WorldBodies::Installed::dematerialize(void* context, sim::EntityHandle entity) {
+void WorldBodies::Installed::dematerialize(void* context, sim::EntityHandle entity,
+                                           sim::LeaveReason reason) {
   const auto* self = static_cast<const Installed*>(context);
-  if (self->made != nullptr) self->made->hooks.dematerialize(self->made->hooks.context, entity);
+  if (self->made != nullptr)
+    self->made->hooks.dematerialize(self->made->hooks.context, entity, reason);
 }
 
 WorldBodies::WorldBodies() noexcept = default;

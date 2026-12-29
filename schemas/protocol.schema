@@ -1932,7 +1932,8 @@ struct MaterializeTypeReport @version(1) {
   skipped: u32 = 0
   /// Why the first skipped record was skipped: "no mapping" (document-only by design), "unknown
   /// type" (not in this build's schema registry), "tier", "missing component" (with the
-  /// component in `detail`), "no entity store" (a build without the ECS), or "no hook".
+  /// component in `detail`), "no entity store" (a build without the ECS), "no hook", or "switched
+  /// off" (its layer is hidden for now).
   reason: string
   detail: string
 }
@@ -3009,16 +3010,19 @@ struct SubjectState @version(1) {
   /// Files the subject names that are outside this host's roots (a root it does not have, or a
   /// place its roots do not admit), as they were spelled: never opened.
   outside: string[]
-  /// The digest compares with another host's: every file the subject names was read and hashed
-  /// here, or is honestly not there. False when `not_comparable` is not empty, and then `same` is
-  /// false and a close carrying a digest is refused (`subject not readable here`), never called
-  /// "subject moved".
+  /// The digest compares with another host's: this host has registered the type of every record it
+  /// covers, so it knows which files they name, and every file the subject names was read and
+  /// hashed here, or is honestly not there. False when `not_comparable` is not empty, and then
+  /// `same` is false and a close carrying a digest is refused (`subject not readable here`), never
+  /// called "subject moved".
   comparable: bool = false
   /// What keeps this host from comparing, as answered: every entry of `outside`, every name a glTF
   /// of the subject names that was not followed (its URI's rule, the stored path's text rules or
-  /// the roots refused it; never opened), every glTF whose names could not be followed, and every
+  /// the roots refused it; never opened), every glTF whose names could not be followed, every
   /// file the roots admit that is there and could not be read (not a regular file, an open the
-  /// system could not confirm, a read that failed).
+  /// system could not confirm, a read that failed), and each type of the subject's records and
+  /// their ancestors that this host has not registered, with the first record of it: `record <id>
+  /// of type <type> (not registered on this host)`.
   not_comparable: string[]
   /// What the stream covered: the subject's records with their ancestors each once, the blobs and
   /// the assets they and the subject name, and the bytes of the assets read and hashed.
@@ -3079,11 +3083,10 @@ struct ReviewInfo @version(3) @additive(2, 3) {
   /// host's roots, whether there or not: the subject's listed ones and the ones its records name,
   /// never one a glTF names (which follows from the glTF) — each `<root>://<relative>` or relative
   /// to the document as the subject or the record spells it, never absolute, at most the files
-  /// bound of them (protocol.md, "Which strings are files"). A host whose roots do not admit one of
-  /// them cannot compute the raiser's digest: it is `outside` there, whatever names the host's
-  /// roots have, since a root's name is portable and its place is not. On an item with no
-  /// `raised_digest` (raised before digests) nothing is recorded, and every string a host cannot
-  /// admit is `outside`.
+  /// bound of them (protocol.md, "Which strings are files"). A record of what the raise read, and
+  /// no longer what decides (roadmap T206): which of a record's strings are files is what its
+  /// type's `@path` fields say, on every host, so a file a host's roots do not admit is `outside`
+  /// there whether or not it is listed here. Empty on an item raised before digests.
   raised_files: string[] @since(3)
 }
 

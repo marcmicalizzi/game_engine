@@ -118,7 +118,17 @@ TEST_CASE("doc: the feed is bounded, and a reader that fell behind is told to re
   // A reader that kept up is answered from what is left.
   const u64 recent = d.revision() - 3;
   CHECK(d.changed_since(recent, out));
-  CHECK_FALSE(out.empty());
+  // Exactly the last three edits, 4,997 to 4,999: an entry's revision is its place past the floor
+  // (roadmap D10), so a floor a trim moved by one too many or too few answers with other ids.
+  REQUIRE(out.size() == 3);
+  CHECK(out[0] == id_of(4997 % 8));
+  CHECK(out[1] == id_of(4998 % 8));
+  CHECK(out[2] == id_of(4999 % 8));
+  // The floor itself is answered, and the revision before it is not.
+  Vector<ObjectId> all;
+  CHECK(d.changed_since(d.feed_floor(), all));
+  CHECK(all.size() == 8);
+  CHECK_FALSE(d.changed_since(d.feed_floor() - 1, all));
   CHECK(d.validate_index());
 }
 

@@ -324,7 +324,7 @@ TEST_CASE("animation LOD: sim::MaterializationHooks drive the transitions") {
   // it, while the player — the entity's own state — stays for the save.
   Vector<sim::EntityHandle> going;
   going.push_back(ids[1]);
-  scheduler.dematerialize({going.data(), going.size()});
+  scheduler.dematerialize({going.data(), going.size()}, sim::LeaveReason::Unloaded);
   CHECK(entities[1].try_get<SkeletonInstance>() == nullptr);
   CHECK(entities[1].try_get<AnimationLod>() == nullptr);
   CHECK(entities[1].try_get<AnimationPlayer>() != nullptr);
