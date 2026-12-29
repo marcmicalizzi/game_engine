@@ -210,11 +210,12 @@ TEST_CASE("water: the meshes go under the host's derived-data root, else beside 
 namespace {
 
 // Two pools of two sizes and a solved channel over the same ground: three meshes of the water's.
-// The channel is channel_scene_tests.cpp's brook, whose numbers are explained there.
+// The channel is channel_scene_tests.cpp's brook, whose numbers are explained there; no two of the
+// three meet.
 constexpr const char* k_two_pools_and_a_brook = R"([{"name": "pool", "level_m": 0.2,
-    "shape": {"circle": {"center": [3, 0, -2], "radius_m": 6}}, "wind_follow": false},
+    "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_follow": false},
    {"name": "tarn", "level_m": 0.2,
-    "shape": {"circle": {"center": [-8, 0, -8], "radius_m": 4}}, "wind_follow": false}],
+    "shape": {"circle": {"center": [-9, 0, -9], "radius_m": 3}}, "wind_follow": false}],
   "water_channels": [{"name": "brook",
     "points": [[-12, 2.0, 4], [0, 1.8, 4], [12, 1.0, 4]],
     "width_m": [3, 3, 2.74], "depth_m": [0.5, 0.4755, 0.35], "slope": [0.017, 0.03, 0.067],
