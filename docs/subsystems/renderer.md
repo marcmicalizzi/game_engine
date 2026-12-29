@@ -7004,8 +7004,10 @@ their own instance past one, and past two, left out for their class (R538), and 
 scene is refused (R544). On a GPU, past the same,
 a hand-off takes exactly their clusters off the frame's count and gives them back, and a storm leans
 each far tile's own record about its own foot in the CPU's table of instances, which is all that
-case reads: no case checks the card's copy of a leaned record, or its picture (`far_forest_tests.cpp`;
-written, not yet flown).
+case reads: no case checks the card's copy of a leaned record, or its picture (`far_forest_tests.cpp`,
+both presets, RTX 5090, 2026-12-28 and 29: past one and past two left out alike, 4 pairs drawn, 2
+with one tile held, 1 with both, 4 given back; at force 12 the far tiles lean 0.0894 m a metre. Red
+with the tiles' index not carried).
 
 **What of it keys on its generator** (read for G198, which does not copy it): its coarsest form is
 the DAG's terminal clusters, which is the whole-tree star only because the flora capability bakes
