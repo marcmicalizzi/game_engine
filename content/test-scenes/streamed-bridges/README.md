@@ -18,16 +18,18 @@ quarter of its size.
   row, so each tile comes in at the outer ring, passes through the inner one, and is let go.
 
 **It asks one question: does the frame loop allocate nothing over tiles that hand meshes?** The
-answer is no (flown 2026-12-29): 3 of the second flight's 96 frames allocate, three times each, when
-a tile's build is taken. Roadmap T497 has the frames, the sites and the mend. It is not a scene for
-tiles the mesh room refuses: its bridges are 153 clusters in all, the largest 13 (built,
-2026-12-27), and the smallest room holds 398, so it refuses none. The 25 tiles of
-`refused_tiles_view_tests.cpp`, 2,276 clusters, are for that (roadmap W449).
+answer was no (flown 2026-12-29): 3 of the second flight's 96 frames allocated, three times each,
+when a tile's build was taken. Since then a tile's first build makes the room those three lists grew
+into, so a flight should now show none in the second flight. **It has not been flown since.** Roadmap
+T497 has the frames, the sites and the mend. It is not a scene for tiles the mesh room refuses: its
+bridges are 153 clusters in all, the largest 13 (built, 2026-12-27), and the smallest room holds 398,
+so it refuses none. The 25 tiles of `refused_tiles_view_tests.cpp`, 2,276 clusters, are for that
+(roadmap W449).
 
 The path is 40 s at 30 frames a second. The frame loop's rule (`frame_loop_tests.cpp`) is asked of it
-by flying it twice, resampled to 96 frames. The scene is not in that test's list, where it would
-fail. This is the flight, in `msvc-debug`; the rule reads `allocations` and `buffers` of every
-record of `repeat` 1, the second flight, and wants them all zero:
+by flying it twice, resampled to 96 frames. The scene is not in that test's list yet: it joins once
+a flight has shown the rule holds. This is the flight, in `msvc-debug`; the rule reads `allocations`
+and `buffers` of every record of `repeat` 1, the second flight, and wants them all zero:
 
 ```powershell
 engine-view --scene content/test-scenes/streamed-bridges/scene.json `
