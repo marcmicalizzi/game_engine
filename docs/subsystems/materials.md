@@ -137,7 +137,7 @@ what `apply_set` writes into the container, and what the pack's image index keep
 function of the manifest alone, so a built mesh holds no place of the machine that built it.
 
 **The file it is** is `materials::image_file(recorded, source_dir, pack_root)`, the one rule every
-reader goes through (the content build's texture step and generator hosts, `engine-content info`,
+reader of a pack's image goes through (the content build's texture step and generator hosts, `engine-content info`,
 engine-host's `content.images` check, and the renderer through `renderer::source_image_file`): a
 `pack:` name under the material root **this** host reads (`Pack::root`), anything else as before,
 beside the source mesh or itself when absolute. The root is the one the default lookup or
@@ -149,12 +149,14 @@ look in the repository's pack and no other, so one built with `--materials` of a
 read by a program with no repository above it, has images they cannot find. They say so rather than
 leave them out: `engine-content info` counts them in its `cost` (`unresolved_pack_images`, and each
 such image's row says `unresolved` with the name in place of its size), and engine-host's
-`content.images` in its message and its `value`.
+`content.images` in its message and its `value`. A pack's image that is there but cannot be decoded is
+not counted: its row in `info` has no size and does not say why.
 
 **`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
 name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image
 so all the same has it recorded as `./pack:…`, the same file and no pack's. A recipe whose own block
-says `pack:rock/granite/normal.png` names the pack's file; no recipe does today.
+says `pack:rock/granite/normal.png` names the pack's file, except in a deposit's or
+a ledge's material, whose images the generator makes absolute first; no recipe does today.
 
 **Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
 `apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
@@ -209,7 +211,7 @@ which costs a second each; keying per role would save that and is not worth its 
 The key covers the manifests' text and **never an image's bytes**, because reading them would cost
 every start the whole pack to learn that nothing changed. So an image edited in place under an
 unchanged manifest leaves every key where it was: the meshes are not built again, and need not be,
-since a container holds the image's name and not its texels. The built texture, though, is found by
+since a container holds the image's name and not its texels (a far card's baked ones apart). The built texture, though, is found by
 the hash the pack's index took first, and so is a far card whose generator baked the image and put
 that hash in its source hash: a load shows both as they were until something reads the file.
 
@@ -229,8 +231,12 @@ Whether the manifest itself moves when an image does depends on who wrote it:
   generator's version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an
   image painted over by hand, or a generator changed without its version, is not seen.
 
-What closes both is a `sha256` a map in the generated manifest too, written while the bytes are in
-hand; a host would still not read an image to make a key. It is not built (roadmap G362).
+A `sha256` a map in the generated manifest would close the second alone: a generator changed without
+its version then writes another manifest wherever it builds the set. An image painted over by hand
+stays unseen: no host reads an image to make a key, nothing writes the manifest again, and matgen
+does not build again a set whose key still matches. It would be seen only once `engine-content matgen`
+had run over the folder again and hashed the files it finds, those of a set it does not rebuild among
+them. None of this is built (roadmap G362).
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
