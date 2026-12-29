@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R576",
-  "reason": "R576: the paragraph on the sealed room that is reported term by term in the renderer page, and the index line of the page that grounds it",
+  "reason": "R576: the paragraph on the sealed room that is reported term by term and the corrected rays of the sample pass in the renderer page, and the index line of the page that grounds it",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 1132,
+    "page:docs/subsystems/renderer.md": 1619,
     "page:docs/experiments/README.md": 621
   }
 }
