@@ -704,25 +704,36 @@ void say_what_parts_them(const gfx::Device& device, const std::string& gltf, con
       first += once * once;
       second += more * more;
     }
+    // What decides, in two lines a room: the first step beside the second, over the room and at the
+    // pixel the bound finds worst.
+    const RoomLight step = light_in(room, seen, truth, lit, down);
+    const RoomLight next = light_in(room, seen, truth, twice, lit);
+    const f64 n = std::max(1.0, static_cast<f64>(step.pixels));
     const f64 scale = std::sqrt(first * second);
-    MESSAGE(view.name << ", " << mode_name << ", " << room_name(room)
-                      << ": the likeness of the two steps "
-                      << (scale > 0.0 ? both / scale : 0.0)
-                      << ", read with the brighter and darker sums above: both signs and from "
-                         "about -0.7 to about 0 is noise, one sign is a leak whatever this is, "
-                         "near 1 is a leak (0 too where a step is nothing)");
-    const u32 at = light_in(room, seen, truth, lit, down).worst_pixel;
+    const std::string where = view.name + ", " + mode_name + ", " + room_name(room);
+    MESSAGE(where << ", OVER THE ROOM: the first step (lit against down) " << step.mean
+                  << " in the mean, " << std::sqrt(first / n)
+                  << " in size; the second step (twice the lamp against lit) " << next.mean
+                  << " in the mean, " << std::sqrt(second / n)
+                  << " in size; the likeness of the two steps "
+                  << (scale > 0.0 ? both / scale : 0.0)
+                  << (scale > 0.0 ? "" : " (a step is nothing)"));
+    const u32 at = step.worst_pixel;
     if (at >= k_pixels) {
-      MESSAGE(view.name << ", " << mode_name << ", " << room_name(room)
-                        << ": no pixel differs between lit and down");
+      MESSAGE(where << ", AT THE WORST PIXEL: there is none, lit and down are the same");
       continue;
     }
-    MESSAGE(view.name << ", " << mode_name << ", " << room_name(room) << ", the worst pixel, x "
-                      << at % k_width << " y " << at / k_width << ": down " << down[at]
-                      << ", down again " << again[at] << ", lit " << lit[at] << ", twice "
-                      << twice[at] << "; the first step " << lit[at] - down[at] << ", the second "
-                      << twice[at] - lit[at] << " (about equal for a lamp's light)");
+    MESSAGE(where << ", AT THE WORST PIXEL, x " << at % k_width << " y " << at / k_width
+                  << ": the first step (lit against down) " << lit[at] - down[at]
+                  << "; the second step (twice the lamp against lit) " << twice[at] - lit[at]
+                  << "; its light with the lamp down " << down[at] << ", down again " << again[at]
+                  << ", lit " << lit[at] << ", twice " << twice[at]);
   }
+  MESSAGE(view.name << ", " << mode_name
+                    << ", HOW TO READ THE STEPS: a second step about equal to the first is light, "
+                       "a leak. Unequal steps with a likeness at noise level (about -0.7 to about "
+                       "0, pixels both brighter and darker) are the guide's directions parting. "
+                       "Pixels brighter alone are a leak whatever the likeness");
 }
 
 // One mode at one view: the lamp's light in the rooms it cannot reach, held to the reference.
