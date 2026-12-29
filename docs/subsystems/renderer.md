@@ -5413,9 +5413,10 @@ the picture with the lamp and the one without are no pair pixel by pixel. Measur
 
 - **Two draws of one lamp differ in 0 pixels**, in all three dark rooms: only the lamp's strength parts
   the pictures.
-- **At both red pixels the second step takes the first back**: +0.00097 then -0.00030 beside; +0.00164
-  then -0.00163 above, whose light reads 0.028656 with the lamp down, 0.028656 down again, 0.0302938
-  lit and 0.0286611 at twice the lamp. A lamp's light would step twice alike.
+- **At both red pixels the second step goes the other way**: it takes back a third of the first beside
+  (+0.00097 then -0.00030) and all of it above (+0.00164 then -0.00163), where the light reads 0.028656
+  with the lamp down, 0.028656 down again, 0.0302938 lit and 0.0286611 at twice the lamp. A lamp's light
+  would step up twice alike.
 - **The two steps' likeness is -0.34 beside and -0.54 above**, pixel by pixel over the room. Three
   pictures drawn apart from each other give -0.5; light gives nearly +1.
 
@@ -5424,9 +5425,13 @@ summed with its sign, by both steps of the lamp; the mean's bound stays in every
 in every other. No number is wider than before; the measure is weaker for a single pixel. **It no
 longer holds a pixel alone, nor a thin line of light.** Where the reference finds nothing a pixel's
 allowance is 5/4096 of its light, 0.12 %. A pixel alone in a whole block may be up to 256 times past
-that, 31 % brighter. A line one pixel wide puts 16 pixels in each whole block it runs straight across,
-so each may be up to 16 times past, 2 % brighter, and the line as long as the room: only the mean
-stops one, past about 147 pixels beside and 471 above (the rooms' 2,351 and 7,541 over 16). A measure
+that, 31 % brighter, where the block's pixels are alike; one darker than the rest of its block may be
+further past (about 520 times, 65 % brighter, for one like the red pixel above in a block at that
+room's mean). A line one pixel wide puts 16 pixels in each whole block it runs straight across, so
+among pixels alike each may be up to 16 times past, 2 % brighter, and the line as long as the room. The
+mean stops none of these: where every block is within its allowance, the room is too. Nor does a block
+stop a patch over the corner of four as soon as one inside it (it may be up to four times the size),
+and noise of the other sign in a block is taken off a leak's light. A measure
 sharp to a pixel is R578, and until it closes the guide does not become a default. What first parts
 the pictures is not known.
 

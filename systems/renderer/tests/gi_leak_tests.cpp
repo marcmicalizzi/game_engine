@@ -66,7 +66,7 @@ namespace {
 constexpr u32 k_width = 256;
 constexpr u32 k_height = 192;
 constexpr u32 k_pixels = k_width * k_height;
-// The guided mode's bound is held over blocks of this many pixels a side: about the smallest patch
+// The guided mode's bound is held over blocks of this many pixels a side: about the largest patch
 // of light, as bright as a pixel of that mode's own noise, that a room's mean alone would pass.
 constexpr u32 k_block = 16;
 static_assert(k_width % k_block == 0 && k_height % k_block == 0);
@@ -78,7 +78,7 @@ struct ScopedTunable {
   std::string previous;
   ScopedTunable(const char* name, const char* value) {
     tunable = tunables::find(name);
-    REQUIRE_MESSAGE(tunable != nullptr, name);
+    REQUIRE_MESSAGE(tunable != nullptr, std::string(name));
     tunable->append_value(previous);
     REQUIRE(tunable->set_from_text(value));
   }
@@ -625,21 +625,28 @@ struct RoomLight {
 // weaker for a single pixel. What it no longer holds, a pixel's own allowance being 5/4096 of its
 // light, 0.12 %, where the reference finds nothing:
 //
-//   - *a pixel alone*. In a whole block it may be up to 256 times past its allowance, which is 31 %
-//     brighter (256 * 5/4096);
+//   - *a pixel alone*. In a whole block whose pixels are alike it may be up to 256 times past its
+//     allowance, which is 31 % brighter (256 * 5/4096). One darker than the rest of its block may
+//     be further past: about 520 times, 65 % brighter, for one like the pixel furthest past in the
+//     room above (its allowance 3.6e-5) in a block at that room's mean (7.3e-5 a pixel);
 //   - *a thin line of light*. One a pixel wide puts 16 of its pixels in each whole block it runs
-//     straight across, and each may be up to 16 times past its allowance (256 / 16), 2 % brighter.
-//     It may be as long as the room: only the room's mean stops one, past about 147 pixels in the
-//     room beside and 471 in the one above (their 2351 and 7541 pixels over 16).
+//     straight across, and in a block whose pixels are alike each may be up to 16 times past its
+//     allowance (256 / 16), 2 % brighter. It may be as long as the room, and the room's mean stops
+//     none: where every block is within its allowance, so is the room;
+//   - *a patch over the corner of four blocks*, which is shared among them and may be up to four
+//     times the size one block would stop. And noise of the other sign in a block is taken off a
+//     leak's light there.
 //
 // Why, measured on 2026-12-28 on an RTX 5090. The guided mode's pictures are not pairs, pixel by
 // pixel, and what parts them is no light of the lamp's:
 //
 //   - two pictures of one lamp differ in 0 pixels, in all three dark rooms, so it is the lamp's
 //     strength alone that parts them;
-//   - at both pixels furthest past their allowance the second step takes the first back: +0.00097
-//     and then -0.00030 beside; +0.00164 and then -0.00163 above, whose light reads 0.028656 with
-//     the lamp down, 0.028656 down again, 0.0302938 lit and 0.0286611 at twice the lamp;
+//   - at both pixels furthest past their allowance the second step goes the other way, where a
+//     lamp's light would step up again: it takes back a third of the first beside (+0.00097 and
+//     then -0.00030) and all of it above (+0.00164 and then -0.00163), where the light reads
+//     0.028656 with the lamp down, 0.028656 down again, 0.0302938 lit and 0.0286611 at twice the
+//     lamp;
 //   - the two steps are -0.34 (beside) and -0.54 (above) alike, where three pictures drawn apart
 //     from each other give -0.5 and a lamp's light gives nearly +1.
 //
