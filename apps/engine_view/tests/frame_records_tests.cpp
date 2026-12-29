@@ -14,6 +14,7 @@
 #include <core/memory/memory.h>
 #include <core/time/time.h>
 #include <foundation/input/input_log.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <doctest/doctest.h>
@@ -610,10 +611,12 @@ TEST_CASE("engine-view: a benchmark's file carries a memory sample on its own fr
   Vector<scene::FrameRecord> records(3);
   for (u32 i = 0; i < 3; ++i)
     records[i].frame = i;
-  Vector<renderer::RtMemoryLine> samples(1);
-  samples[0].record = 1;
+  Vector<renderer::RtMemoryLine> samples(2);  // two, so the second is reached past the first
+  samples[0].record = 0;
   samples[0].sample.steps = 1;
   samples[0].sample.used_bytes = 123;
+  samples[1].record = 2;
+  samples[1].sample.used_bytes = 456;
   const std::span<const scene::FrameRecord> all(records.data(), records.size());
   const auto lines_of = [](const std::string& path) {
     Vector<std::string> lines;
@@ -631,18 +634,38 @@ TEST_CASE("engine-view: a benchmark's file carries a memory sample on its own fr
   const Vector<std::string> plain = lines_of(without);
   REQUIRE(sampled.size() == 4);
   REQUIRE(plain.size() == 4);
-  CHECK(sampled[0] == plain[0]);
-  CHECK(sampled[1] != plain[1]);
-  CHECK(sampled[2] == plain[2]);
+  CHECK(sampled[0] != plain[0]);
+  CHECK(sampled[1] == plain[1]);
+  CHECK(sampled[2] != plain[2]);
   CHECK(sampled[3] == "{}");
-  JsonValue line;
-  REQUIRE(parse_json(sampled[1], line).ok);
-  REQUIRE(line.find("rt_memory") != nullptr);
-  u64 used = 0;
-  REQUIRE(line.find("rt_memory")->find("used_bytes")->get_u64(used));
-  CHECK(used == 123);
+  const auto used_of = [](const std::string& text) {
+    JsonValue line;
+    REQUIRE(parse_json(text, line).ok);
+    REQUIRE(line.find("rt_memory") != nullptr);
+    u64 used = 0;
+    REQUIRE(line.find("rt_memory")->find("used_bytes")->get_u64(used));
+    return used;
+  };
+  CHECK(used_of(sampled[0]) == 123);
+  CHECK(used_of(sampled[2]) == 456);
   for (const std::string& text : plain)
     CHECK(text.find("rt_memory") == std::string::npos);
+}
+
+// R550 (frame_records.h, `reserve_rt_memory`): the loop's room for the samples is made before its
+// first frame, and with the setting off none is.
+TEST_CASE("engine-view: the memory samples' room is made with the records' and only when asked") {
+  Vector<renderer::RtMemoryLine>& lines = view::rt_memory_lines();
+  REQUIRE(lines.empty());
+  const u32 before = lines.capacity();
+  view::reserve_rt_memory(before + 100);
+  CHECK(lines.capacity() == before);  // the default: off
+  tunables::Tunable* sample = tunables::find("renderer.rt.memory_sample");
+  REQUIRE(sample != nullptr);
+  REQUIRE(sample->set_from_text("steps"));
+  view::reserve_rt_memory(before + 100);
+  REQUIRE(sample->set_from_text("off"));
+  CHECK(lines.capacity() >= before + 100);
 }
 
 // T373 (session_window.h; bench.md, "The card's watts beside a window session"): the report names

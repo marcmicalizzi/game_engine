@@ -106,6 +106,9 @@ io::Status write_benchmark(const std::string& path, std::span<const scene::Frame
 // flight's moved in whole; what every end of the session writes with its records. Empty unless
 // `renderer.rt.memory_sample` is on.
 Vector<renderer::RtMemoryLine>& rt_memory_lines();
+// Room for the samples of `records` frames, as the loop that keeps the records reserves theirs, so
+// a sampled frame allocates nothing in the loop until a session outruns it. Nothing with it off.
+void reserve_rt_memory(u32 records);
 void note_rt_memory(const renderer::SceneRenderer& renderer, u32 record);
 
 }  // namespace engine::view

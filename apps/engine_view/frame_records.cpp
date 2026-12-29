@@ -39,6 +39,11 @@ Vector<renderer::RtMemoryLine>& rt_memory_lines() {
   return lines;
 }
 
+void reserve_rt_memory(u32 records) {
+  if (renderer::rt_memory_sample_tunable() != renderer::RtMemorySampling::Off)
+    rt_memory_lines().reserve(records);
+}
+
 void note_rt_memory(const renderer::SceneRenderer& renderer, u32 record) {
   if (const renderer::RtMemorySample* sample = renderer.rt_memory_sample())
     rt_memory_lines().push_back({record, renderer::frame_rt_memory(*sample)});

@@ -2926,6 +2926,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       u32 marker_next = 0;  // the first marker not yet drawn (T378)
       const u64 end = interactive.header.ticks;
       records.reserve(frames);
+      view::reserve_rt_memory(frames);  // R550
       view_renderer.reset_stats();
       PendingFrame pending[k_pending_frames];
       u64 folded = view_renderer.stats().folded;
@@ -5566,6 +5567,7 @@ int run_view(int argc, char** argv) {
     Vector<u64> record_present_ids;
     if (timed_display) display.reserve(1u << 16);
     if (keep_records) record_present_ids.reserve(1u << 15);
+    if (keep_records) view::reserve_rt_memory(1u << 15);  // R550
     // `--pace auto` (the default) paces a FIFO-family chain — the modes that show every frame at
     // the display's rate — and leaves mailbox and immediate, which were asked for to run
     // unthrottled, as they are; `display` paces whatever the mode.
