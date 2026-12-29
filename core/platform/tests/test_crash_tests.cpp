@@ -62,13 +62,6 @@ Ended run_case(const std::string& name) {
   return ended;
 }
 
-// The end is doctest's, as before T526: exit 1 on Windows, and elsewhere the signal.
-#if ENGINE_PLATFORM_WINDOWS
-constexpr i32 k_died = 1;
-#else
-constexpr i32 k_died = -1;
-#endif
-
 // The child died and doctest said so; answers whether there is a line of the engine's to read.
 bool check_died(const Ended& ended) {
 #if ENGINE_FAULT_UNDER_SANITIZER
@@ -77,6 +70,8 @@ bool check_died(const Ended& ended) {
   CHECK_FALSE(holds(ended.stderr_text, "engine: fatal:"));
   return false;
 #else
+  // The end is doctest's, as before T526: exit 1 on Windows, and elsewhere the signal.
+  constexpr i32 k_died = ENGINE_PLATFORM_WINDOWS ? 1 : -1;
   REQUIRE(ended.code == k_died);
   CHECK(holds(ended.report, "FATAL ERROR: test case CRASHED: "));
   return true;
@@ -148,9 +143,11 @@ TEST_CASE("test crash: a case that aborts names itself and the call's stack") {
 
 // The other half: a run that lives prints nothing of this, whatever faults were handled in it.
 TEST_CASE("test crash: a run that does not die prints no line of it") {
-#if ENGINE_PLATFORM_WINDOWS
+#if ENGINE_PLATFORM_WINDOWS && !ENGINE_FAULT_UNDER_SANITIZER
   const std::string names[] = {"passes", "handles a fault of its own"};
 #else
+  // Only Windows has a fault that a frame handles, and a sanitizer may take it for an error.
+  MESSAGE("no case that handles a fault of its own on this system or in a sanitizer build");
   const std::string names[] = {"passes"};
 #endif
   for (const std::string& name : names) {
