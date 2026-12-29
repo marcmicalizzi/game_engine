@@ -188,8 +188,8 @@ TEST_CASE("reads from a child that gives up") {
   outlived("reading from a child whose wait ran out");
 }
 
-// SIGPIPE stands at its default here, which ends a process: `write` takes the signal of a refused
-// write off (roadmap T422) and then looks for the give-up, and this case holds the two together.
+// SIGPIPE stands at its default here, which ends a process: `write` keeps the signal of a refused
+// write from its caller (roadmap T422) and then looks for the give-up.
 TEST_CASE("writes to a child that gives up") {
   const Child child;
   platform::Process p;
