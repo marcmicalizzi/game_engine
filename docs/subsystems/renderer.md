@@ -2249,7 +2249,9 @@ Until the first is fed, the floor under a roof whitens as the roof does.
 
 **One function, every reader**: `snow_on_surface` is called by the resolve, a traced hit's shading
 (`hit_shade.slang`: mirrors, panes), the bounce's sample, and the reference path tracer. A hit reads
-the layer's means, as it reads the ground.
+the layer's means, as it reads the ground. How the layer is read is a value the function is compiled
+for, so a hit's copy holds no pixel's sample
+([why](../experiments/resolve-cold-compile.md#each-optional-term-written-out-once-r572-2026-12-28)).
 
 **What off costs.** Nothing is uploaded: the scene's record (`gfx::SnowCover`, 128 bytes) is a row of
 the material table pushed only where the switch is on — its first, or its second where the scene's

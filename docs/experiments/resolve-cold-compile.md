@@ -278,12 +278,14 @@ Tip less base, in the order flown: the resolve's median -0.016 and -0.013 ms, it
 
 **Decals** (`decal.slang`). `decals_blend` is reached at 19 places of the largest module: the pixel, 14 traced hits and 4 refractions. In each it called `decal_blend` twice, once from the walk with no grid and once from the walk with one, and each of those read the material twice, at level 0 and at a gradient. So one decal's material was read by 76 calls, and now by 19: one walk, in which a block with no grid has every box's bit set, and one read, a reader at level 0 taking the row's mipped flag off first. The reads choose their form by that flag alone, so at level 0 each is the read it was: a stochastic material at its three tiles, and no normal map's variance.
 
-| `msvc-debug`, slangc's peak MiB / SPIR-V bytes | before | decals once |
-|---|---|---|
-| rt_water_terrain_stochastic | 4,334 / 10,818,100 | 4,045 / 10,288,148 |
-| rt_water_terrain | 3,820 / 9,818,924 | 3,762 / 9,649,064 |
-| water_terrain_march | 1,766 / 7,208,000 | 1,766 / 7,126,620 |
-| rt | 767 / 1,704,296 | 734 / 1,658,308 |
-| plain | 402 / 712,236 | 403 / 701,640 |
+**Snow** (`snow_cover.slang`). `snow_on_surface` is reached at 15 places of the largest module, the pixel and 14 traced hits, and how the snow's layer is read was an argument, so every hit's copy carried the pixel's sample: three planes, the formation bands, the response. A hit reads the layer's means and never ran it. The reader is now a value the function is compiled for (`kRead`), and that sample is written out once, for the pixel. The optimizer had been removing the rest at the end of its work, so what this saves is its memory and not the module: the largest module's SPIR-V before and after this step has the same count of every instruction but one more constant, and the reference path tracer's is the same instruction for instruction.
 
-Every module that includes the text lost bytes. A peak moves in steps of about 32 MiB, so one step says nothing.
+| `msvc-debug`, slangc's peak MiB / SPIR-V bytes | before | decals once | and snow by reader |
+|---|---|---|---|
+| rt_water_terrain_stochastic | 4,334 / 10,818,100 | 4,045 / 10,288,148 | **3,661** / 10,288,172 |
+| rt_water_terrain | 3,820 / 9,818,924 | 3,762 / 9,649,064 | 3,306 / 9,649,088 |
+| water_terrain_march | 1,766 / 7,208,000 | 1,766 / 7,126,620 | 1,670 / 7,126,644 |
+| rt | 767 / 1,704,296 | 734 / 1,658,308 | 734 / 1,658,308 |
+| plain | 402 / 712,236 | 403 / 701,640 | 403 / 701,640 |
+
+Every module that includes the decals' text lost bytes. A peak moves in steps of about 32 MiB, so one step says nothing. The untraced march module still stands over the pool's line of 1,536 and has no row as a heavy one: with every one of these terms compiled out it measured 1,542.

@@ -2822,10 +2822,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       laid.metallic = metallic;
       laid.emissive = sampled.emissive;
       laid.normal = shading_normal;
-      const float snow = snow_on_surface(
+      const float snow = snow_on_surface<k_snow_read_pixel>(
           geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0 - saturate(wet_s),
-          s.position, s.normal, s.geometric, dp_dx, dp_dy, length(from_eye), k_snow_read_pixel,
-          params->mode != 12, screen_geometric_alpha2_at(geo, instance, tri, at), laid);
+          s.position, s.normal, s.geometric, dp_dx, dp_dy, length(from_eye), params->mode != 12,
+          screen_geometric_alpha2_at(geo, instance, tri, at), laid);
       if (snow > 0.0) {
         albedo = laid.albedo;
         roughness = laid.roughness;

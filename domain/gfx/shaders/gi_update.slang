@@ -297,10 +297,10 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
     laid.metallic = sampled.metallic;
     laid.emissive = sampled.emissive;
     laid.normal = n;
-    const float snow = snow_on_surface(
+    const float snow = snow_on_surface<k_snow_read_hit>(
         geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, hit.position,
         hit.normal, hit.geometric, float3(patch, 0.0, 0.0), float3(0.0), query.CommittedRayT(),
-        k_snow_read_hit, true, 0.0, laid);
+        true, 0.0, laid);
     sampled.albedo = laid.albedo;
     sampled.roughness = laid.roughness;
     sampled.metallic = laid.metallic;

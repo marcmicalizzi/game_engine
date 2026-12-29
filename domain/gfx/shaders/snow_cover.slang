@@ -121,7 +121,8 @@ void snow_lay(inout SnowSurface surface, float s, float3 colour, float roughness
 
 // How the reader reads the layer: at a pixel's footprint, at level 0 with the maps' detail (the
 // path tracer, whose jittered samples are the filter), or by the layer's means, as a traced hit
-// reads the ground (`terrain_hit_material`).
+// reads the ground (`terrain_hit_material`). `snow_on_surface` is compiled a reader (`kRead`), so a
+// hit's copy, which slangc writes out at every traced hit, holds none of a pixel's sample (R572).
 static const uint k_snow_read_pixel = 0u;
 static const uint k_snow_read_reference = 1u;
 static const uint k_snow_read_hit = 2u;
@@ -143,10 +144,11 @@ uint snow_material_row(SceneGeometry geo, InstanceDesc instance, uint cluster_in
 // `geometric_alpha2`: R97's widening of this pixel (0 where the reader widens nothing). `dry`: the
 // share of the surface no water of the scene wets, 1 where the reader does not know: snow does not
 // lie where a body's edge runs over a stone.
-float snow_on_surface(SceneGeometry geo, uint row, uint flags, float dry, float3 point,
-                      float3 normal, float3 geometric, float3 dp_dx, float3 dp_dy,
-                      float distance_m, uint read, bool variance_enabled, float geometric_alpha2,
-                      inout SnowSurface surface) {
+float snow_on_surface<let kRead : uint>(SceneGeometry geo, uint row, uint flags, float dry,
+                                        float3 point, float3 normal, float3 geometric,
+                                        float3 dp_dx, float3 dp_dy, float distance_m,
+                                        bool variance_enabled, float geometric_alpha2,
+                                        inout SnowSurface surface) {
   // Water takes none, and a layered ground has its own (its masks laid it).
   if ((flags & (k_material_water | k_material_terrain_layers)) != 0u) return 0.0;
   const SnowCover cover = ((SnowCover*)geo.materials)[snow_cover_row()];
@@ -175,12 +177,12 @@ float snow_on_surface(SceneGeometry geo, uint row, uint flags, float dry, float3
   s.bump = float3(0.0);
   s.height = 0.5;
   bool variance = false;
-  if (read == k_snow_read_hit) {
+  if (kRead == k_snow_read_hit) {
     s.colour = terrain_hit_layer(layer, map_uv, footprint_mm * rec.map_per_mm, rec.wetness,
                                  s.roughness, s.height);
   } else {
     // `sample_terrain_material`'s calls for one layer, in its order.
-    const bool filtered = read == k_snow_read_pixel;
+    const bool filtered = kRead == k_snow_read_pixel;
     variance = (layer.flags & k_material_normal_variance) != 0u;
     float3 axes = terrain_projection_normal(n, geometric);
     axes *= axes;
@@ -211,7 +213,7 @@ float snow_on_surface(SceneGeometry geo, uint row, uint flags, float dry, float3
   roughness *= lerp(1.0, lerp(1.0, darkening, 0.5 * rec.wetness), share);
   if (variance) roughness = brdf_filter_roughness(roughness, 0.0, share * geometric_alpha2);
   snow_lay(surface, share, colour, roughness, lobe);
-  if (read != k_snow_read_hit) {
+  if (kRead != k_snow_read_hit) {
     surface.normal = normalize(lerp(surface.normal, n, share) + share * s.bump);
     if (dot(surface.normal, geometric) < 0.0) surface.normal = -surface.normal;
   }

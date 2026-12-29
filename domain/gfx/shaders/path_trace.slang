@@ -660,10 +660,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
 #ifdef PATH_TRACE_WATER
       dry -= saturate(wet.s);  // none where a body wets the vertex, as in the resolve
 #endif
-      const float snow = snow_on_surface(
+      const float snow = snow_on_surface<k_snow_read_reference>(
           geo, snow_material_row(geo, instance, entry.y), material.flags, dry, s.position, s.normal,
-          s.geometric, float3(0.0), float3(0.0), length(s.position - params->camera.xyz),
-          k_snow_read_reference, true, 0.0, laid);
+          s.geometric, float3(0.0), float3(0.0), length(s.position - params->camera.xyz), true, 0.0,
+          laid);
       if (snow > 0.0) {
         albedo = laid.albedo;
         roughness = laid.roughness;

@@ -433,10 +433,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     laid.metallic = metallic;
     laid.emissive = emissive;
     laid.normal = n;
-    const float snow = snow_on_surface(
+    const float snow = snow_on_surface<k_snow_read_hit>(
         geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, surf.position,
-        surf.normal, surf.geometric, float3(footprint_m, 0.0, 0.0), float3(0.0), hit.t,
-        k_snow_read_hit, true, 0.0, laid);
+        surf.normal, surf.geometric, float3(footprint_m, 0.0, 0.0), float3(0.0), hit.t, true, 0.0,
+        laid);
     albedo = laid.albedo;
     roughness = laid.roughness;
     metallic = laid.metallic;
