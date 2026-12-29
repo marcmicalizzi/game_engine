@@ -166,6 +166,9 @@ std::atomic<bool> g_passes_on{false};  // the line's owner hands the fault on
 // thread that waits may be the one holding them. Past this the waiting thread ends the process with
 // its own fault's status. A first fault that is not handed on is waited for as long as it takes.
 constexpr u32 k_second_fault_wait_ms = 10'000;
+// Ends a line that a second fault on its own thread stopped: whoever reads it sees that there was
+// more to come, and what prints next starts on a line of its own.
+constexpr char k_cut_short[] = "; cut short by a second fault\n";
 
 // Builds the program's own line, with `lead` before it; false when it has set none. `lead` ends a
 // line somebody else left open, so it goes before whichever of the two lines is first.
@@ -702,6 +705,7 @@ LONG WINAPI fault_filter_first(EXCEPTION_POINTERS* info) {
     __try {
       describe_exception(info);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+      write_text(k_cut_short, sizeof(k_cut_short) - 1);
     }
   }
   if (const LPTOP_LEVEL_EXCEPTION_FILTER next = g_next_filter.load()) return next(info);
@@ -1203,6 +1207,7 @@ void on_signal(int sig, siginfo_t* info, void* context) {
 constexpr u32 k_signal_count = sizeof(k_signals) / sizeof(k_signals[0]);
 struct sigaction g_next[k_signal_count];  // what stood there before `on_signal_first`, by k_signals
 std::atomic<bool> g_handed_on{false};     // the line's owner has gone on to one of them
+std::atomic<bool> g_line_whole{false};    // and had written the whole line before it did
 
 // The same claim for a fault that is handed on: whether this thread writes the line. Not twice, so
 // a second fault on it, a walk over a smashed stack among them, goes straight on: the signals stay
@@ -1230,6 +1235,7 @@ void on_signal_first(int sig, siginfo_t* info, void* context) {
   const pid_t self = thread_id();
   if (claim_to_pass_on(self)) {
     describe_signal(sig, info, context, self);
+    g_line_whole.store(true, std::memory_order_release);
   } else if (g_owner.load(std::memory_order_acquire) != self) {
     wait_for_the_first();
     default_action(sig);
@@ -1241,6 +1247,9 @@ void on_signal_first(int sig, siginfo_t* info, void* context) {
     default_action(sig);
     return;
   }
+  // A fault inside `describe_signal` comes here with the line as far as that had got.
+  if (!g_line_whole.load(std::memory_order_acquire))
+    write_text(k_cut_short, sizeof(k_cut_short) - 1);
   for (u32 i = 0; i < k_signal_count; ++i) {
     if (k_signals[i] != sig) continue;
     if ((g_next[i].sa_flags & SA_SIGINFO) != 0) {

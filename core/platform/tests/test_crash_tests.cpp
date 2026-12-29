@@ -185,14 +185,16 @@ TEST_CASE("test crash: a case that terminates names itself and says so") {
   CHECK(holds(line, "engine_platform_crash_probe"));
 }
 
-// The line is lost, being what the second fault stopped; what doctest says and how the run ends are
-// not.
+// The line is lost, being what the second fault stopped, and its end says so; what doctest says and
+// how the run ends are not. Without the mark the case would hold with nothing of the engine's in
+// front of doctest at all.
 TEST_CASE("test crash: a fault inside the engine's own line still reaches doctest") {
   const Ended ended = run_case("faults again inside the engine's own line");
   INFO("the probe's stderr: " << ended.stderr_text);
   INFO("doctest's report: " << ended.report);
   if (!check_died(ended)) return;
   CHECK_FALSE(holds(ended.stderr_text, "engine: fatal:"));
+  CHECK(holds(ended.stderr_text, "; cut short by a second fault\n"));
 }
 
 namespace {
