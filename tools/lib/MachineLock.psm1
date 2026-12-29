@@ -592,6 +592,22 @@ function Stop-MachineLockHeartbeat {
   Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
 }
 
+# The GPU lock as this run's own caller holds it, read from the file, or $null: a process this one was
+# started by took it (`gpu-lock.ps1 run`, another session) and named itself in ENGINE_GPU_LOCK_HOLDER.
+# An expired lock is nobody's, and so is one that names another owner or pid. One rule with two
+# readers: Open-MachineLockSession, which then takes nothing, and a tool that must not wait inside
+# such a hold (tools/lib/FlightTurn.psm1, T523).
+function Get-MachineLockHeldForThisRun {
+  [CmdletBinding()]
+  param([string]$Path = '', [string]$Owner = (Get-MachineLockOwner))
+  if (-not $env:ENGINE_GPU_LOCK_HOLDER) { return $null }
+  if (-not $Path) { $Path = Get-MachineLockPath -Kind gpu }
+  $held = Read-MachineLock -Path $Path
+  if ($held.Present -and $held.Readable -and -not $held.Expired -and $held.Owner -eq $Owner -and
+      "$($held.Pid)" -eq "$env:ENGINE_GPU_LOCK_HOLDER") { return $held }
+  return $null
+}
+
 <#
   Holds a lock for the rest of a script, for scripts whose locked part is too long or too full of
   `exit` and `throw` to be one script block: waits for the lock (or, with -NoWait, throws if it is
@@ -631,13 +647,10 @@ function Open-MachineLockSession {
   # Already held on this run's behalf — a session inside `gpu-lock.ps1 run`, or inside another
   # session — is used as it is, as the C++ side does (foundation/gpu_lock): waiting for it would be
   # waiting for our own parent, until it gave up.
-  if ($Kind -eq 'gpu' -and $env:ENGINE_GPU_LOCK_HOLDER) {
-    $held = Read-MachineLock -Path $Path
-    if ($held.Present -and $held.Readable -and -not $held.Expired -and $held.Owner -eq $Owner -and
-        "$($held.Pid)" -eq "$env:ENGINE_GPU_LOCK_HOLDER") {
-      Write-Host "${label}: held on this run's behalf by pid $($held.Pid) ($($held.Purpose))"
-      return $session
-    }
+  $held = if ($Kind -eq 'gpu') { Get-MachineLockHeldForThisRun -Path $Path -Owner $Owner } else { $null }
+  if ($null -ne $held) {
+    Write-Host "${label}: held on this run's behalf by pid $($held.Pid) ($($held.Purpose))"
+    return $session
   }
   $taken = Enter-MachineLock -Path $Path -Purpose $Purpose -Owner $Owner -LeaseMinutes $LeaseMinutes `
                              -Wait:(-not $NoWait) -TimeoutMinutes $TimeoutMinutes -Label $label
@@ -710,4 +723,4 @@ Export-ModuleMember -Function Get-MachineLockPath, Get-MachineLockOwner, Read-Ma
   Start-MachineLockHeartbeat, Stop-MachineLockHeartbeat, Open-MachineLockSession,
   Close-MachineLockSession, Invoke-WithMachineLock, ConvertTo-MachineLockTime,
   ConvertFrom-MachineLockTime, Set-MachineLockBody, Get-MachineLockLine, Format-MachineLockWaiter,
-  Format-MachineLockPlace, Format-MachineLockRefusal
+  Format-MachineLockPlace, Format-MachineLockRefusal, Get-MachineLockHeldForThisRun
