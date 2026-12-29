@@ -10,8 +10,8 @@
 //
 // **By the arithmetic of the source, the same bytes as the one-pass form**: the two programs are
 // compiled apart and nothing holds the driver to the same floating-point contraction in both, so the
-// device case (gi_cache_tests.cpp, "the bounce in two passes") is what settles it, and it has not
-// run (2026-12-28). And only while no race the threads' order decides is run (R500): which young
+// device case (gi_cache_tests.cpp, "the bounce in two passes") is what settles it: green on an RTX
+// 5090, 2026-12-29. And only while no race the threads' order decides is run (R500): which young
 // pixels trace once the young half has run out (`renderer.gi.young_rays`, on by default; at
 // 1920x1080 and the default budget it cannot run out, at 3840x2160 it can), which keys a full bucket
 // keeps, and which a full probe of the guide's does. The two forms' waves reach those in another

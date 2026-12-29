@@ -5,13 +5,14 @@ hit and a biased one) and `renderer.gi.tile_windows` (R561) cost and look like t
 the wind is what makes a room's bounce restless. All three are off by default
 ([renderer](../subsystems/renderer.md), "Indirect light").
 
-**The machine**, for all but [the section on another
-card](#the-windows-in-blocks-at-3840x2160): an RTX 4070 Laptop GPU (8 GB), driver 621.47, 50 to 67 °C, no
+**The machine**, for all but the two sections at 3840x2160 on another card
+([the windows](#the-windows-in-blocks-at-3840x2160),
+[the two passes' bytes](#the-bytes-of-the-two-passes-at-3840x2160)): an RTX 4070 Laptop GPU (8 GB), driver 621.47, 50 to 67 °C, no
 other GPU work, `msvc-release`, offscreen at 1920x1080, `--raster rt --shadows rt --rt-budget-mib 1024`,
 accumulation on. No test suite and no window was run for these figures.
 
 **Which form**: these are figures of 2026-12-28 from the trial the two settings were built from. The split
-and the one probe as they stand in this tree have been timed on no card.
+and the one probe as they stand in this tree have not been timed with either on.
 
 ## What the pass costs
 
@@ -57,7 +58,9 @@ split against one pass, with the full read, with the one probe, and with the ful
 same to the byte, as one pass is to itself run twice. That size cannot show the fault R500 names: the
 young half of the default budget has 868,928 places there for 691,200 windows, so it never runs out.
 At 3840x2160 it has as many for 921,600 and can, and which pixels then go without is the order the
-threads arrive in, which the two forms do not share. Neither the bytes nor the times were tried there.
+threads arrive in, which the two forms do not share. The bytes there, with
+that half kept from running out, are [below](#the-bytes-of-the-two-passes-at-3840x2160); the times were
+not tried.
 
 **Hits a cell**, were a hit cell to be lit once: distinct cells the hits of a frame fall in, at the
 level each hit reads and at the three above it, with the hits a cell.
@@ -118,6 +121,7 @@ its own frame 499, which has noise of its own):
 same bytes, frame by frame`, is green in debug and in release. Built with the flag left out of the push,
 and again with a row's number wrong inside its block, it is red in that case alone; with the order's test
 taken out of the shader it stays green, as it should, and the case that reads the order as text is red.
+These ran on the tree as it stood before the split and the one probe were added.
 
 **The bytes with the young half off** (`renderer.gi.young_rays=false`, a cache of 1,024 MiB):
 `rock-field`, `lantern-street` and `beach`, each at 2,000,000 and 1,100,000 rays a frame, six flights a row,
@@ -147,8 +151,33 @@ with other programs on 24 to 64 % of the CPU, 14.6 to 18.6 GB of memory free, an
 container running. The engine as it was before the setting read 0.2675 and 0.3827 between them. A time
 on a quiet machine is owed.
 
+## The bytes of the two passes at 3840x2160
+
+`renderer.gi.split` (R564) as it stands in the tree, on 2026-12-29, on an RTX 5090, `msvc-release`. The device
+case, `gi cache: the bounce in two passes draws the same bytes, frame by frame`, is green in its five
+settings, each with hits lit by the second pass: no young rays, one probe a hit, a young place for every
+window, the guide on, and three views. The frame timer's case is green there too, the second pass's zone among
+the 73 it counted of 82, none lost.
+
+**Two scenes**, `pool-under-trees` and `lamp-room`, offscreen, `--raster rt --shadows rt`, accumulation and the
+guide off, a cache of 1,024 MiB, each once with the young half off and once with it on and
+`renderer.gi.shell_rays=0`. In all four, frames 0 to 7 and the last picture are the same bytes, and the cache's
+counts one text, from the engine before the split and the one probe were added, from the one with them
+and the split off, and from that one with it on. Nothing was dropped. The second pass lit up to 404,603
+hits a frame beside the pool and 1,713,670 in the room.
+
+**What the two settings cost while off**: nothing found. `gi sample`, ms, the median of a flight at the
+defaults with `renderer.gi.mode=bounce`, two flights a side, the engine before them and this one in turn:
+
+| | before | with the two, off |
+|---|---|---|
+| `pool-under-trees` | 0.8433, 0.8435 | 0.8410, 0.8414 |
+| `lamp-room` | 0.5502, 0.5556 | 0.5528, 0.5528 |
+
+Upper bounds and not costs: no flight was quiet. **The split's own times at this size are still owed.**
+
 ## What this does not cover
 
-One card but for the section above, one room, one hour of the day, and no light that changes fast: a
+One card but for the two sections above, one room, one hour of the day, and no light that changes fast: a
 longer memory answers a lamp or a door later, and that was not measured. The grass scene and the variant
 of the village are not in the tree. A look is the owner's to accept, so the settings stay off.
