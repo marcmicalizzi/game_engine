@@ -795,8 +795,9 @@ TEST_CASE("measured capture: the direct raster path refuses the two by name") {
       // `Direct` is mesh shaders straight to colour. A device without them resolves the request to
       // the baseline tier's vertex path (`resolve_settings`, settings.cpp; held with no device by
       // `renderer: settings resolve the same way for every host`, renderer_tests.cpp), which writes
-      // a visibility buffer, so there is nothing to refuse and both channels are answered. Only
-      // such a device may come here.
+      // a visibility buffer, so there is nothing to refuse and both channels are answered
+      // (docs/subsystems/renderer.md, "Capture channels, and the id encoding"). Only such a device
+      // may come here.
       CHECK_FALSE(device.features().mesh_shader);
       CHECK(rig.renderer.settings().vertex_path);
       FrameDesc frame;
