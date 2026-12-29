@@ -714,10 +714,10 @@ a crown's loose cards; one built before it reads in `stats` how far it had gone.
 
 Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
 every group the rule was tried on; `cut_short`, the parts given less than their area; and
-`area_lost_m2`, what those are short of. They are summed over the groups of every level, one that was
-then refused among them, so they say how often and how much and are not the area a cut lacks. A part
-that spans the box on every axis gets no new corner and is in `cut_short` alone. No container keeps
-them, so `stats` does not print them.
+`area_lost_m2`, what those are short of. They are summed over the groups of every level and the
+primitives in their order, a level that was then refused among them, so they say how often and how
+much and are not the area a cut lacks. A part that spans the box on every axis gets no new corner
+and is in `cut_short` alone. No container keeps them, so `stats` does not print them.
 
 **What it did to four real buildings** (2026-12-28, MSVC, a debug build): three town houses and a
 church's roofs, 5,458 to 55,353 triangles, built with the rule on and no other option, before and
