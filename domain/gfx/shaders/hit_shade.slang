@@ -308,6 +308,8 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
 // harmonics without the bounce's cache or a crown's prior.
 static const uint k_hit_lite_ambient = 1u;
 static const uint k_hit_lite_root = 2u;
+// R572, a measure: kept one function, called, where every caller's copy was written out.
+[noinline]
 float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow,
                  uint lite) {
   const SceneGeometry geo = geometry_of(params);
