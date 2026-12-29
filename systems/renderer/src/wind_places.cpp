@@ -1009,13 +1009,13 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
       u64 cells = 0, bytes = 0;
       for (const gfx::WindFieldTile& t : visible_)
         cells += u64{t.nx} * t.nz, bytes += t.bytes();
-      ENGINE_LOG_INFO(
-          log_renderer, "the wind field is there", log::field("tiles", visible_.size()),
-          log::field("of", descs_.size()), log::field("cells", cells),
-          log::field("slices", layers_.size()), log::field("bytes", bytes),
-          log::field("solved", report_.cells_solved), log::field("sweeps_max", report_.sweeps_max),
-          log::field("clamped", report_.clamped), log::field("seconds", report_.seconds),
-          log::field("read", tiles_read()));
+      ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("tiles", visible_.size()),
+                      log::field("of", descs_.size()), log::field("cells", cells),
+                      log::field("slices", layers_.size()), log::field("bytes", bytes),
+                      log::field("solved", report_.cells_solved),
+                      log::field("sweeps_max", report_.sweeps_max),
+                      log::field("clamped", report_.clamped),
+                      log::field("seconds", report_.seconds), log::field("read", tiles_read()));
     }
   }
   const u32 before = evictions_;

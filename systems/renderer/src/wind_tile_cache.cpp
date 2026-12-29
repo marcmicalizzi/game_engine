@@ -25,11 +25,10 @@ constexpr u32 k_written_sections = 5;
 // The most bytes a file of this format has any use for: the largest tile a scene may ask for
 // (`k_wind_place_max_cells` a side, `k_wind_place_max_layers` slices), its heights, and a mebibyte
 // for the header, the table and a kind added later. A file past it is refused unread.
-constexpr u64 k_most_bytes = u64{k_wind_place_max_cells} * k_wind_place_max_cells *
-                                 (u64{k_wind_place_max_layers} * gfx::k_wind_place_sectors *
-                                      sizeof(gfx::WindCell) +
-                                  1u) +
-                             (u64{1} << 20);
+constexpr u64 k_most_bytes =
+    u64{k_wind_place_max_cells} * k_wind_place_max_cells *
+        (u64{k_wind_place_max_layers} * gfx::k_wind_place_sectors * sizeof(gfx::WindCell) + 1u) +
+    (u64{1} << 20);
 
 void put_u32(std::string& out, u32 v) {
   for (u32 i = 0; i < 4; ++i)
