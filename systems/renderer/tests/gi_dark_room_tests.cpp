@@ -14,20 +14,32 @@
 //      once, with no lamp and no fire. The device case asks for the same room by the same
 //      function, so it cannot fly another.
 //   2. **The report.** At noon under a clear sky, at the bounce off, `sky`, `bounce`, and `bounce`
-//      with the guide and the memory: the picture as set, then with one term out at a time.
+//      with the guide and the memory: the picture as set, then with one setting changed at a time. **Not
+//      flown**, though other cases of the cache fly them: the guide alone and the memory alone
+//      under `bounce`, the guide under `sky`, and `renderer.gi.spread`. They change where a cell's
+//      rays go, how long it remembers and how its levels are weighed, not which lights reach the
+//      room, and each more form of the bounce would be two more renderers and 604 frames. The
+//      cache's other settings that those cases vary (`confident`, `show_level`, `face_blend`,
+//      `shell_m`, `shell_rays`, `preroll`) stand at their defaults.
 //
 // How each term is taken out, with the settings the engine has:
 //   - **the bounce**: `renderer.gi.mode off`, which is the first mode's run. It does not remove
 //     light: with no cache the resolve takes the open sky's harmonics whole. Beside it, the
 //     bounce's read alone out of the resolve while the cache fills as ever
-//     (`renderer.resolve.sweep=-3`, R316), which puts the same harmonics back.
+//     (`renderer.resolve.sweep=-3`, R316), which puts the same harmonics back. Both lines are
+//     therefore the bounce's light less the open sky's ambient, and neither is what it brings.
 //   - **the hit fallback**: `renderer.gi.hit_fallback=false`, a renderer of its own, since it is
-//     read at load. Only a bounce's hit asks it, so the other modes print that they do not.
+//     read at load. **Not alone**: the same setting has a hit read two levels of the cache in
+//     place of four, so its line is both. Only a bounce's hit asks it; the other modes print that.
+//   - **a pixel's lean on the open sky** where its cells hold few samples (`scene_ambient`): **no
+//     setting takes it out**, so the case prints that, and it stands inside what is left.
 //   - **the air** between the eye and the wall: **no setting takes it out alone**. The case draws
 //     the radiance as it stands before the air (`renderer.resolve.stop_after=light_shadows`, R115),
-//     which leaves the exposure out as well, and puts the exposure back by arithmetic. The stopped
-//     frame is stored in 8 bits before it is multiplied, so a code of it is about two codes at a
-//     clear noon's exposure; a mean over the picture is finer than that, one pixel is not.
+//     which leaves the exposure out as well, and puts the exposure back by arithmetic, the air's
+//     own transmittance over the room taken as one. The stopped frame is stored in 8 bits before
+//     it is multiplied, so a code of it is about two codes at a clear noon's exposure. A mean over
+//     the picture is usually finer than that; in an evenly lit room every pixel may round the same
+//     way, and then the mean may be about a code out.
 //   - **the sky's terms together** (`renderer.resolve.sweep=-8`, R316): the sun, the harmonics, the
 //     air and the exposure out at once and the stand-in's light in their place. A different light,
 //     not a share of this one: printed for completeness and never to be subtracted.
@@ -78,9 +90,17 @@ namespace {
 
 constexpr u32 k_width = 320;
 constexpr u32 k_height = 180;
-// The frames the picture is read at: five and thirty seconds at sixty a second.
+// The frames the picture is read at: one and five seconds at sixty a second. Two marks say whether
+// a mode's light is still falling; a longer hold would say where it ends, which naming the sources
+// does not need. With the cache off nothing gathers, so that mode is read once, as soon as the
+// exposure of a finished frame has come back.
+//
+// The frames flown, by arithmetic: a run as set ends four frames past its last mark, one a term, so
+// 12 with the bounce off, 304 for `sky`, and 304 and the 300 of the run without the hit fallback
+// for each of the two forms of `bounce`: 12 + 304 + 2 x (304 + 300) = 1,524, by six renderers.
 constexpr u32 k_marks = 2;
-constexpr u64 k_mark_frames[k_marks] = {300, 1800};
+constexpr u64 k_mark_frames[k_marks] = {60, 300};
+constexpr u64 k_off_frames = 8;
 
 // The room, metres: 6 by 3 by 8 inside, the walls, floor and roof 0.75 thick. Every number and
 // every quarter of a side is exact in a float, so shared corners are the same bits.
@@ -591,7 +611,7 @@ Terms take_terms(Rig& rig, const Camera& camera) {
 std::string reading_text(const char* what, const Reading& r) {
   char line[256];
   std::snprintf(line, sizeof(line),
-                "\n  %-44s mean %6.2f codes, light %.5f of white, worst %5.1f at (%u, %u)", what,
+                "\n  %-48s mean %6.2f codes, light %.5f of white, worst %5.1f at (%u, %u)", what,
                 r.mean, r.light, r.worst, r.x, r.y);
   return line;
 }
@@ -626,6 +646,7 @@ void require_as_asked(const Rig& rig, const ModeRow& row, bool hit_fallback) {
   REQUIRE(rig.resolved.gi_mode == row.resolved);
   REQUIRE(rig.resolved.gi_guide == guided);
   REQUIRE(rig.resolved.gi_memory == guided);
+  REQUIRE_FALSE(rig.resolved.gi_spread);
   REQUIRE(rig.resolved.gi_hit_fallback == hit_fallback);
   REQUIRE(rig.resolved.gi_cache_bytes == (u64{1024} << 20));
   REQUIRE_FALSE(rig.resolved.gi_young_rays);
@@ -672,12 +693,18 @@ TEST_CASE("gi dark room: a report of what lights a sealed room by term that deci
 
   MESSAGE(
       "dark room, how to read it: every line is the whole picture's mean, its light as a share of "
-      "white and its brightest channel, drawn with one term out; what the term's absence takes is "
-      "how much of the room's light it brings. Compare terms by their share of the light, not by "
-      "codes, which the display's curve bends. The hit fallback's share is part of what the bounce "
-      "brings, not beside it. A negative share is a term whose absence lets more light in. The air "
-      "could not be separated by a setting: none takes it out alone, so its line is arithmetic on "
-      "a frame stopped before it. Black is 0.00 codes. Nothing here is asserted, and "
+      "white and its brightest channel, drawn with one setting changed, and what that takes. "
+      "Compare terms by their share of the light, not by codes, which the display's curve bends. A "
+      "negative share is a term whose absence lets more light in. The two lines with the bounce "
+      "off, or its read out, are the bounce's light LESS the open sky's ambient, which comes back "
+      "whole in its place: neither says what the bounce brings. The line with the air out does, "
+      "where the sun reaches no pixel: what is left there is the indirect light alone. The hit "
+      "fallback's setting takes out two things at once, the fallback's light and the two coarsest "
+      "of the four levels a hit reads, so its share is not the fallback's alone; it is part of "
+      "that indirect light. A pixel's own lean on the open sky, where its cells hold few samples, "
+      "could not be separated: no setting takes it out, and it stands inside what is left. The air "
+      "could not be separated by a setting either: none takes it out alone, so its line is "
+      "arithmetic on a frame stopped before it. Black is 0.00 codes. Nothing here is asserted, and "
       << k_width << "x" << k_height << " is no measure of another resolution's cache");
 
   Reading bounce_off;  // the first mode's picture: what every other mode reads with the bounce off
@@ -687,7 +714,6 @@ TEST_CASE("gi dark room: a report of what lights a sealed room by term that deci
     const ScopedTunable memory("renderer.gi.memory", row.guided);
     const bool off = row.resolved == GiMode::Off;
     const bool bounces = row.resolved == GiMode::Bounce;
-    // With the cache off nothing gathers over frames, so its second mark would repeat its first.
     const u32 marks = off ? 1u : k_marks;
 
     Terms terms[k_marks];
@@ -697,7 +723,7 @@ TEST_CASE("gi dark room: a report of what lights a sealed room by term that deci
       REQUIRE_MESSAGE(rig.build(gpu.device, room.desc), rig.error);
       require_as_asked(rig, row, true);
       for (u32 i = 0; i < marks; ++i) {
-        rig.hold(room.camera, k_mark_frames[i]);
+        rig.hold(room.camera, off ? k_off_frames : k_mark_frames[i]);
         terms[i] = take_terms(rig, room.camera);
       }
     }
@@ -723,12 +749,17 @@ TEST_CASE("gi dark room: a report of what lights a sealed room by term that deci
       if (off) {
         report += "\n  the bounce off: this is that run, the open sky's harmonics whole";
       } else {
-        report += absence_text("the bounce off (renderer.gi.mode off)", bounce_off, t.as_set);
+        report += absence_text("the bounce off, the open sky's ambient back", bounce_off, t.as_set);
       }
       if (bounces) {
-        report += absence_text("the hit fallback off", fallback_out[i], t.as_set);
+        report += absence_text("the hit fallback off, a hit's ladder cut to two", fallback_out[i],
+                               t.as_set);
       } else {
         report += "\n  the hit fallback off: not run, only a bounce's hit asks it";
+      }
+      if (!off) {
+        report += "\n  a pixel's lean on the open sky where its cells hold few samples: could not "
+                  "be separated, no setting takes it out";
       }
       report += absence_text("the air out (by arithmetic, no switch)", t.air_out, t.as_set);
       report += "\n    of its channels " + text_of(u64{t.rolled}) + " are past the shoulder and " +

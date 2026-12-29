@@ -3718,18 +3718,22 @@ trunks and understory the harmonics could not give, and blocks a cell wide on ro
 normals the face key splits. `renderer.gi.mode` stays `off` until the read is cheaper and the blocks
 are gone; `bounce` is the mode to turn on.
 
-**A sealed room, reported term by term** (R576, 2026-12-28; written, not yet run on a device). A
+**A sealed room, reported term by term** (R576, 2026-12-28; written, not yet built or run). A
 closed room with no light source should be black, and nothing here holds it. `gi_dark_room_tests.cpp`
 draws a hollow box with no opening and no lamp, the noon sun and sky outside and the eye inside,
-at the mode off, `sky`, `bounce`, and `bounce` with the guide and the memory, after 300 and 1,800
-frames, and prints the picture's mean and its brightest pixel as set and with one term out at a
-time: the bounce, the hit fallback, the air, and R316's two sweep terms that reach such a room (the
-bounce's read, the sky's terms), with the count of pixels the sun's ray reaches. The air has no
-switch of its own, so its line is the frame stopped before it with the exposure put back by
-arithmetic. **The case reports and decides nothing**: it requires that the room is closed (measured
+at the mode off (its 8th frame), `sky`, `bounce`, and `bounce` with the guide and the memory (their
+60th and 300th), and prints the picture's mean and its brightest pixel as set and with one setting
+changed at a time: the bounce off, the hit fallback off, the frame before the air, and two of
+R316's sweep terms (the bounce's read, the sky's terms), with the count of pixels the sun's ray
+reaches. The guide alone, the memory alone, the guide under `sky` and `renderer.gi.spread` are not
+flown. **Two terms are not separated**: `renderer.gi.hit_fallback` off also cuts a hit's ladder from
+four levels to two, so its line is both; and a pixel's lean on the open sky where its cells hold few
+samples has no switch. The air has none either, so its line is the frame stopped before it with the
+exposure put back by arithmetic. **The case reports and decides nothing**: it requires that the room is closed (measured
 from its triangles in a case with no device), that the scene loaded and that each switch was read
 back as set, and holds no number to black. Turning the bounce off takes no light away: without the
-cache the resolve reads the open sky's harmonics whole.
+cache the resolve reads the open sky's harmonics whole, so that line is the bounce's light less
+theirs.
 
 ### Stage 4: the light round the eye
 
