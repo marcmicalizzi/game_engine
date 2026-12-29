@@ -513,6 +513,9 @@ the way the references say. It is drawn at midsummer's midnight at 60 degrees no
 the horizon ahead of the eye. Under the stand-in's sky it would show nothing: every reflection off level
 ground is sky, and that sky is one radiance, the ambient's own. At the twilight what a wrong exchange would
 leave is at least 0.0071 of a filmed pixel's blue, over 3,970 pixels, where half floats could hide 0.001.
+With no film the wet sand is rough and its lobe stands high, where this sky is darker in blue than the light
+about the normal, so blue goes down at most pixels and up at the far ones, whose lobe is the lowest. A sum
+over the ground would cancel, so the check counts each pixel in the direction the references move it.
 
 **What it costs in code** (msvc-debug's SPIR-V, before and after), whether the setting is on or not. Three
 modules were measured: `visibility_resolve_rt_water_terrain_stochastic` 8,565,236 to 8,591,052 bytes,

@@ -628,6 +628,38 @@ f64 require_horizon_move_is_seen(const Twilight& twilight) {
   return least;
 }
 
+// **And of the bare ground's**, whose move the card is held to. With no film the wet sand is rough,
+// so its lobe stands high, where this sky is darker than the light about the normal: blue goes down
+// at most pixels and up at the far ones, whose lobe is the lowest. So it is told by its size: what
+// the halves could hide of the brightest such ground must be under a third of the mean.
+void require_bare_horizon_move_is_seen(const Twilight& twilight) {
+  const f64 dry = sand_roughness();
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  f64 sum = 0.0;
+  f64 size = 0.0;
+  u32 rises = 0;
+  u32 count = 0;
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      const f64 move = horizon_move(twilight, x, z, dry, k_no_film).z;
+      sum += move;
+      size += std::fabs(move);
+      rises += move > 0.0 ? 1u : 0u;
+      ++count;
+    }
+  }
+  const f64 brightest = sky_ref::ambient(twilight.frame, up).z * twilight.frame.exposure;
+  MESSAGE("and bare wet ground's, blue: " << size / count << " in size, " << sum / count
+                                          << " with its sign, up at " << rises << " of " << count
+                                          << " px; the light about the normal " << brightest);
+  REQUIRE(count > 600u);
+  REQUIRE(size / count > k_seen * k_half_apart * brightest);
+}
+
 // ---- the device's half of both ------------------------------------------------------------------
 
 // What `renderer.ambient.highlight` at a value moved from `off`, over the two wet thirds.
@@ -639,6 +671,10 @@ struct UnderFilm {
   f64 film_moved = 0.0;     // blue, summed
   f64 bare_moved = 0.0;     // the same with no film drawn
   f64 bare_expected = 0.0;  // and by `move`, the references'
+  // Where `move` is up at some pixels and down at others those sums cancel, so also: what moved,
+  // each pixel counted in its own `move`'s direction, and the size of `move`.
+  f64 bare_along = 0.0;
+  f64 bare_size = 0.0;
 };
 
 // Draws `scene_text` with the film and without, at `off` and at `value`. `move(x, z)` is what the
@@ -695,12 +731,16 @@ void switch_under_film(const gfx::Device& device, const char* scene_text, const 
       out.left += changed ? 1u : 0u;
       out.film_moved += static_cast<f64>(shots[1][1].light[p * 3 + 2]) -
                         static_cast<f64>(shots[1][0].light[p * 3 + 2]);
-      out.bare_moved += static_cast<f64>(shots[0][1].light[p * 3 + 2]) -
+      const f64 moved = static_cast<f64>(shots[0][1].light[p * 3 + 2]) -
                         static_cast<f64>(shots[0][0].light[p * 3 + 2]);
       f64 x = 0.0;
       f64 z = 0.0;
       REQUIRE(ground_point(px, py, x, z));
-      out.bare_expected += move(x, z).z;
+      const f64 expected = move(x, z).z;
+      out.bare_moved += moved;
+      out.bare_expected += expected;
+      out.bare_along += expected < 0.0 ? -moved : moved;
+      out.bare_size += std::fabs(expected);
     }
   }
   REQUIRE(out.count > 600u);
@@ -708,7 +748,9 @@ void switch_under_film(const gfx::Device& device, const char* scene_text, const 
   MESSAGE("the switch at " << std::string(value) << " on " << out.count
                            << " px of wet ground, blue: " << out.film_moved / out.count
                            << " under the film; " << out.bare_moved / out.count << " with none, "
-                           << out.bare_expected / out.count << " by the references; " << out.left
+                           << out.bare_expected / out.count << " by the references; "
+                           << out.bare_along / out.count << " of " << out.bare_size / out.count
+                           << " in each pixel's own direction; " << out.left
                            << " filmed px changed, by at most " << out.worst
                            << " past the halves' rounding");
 }
@@ -757,12 +799,14 @@ TEST_CASE("wet reference: what the horizon's light moves under a film could be s
   Twilight twilight;
   make_twilight(twilight);
   (void)require_horizon_move_is_seen(twilight);
+  require_bare_horizon_move_is_seen(twilight);
 }
 
 TEST_CASE("wet reference: a whole film leaves none of the highlight by the horizon") {
   Twilight twilight;
   make_twilight(twilight);
   (void)require_horizon_move_is_seen(twilight);
+  require_bare_horizon_move_is_seen(twilight);
   gfx::Device device;
   if (!open_device(device)) return;
   const f64 dry = sand_roughness();
@@ -770,10 +814,10 @@ TEST_CASE("wet reference: a whole film leaves none of the highlight by the horiz
   switch_under_film(
       device, k_twilight_scene, "horizon",
       [&](f64 x, f64 z) { return horizon_move(twilight, x, z, dry, k_no_film); }, seen);
-  // The switch was on, and lit the bare ground's highlight by at least half of what the references
-  // say.
-  REQUIRE(seen.bare_expected > 0.0);
-  REQUIRE(seen.bare_moved > 0.5 * seen.bare_expected);
+  // The switch was on: each pixel of the bare ground counted the way the references move it, its
+  // highlight moved by at least half of what they say.
+  REQUIRE(seen.bare_size > 0.0);
+  REQUIRE(seen.bare_along > 0.5 * seen.bare_size);
   CHECK(seen.left == 0u);
 }
 
