@@ -1418,11 +1418,14 @@ void gap_hands_over(const gfx::Device& device, const test::TempDir& tmp) {
     retire(k_gap_filler);
     REQUIRE_FALSE(rig.scene.mesh_fits(c, materials));
     const MeshMoveStats before = stats;
+    const u64 staged_unmoved = rig.scene.mesh_use().staged_bytes;
     REQUIRE(rig.renderer.make_mesh_run(c, materials, 0, 0) == MeshRun::made);
     REQUIRE(stats.plans - before.plans == 1);
     REQUIRE(stats.meshes - before.meshes == 1);
     CHECK(stats.clusters - before.clusters == b);
+    // The room's own count has the slide's patched descriptors, before anything is admitted.
     const u64 staged_before = rig.scene.mesh_use().staged_bytes;
+    CHECK(staged_before - staged_unmoved == b * sizeof(geometry::ClusterDesc));
     admit(k_gap_a, rocks.c);
     const u64 staged_c = rig.scene.mesh_use().staged_bytes - staged_before;
     const ClusterRun slid = run_of(rig, k_gap_b);
