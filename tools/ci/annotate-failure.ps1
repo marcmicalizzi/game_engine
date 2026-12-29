@@ -141,6 +141,8 @@ function Read-TestFailures([string[]]$text) {
         $last.Enqueue($line)
         if ($last.Count -gt 3) { $null = $last.Dequeue() }
         if ($line -like 'TEST CASE:*') { $case = $line; continue }
+        # A fault names its own case, or came outside every one: never under the last case's name.
+        if ($line -cmatch '^engine: fatal: |^engine-test: the case that was running: ') { if (-not $lines.Contains($line)) { $lines.Add($line) }; continue }
         if ($line -notmatch $telling -or $lines.Contains($line)) { continue }
         if ($case) { $lines.Add($case); $case = '' }
         $lines.Add($line)

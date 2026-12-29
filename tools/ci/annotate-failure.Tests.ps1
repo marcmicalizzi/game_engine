@@ -141,6 +141,33 @@ Errors while running CTest
   Test-That 'a passing test is not named' { @($out | Where-Object { $_ -match '\bbase\b' }).Count -eq 0 }
   Test-That 'a failed suite read, it exits 0' { $code -eq 0 }
 
+  # A test that dies of a fault prints the engine's lines on stderr (docs/subsystems/platform.md, "What
+  # a dying test prints"): beside its case's, or alone when the fault came outside every case.
+  $fault = @'
+      Start  1: inside
+ 1/2 Test  #1: inside ...........................***Failed    0.20 sec
+engine-test: the case that was running: "the case that died" at c_tests.cpp:30
+engine: fatal: access violation reading 0x10 at c.exe+0x1 in thread 7 (main); passed on; stack: c.exe+0x2
+TEST CASE:  the case that died
+c_tests.cpp(30): FATAL ERROR: test case CRASHED: SIGSEGV - Segmentation violation signal
+      Start  2: outside
+ 2/2 Test  #2: outside ..........................***Exit code 0xc0000005
+   0.10 sec
+TEST CASE:  a case that passed and said something
+d_tests.cpp(12): MESSAGE: 0.5 px
+engine: fatal: access violation writing 0x20 at d.exe+0x3 in thread 9 (main); exit code 0xc0000005; stack: d.exe+0x4
+[doctest] Status: SUCCESS!
+
+The following tests FAILED:
+	  1 - inside (Failed)                                  unit
+	  2 - outside (Exit code 0xc0000005
+)
+Errors while running CTest
+'@
+  $out = @(Invoke-On 'test' $fault)
+  Test-That 'a fault in a case gives its two lines and doctest''s' { $out.Count -eq 3 -and $out[1] -like '*the case that was running: "the case that died"*reading 0x10 at c.exe*test case CRASHED*' }
+  Test-That 'a fault outside every case shows, and not under a case that passed' { $out[2] -like '*writing 0x20 at d.exe*' -and $out[2] -notlike '*said something*' }
+
   # --- what is left --------------------------------------------------------------------------------
   $escape = [char]27
   $out = @(Invoke-On 'build' "The runner ${escape}[31mlost${escape}[0m its way`n")
