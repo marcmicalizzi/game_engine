@@ -75,18 +75,22 @@ bool covers(const DecalBox& box, Vec3 p) {
   return std::fabs(q.x) <= 0.5f && std::fabs(q.y) <= 0.5f && std::fabs(q.z) <= 0.5f;
 }
 
-// The boxes that cover `p`, in the order decal.slang's walk meets them.
+// The boxes that cover `p`, in the order decal.slang's walk meets them: one walk, in which a block
+// with no grid has every box's bit set (R572). A bit past the last box would index past `boxes`.
 std::vector<u32> walked(const Block& b, Vec3 p) {
   std::vector<u32> met;
-  if (b.header.grid == 0) {
-    for (u32 i = 0; i < b.header.count; ++i)
-      if (covers(b.boxes[i], p)) met.push_back(i);
-    return met;
-  }
+  const bool gridded = b.header.grid != 0;
   u32 cell = 0;
-  if (!light_grid_cell(b.grid, p, cell)) return met;
-  for (u32 w = 0; w < b.grid.words; ++w) {
-    const u32 bits = b.cells[usize{cell} * b.grid.words + w];
+  if (gridded && !light_grid_cell(b.grid, p, cell)) return met;
+  const u32 words = gridded ? b.grid.words : (b.header.count + 31u) / 32u;
+  for (u32 w = 0; w < words; ++w) {
+    u32 bits = 0;
+    if (gridded) {
+      bits = b.cells[usize{cell} * b.grid.words + w];
+    } else {
+      const u32 left = b.header.count - w * 32u;
+      bits = left >= 32u ? 0xffffffffu : (1u << left) - 1u;
+    }
     for (u32 k = 0; k < 32; ++k)
       if ((bits >> k & 1u) != 0 && covers(b.boxes[w * 32 + k], p)) met.push_back(w * 32 + k);
   }
