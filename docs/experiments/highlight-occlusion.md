@@ -2,7 +2,8 @@
 
 Roadmap R458, the grounding and a first stage (2026-12-24): sources read, forms derived and checked by
 small sums outside the engine. **The code beside it is built and its cases pass, the two that need a card
-on one since 2026-12-27; no picture has been judged.** It is off by default (`renderer.ambient.highlight`).
+on one since 2026-12-27; no picture has been judged.** It is off by default (`renderer.ambient.highlight`;
+`along_lobe` is this page's form, `horizon` [R539's](highlight-horizon.md#the-form-in-single-precision)).
 
 Today the resolve multiplies the whole indirect term by one occlusion value, and gives a rough
 highlight the ambient at the surface's normal. Both are right for the diffuse part and wrong for the

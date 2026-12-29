@@ -15,8 +15,13 @@ namespace engine::gfx {
 
 // The resolve's specialization constant (visibility_resolve.slang, `k_highlight_occlusion`): 0, the
 // module's default, compiles none of it and the highlight takes the ambient at the normal times the
-// occlusion map, as before; else it takes the lobe's own direction and its own share.
+// occlusion map, as before; else one of the two values below, and any other is 0's picture.
 inline constexpr u32 k_spec_highlight_occlusion = 458u;
+// The ambient along the lobe's own direction, and the lobe's own share of the opening (R458).
+inline constexpr u32 k_highlight_along_lobe = 1u;
+// The sky and the ground by the share of the lobe on each side of the world's horizon, under the
+// same share of the opening (R539; highlight_horizon.h).
+inline constexpr u32 k_highlight_horizon = 2u;
 
 // brdf.slang's `k_min_n_dot_v`.
 inline constexpr f32 k_highlight_min_n_dot_v = 1e-4f;

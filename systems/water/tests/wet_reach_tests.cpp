@@ -441,7 +441,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
-          "renderer.ambient.highlight=false,renderer.textures.hit_floor=false");
+          "renderer.ambient.highlight=off,renderer.textures.hit_floor=false");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -474,7 +474,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_sward_shade);
   REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
   adds(gfx::k_spec_sward_card_law);
-  REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+  REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=along_lobe"));
   adds(gfx::k_spec_highlight_occlusion);
   // A live body's water: W365's and R274's switches (off).
   REQUIRE(tunables::apply_overrides("renderer.water.live_flume_slope=true"));

@@ -5,8 +5,8 @@
 // environment that is one radiance above the world's horizon and another below it, summed, and the
 // closed forms that could stand for that sum in the resolve. The overlap widened by two ramps
 // (`horizon_two_ramps`) is the one stage 1b builds there, behind its setting and off by default,
-// chosen from the tables highlight_horizon_tests.cpp prints (2026-12-27); no shader reads any of
-// them yet.
+// chosen from the tables highlight_horizon_tests.cpp prints (2026-12-27). The shader's form of it,
+// shaders/highlight_horizon.slang, is another arrangement: these lines do not hold in 32 bits.
 //
 // The frame is highlight_occlusion_reference.h's: the normal N is +z and the view V leans towards
 // +x, so with v = n.v and s = sqrt(1 - v^2) the view is (s, 0, v) and its mirror R is (-s, 0, v).

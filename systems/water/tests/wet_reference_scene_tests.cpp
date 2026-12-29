@@ -13,7 +13,9 @@
 //    double-precision references say, from every other wet ground no more than was given;
 //  - the resolve against itself with the highlight read along its lobe (R540): under a whole film
 //    there is no highlight left for that switch to change, and what it would have changed is worked
-//    out first with no device.
+//    out first with no device; and the same with the highlight's light by the world's horizon
+//    (R539), under a twilight's sky, since on level ground under the stand-in's that light is the
+//    ambient's own.
 // **How the sun's direct light is told from the rest.** The path tracer with no bounce is the direct
 // light alone. The resolve's is its picture with the sun less its picture with the sun under the
 // horizon: on a level ground the sky's hemisphere, the film's mirror and the sheet's are the same in
@@ -31,6 +33,9 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
+#include <domain/gfx/sky.h>
+#include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/sky.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -49,6 +54,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <sky_reference.h>  // domain/gfx/tests
 #include <string>
 #include <vector>
 #include <water_reference.h>  // domain/gfx/tests
@@ -70,6 +76,20 @@ constexpr const char* k_wet_scene = R"({
   "format": "engine.scene.v1",
   "name": "wet-reference",
   "terrain": {"size": 129, "extent": 32, "seed": 2, "dune_height": 0},
+  "water": [{"name": "pan", "level_m": 0.4,
+             "shape": {"grid": {"corner": [-6, 0, -4], "nx": 48, "nz": 32, "cell_m": 0.25}},
+             "wind_follow": false, "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0}]
+})";
+// The same ground and water under a clear sky at midsummer's midnight at 60 degrees north: the sun is
+// 6.6 degrees under the horizon straight ahead of the eye, which looks north. The sky's own light is
+// all there is, and every pixel reflects more of it than its normal gathers. The exposure is fixed,
+// so that the references know it.
+constexpr const char* k_twilight_scene = R"({
+  "format": "engine.scene.v1",
+  "name": "wet-reference-twilight",
+  "terrain": {"size": 129, "extent": 32, "seed": 2, "dune_height": 0},
+  "sky": {"latitude_deg": 60, "day_of_year": 172, "turbidity": 2, "moon": false, "stars": false,
+          "exposure": "Fixed", "exposure_ev100": 4},
   "water": [{"name": "pan", "level_m": 0.4,
              "shape": {"grid": {"corner": [-6, 0, -4], "nx": 48, "nz": 32, "cell_m": 0.25}},
              "wind_follow": false, "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0}]
@@ -417,15 +437,15 @@ void compare_direct(WaterQuality quality) {
 
 // ---- R540: the highlight a film stands in place of ----------------------------------------------
 
-// A switch set for a scope and put back as it was.
+// A setting made for a scope and put back as it was.
 struct ScopedSwitch {
   tunables::Tunable* tunable = nullptr;
   std::string previous;
-  ScopedSwitch(const char* name, bool on) {
+  ScopedSwitch(const char* name, const char* value) {
     tunable = tunables::find(name);
     REQUIRE_MESSAGE(tunable != nullptr, name);
     tunable->append_value(previous);
-    REQUIRE(tunable->set_from_text(on ? "true" : "false"));
+    REQUIRE(tunable->set_from_text(value));
   }
   ScopedSwitch(const ScopedSwitch&) = delete;
   ScopedSwitch& operator=(const ScopedSwitch&) = delete;
@@ -500,6 +520,241 @@ f64 require_highlight_move_is_seen() {
   return least;
 }
 
+// ---- R539: the same highlight's light by the world's horizon ------------------------------------
+
+// The twilight scene's sky by the double mirror, at the hour it is drawn.
+struct Twilight {
+  sky_ref::Sky sky;
+  sky_ref::Tables tables;
+  sky_ref::Frame frame;
+};
+
+// The block as `SkyPass::fill` makes it of the scene's entry, over the same sand, and its tables.
+void make_twilight(Twilight& out) {
+  const test::TempDir tmp("wet_reference_twilight_sky");
+  const std::string path = tmp.file("twilight.json");
+  {
+    std::ofstream file(path, std::ios::binary);
+    file << k_twilight_scene;
+  }
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  REQUIRE(desc.sky.has_value());
+  const scene_gen::SkyProviderDesc* earth =
+      scene_gen::GeneratorRegistry::global().find_sky("earth");
+  REQUIRE(earth != nullptr);
+  scene_gen::SkyProvider provider;
+  REQUIRE_MESSAGE(earth->make(*desc.sky, provider, &error), error);
+  scene_gen::SkyState state;
+  provider.state(look().sky_time_s, state);
+  REQUIRE(state.sun.y < -0.1f);  // under the horizon, so that no pixel has any of it
+  REQUIRE(state.sun.z < -0.9f);  // and ahead of the eye
+  const scene_gen::Atmosphere& air = provider.atmosphere();
+  const Vec3 sand = terrain_sand_albedo();
+  const f32 luminance = 0.2126f * sand.x + 0.7152f * sand.y + 0.0722f * sand.z;
+  gfx::SkyParams p;
+  p.rayleigh = Vec4{air.rayleigh_scattering, air.rayleigh_height_km};
+  p.mie_scattering = Vec4{air.mie_scattering, air.mie_height_km};
+  p.mie_extinction = Vec4{air.mie_extinction, air.mie_g};
+  p.ozone = Vec4{air.ozone_absorption, air.ozone_peak_km};
+  p.radii = Vec4{air.bottom_radius_km, air.top_radius_km, air.ozone_half_width_km, 0.0f};
+  p.ground_albedo = Vec4{sand * (desc.sky->ground_albedo / luminance), 0.0f};
+  p.local_albedo = Vec4{sand, 0.0f};
+  p.night = Vec4{air.night_glow, 0.0f};
+  p.sun = Vec4{normalize(state.sun), state.sun_radius};
+  p.sun_illuminance =
+      Vec4{state.sun_illuminance, state.sun_illuminance, state.sun_illuminance, 0.0f};
+  p.camera = Vec4{0.0f, 0.0f, 0.0f, gfx::k_sky_min_altitude_km};
+  p.exposure = Vec4{gfx::k_sky_exposure_fixed, desc.sky->exposure_ev100, 40000.0f, 0.75f};
+  out.sky = sky_ref::from_params(p);
+  out.tables.transmittance = sky_ref::build_transmittance(out.sky);
+  out.tables.multiscatter = sky_ref::build_multiscatter(out.sky, out.tables);
+  out.tables.sky_view = sky_ref::build_sky_view(out.sky, out.tables);
+  out.frame = sky_ref::frame(out.sky, out.tables);
+}
+
+// `highlight_move` for `horizon`, at the frame's exposure. Every reflection off a level ground is
+// above the horizon, so the light is the sky's alone, its table read along the lobe; `off` has the
+// harmonics at the normal. It may be more or less than nothing.
+brdf_ref::Dvec3 horizon_move(const Twilight& twilight, f64 x, f64 z, f64 dry, f64 film) {
+  const f64 roughness = gfx::wet_reference::roughness(dry, 1.0, film);
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  const brdf_ref::Dvec3 view =
+      brdf_ref::normalize(brdf_ref::Dvec3{k_eye[0] - x, k_eye[1], k_eye[2] - z});
+  const brdf_ref::Dvec3 lobe =
+      brdf_ref::highlight_direction(up, view, view.y, brdf_ref::alpha_of(roughness));
+  REQUIRE(lobe.y > 0.0);
+  return brdf_ref::env_specular(brdf_ref::splat(0.04), roughness, view.y) *
+         (sky_ref::view_radiance(twilight.sky, twilight.tables, lobe) + twilight.sky.night -
+          sky_ref::ambient(twilight.frame, up)) *
+         twilight.frame.exposure;
+}
+
+// **The premise, with no device**: the least that `horizon` would move a filmed pixel's blue, left
+// in, against the most light that pixel can have a channel of: the brighter of the sky about the
+// normal and of the sky it reflects, more than the ground's diffuse and the film's mirror together.
+f64 require_horizon_move_is_seen(const Twilight& twilight) {
+  const f64 dry = sand_roughness();
+  f64 least = 1.0;
+  f64 least_share = 1.0;
+  u32 count = 0;
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      const f64 move = std::fabs(horizon_move(twilight, x, z, dry, k_whole_film).z);
+      const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+      const brdf_ref::Dvec3 view =
+          brdf_ref::normalize(brdf_ref::Dvec3{k_eye[0] - x, k_eye[1], k_eye[2] - z});
+      const brdf_ref::Dvec3 mirrored = up * (2.0 * view.y) - view;
+      const f64 brightest =
+          std::max(sky_ref::ambient(twilight.frame, up).z,
+                   sky_ref::view_radiance(twilight.sky, twilight.tables, mirrored).z +
+                       twilight.sky.night.z) *
+          twilight.frame.exposure;
+      least = std::min(least, move);
+      least_share = std::min(least_share, move / brightest);
+      ++count;
+    }
+  }
+  MESSAGE("under a twilight's sky, blue: the least `horizon` would move a filmed pixel "
+          << least << ", at least " << least_share << " of the brightest it can be; " << count
+          << " px");
+  REQUIRE(count > 600u);
+  REQUIRE(least_share > k_seen * k_half_apart);
+  return least;
+}
+
+// **And of the bare ground's**, whose move the card is held to. With no film the wet sand is rough,
+// so its lobe stands high, where this sky is darker than the light about the normal: blue goes down
+// at most pixels and up at the far ones, whose lobe is the lowest. So it is told by its size: what
+// the halves could hide of the brightest such ground must be under a third of the mean.
+void require_bare_horizon_move_is_seen(const Twilight& twilight) {
+  const f64 dry = sand_roughness();
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  f64 sum = 0.0;
+  f64 size = 0.0;
+  u32 rises = 0;
+  u32 count = 0;
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      const f64 move = horizon_move(twilight, x, z, dry, k_no_film).z;
+      sum += move;
+      size += std::fabs(move);
+      rises += move > 0.0 ? 1u : 0u;
+      ++count;
+    }
+  }
+  const f64 brightest = sky_ref::ambient(twilight.frame, up).z * twilight.frame.exposure;
+  MESSAGE("and bare wet ground's, blue: " << size / count << " in size, " << sum / count
+                                          << " with its sign, up at " << rises << " of " << count
+                                          << " px; the light about the normal " << brightest);
+  REQUIRE(count > 600u);
+  REQUIRE(size / count > k_seen * k_half_apart * brightest);
+}
+
+// ---- the device's half of both ------------------------------------------------------------------
+
+// What `renderer.ambient.highlight` at a value moved from `off`, over the two wet thirds.
+struct UnderFilm {
+  u32 count = 0;
+  u32 hidden = 0;           // that draw the body's mesh
+  u32 left = 0;             // filmed pixels the switch changed by more than the halves' rounding
+  f64 worst = 0.0;          // of that, past the rounding
+  f64 film_moved = 0.0;     // blue, summed
+  f64 bare_moved = 0.0;     // the same with no film drawn
+  f64 bare_expected = 0.0;  // and by `move`, the references'
+  // Where `move` is up at some pixels and down at others those sums cancel, so also: what moved,
+  // each pixel counted in its own `move`'s direction, and the size of `move`.
+  f64 bare_along = 0.0;
+  f64 bare_size = 0.0;
+};
+
+// Draws `scene_text` with the film and without, at `off` and at `value`. `move(x, z)` is what the
+// references say `value` moves bare wet ground's highlight by.
+template <typename Move>
+void switch_under_film(const gfx::Device& device, const char* scene_text, const char* value,
+                       const Move& move, UnderFilm& out) {
+  const test::TempDir tmp("wet_reference_highlight");
+  SceneData data;
+  load(tmp, "wet", scene_text, data);
+  const u32 water = water_instance_of(data);
+  REQUIRE(water != ~0u);
+  // The low tier, whose wet ground keeps its film, with the sun under the horizon: the ambient and
+  // the film's mirror are all the light there is.
+  ResolvedSettings night;
+  resolve_for(device, data, WaterQuality::Low, k_sun_down_deg, night);
+  State state;
+  state.upload(device);
+  CapturedFrame shots[2][2];  // [the film drawn][the highlight at `value`]
+  {
+    GpuScene scene;
+    std::string error;
+    REQUIRE_MESSAGE(scene.create(device, data, night, &error), error);
+    REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
+    for (u32 film = 0; film < 2; ++film) {
+      const ScopedSwitch drawn("renderer.water.wet_film", film == 1 ? "true" : "false");
+      for (u32 on = 0; on < 2; ++on) {
+        // Read when the resolve's pipelines are made, so each picture has a renderer of its own.
+        const ScopedSwitch lobe("renderer.ambient.highlight", on == 1 ? value : "off");
+        resolve_light(device, scene, night, shots[film][on]);
+      }
+    }
+  }
+  state.destroy(device);
+
+  for (u32 py = 0; py < k_height; ++py) {
+    for (u32 px = 0; px < k_width; ++px) {
+      if (!wet_third(third_of(px, py))) continue;
+      const u32 p = py * k_width + px;
+      if (shots[1][0].ids[p * k_id_words] == water) {
+        ++out.hidden;
+        continue;
+      }
+      ++out.count;
+      bool changed = false;
+      for (u32 ch = 0; ch < 3; ++ch) {
+        const f64 off = static_cast<f64>(shots[1][0].light[p * 3 + ch]);
+        const f64 on = static_cast<f64>(shots[1][1].light[p * 3 + ch]);
+        const f64 hides = k_half_apart * std::max(std::fabs(on), std::fabs(off));
+        const f64 past = std::fabs(on - off) - hides;
+        out.worst = std::max(out.worst, past);
+        changed = changed || past > 0.0;
+      }
+      out.left += changed ? 1u : 0u;
+      out.film_moved += static_cast<f64>(shots[1][1].light[p * 3 + 2]) -
+                        static_cast<f64>(shots[1][0].light[p * 3 + 2]);
+      const f64 moved = static_cast<f64>(shots[0][1].light[p * 3 + 2]) -
+                        static_cast<f64>(shots[0][0].light[p * 3 + 2]);
+      f64 x = 0.0;
+      f64 z = 0.0;
+      REQUIRE(ground_point(px, py, x, z));
+      const f64 expected = move(x, z).z;
+      out.bare_moved += moved;
+      out.bare_expected += expected;
+      out.bare_along += expected < 0.0 ? -moved : moved;
+      out.bare_size += std::fabs(expected);
+    }
+  }
+  REQUIRE(out.count > 600u);
+  REQUIRE(out.hidden == 0u);
+  MESSAGE("the switch at " << std::string(value) << " on " << out.count
+                           << " px of wet ground, blue: " << out.film_moved / out.count
+                           << " under the film; " << out.bare_moved / out.count << " with none, "
+                           << out.bare_expected / out.count << " by the references; "
+                           << out.bare_along / out.count << " of " << out.bare_size / out.count
+                           << " in each pixel's own direction; " << out.left
+                           << " filmed px changed, by at most " << out.worst
+                           << " past the halves' rounding");
+}
+
 }  // namespace
 
 TEST_CASE("wet reference: the path tracer's sheeted ground is the resolve's under the sun") {
@@ -523,84 +778,47 @@ TEST_CASE("wet reference: a whole film leaves none of the highlight along the lo
   (void)require_highlight_move_is_seen();
   gfx::Device device;
   if (!open_device(device)) return;
-  const test::TempDir tmp("wet_reference_highlight");
-  SceneData data;
-  load(tmp, "wet", k_wet_scene, data);
-  const u32 water = water_instance_of(data);
-  REQUIRE(water != ~0u);
-  // The low tier, whose wet ground keeps its film, with the sun under the horizon: the ambient and
-  // the film's mirror are all the light there is.
-  ResolvedSettings night;
-  resolve_for(device, data, WaterQuality::Low, k_sun_down_deg, night);
-  State state;
-  state.upload(device);
-  CapturedFrame shots[2][2];  // [the film drawn][the highlight along its lobe]
-  {
-    GpuScene scene;
-    std::string error;
-    REQUIRE_MESSAGE(scene.create(device, data, night, &error), error);
-    REQUIRE(scene.set_water_live_source(0, state.depth.address, state.bed.address));
-    for (u32 film = 0; film < 2; ++film) {
-      const ScopedSwitch drawn("renderer.water.wet_film", film == 1);
-      for (u32 along = 0; along < 2; ++along) {
-        // Read when the resolve's pipelines are made, so each picture has a renderer of its own.
-        const ScopedSwitch lobe("renderer.ambient.highlight", along == 1);
-        resolve_light(device, scene, night, shots[film][along]);
-      }
-    }
-  }
-  state.destroy(device);
-
   const f64 dry = sand_roughness();
-  u32 count = 0;
-  u32 hidden = 0;           // that draw the body's mesh
-  u32 left = 0;             // filmed pixels the switch changed by more than the halves' rounding
-  f64 worst = 0.0;          // of that, past the rounding
-  f64 film_moved = 0.0;     // blue, summed
-  f64 bare_moved = 0.0;     // the same with no film drawn
-  f64 bare_expected = 0.0;  // and by the references
-  for (u32 py = 0; py < k_height; ++py) {
-    for (u32 px = 0; px < k_width; ++px) {
-      if (!wet_third(third_of(px, py))) continue;
-      const u32 p = py * k_width + px;
-      if (shots[1][0].ids[p * k_id_words] == water) {
-        ++hidden;
-        continue;
-      }
-      ++count;
-      bool changed = false;
-      for (u32 ch = 0; ch < 3; ++ch) {
-        const f64 off = static_cast<f64>(shots[1][0].light[p * 3 + ch]);
-        const f64 on = static_cast<f64>(shots[1][1].light[p * 3 + ch]);
-        const f64 hides = k_half_apart * std::max(std::fabs(on), std::fabs(off));
-        const f64 past = std::fabs(on - off) - hides;
-        worst = std::max(worst, past);
-        changed = changed || past > 0.0;
-      }
-      left += changed ? 1u : 0u;
-      film_moved += static_cast<f64>(shots[1][1].light[p * 3 + 2]) -
-                    static_cast<f64>(shots[1][0].light[p * 3 + 2]);
-      bare_moved += static_cast<f64>(shots[0][1].light[p * 3 + 2]) -
-                    static_cast<f64>(shots[0][0].light[p * 3 + 2]);
-      f64 x = 0.0;
-      f64 z = 0.0;
-      REQUIRE(ground_point(px, py, x, z));
-      bare_expected += highlight_move(x, z, dry, k_no_film).z;
-    }
-  }
-  REQUIRE(count > 600u);
-  REQUIRE(hidden == 0u);
-  MESSAGE("the switch on " << count << " px of wet ground, blue: " << film_moved / count
-                           << " under the film; " << bare_moved / count << " with none, "
-                           << bare_expected / count << " by the references; " << left
-                           << " filmed px changed, by at most " << worst
-                           << " past the halves' rounding");
+  UnderFilm seen;
+  switch_under_film(
+      device, k_wet_scene, "along_lobe",
+      [&](f64 x, f64 z) { return highlight_move(x, z, dry, k_no_film); }, seen);
   // The switch was on: with no film to stand in its place the same ground's highlight moves, by at
   // least half of what the references say.
-  REQUIRE(bare_moved < 0.5 * bare_expected);
+  REQUIRE(seen.bare_moved < 0.5 * seen.bare_expected);
   // Under the film nothing is left to move. With the light about the normal taken out in place of
   // the light put in, every one of these moves by the premise's amount or more.
-  CHECK(left == 0u);
+  CHECK(seen.left == 0u);
+}
+
+// R539. The same of the light by the world's horizon. Its share of R540's exchange names its value
+// too; without it the film would take the light about the normal out of a pixel that holds the
+// horizon's. Under the stand-in's sky a level ground could not tell: every reflection off it is sky
+// and the sky one radiance, which is the ambient's as well.
+TEST_CASE("wet reference: what the horizon's light moves under a film could be seen") {
+  Twilight twilight;
+  make_twilight(twilight);
+  (void)require_horizon_move_is_seen(twilight);
+  require_bare_horizon_move_is_seen(twilight);
+}
+
+TEST_CASE("wet reference: a whole film leaves none of the highlight by the horizon") {
+  Twilight twilight;
+  make_twilight(twilight);
+  (void)require_horizon_move_is_seen(twilight);
+  require_bare_horizon_move_is_seen(twilight);
+  gfx::Device device;
+  if (!open_device(device)) return;
+  const f64 dry = sand_roughness();
+  UnderFilm seen;
+  switch_under_film(
+      device, k_twilight_scene, "horizon",
+      [&](f64 x, f64 z) { return horizon_move(twilight, x, z, dry, k_no_film); }, seen);
+  // The switch was on: each pixel of the bare ground counted the way the references move it, its
+  // highlight moved by at least half of what they say.
+  REQUIRE(seen.bare_size > 0.0);
+  REQUIRE(seen.bare_along > 0.5 * seen.bare_size);
+  CHECK(seen.left == 0u);
 }
 
 TEST_CASE("wet reference: a scene with no record keeps its module and its bytes") {

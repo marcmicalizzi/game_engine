@@ -142,10 +142,16 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
         scene_pipeline_list_key(lamplit, resolved, k_target));
 
   // T477: two switches the description carries. The highlight's (R458) is a constant of every
-  // resolve pipeline, so it names another list over any scene.
+  // resolve pipeline, so it names another list over any scene, and each of its two choices its own
+  // (R539).
   {
-    const ScopedTunable highlight("renderer.ambient.highlight", "true");
-    CHECK(scene_pipeline_list_key(hills, resolved, k_target) != key);
+    const ScopedTunable highlight("renderer.ambient.highlight", "along_lobe");
+    const u64 along = scene_pipeline_list_key(hills, resolved, k_target);
+    CHECK(along != key);
+    const ScopedTunable horizon("renderer.ambient.highlight", "horizon");
+    const u64 by_horizon = scene_pipeline_list_key(hills, resolved, k_target);
+    CHECK(by_horizon != key);
+    CHECK(by_horizon != along);
   }
   CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
   // The water's walk through the depth (R462) is another module and a constant where there is water

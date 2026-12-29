@@ -221,6 +221,7 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
 
 // R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
 // and every id and value of its word is the one it was; on, the word is the same and that one more.
+// R539 (docs/experiments/highlight-horizon.md): each choice writes its own value and no other.
 TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline while it is off") {
   const auto value = [](const gfx::Specialization& spec, u32 id) {
     for (u32 i = 0; i < spec.count; ++i)
@@ -228,9 +229,18 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
     return ~0u;
   };
   struct Restore {
-    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=false"); }
+    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=off"); }
   } restore;
-  CHECK_FALSE(highlight_occlusion_tunable());  // the default
+  CHECK((highlight_occlusion_tunable() == AmbientHighlight::Off));  // the default
+  struct Chosen {
+    const char* text;
+    u32 value;
+  };
+  constexpr Chosen k_chosen[] = {{"renderer.ambient.highlight=along_lobe", 1u},
+                                 {"renderer.ambient.highlight=horizon", 2u}};
+  // The switch it was is not one of the choices, and is refused rather than read as one.
+  CHECK_FALSE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+  CHECK((highlight_occlusion_tunable() == AmbientHighlight::Off));
   ScenePipelineFacts facts;
   for (const bool water : {false, true}) {
     for (const bool terrain : {false, true}) {
@@ -240,18 +250,21 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
         CAPTURE(shadows);
         facts.water = water;
         facts.terrain = terrain;
-        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=false"));
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=off"));
         const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
-        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
-        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
         CHECK(value(off.specialization, gfx::k_spec_highlight_occlusion) == ~0u);
-        CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == 1u);
-        CHECK(on.specialization.count == off.specialization.count + 1u);
-        for (u32 i = 0; i < off.specialization.count; ++i) {
-          const u32 id = off.specialization.ids[i];
-          CHECK(value(on.specialization, id) == off.specialization.values[i]);
+        for (const Chosen& chosen : k_chosen) {
+          CAPTURE(chosen.text);
+          REQUIRE(tunables::apply_overrides(chosen.text));
+          const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+          CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == chosen.value);
+          CHECK(on.specialization.count == off.specialization.count + 1u);
+          for (u32 i = 0; i < off.specialization.count; ++i) {
+            const u32 id = off.specialization.ids[i];
+            CHECK(value(on.specialization, id) == off.specialization.values[i]);
+          }
+          CHECK(std::string(on.module) == std::string(off.module));
         }
-        CHECK(std::string(on.module) == std::string(off.module));
       }
     }
   }

@@ -177,6 +177,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # R539): the lobe summed, and each closed form that could stand for it printed beside it;
           # no device.
           tests/highlight_horizon_tests.cpp
+          # That share as the shader runs it (highlight_horizon.h, R539): the f32 form against the
+          # chosen one in double, its guards and its ends; no device.
+          tests/highlight_horizon_twin_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
@@ -258,6 +261,8 @@ if(TARGET engine_gfx_tests)
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
                                           tests/highlight_resolve_tests.cpp
                                           tests/highlight_fade_tests.cpp
+                                          # R539: the horizon in it, a wall's and a level floor's.
+                                          tests/highlight_horizon_resolve_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           # R469: a clear coat; its last case alone needs a device.
