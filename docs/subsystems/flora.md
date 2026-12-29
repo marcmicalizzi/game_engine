@@ -2643,8 +2643,15 @@ mixed with the species and `k_flora_version` — under the LOD options, no weld,
 and combined with the **material pack's key** when the build was given a pack with roles
 (`assets::generated_mesh_build_key`; the pack's manifest and never its place, G360): a palm drawn
 with a pack's defaults and one drawn flat are two entries, and a build with no pack keys exactly as
-before packs existed. The source hash stays the file's alone, so a scene that names a palm by its
-hash still finds it.
+before packs existed. The pack's key never enters the **source hash**. What does, beside the versions,
+goes by kind (`far_bake`; G363): **the file alone** for the date palm, the willow, the orchard, the
+plain `shrub`, the fern, the tuft, the herb, the meadow plant and the roots, which bake no far card,
+and for the sward, which paints its own blades, so a scene that names a palm by its hash still finds
+it; **the file and the bytes of its first two materials' images**, the recipe's own or the pack's,
+for a regeneration form, an alpine or shrub profile, every named tree species, `broadleaf`,
+`conifer`, `birch` and `ancient`, whose far cards are baked from them, unless the recipe's card
+resolutions are 0. A content build hashes with the pack it builds with
+([content_build](content_build.md)).
 
 `engine-content flora <params.flora.json> <out.clusters> | --cache [--ddc <dir>] [--force]
 [--materials <dir> | --no-materials]` is the command line over it ([apps](apps.md)): a named output,
