@@ -1,6 +1,6 @@
 # bodies (systems)
 
-**Status (2026-12-23, roadmap S25).** Built and run in `msvc-debug`, its cases green there; a release build and GCC have not run it, and no cost on this page is measured.
+**Status (2026-12-28, roadmap S25).** Built and run in `msvc-debug` and, since 2026-12-28, in `linux-gcc-release`, its cases green in both; no cost on this page is measured.
 
 **Purpose.** A materialized entity with a `world::Transform` and a `bodies::Body` gets a rigid body in a physics world its host made, and the body's place is the entity's transform. `engine.bodies.PhysicsProp` records materialize into the two components, so a document that says "a box of this size, moving" has a box that falls, lands and rests in a headless world, and where it rests is written back to the document ([sim](sim.md#write-back)). It does not make joints, characters, debris or the scene's ground: those are [physics](physics.md)' and [scene_collision](scene_collision.md)'s, and may live in the same `physics::World`.
 
