@@ -571,6 +571,14 @@ bool cache_lookup(const CacheRequest& request, const std::string& manifest_key, 
     if (!fs::copy_file(spv, request.output, fs::copy_options::overwrite_existing, ec) || ec) {
       return false;
     }
+    // A hit is this build's output, so it carries the time it was laid down, as a compile's does
+    // (roadmap T537). The copy alone can keep the store file's time (it does on Windows), which can
+    // be older than this checkout's sources, and gfx::ShaderLibrary compares the two: the first
+    // program that read the build's manifest would compile the shader again onto the build's file.
+    fs::last_write_time(request.output, fs::file_time_type::clock::now(), ec);
+    if (ec) {
+      return false;
+    }
     if (!write_whole_file(request.cost, cost + "cache hit\n")) {
       return false;
     }

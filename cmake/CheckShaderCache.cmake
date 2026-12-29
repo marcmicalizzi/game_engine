@@ -10,9 +10,10 @@
 # (`cache not stored: <why>`), or compiled with the cache off (no such line). The key must be
 # complete, so every ingredient is changed once and each change must miss: the source, a file it
 # includes, a flag, the compiler, a file that would now shadow an include. A hit must be the
-# bytes slangc makes with no cache at all, from another checkout's path. And the rest: the switch,
-# a failing compile, an output that names its own directory, two compiles storing one key at once,
-# the limit, the depfile reader and SHA-256 itself.
+# bytes slangc makes with no cache at all, from another checkout's path, in a file newer than the
+# sources it was served for. And the rest: the switch, a failing compile, an output that names its
+# own directory, two compiles storing one key at once, the limit, the depfile reader and SHA-256
+# itself.
 
 cmake_minimum_required(VERSION 3.28)
 
@@ -158,6 +159,38 @@ _expect("the same compile in another checkout's path is served (${other_code}, '
         "other_code EQUAL 0 AND \"${other_line}\" STREQUAL \"cache hit\"")
 _expect("what it serves is the bytes slangc makes with no cache, and what it stored"
         "NOT \"${plain_hash}\" STREQUAL \"\" AND \"${other_hash}\" STREQUAL \"${plain_hash}\" AND \"${first_hash}\" STREQUAL \"${plain_hash}\"")
+
+# A hit's output carries the time it was laid down, not the stored file's (roadmap T537): the shader
+# library compiles again a SPIR-V older than its source or an include, onto the build's own file.
+# The premise is a stored result older than both of the second checkout's files. A second stands
+# between the times, since IS_NEWER_THAN is true of equal ones and a file system may keep them
+# coarsely; it is true of a missing file too, so each test below is written to fail on one.
+set(_aged_sources "${_dir}/b/x/shaders/main.slang" "${_dir}/b/x/inc/common.slang")
+file(GLOB_RECURSE _stored LIST_DIRECTORIES false "${_store}/v1/r/*.spv")
+list(LENGTH _stored _nstored)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
+file(TOUCH ${_aged_sources})
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
+set(_premise FALSE)
+if(_nstored EQUAL 1)
+  set(_premise TRUE)
+  foreach(_file IN LISTS _aged_sources)
+    if("${_stored}" IS_NEWER_THAN "${_file}")
+      set(_premise FALSE)
+    endif()
+  endforeach()
+endif()
+_expect("premise: the one stored result (${_nstored}) is older than both, or the next is empty"
+        "_premise")
+_compile(aged "${_dir}/b" b1aged on)
+set(_newer TRUE)
+foreach(_file IN LISTS _aged_sources)
+  if("${_file}" IS_NEWER_THAN "${_dir}/out/b1aged.spv")
+    set(_newer FALSE)
+  endif()
+endforeach()
+_expect("a hit's SPIR-V is newer than the sources it was served for (${aged_code}, '${aged_line}')"
+        "aged_code EQUAL 0 AND \"${aged_line}\" STREQUAL \"cache hit\" AND _newer")
 
 # Every ingredient of the key, changed once: each must miss and compile.
 file(WRITE "${_dir}/b/x/inc/common.slang" "uint value() { return 2u; }\n")
