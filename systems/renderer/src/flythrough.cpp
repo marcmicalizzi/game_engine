@@ -217,6 +217,35 @@ scene::FrameTransfer transfer_block(const FrameTransferCounts& counts) {
 
 }  // namespace
 
+scene::FrameRtMemory frame_rt_memory(const RtMemorySample& sample) {
+  scene::FrameRtMemory out;
+  out.steps = sample.steps;
+  out.capacity_from = sample.capacity_from;
+  out.capacity_to = sample.capacity_to;
+  out.references_from = sample.references_from;
+  out.references_to = sample.references_to;
+  out.made_bytes = sample.made_bytes;
+  out.let_go_bytes = sample.let_go_bytes;
+  const gfx::MemoryBudget& memory = sample.memory;
+  out.valid = memory.valid;
+  out.budget_bytes = memory.budget_bytes;
+  out.used_bytes = memory.used_bytes;
+  out.heap_budget_bytes = memory.heap_budget_bytes;
+  out.heap_used_bytes = memory.heap_used_bytes;
+  out.heap_free_bytes = memory.heap_free_bytes;
+  out.host_budget_bytes = memory.host_budget_bytes;
+  out.host_used_bytes = memory.host_used_bytes;
+  out.query_ms = sample.query_ms;
+  return out;
+}
+
+void append_record_line(const scene::FrameRecord& record, const scene::FrameRtMemory* sample,
+                        std::string& text) {
+  JsonValue line = schema::to_json(record);
+  if (sample != nullptr) line.set("rt_memory", schema::to_json(*sample));
+  write_json(line, text, JsonWriteOptions{.pretty = false});
+}
+
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
                                 ZoneNames* zone_names) {
   scene::FrameRecord out;
@@ -520,6 +549,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   Vector<Submission> submissions;
   submissions.reserve(static_cast<u32>(flight_frames));
   out.records.reserve(frames * repeats);
+  // R550: at most a sample a record, and none with the sample off.
+  if (rt_memory_sample_tunable() != RtMemorySampling::Off) out.rt_memory.reserve(frames * repeats);
   // The flight's one table of zone names (R289): its records, in their order, name each zone once.
   ZoneNames zone_names;
   // What building each repeat's records allocated on this thread (R289): outside the frame-loop
@@ -616,6 +647,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
           // The frame's own interval (FrameRecord version 25, W155): until then the interval
           // before it, so a long frame's parts sat in the record before the one that showed it.
           record.frame_ms = record.sections->wall_ms;
+          if (const RtMemorySample* sample = renderer.rt_memory_sample())
+            out.rt_memory.push_back(RtMemoryLine{out.records.size(), frame_rt_memory(*sample)});
           out.records.push_back(std::move(record));
         }
       }

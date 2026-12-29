@@ -42,6 +42,8 @@ engine_module(NAME renderer LAYER systems
           src/reach_census.cpp src/reach_rays.cpp
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
+          # R550: the device's memory at a step of the ray tracing chain (rt_memory_sample.h).
+          src/rt_memory_sample.cpp
           src/terrain_time.cpp
           # R440: a frame's geometry copies, one command a pair of buffers (geometry_copies.h).
           src/geometry_copies.cpp

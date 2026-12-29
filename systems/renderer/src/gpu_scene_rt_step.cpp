@@ -172,8 +172,18 @@ bool GpuScene::make_rt_step(const gfx::Device& device, const RtStepInputs& in, R
       ok = gfx::create_scratch(device, scratch_bytes, out.scratch, error);
   }
   lap(out.cost.scratch_ns);
-  if (!ok) drop_rt_step(device, out);
-  return ok;
+  if (!ok) {
+    drop_rt_step(device, out);
+    return false;
+  }
+  // What was made, by the buffers themselves: one the step did not make has no size (R550).
+  out.made_bytes = out.records.size + out.hit_entries.size + out.outputs.addresses.size +
+                   out.outputs.sizes.size + out.blas.data.size + out.blas.addresses.size +
+                   out.scratch.size + out.references.size + out.reference_keys.size +
+                   out.misses.size;
+  for (u32 k = in.kept_chunks; k < out.chunk_count; ++k)
+    out.made_bytes += out.chunks[k].data.size;
+  return true;
 }
 
 void GpuScene::drop_rt_step(const gfx::Device& device, RtStep& step) noexcept {
@@ -198,6 +208,7 @@ void GpuScene::take_rt_step(RtStep& step, RtRetired* retired) {
   // made and these are empty.
   const auto retire = [&](gfx::BufferResource& old) {
     if (old.buffer.valid()) {
+      rt_let_go_bytes_ += old.size;  // R550
       if (retired != nullptr && retired->count < RtRetired::k_buffers) {
         retired->buffers[retired->count++] = old;
       } else {
@@ -251,17 +262,19 @@ void GpuScene::take_rt_step(RtStep& step, RtRetired* retired) {
   // Swapped, the table's copies are written when each slot's frame is recorded, never here: the
   // frames in flight read theirs.
   if (!in.swap) write_rt_cache_tables();
-  u64 chunk_bytes = 0;
-  for (u32 k = 0; k < rt_chunk_count_; ++k)
-    chunk_bytes += clas_chunks_[k].data.size;
-  rt_bytes_ = rt_scene_bytes_ + records.size + hit_entries.size + chunk_bytes +
-              clas_set.addresses.size + clas_set.sizes.size + blas_set.data.size +
-              blas_set.addresses.size + rt_scratch.size + rt_cache_buffers.references.size +
-              rt_cache_buffers.reference_keys.size + rt_cache_buffers.misses.size;
+  rt_bytes_ = rt_scene_bytes_ + rt_frame_set_bytes();
+  rt_made_bytes_ += step.made_bytes;
   rt_resize_cost_ = step.cost;
   ++rt_generation_;
   // Everything the step made is the scene's now: nothing of it is left to drop.
   step = RtStep{};
+}
+
+u64 GpuScene::rt_frame_set_bytes() const noexcept {
+  return records.size + hit_entries.size + rt_chunk_bytes() + clas_set.addresses.size +
+         clas_set.sizes.size + blas_set.data.size + blas_set.addresses.size + rt_scratch.size +
+         rt_cache_buffers.references.size + rt_cache_buffers.reference_keys.size +
+         rt_cache_buffers.misses.size;
 }
 
 u64 GpuScene::rt_step_bytes(u32 capacity, u32 references) const noexcept {
@@ -291,6 +304,7 @@ bool GpuScene::resize_ray_tracing(u32 capacity, std::string* error, bool beyond_
   i64 free_ns = 0;
   if (!swap) {
     const i64 started = time::monotonic_ns();
+    rt_let_go_bytes_ += rt_frame_set_bytes();  // all of it, freed here and not retired (R550)
     gfx::destroy_buffer(device, rt_cache_buffers.references);
     gfx::destroy_buffer(device, rt_cache_buffers.reference_keys);
     gfx::destroy_buffer(device, rt_cache_buffers.misses);

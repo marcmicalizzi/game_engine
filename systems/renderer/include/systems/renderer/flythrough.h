@@ -60,6 +60,18 @@ class ZoneNames;
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
                                 ZoneNames* zone_names = nullptr);
 
+// **A frame's memory sample beside its record** (R550; renderer.md, "What the card's memory does at
+// a step"): the record's place in the records, and the sample of the few frames that took one.
+struct RtMemoryLine {
+  u32 record = 0;
+  scene::FrameRtMemory sample;
+};
+scene::FrameRtMemory frame_rt_memory(const RtMemorySample& sample);
+// Appends to `text` the record as a benchmark's line has it, without the newline: `record`'s own
+// JSON, and with a sample the key `rt_memory` among its keys. With none, the record's JSON alone.
+void append_record_line(const scene::FrameRecord& record, const scene::FrameRtMemory* sample,
+                        std::string& text);
+
 // A file's table of zone names (above): at most `k_max_zone_names`, each a copy, so the table may
 // outlive the renderer whose timer named them. The table grows in the records' order, so a file's
 // records are written in the order `frame_record` built them, every one of them, or a reader meets
@@ -231,6 +243,7 @@ struct Flight {
   // One per repeat: its recorded frames on the wall clock (T257, `scene::MeasuredWindow`), what a
   // sampler beside the flight reduces over so the load, the warm-up and the drain stay out.
   Vector<scene::MeasuredWindow> windows;
+  Vector<RtMemoryLine> rt_memory;  // in the records' order; empty with the sample off (R550)
 };
 
 // The timed pass: `repeats` flights of `path`, each after `warmup` frames at its first camera,

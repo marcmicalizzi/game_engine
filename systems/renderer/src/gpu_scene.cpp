@@ -6503,12 +6503,14 @@ void GpuScene::destroy_ray_tracing_layout() noexcept {
   gfx::destroy_buffer(device, blas_records);
   gfx::destroy_buffer(device, blas_dense);
   gfx::destroy_buffer(device, blas_slots);
+  const u64 held = rt_frame_set_bytes();
   gfx::destroy_buffer(device, records);
   gfx::destroy_buffer(device, hit_entries);
   gfx::destroy_cluster_set(device, clas_set);
   destroy_rt_chunks();
   gfx::destroy_cluster_blas_set(device, blas_set);
   gfx::destroy_buffer(device, rt_scratch);
+  rt_let_go_bytes_ += held - rt_frame_set_bytes();  // all but the cache's references (R550)
 }
 
 // The chain's half that is laid out by the instances and the pairs. For a scene read whole that is
@@ -7335,7 +7337,7 @@ void GpuScene::destroy() noexcept {
   max_joints_ = skinned_instances_ = deform_pool_vertices_ = 0;
   visible_run_bytes_ = deform_pool_bytes_ = deform_whole_mesh_bytes_ = 0;
   template_bytes_ = rt_bytes_ = rt_scene_bytes_ = rt_bytes_per_cluster_ = 0;
-  rt_bytes_per_cluster_plain_ = 0;
+  rt_bytes_per_cluster_plain_ = rt_made_bytes_ = rt_let_go_bytes_ = 0;
   rt_budget_mib_ = 0;
   rt_budget_source_ = RtBudgetSource::Device;
   rt_capacity_ = rt_capacity_limit_ = rt_union_clusters_ = rt_max_per_instance_ = 0;

@@ -1023,6 +1023,10 @@ class GpuScene {
   bool resize_ray_tracing(u32 capacity, std::string* error = nullptr, bool beyond_budget = false,
                           u32 references = 0, RtRetired* retired = nullptr);
   const RtResizeCost& rt_resize_cost() const noexcept { return rt_resize_cost_; }
+  // The two capacities and what the steps have made and let go (R550; rt_step.h).
+  RtChainHeld rt_held() const noexcept {
+    return {rt_capacity_, rt_reference_capacity_, rt_made_bytes_, rt_let_go_bytes_};
+  }
   u32 rt_chunk_count() const noexcept { return rt_chunk_count_; }
   u32 rt_chunk_clusters() const noexcept { return rt_chunk_clusters_; }
   // Chunk `k`'s storage (`data`, its limits and alignment): what `gfx::build_cluster_chunk` takes
@@ -2827,7 +2831,10 @@ class GpuScene {
   u64 rt_bytes_per_cluster_plain_ = 0;
   u32 rt_capacity_ = 0;
   RtResizeCost rt_resize_cost_;
-  u32 rt_chunk_count_ = 0;     // the chunks the frame's set stands in (R152)
+  u64 rt_made_bytes_ = 0;  // `rt_held` (R550)
+  u64 rt_let_go_bytes_ = 0;
+  u64 rt_frame_set_bytes() const noexcept;  // every buffer a step replaces, as they stand
+  u32 rt_chunk_count_ = 0;    // the chunks the frame's set stands in (R152)
   u32 rt_chunk_clusters_ = 0;  // a whole chunk's clusters; the last chunk holds what is left
   u64 rt_generation_ = 0;      // moves whenever the per-frame half is made, taken or laid out again
   u32 rt_capacity_limit_ = 0;
