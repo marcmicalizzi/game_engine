@@ -116,7 +116,7 @@ TEST_CASE("materials: the recipe's set, else the pack's role, else none") {
       materials::resolve_set(&empty, &pack, "palm/bark", &from_pack);
   REQUIRE(found != nullptr);
   CHECK(from_pack);
-  CHECK(found->base_color == "C:/packs/p/r/b.png");
+  CHECK(found->base_color == "pack:r/b.png");  // from the pack's root, never where it stands
   CHECK(found->tile_m == doctest::Approx(0.35f));
   CHECK(materials::resolve_set(nullptr, &pack, "palm/skirt", &from_pack) == nullptr);
   CHECK(materials::resolve_set(nullptr, nullptr, "palm/skirt", &from_pack) == nullptr);
@@ -131,12 +131,32 @@ TEST_CASE("materials: a pack's manifest is read whole or refused with the role n
   CHECK(pack.name == "test");
   REQUIRE(pack.roles.size() == 1);
   CHECK(pack.roles[0].set.normal_scale == doctest::Approx(0.4f));
-  CHECK(pack.roles[0].set.height == "D:/p/r/h.png");
+  CHECK(pack.roles[0].set.height == "pack:r/h.png");
+  CHECK(pack.root == "D:/p");
+  CHECK(pack.dir == "D:/p");
 
-  // The key moves with the text and with where the pack is.
+  // The key moves with the text and never with where the pack is (G360): one text under two roots,
+  // however the root is spelled, is one key and one set of names.
   materials::Pack moved;
-  REQUIRE(materials::parse_pack(pack_text("rock/granite"), "D:/q", moved, error));
+  for (const char* root : {"D:/q", "d:\\p", "/srv/materials", "relative/materials", ""}) {
+    CAPTURE(root);
+    REQUIRE(materials::parse_pack(pack_text("rock/granite"), root, moved, error));
+    CHECK(moved.hash == pack.hash);
+    CHECK(materials::pack_key(&moved) == materials::pack_key(&pack));
+    CHECK(moved.roles[0].set.base_color == pack.roles[0].set.base_color);
+  }
+  // One byte of the manifest is another key.
+  std::string changed = pack_text("rock/granite");
+  changed.replace(changed.find("0.35"), 4, "0.36");
+  REQUIRE(materials::parse_pack(changed, "D:/p", moved, error));
   CHECK(moved.hash != pack.hash);
+  // The manifest in the generated sets' folder names other files, so it is another key.
+  REQUIRE(materials::parse_pack(pack_text("rock/granite"), "D:/p", moved, error,
+                                materials::k_generated_pack_dir));
+  CHECK(moved.hash != pack.hash);
+  CHECK(moved.root == "D:/p");
+  CHECK(moved.dir == "D:/p/generated");
+  CHECK(moved.roles[0].set.height == "pack:generated/r/h.png");
 
   CHECK_FALSE(materials::parse_pack(pack_text("granite"), "D:/p", pack, error));
   CHECK(error.find("granite") != std::string::npos);
@@ -175,6 +195,34 @@ TEST_CASE("materials hostile: a map's file climbing out of its pack is refused")
   std::string error;
   materials::Pack pack;
   REQUIRE_MESSAGE(materials::parse_pack(nested, "D:/p", pack, error), error);
+  CHECK(pack.roles[0].set.base_color == "pack:r/deep/b.png");
+}
+
+// G360 (materials.md, "A pack's image is named from its root"): the one rule every reader of a
+// container's image paths resolves by.
+TEST_CASE("materials: an image's file is under the pack's root, or beside its source") {
+  CHECK(materials::is_pack_image("pack:r/b.png"));
+  CHECK_FALSE(materials::is_pack_image("r/b.png"));
+  CHECK_FALSE(materials::is_pack_image("./pack:r/b.png"));
+  CHECK_FALSE(materials::is_pack_image("pack"));
+  CHECK_FALSE(materials::is_pack_image(""));
+
+  // One recorded name, two hosts, two places: the source's folder has no part in it.
+  CHECK(materials::image_file("pack:r/b.png", "D:/scene", "D:/a") == "D:/a/r/b.png");
+  CHECK(materials::image_file("pack:r/b.png", "D:/scene", "/srv/b") == "/srv/b/r/b.png");
+  // A plain path is beside its source, itself when absolute, and never the pack's.
+  CHECK(materials::image_file("r/b.png", "D:/scene", "D:/a") == "D:/scene/r/b.png");
+  CHECK(materials::image_file("r/b.png", "", "D:/a") == "r/b.png");
+  CHECK(materials::image_file("/abs/b.png", "D:/scene", "D:/a") == "/abs/b.png");
+  // No root to stand under, or a name that would leave it (a container is bytes from anywhere): as
+  // recorded, a file that is not there.
+  CHECK(materials::image_file("pack:r/b.png", "D:/scene", "") == "pack:r/b.png");
+  for (const char* climbing : {"pack:../b.png", "pack:r/../../b.png", "pack:/etc/b.png",
+                               "pack:C:/b.png", "pack:r\\..\\..\\b.png", "pack:"}) {
+    CAPTURE(climbing);
+    CHECK(materials::image_file(climbing, "D:/scene", "D:/a") == climbing);
+  }
+  CHECK(materials::root_of(nullptr).empty());
 }
 
 TEST_CASE("materials: a role's sampling places its texels, and the container records it") {
@@ -219,9 +267,20 @@ TEST_CASE("materials: pack_at reads a directory's pack once and none where there
   REQUIRE(pack != nullptr);
   CHECK(materials::pack_at(other) == pack);
   REQUIRE(materials::find_role(pack, "palm/frond") != nullptr);
-  CHECK(materials::find_role(pack, "palm/frond")->base_color.find("/other/r/b.png") !=
-        std::string::npos);
+  CHECK(materials::find_role(pack, "palm/frond")->base_color == "pack:r/b.png");
+  CHECK(std::filesystem::equivalent(std::string(materials::root_of(pack)), other));
   CHECK(materials::pack_at("") == nullptr);
+
+  // The same manifest in another folder is another pack to ask for and the same key (G360).
+  const std::string moved = tmp.file("Moved Pack");
+  REQUIRE(io::make_directories(moved) == io::Status::Ok);
+  REQUIRE(io::write_file(io::join_path(moved, "pack.json"), pack_text("palm/frond")) ==
+          io::Status::Ok);
+  const materials::Pack* there = materials::pack_at(moved);
+  REQUIRE(there != nullptr);
+  CHECK(there != pack);
+  CHECK(there->root != pack->root);
+  CHECK(materials::pack_key(there) == materials::pack_key(pack));
 }
 
 TEST_CASE("materials: a generated pack stands behind the fetched one, role by role") {
@@ -230,7 +289,8 @@ TEST_CASE("materials: a generated pack stands behind the fetched one, role by ro
   materials::Pack fetched, generated;
   std::string error;
   REQUIRE(materials::parse_pack(pack_text("rock/granite"), "D:/p", fetched, error));
-  REQUIRE(materials::parse_pack(pack_text("gravel/bed"), "D:/p/generated", generated, error));
+  REQUIRE(materials::parse_pack(pack_text("gravel/bed"), "D:/p", generated, error,
+                                materials::k_generated_pack_dir));
   const materials::Pack merged = materials::merge_packs(fetched, generated);
   REQUIRE(merged.roles.size() == 2u);
   CHECK(merged.roles[0].role == "gravel/bed");
@@ -238,7 +298,8 @@ TEST_CASE("materials: a generated pack stands behind the fetched one, role by ro
   CHECK(merged.dir == fetched.dir);
   CHECK(merged.hash != fetched.hash);
   materials::Pack same_role;
-  REQUIRE(materials::parse_pack(pack_text("rock/granite"), "D:/p/generated", same_role, error));
+  REQUIRE(materials::parse_pack(pack_text("rock/granite"), "D:/p", same_role, error,
+                                materials::k_generated_pack_dir));
   const materials::Pack kept = materials::merge_packs(fetched, same_role);
   REQUIRE(kept.roles.size() == 1u);
   CHECK(kept.roles[0].set.base_color == fetched.roles[0].set.base_color);
@@ -254,8 +315,8 @@ TEST_CASE("materials: a generated pack stands behind the fetched one, role by ro
   const materials::Pack* only = materials::pack_at(alone);
   REQUIRE(only != nullptr);
   REQUIRE(materials::find_role(only, "gravel/bed") != nullptr);
-  CHECK(materials::find_role(only, "gravel/bed")->base_color.find("/alone/generated/r/b.png") !=
-        std::string::npos);
+  CHECK(materials::find_role(only, "gravel/bed")->base_color == "pack:generated/r/b.png");
+  CHECK(std::filesystem::equivalent(std::string(materials::root_of(only)), alone));
   CHECK(materials::pack_key(only) != 0u);
 
   const std::string both = tmp.file("both");
@@ -269,10 +330,9 @@ TEST_CASE("materials: a generated pack stands behind the fetched one, role by ro
   REQUIRE(pack != nullptr);
   REQUIRE(materials::find_role(pack, "rock/granite") != nullptr);
   REQUIRE(materials::find_role(pack, "gravel/bed") != nullptr);
-  CHECK(materials::find_role(pack, "rock/granite")->base_color.find("/both/r/b.png") !=
-        std::string::npos);
-  CHECK(materials::find_role(pack, "gravel/bed")->base_color.find("/both/generated/r/b.png") !=
-        std::string::npos);
+  // Both manifests say `r/b.png`; the names tell the two files apart.
+  CHECK(materials::find_role(pack, "rock/granite")->base_color == "pack:r/b.png");
+  CHECK(materials::find_role(pack, "gravel/bed")->base_color == "pack:generated/r/b.png");
 }
 
 // T103 (materials.md, "Where the hosts find it"): the default lookup asks only for the repository

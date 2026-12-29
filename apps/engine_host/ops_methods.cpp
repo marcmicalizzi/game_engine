@@ -1478,6 +1478,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
         const Vector<content_build::TextureSource>* list = &task.result.texture_sources;
         if (task.state == content_build::TaskState::Skipped) {
           content_build::texture_sources_of_container(task.result.path, task.entry->source,
+                                                      task.entry->options.materials,
                                                       from_containers[m]);
           list = &from_containers[m];
         } else if (task.state != content_build::TaskState::Built) {
@@ -2962,13 +2963,16 @@ void content_checks(const std::string& native, const std::string& path,
                        "trusting it");
 
   // Drawable on its own: every image slot carries its bytes or names a file that is there.
-  const std::string dir(io::parent_path(data.source_path));
+  // A pack's image is looked for in the pack this host reads, wherever it was built (G360).
+  const materials::Pack* pack =
+      content_build::pack_of_container(data, platform::executable_directory());
   u32 missing = 0;
   std::string first;
   for (u32 i = 0; i < data.image_paths.size(); ++i) {
     const bool carried = i < data.images.size() && !data.images[i].bytes.empty();
     const std::string& named = data.image_paths[i];
-    if (carried || (!named.empty() && io::exists(io::join_path(dir, named)))) continue;
+    const std::string native_image = content_build::container_image_file(data, i, pack);
+    if (carried || (!native_image.empty() && io::exists(native_image))) continue;
     if (missing++ == 0)
       first = named.empty() ? "image " + std::to_string(i) + " carries no bytes and names no file"
                             : "image '" + named + "' is not there";

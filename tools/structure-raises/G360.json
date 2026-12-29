@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G360",
+  "reason": "The pages that say how a container names its images, what a load looks for on a hit and what a far tile's key holds now say that a pack's image is named from the pack's root",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": -2,
+    "page:docs/subsystems/renderer.md": 506,
+    "page:docs/subsystems/geometry.md": 187,
+    "page:docs/subsystems/flora.md": 47,
+    "page:docs/subsystems/assets.md": 310
+  }
+}

@@ -103,7 +103,8 @@ Roadmap R236, 2026-11-27 (the Toronto proof of concept's gap G-T11): a mesh with
 `MeshGeneratorHosts` also provides an optional `read_image(context, path, bytes, error)` callback
 for generators that bake material images into derived geometry textures (flora G87). It returns
 encoded image bytes; the generator decodes them and includes the bytes it consumes in
-`source_hash_with`. The content-build host resolves relative paths against the generator recipe.
+`source_hash_with`. The content-build host resolves relative paths against the generator recipe, and
+a pack's `pack:<path>` against the pack it was given.
 Missing requested images are errors, not silently cached colour fallbacks. Beside it,
 `hash_image(context, path, hash, error)` answers `hash_bytes` over those same bytes without them where
 the host already knows it — a load's table of its images, a material pack's index (roadmap W75;
@@ -123,7 +124,7 @@ capability answers it, and a generator that leaves it null hangs nothing.
 
 **The host seam** (2026-10-21, roadmap G76, G78; [cover](cover.md#why-this-shape)): a generator whose file names **another mesh** — a vine's or a cover's host — reaches it through `MeshGeneratorInputs::hosts`, an `assets::MeshGeneratorHosts` of a context and two hooks the host app provides: `identify` (the host's source hash, cheaply) and `load` (its triangles as an `assets::GeneratorHostMesh`: positions, three indices a triangle, each triangle's roughness and whether a climber may hold it, the identity). `assets::host_mesh_of` makes one from a container's finest level. Such a generator sets `MeshGeneratorDesc::source_hash_with`, whose hash covers the host's identity, and every host app calls `assets::generated_source_hash`, which takes it where it is set; the plain `source_hash` refuses, since a key that cannot see the host would serve a stale companion. The hooks are implemented once, in content_build (`GeneratorHosts`, `generator_hosts.h`), which engine-content and the renderer's scene reader both use.
 
-**What a host hands a generator besides the bytes** is `MeshGeneratorInputs`: today the **material pack** a recipe that names no set for a part falls back to ([materials](materials.md)), which the host finds and reads, so a generator stays a function of what it is given. The pack changes what the container holds (its images), so it is in the key, which every host takes from one function, `generated_mesh_build_key(source_hash, inputs, lod, page_bytes)`: `cluster_cache_key` with no weld and `part_borders` off (an import's, G346), then `materials::pack_key` when the pack has roles — so a build with no pack keys as before the inputs existed, and the source hash stays the file's alone (a scene's `expected_hash` is over that).
+**What a host hands a generator besides the bytes** is `MeshGeneratorInputs`: today the **material pack** a recipe that names no set for a part falls back to ([materials](materials.md)), which the host finds and reads, so a generator stays a function of what it is given. The pack changes what the container holds (its images, by their names from the pack's root and never by where the pack stands: [a pack's image](materials.md#a-packs-image-is-named-from-its-root), G360; a glTF whose own image is spelled `pack:…` is imported as `./pack:…`, so none is taken for a pack's), so it is in the key, which every host takes from one function, `generated_mesh_build_key(source_hash, inputs, lod, page_bytes)`: `cluster_cache_key` with no weld and `part_borders` off (an import's, G346), then `materials::pack_key` when the pack has roles — so a build with no pack keys as before the inputs existed, and the source hash stays the file's alone (a scene's `expected_hash` is over that).
 
 ## Perches
 

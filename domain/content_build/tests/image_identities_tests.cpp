@@ -19,23 +19,22 @@ bool write(const std::string& path, const std::string& text) {
   return io::write_file(path, text) == io::Status::Ok;
 }
 
-// A pack of one role whose five maps are the test's own files.
-bool make_pack(const test::TempDir& tmp, materials::Pack& out) {
-  if (io::make_directories(tmp.file("pack/bark")) != io::Status::Ok) return false;
+// A pack of one role whose five maps are the test's own files, in the scratch folder `where`.
+bool make_pack(const test::TempDir& tmp, materials::Pack& out, const std::string& where = "pack") {
+  if (io::make_directories(tmp.file(where + "/bark")) != io::Status::Ok) return false;
   const char* maps[] = {"base_color", "normal", "roughness", "metallic", "height"};
   std::string text =
       R"({"format":"engine.materials.pack/1","name":"t","version":"1","roles":{"palm/bark":)"
       R"({"tile_m":0.5,"normal_convention":"opengl","maps":{)";
   for (u32 i = 0; i < 5; ++i) {
-    if (!write(tmp.file(std::string("pack/bark/") + maps[i] + ".png"),
-               std::string("bytes of ") + maps[i]))
+    if (!write(tmp.file(where + "/bark/" + maps[i] + ".png"), std::string("bytes of ") + maps[i]))
       return false;
     text += std::string(i > 0 ? "," : "") + "\"" + maps[i] + "\":{\"file\":\"bark/" + maps[i] +
             ".png\"}";
   }
   text += "}}}}";
   std::string error;
-  return materials::parse_pack(text, tmp.file("pack"), out, error);
+  return materials::parse_pack(text, tmp.file(where), out, error);
 }
 
 }  // namespace
@@ -70,7 +69,7 @@ TEST_CASE("image identities: a pack's files are answered from its index without 
   materials::Pack pack;
   REQUIRE(make_pack(tmp, pack));
   const std::string ddc = tmp.file("ddc");
-  const std::string base = pack.roles[0].set.base_color;
+  const std::string base = materials::image_file(pack.roles[0].set.base_color, "", pack.root);
   u64 first = 0;
   u64 size = 0;
   std::string error;
@@ -123,6 +122,44 @@ TEST_CASE("image identities: a pack's files are answered from its index without 
     REQUIRE(identities.identify(base, now, size, error));
     CHECK(now == read_hash);
   }
+}
+
+// G360: the index is under the pack's key, which holds no place, so its rows hold none either: a
+// pack that moved is answered by the index its first place wrote.
+TEST_CASE("image identities: a pack that moved is answered by the same index") {
+  const test::TempDir tmp("image_identities_moved");
+  REQUIRE(tmp.ok());
+  materials::Pack at_a;
+  materials::Pack at_b;
+  REQUIRE(make_pack(tmp, at_a, "a"));
+  REQUIRE(make_pack(tmp, at_b, "b"));
+  REQUIRE(at_a.root != at_b.root);
+  REQUIRE(at_a.hash == at_b.hash);
+  const std::string ddc = tmp.file("ddc");
+  u64 first = 0;
+  u64 size = 0;
+  std::string error;
+  {
+    content_build::ImageIdentities identities(ddc, &at_a);
+    REQUIRE_MESSAGE(
+        identities.identify(materials::image_file(at_a.roles[0].set.normal, "", at_a.root), first,
+                            size, error),
+        error);
+    identities.save();
+  }
+  std::string index;
+  REQUIRE(io::read_file(content_build::pack_index_path(ddc, at_a.hash), index) == io::Status::Ok);
+  CHECK(index.find("pack:bark/normal.png") != std::string::npos);
+  CHECK(index.find(at_a.root) == std::string::npos);
+  content_build::ImageIdentities identities(ddc, &at_b);
+  u64 again = 0;
+  REQUIRE_MESSAGE(
+      identities.identify(materials::image_file(at_b.roles[0].set.normal, "", at_b.root), again,
+                          size, error),
+      error);
+  CHECK(again == first);
+  CHECK(identities.counts().reads == 0);
+  CHECK(identities.counts().from_index == 1);
 }
 
 TEST_CASE("image identities: a generator's hash hook answers from the table, as its bytes would") {

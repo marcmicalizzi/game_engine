@@ -45,10 +45,7 @@ bool decode_mask(const SourceMesh& source, const assets::Material& material, Mas
   if (!bytes.empty()) {
     out.ok = image::decode_image(bytes, rgba, 4);
   } else if (!ref.uri.empty()) {
-    const std::string file = source.image_dir.empty() || io::is_absolute_path(ref.uri)
-                                 ? ref.uri
-                                 : io::join_path(source.image_dir, ref.uri);
-    out.ok = image::read_image(file, rgba, 4) == io::Status::Ok;
+    out.ok = image::read_image(source_image_file(source, ref), rgba, 4) == io::Status::Ok;
   }
   if (!out.ok) return false;
   const u32 texels = rgba.width * rgba.height;
@@ -83,9 +80,7 @@ u64 mask_key(const SourceMesh& source, const assets::Material& material) {
     // W51-3: the bytes went after the texture pass, which recorded this same hash of them.
     key = source.textures[static_cast<u32>(index)].source_hash;
   } else if (!ref.uri.empty()) {
-    const std::string file = source.image_dir.empty() || io::is_absolute_path(ref.uri)
-                                 ? ref.uri
-                                 : io::join_path(source.image_dir, ref.uri);
+    const std::string file = source_image_file(source, ref);
     key = hash_bytes(file.data(), file.size());
   } else {
     return 0;

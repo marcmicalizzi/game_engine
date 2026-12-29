@@ -720,7 +720,9 @@ struct ClusterImage {
 
 // Everything one file holds. `cluster_material` is empty or one entry per cluster; the image
 // paths are as the source named them (relative to the source file), and an image the source
-// embedded has an empty path and its bytes in `images` instead.
+// embedded has an empty path and its bytes in `images` instead. One of a material pack is
+// `pack:<path>`, under whatever folder the reading host's pack is in and never beside the source
+// (`materials::image_file`).
 //
 // `images` is empty or parallel to `image_paths`: entry *i* carries image *i*'s encoded bytes
 // when the source embedded them, and is empty when the image is the file `image_paths[i]` names.

@@ -322,8 +322,7 @@ void prepare_scene_textures(const SceneDesc& desc, Vector<SourceMesh>& sources,
       } else if (!image.uri.empty()) {
         if (image_hash != nullptr && m < image_hash->size() && i < (*image_hash)[m].size())
           ref.class_hash = (*image_hash)[m][i];
-        std::string path = io::normalize_path(
-            mesh.image_dir.empty() ? image.uri : io::join_path(mesh.image_dir, image.uri));
+        std::string path = io::normalize_path(source_image_file(mesh, image));
         const u64 path_hash = hash_bytes(path.data(), path.size());
         const u32* found = file_of.find_value(path_hash);
         if (found != nullptr && files[*found].path == path) {
@@ -729,6 +728,10 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
   for (u32 i = 0; i < container_data.image_paths.size(); ++i) {
     assets::ImageRef image;
     image.uri = container_data.image_paths[i];
+    // A pack's image is looked for in the pack this load reads, wherever the container was built
+    // (G360): the pack is looked up only for a container that names one.
+    if (out.pack_root.empty() && materials::is_pack_image(image.uri))
+      out.pack_root = std::string(materials::root_of(materials::pack_at(desc.materials)));
     if (i < container_data.images.size()) {
       image.mime_type = std::move(container_data.images[i].mime_type);
       image.bytes = std::move(container_data.images[i].bytes);

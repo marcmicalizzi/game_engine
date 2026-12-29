@@ -133,6 +133,15 @@ const materials::Pack* repository_pack(std::string_view executable_dir);
 // glTF's key and bytes never depend on a pack.
 void attach_repository_pack(std::string_view source, std::string_view executable_dir,
                             MeshOptions& options);
+// The pack a container already built is read with, by a command that is given the file alone
+// (`engine-content info`, engine-host's `content` checks): the repository's when the container
+// records a pack's image (`materials::is_pack_image`), else null, and then none is looked for.
+const materials::Pack* pack_of_container(const geometry::ClusterFileData& data,
+                                         std::string_view executable_dir);
+// Image `image` of a container as a file: a pack's under `pack`'s root, any other beside the
+// source the container records. Empty for an image that names none.
+std::string container_image_file(const geometry::ClusterFileData& data, u32 image,
+                                 const materials::Pack* pack);
 
 // Every key a build records: `geometry::cluster_cache_key` over the source hash and the options,
 // then moved by the three steps outside the geometry — `--no-morph`, `--no-hold-borders` and
@@ -226,9 +235,10 @@ struct TextureSource {
 };
 
 // The images of a container's records that have a texture to build, in image order. `dir` is what
-// a path in the container is relative to: the source mesh's directory.
+// a path in the container is relative to: the source mesh's directory. `pack` is where an image
+// recorded as a pack's stands (`materials::image_file`); null for a mesh with no pack.
 void collect_texture_sources(const geometry::ClusterFileData& data, std::string_view dir,
-                             Vector<TextureSource>& out);
+                             const materials::Pack* pack, Vector<TextureSource>& out);
 
 struct BuildResult {
   std::string path;
@@ -521,9 +531,10 @@ JsonValue textures_json(const Vector<TextureResult>& results, u32 mesh, bool ena
 // The texture sources of a container already on disk and up to date, which a manifest skipped:
 // its resident sections hold the records, the carried bytes and the paths, so the mesh is not
 // rebuilt to find out which images it samples. A container that cannot be opened contributes
-// nothing and says so in the log.
+// nothing and says so in the log. `pack` is the host's own, the entry's `MeshOptions::materials`:
+// the container may have been built where the pack stood somewhere else.
 void texture_sources_of_container(const std::string& path, const std::string& source,
-                                  Vector<TextureSource>& out);
+                                  const materials::Pack* pack, Vector<TextureSource>& out);
 
 // ---- many meshes, once each --------------------------------------------------------------------
 

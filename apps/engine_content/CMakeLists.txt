@@ -65,7 +65,7 @@ endif()
 # `flora` the same way, with the flora capability (docs/subsystems/flora.md): a flora file solved
 # and built into a container through the cache. Its test runs either way, and without the
 # capability checks the refusal.
-list(APPEND _content_tests tests/flora_tests.cpp)
+list(APPEND _content_tests tests/flora_tests.cpp tests/pack_place_tests.cpp)
 if(TARGET engine::flora)
   list(APPEND _content_deps flora flora_schemas schema)
 endif()
@@ -228,8 +228,9 @@ if(TARGET engine::flora)
   target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_FLORA=1)
   if(TARGET engine_engine_content_tests)
     target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_FLORA=1)
-    # The sward cook's case (G255) holds its provenance's cover figures to flora's own helpers.
-    target_link_libraries(engine_engine_content_tests PRIVATE engine::flora)
+    # The sward cook's case (G255) holds its provenance's cover figures to flora's own helpers, and
+    # the moved pack's (G360) resolves the images a container records.
+    target_link_libraries(engine_engine_content_tests PRIVATE engine::flora engine::materials)
   endif()
 endif()
 if(TARGET engine::rocks)

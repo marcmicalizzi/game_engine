@@ -24,8 +24,9 @@ ground and in a bake, agrees; [tangent-space convention](../experiments/tangent-
 roughness, a metallic and a height image, any empty for none, the set's `tile_m` (0.05 to 20 m) and
 its `normal_scale` (glTF's `normalTexture.scale`, 0 to 4). A recipe's block is a set with paths
 relative to the recipe (`engine.flora.MaterialSet`, `engine.rocks.RockMaterial`, the same fields); a
-pack's role is a set with absolute paths. `names_images` is the test of whether a recipe's block
-replaces the pack's default: a block that only sets `tile_m` names no set.
+pack's role is a set whose images are named from the pack's root
+([below](#a-packs-image-is-named-from-its-root)). `names_images` is the test of whether a recipe's
+block replaces the pack's default: a block that only sets `tile_m` names no set.
 
 **The override order**, `resolve_set`: the recipe's set when it names an image, else the pack's set
 for the part's **role**, else none — the flat colour, and one log line naming the role, once per
@@ -59,7 +60,8 @@ role per process, so a scene of a hundred palms says it once.
   it through the mask ([renderer](renderer.md#alpha-tested-geometry)). An image with no alpha passes
   everywhere and draws what an opaque card drew;
 - each image once in `image_paths`, shared by every part that samples it, with an empty `images`
-  entry (named by path, no carried bytes).
+  entry (named by path, no carried bytes): a recipe's own as the recipe spells it, relative to the
+  recipe, a pack's as `pack:<path>`.
 
 The solver then fills the **texture records** (`texture::fill_cluster_texture_records`, section
 32): each image's roles and build options and a zero key, since an image named by path is not the
@@ -122,6 +124,49 @@ has no manifest of its own the generated pack is the pack. A role is therefore r
 order recipe, fetched pack, generated set, flat colour. The log's "material pack" line says how
 many of the roles are generated.
 
+### A pack's image is named from its root
+
+**The spelling** (G360, 2026-12-28). A pack's image is `pack:` and its path from the **material
+root**, the folder `pack_at` was given, `/` between its names, as the manifest spells it:
+`pack:palm/bark/base_color.png` for a role of the root's own `pack.json`,
+`pack:generated/sand/dune/normal.png` for one of the generated sets'. The generated folder is part of
+the name because both manifests may say `rock/granite/normal.png` and mean two files, and a reader
+that tried one and then the other would be guessing. That string is what a role's `MaterialSet` holds,
+what `apply_set` writes into the container, and what the pack's image index keeps
+([content_build](content_build.md#one-hash-per-image-and-a-packs-from-its-manifest)). It is a
+function of the manifest alone, so a built mesh holds no place of the machine that built it.
+
+**The file it is** is `materials::image_file(recorded, source_dir, pack_root)`, the one rule every
+reader goes through (the content build's texture step and generator hosts, `engine-content info`,
+engine-host's `content.images` check, and the renderer through `renderer::source_image_file`): a
+`pack:` name under the material root **this** host reads (`Pack::root`), anything else as before,
+beside the source mesh or itself when absolute. The root is the one the default lookup or
+`--materials` gave, in which the fetched pack's roles already stand before the generated ones. With no
+pack to look in, or for a name that would leave the root (the manifest's own rule, applied again
+because a container is bytes from anywhere), the recorded string comes back unresolved: a file that is
+not there, which every reader already answers for.
+
+**`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
+name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image
+so all the same has it recorded as `./pack:…`, the same file and no pack's. A recipe whose own block
+says `pack:rock/granite/normal.png` names the pack's file; no recipe does today.
+
+**Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
+`apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
+the hash took the folder in to say so. The price: a large scene whose material folder was renamed
+built 604 of its 674 meshes again to draw the same pictures. Dropping the folder from the hash alone
+would have been worse than leaving it, since a moved pack would then have found containers naming
+files that were gone, so the two changed together.
+
+**A container built before that** needs nothing done to it by hand. One in the derived-data root is
+under a key nothing asks for any more, so the mesh is built once under its new key and the old entry
+is left for whoever clears the root. One written to a named output records the old build key, so
+`build-all`, `engine-content flora` and the rest find it out of date and build it again. One that is
+handed to a reader outright as a `.clusters` is not rebuilt by anybody: its absolute paths are plain
+paths and are read as such, which is right for as long as the pack is still there. There is no second
+reading of the old spelling. No level of detail, no material and no texture differs, so the pictures
+do not change; the textures, keyed by their images' bytes, are not built again.
+
 **How a role's texels are placed** (R131). A role may say `"sampling": "stochastic"` (or
 `"tiled"`, the default, which every pack before the key reads as); anything else refuses the pack.
 A stochastic set is drawn at three tiles of a triangle lattice in the material's UV plane, each at
@@ -146,12 +191,34 @@ needles declare theirs: [flora](flora.md#foliage-optics)); a set that names neit
 container's bytes as they were. A card set's alpha-test re-encode keeps the part's optics.
 
 **A pack is in the build key, not the source hash.** `assets::generated_mesh_build_key` combines
-`pack_key` — a hash over `pack.json`'s text and the pack's directory — into the generated mesh's
-cache key when the pack has roles, so a palm built with a pack's defaults and one built flat are two
-entries, a changed or moved pack is a new key (its images' paths are in the container), and a build
+`pack_key` — a hash over the bytes of `pack.json`, and over those of the generated sets' manifest
+where there is one — into the generated mesh's cache key when the pack has roles, so a palm built
+with a pack's defaults and one built flat are two entries, a changed pack is a new key, a **moved pack
+is the same key** (G360: neither the hash nor the container holds the folder), and a build
 with no pack keys exactly as before packs existed. The source hash stays the recipe's alone, so a
 scene that names a mesh by its hash still finds it. A changed pack rebuilds every generated mesh,
 which costs a second each; keying per role would save that and is not worth its complexity yet.
+
+### What the key does not notice
+
+The key covers the manifests' text and **never an image's bytes**, because reading them would cost
+every start the whole pack to learn that nothing changed. So an image edited in place under an
+unchanged manifest leaves every key where it was: the meshes are not built again, and need not be,
+since a container holds the image's name and not its texels. The built texture, though, is found by
+the hash the pack's index took first, and so is a far card whose generator baked the image and put
+that hash in its source hash: a load shows both as they were until something reads the file.
+Whether the manifest itself moves when an image does depends on who wrote it:
+
+- **a fetched pack's does.** `tools/pack-materials.ps1` writes each map's SHA-256, width and height,
+  and `tools/fetch-materials.ps1` checks every file against them, so a pack whose image changed is a
+  pack with another manifest and another key;
+- **a generated one's names what the image was made from, not what it is.** `engine-content matgen`
+  writes each map's file and size and, under `provenance`, the recipe's key and the generator's
+  version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an image painted
+  over by hand, or a generator changed without its version, is not seen.
+
+What would close it is a `sha256` a map in the generated manifest too, written while the bytes are
+in hand; a host would still not read an image to make a key. It is not built.
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
@@ -260,12 +327,16 @@ pipe, not a sandstone.
 - A set with no image changes nothing; a set's images are shared, never repeated, in
   `image_paths`; the transform is `1 / tile_m` on metres and the identity otherwise.
 - The recipe's set wins over the pack's, the pack's over none, per part.
-- A pack is read whole or refused; the same text in another directory is another key.
+- A pack is read whole or refused; the same text in another directory is the same key and the same
+  recorded names, and a text that differs by a byte is another key.
+- No string a pack contributes to a container, a key or a derived-data index names a place on a
+  machine.
 - `pack_at` reads a directory once per process.
 - A generated set never replaces a fetched pack's role; it fills the roles the fetched pack lacks.
 
 **Public API.** `include/domain/materials/materials.h`: `MaterialSet`, `names_images`,
-`set_in_range`, `UvLayout`, `apply_set`, `PackRole`, `Pack`, `parse_pack`, `merge_packs`, `pack_at`,
+`set_in_range`, `UvLayout`, `apply_set`, `k_pack_image_prefix`, `is_pack_image`, `image_file`,
+`PackRole`, `Pack`, `parse_pack`, `merge_packs`, `pack_at`, `root_of`,
 `repository_pack_dir`, `default_pack_dir`, `k_default_materials_env`, `find_role`, `pack_key`, `resolve_set`, `k_pack_format`, `k_generated_pack_dir`,
 `k_tile_min_m`, `k_tile_max_m`, `k_normal_scale_max`.
 
@@ -277,8 +348,13 @@ the flora and rocks capabilities link it.
 **Testing.** `tools/dev.ps1 test -Filter materials`: a set into a container's slots (roughness
 alone, metallic zero, the transform on metres, none on a card, a card alpha-tested at 0.5, shared images, an empty set a
 no-op); the override order; a pack read and refused for a bad role, format, convention, missing
-map and `tile_m` out of range, its key moving with its directory; `pack_at` once per directory and
-none where there is none. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
+map and `tile_m` out of range, its key moving with a byte of its text and not with its directory;
+the file a recorded name is, under either of two roots, and a climbing one left unresolved; `pack_at`
+once per directory and none where there is none. **A moved pack end to end** is
+`apps/engine_content/tests/pack_place_tests.cpp`: two repositories of the test's own with one pack at
+two places, `build-all` by the second skipping what the first built and writing the same bytes, no
+file naming either. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
+`cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
 `flora_scene_tests.cpp` takes a palm with a pack through the renderer's cache into built textures,
 and `tools/materials-pack.Tests.ps1` (`tools.materials_pack`) runs the two scripts.
 

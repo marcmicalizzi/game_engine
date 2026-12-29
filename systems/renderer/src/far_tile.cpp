@@ -6,6 +6,7 @@
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/far_form.h>
 #include <domain/geometry/material_sampling.h>
+#include <domain/materials/materials.h>
 #include <domain/scene_gen/far_tile.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/far_tile.h>
@@ -305,12 +306,16 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
   // **Its own derived-data entry** (renderer.md, "The far tile"): keyed by the recipe's identity —
   // which covers every member's recipe and place — the far form's and the recipe's versions and the
   // load's LOD options, the bound its members take among them (`far_lod_key`), so a far tile built
-  // once is read back whole, its members never touched.
+  // once is read back whole, its members never touched. And by the pack its members' parts were
+  // given (G360), whose images it names from the pack's root: read under another pack they would be
+  // other files or none. A load with no pack keys as it did.
   const bool cached = options.cache && !options.ddc.empty();
-  const u64 key = hash_combine(
+  u64 key = hash_combine(
       far_lod_key(placement_mesh_identity(mesh), options.lod),
       hash_combine(hash_combine(geometry::k_far_form_version, scene_gen::k_far_tile_version),
                    k_far_tile_build_version));
+  if (const u64 pack = materials::pack_key(materials::pack_at(options.materials)); pack != 0)
+    key = hash_combine(key, pack);
   const std::string cache_path = cached ? geometry::cluster_cache_path(options.ddc, key) : "";
   if (cached && io::exists(cache_path)) {
     geometry::ClusterFileData data;
@@ -369,7 +374,8 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
   s.members_ms = static_cast<f64>(members_ns - start_ns) / 1.0e6;
 
   // The far tile's materials and images: each distinct one once, in the order the placements
-  // first name them, an image's relative path made absolute against its member's directory.
+  // first name them, an image's relative path made absolute against its member's directory and a
+  // pack's image kept as the pack names it (G360).
   SourceMesh& source = out.source;
   Vector<u64> image_keys;
   bool textures_whole = true;
@@ -380,7 +386,10 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
     const SourceMesh& m = members[k].source;
     if (image < 0 || static_cast<u32>(image) >= m.data.images.size()) return -1;
     assets::ImageRef ref = m.data.images[static_cast<u32>(image)];
-    if (!ref.uri.empty() && !std::filesystem::path(ref.uri).is_absolute() && !m.image_dir.empty())
+    if (materials::is_pack_image(ref.uri))
+      source.pack_root = m.pack_root;
+    else if (!ref.uri.empty() && !std::filesystem::path(ref.uri).is_absolute() &&
+             !m.image_dir.empty())
       ref.uri = io::join_path(m.image_dir, ref.uri);
     const u64 image_key = hash_combine(hash_bytes(ref.uri.data(), ref.uri.size()),
                                        hash_bytes(ref.bytes.data(), ref.bytes.size()));

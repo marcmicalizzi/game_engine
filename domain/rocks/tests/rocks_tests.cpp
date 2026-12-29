@@ -445,7 +445,7 @@ TEST_CASE("rocks: a rock samples its block's set, else its type's role in the pa
   REQUIRE(from_pack.materials.size() == 1);
   REQUIRE(from_pack.materials[0].base_color_image >= 0);
   CHECK(from_pack.image_paths[static_cast<u32>(from_pack.materials[0].base_color_image)] ==
-        "C:/stand-in/s/c.png");
+        "pack:s/c.png");
   CHECK(from_pack.materials[0].normal_scale == doctest::Approx(0.6f));
   CHECK(from_pack.materials[0].metallic == 0.0f);
   CHECK(from_pack.textures.size() == from_pack.image_paths.size());

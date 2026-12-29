@@ -191,6 +191,20 @@ void attach_repository_pack(std::string_view source, std::string_view executable
     options.materials = repository_pack(executable_dir);
 }
 
+const materials::Pack* pack_of_container(const geometry::ClusterFileData& data,
+                                         std::string_view executable_dir) {
+  for (const std::string& path : data.image_paths)
+    if (materials::is_pack_image(path)) return repository_pack(executable_dir);
+  return nullptr;
+}
+
+std::string container_image_file(const geometry::ClusterFileData& data, u32 image,
+                                 const materials::Pack* pack) {
+  if (image >= data.image_paths.size() || data.image_paths[image].empty()) return std::string();
+  return materials::image_file(data.image_paths[image], io::parent_path(data.source_path),
+                               materials::root_of(pack));
+}
+
 // Every key a build records: the geometry's, then the three steps outside it.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept {
   u64 key = geometry::cluster_cache_key(source_hash, import_lod_options_of(options), options.weld,
@@ -367,7 +381,7 @@ void build_part(void* data) {
 }  // namespace
 
 void collect_texture_sources(const geometry::ClusterFileData& data, std::string_view dir,
-                             Vector<TextureSource>& out) {
+                             const materials::Pack* pack, Vector<TextureSource>& out) {
   out.clear();
   for (u32 i = 0; i < data.textures.size(); ++i) {
     const geometry::ClusterFileTexture& record = data.textures[i];
@@ -378,7 +392,7 @@ void collect_texture_sources(const geometry::ClusterFileData& data, std::string_
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       source.bytes = data.images[i].bytes;
     } else if (i < data.image_paths.size() && !data.image_paths[i].empty()) {
-      source.file = dir.empty() ? data.image_paths[i] : io::join_path(dir, data.image_paths[i]);
+      source.file = materials::image_file(data.image_paths[i], dir, materials::root_of(pack));
     } else {
       continue;  // an image with neither bytes nor a path: validation has already said so
     }
@@ -458,7 +472,7 @@ bool build_generated(const std::string& input, const std::string& output,
     return false;
   }
   // The images its parts sample (a recipe's sets, a material pack's), for the host's texture step.
-  collect_texture_sources(data, io::parent_path(input), out.texture_sources);
+  collect_texture_sources(data, io::parent_path(input), options.materials, out.texture_sources);
   io::FileInfo info;
   const geometry::ClusterLodMesh& lod = data.mesh;
   out.clusters = lod.mesh.clusters.size();
@@ -1438,7 +1452,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   // images this container carries, the key (docs/subsystems/texture.md). engine-view's own cache
   // writer calls the same function, because the two share cache entries byte for byte.
   texture::fill_cluster_texture_records(data);
-  collect_texture_sources(data, io::parent_path(input), out.texture_sources);
+  // No pack: an imported mesh names its own images alone.
+  collect_texture_sources(data, io::parent_path(input), nullptr, out.texture_sources);
   // The perches its nodes declare (section 43; A43), as engine-view's own cache writer adds them.
   data.perches = mesh.perches;
 
@@ -2077,7 +2092,7 @@ JsonValue textures_json(const Vector<TextureResult>& results, u32 mesh, bool ena
 }
 
 void texture_sources_of_container(const std::string& path, const std::string& source,
-                                  Vector<TextureSource>& out) {
+                                  const materials::Pack* pack, Vector<TextureSource>& out) {
   out.clear();
   geometry::ClusterFileReader reader;
   geometry::ClusterFileData resident;
@@ -2087,7 +2102,7 @@ void texture_sources_of_container(const std::string& path, const std::string& so
                     log::field("error", error));
     return;
   }
-  collect_texture_sources(resident, io::parent_path(source), out);
+  collect_texture_sources(resident, io::parent_path(source), pack, out);
 }
 
 // ---- many meshes -------------------------------------------------------------------------------

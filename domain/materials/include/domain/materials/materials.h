@@ -9,9 +9,10 @@
 // metallic and height, each a greyscale or colour PNG — and the surface its one repeat covers,
 // `tile_m`. A recipe names one per part in its material block, with paths relative to the recipe;
 // a **pack** holds the defaults, one set per **role** (`palm/bark`, `rock/granite`), in
-// `content/materials/` beside the repository's derived-data cache, with absolute paths once read.
-// A part takes the recipe's set when the recipe names an image for it, else the pack's set for its
-// role, else none, and draws the flat colour it always drew.
+// `content/materials/` beside the repository's derived-data cache, its images named from that root
+// (`pack:<path>`, below) wherever the root stands. A part takes the recipe's set when the recipe
+// names an image for it, else the pack's set for its role, else none, and draws the flat colour it
+// always drew.
 //
 // **What the container records.** A set's base colour goes in the base-colour slot with a white
 // factor; its roughness, alone, in the metallic-roughness slot — glTF reads roughness from G, and a
@@ -45,8 +46,28 @@ inline constexpr f32 k_tile_min_m = 0.05f;
 inline constexpr f32 k_tile_max_m = 20.0f;
 inline constexpr f32 k_normal_scale_max = 4.0f;
 
+// **How a pack's image is named** (G360; materials.md, "A pack's image is named from its root"):
+// this prefix and the file's path from the material root, `/` between its names, as the manifest
+// spells it (`pack:palm/bark/base_color.png`, `pack:generated/sand/dune/normal.png`). It is what a
+// container records, so a built mesh holds no place of the machine that built it. No plain path is
+// taken for one: Windows allows no `:` in a name, a URI none in a relative reference's first
+// segment, and a glTF whose image is spelled so all the same is recorded behind `./`.
+inline constexpr std::string_view k_pack_image_prefix = "pack:";
+
+// Whether an image is named as a pack's.
+bool is_pack_image(std::string_view recorded) noexcept;
+
+// **The file a recorded image is**, the one rule every reader resolves by: a pack's image under
+// `pack_root`, the host's own material root (`Pack::root`), any other as a path beside its source,
+// `source_dir` (itself when absolute or `source_dir` is empty). A pack's image with no root to
+// stand under, or one that would leave it, is returned as recorded: a file that is not there, which
+// every reader already answers for. Pure.
+std::string image_file(std::string_view recorded, std::string_view source_dir,
+                       std::string_view pack_root);
+
 // One set: the five image paths (empty for an image the set does not have) and its repeat. A
-// recipe's paths are relative to the recipe; a pack's are absolute.
+// recipe's paths are relative to the recipe; a pack's are named from its root
+// (`k_pack_image_prefix`), and `image_file` is the file either is.
 struct MaterialSet {
   std::string base_color;
   std::string normal;
@@ -99,34 +120,39 @@ void apply_set(const MaterialSet& set, UvLayout layout, geometry::ClusterFileDat
 
 struct PackRole {
   std::string role;  // "palm/bark"
-  MaterialSet set;   // absolute paths
+  MaterialSet set;   // images named from the pack's root
 };
 
 // A pack as read: where it is, its name and version, its roles sorted by name, and the hash a
 // generated mesh's build key takes over it (`pack_key`).
 struct Pack {
-  std::string dir;
+  std::string root;  // the material root its images are named from: what `image_file` takes
+  std::string dir;   // where its manifest is: `root`, or the generated sets' folder under it
   std::string name;
   std::string version;
   Vector<PackRole> roles;
-  u64 hash = 0;
+  u64 hash = 0;  // over the manifest's text, never over a place
 };
 
-// Parses a `pack.json`'s text for the pack in `dir`: `format`, `name`, `version` and `roles`, each
-// role's `maps` (`base_color`, `normal`, `roughness`, `metallic`, `height`, each `{"file": ...}`
-// relative to `dir`), `tile_m`, `normal_scale` (1 when absent), `sampling` ("tiled", the default,
-// or "stochastic"; R131) and `normal_convention`, which must be "opengl". A role that is
-// malformed refuses the whole pack: a pack is fetched and verified as a
-// unit. `hash` is over the text and `dir`, so a pack moved or changed is a new key. Pure.
-bool parse_pack(std::string_view text, std::string_view dir, Pack& out, std::string& error);
+// Parses a `pack.json`'s text for the pack in the folder `within` of the material root `root`
+// (empty: the root itself): `format`, `name`, `version` and `roles`, each role's `maps`
+// (`base_color`, `normal`, `roughness`, `metallic`, `height`, each `{"file": ...}` relative to the
+// manifest's folder, recorded as `pack:<within>/<file>`), `tile_m`, `normal_scale` (1 when absent),
+// `sampling` ("tiled", the default, or "stochastic"; R131) and `normal_convention`, which must be
+// "opengl". A role that is malformed refuses the whole pack: a pack is fetched and verified as a
+// unit. `hash` is over the text, and over `within` where there is one, because those are what the
+// recorded names come from: a pack changed is a new key, a pack moved is the same one (G360). It
+// does not cover the images' bytes (materials.md, "What the key does not notice"). Pure.
+bool parse_pack(std::string_view text, std::string_view root, Pack& out, std::string& error,
+                std::string_view within = {});
 
 // Where, inside a pack's directory, the generated sets' own pack lives (`engine-content matgen`
 // writes it; docs/subsystems/matgen.md, "The default").
 inline constexpr const char* k_generated_pack_dir = "generated";
 
-// `primary` with every role it lacks taken from `fallback`: its directory, name and version are
-// `primary`'s, its roles sorted, and its hash over both, so a build key moves when either does.
-// Pure.
+// `primary` with every role it lacks taken from `fallback`, both under one material root: its
+// root, directory, name and version are `primary`'s, its roles sorted, and its hash over both, so
+// a build key moves when either does. Pure.
 Pack merge_packs(const Pack& primary, const Pack& fallback);
 
 // The pack in `dir`, read once per process and kept: `dir/pack.json`, with the generated sets'
@@ -149,6 +175,9 @@ inline constexpr const char* k_default_materials_env = "ENGINE_DEFAULT_MATERIALS
 // or empty when `k_default_materials_env` is `0`. It does not depend on a derived-data root having
 // been named, found or kept: the pack is the repository's, the cache is the caller's.
 std::string default_pack_dir(std::string_view start);
+
+// The material root a pack's images stand under, what `image_file` takes; empty for no pack.
+std::string_view root_of(const Pack* pack) noexcept;
 
 // The set a pack has for `role`, or null (a null pack has none).
 const MaterialSet* find_role(const Pack* pack, std::string_view role) noexcept;

@@ -3,6 +3,7 @@
 #include <core/json/json_value.h>
 #include <core/log/log.h>
 #include <domain/assets/gltf.h>
+#include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
 
 // cgltf is a single-header glTF 2.0 parser (MIT, third_party/LICENSES.md); the implementation
@@ -1143,6 +1144,9 @@ bool collect_images(const cgltf_data& data, MeshData& out, std::string* error) {
       if (entry.mime_type.empty()) entry.mime_type = std::move(mime);
     } else if (image.uri != nullptr) {
       entry.uri = decoded_uri(image.uri);
+      // A file's own image is never a material pack's (G360): one spelled as a pack's is recorded
+      // behind `./`, which names the same file and reads as a plain path.
+      if (materials::is_pack_image(entry.uri)) entry.uri.insert(0, "./");
     }
     out.images.push_back(std::move(entry));
   }

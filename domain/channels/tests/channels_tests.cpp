@@ -2890,9 +2890,9 @@ TEST_CASE("channels: the stones are of four rocks in their shares, each its own 
     REQUIRE(got.base_color_image >= 0);
     REQUIRE(got.normal_image >= 0);
     CHECK(data.image_paths[static_cast<u32>(got.base_color_image)] ==
-          std::string("D:/pack/") + roles[m / 2] + "/b.png");
+          std::string("pack:") + roles[m / 2] + "/b.png");
     CHECK(data.image_paths[static_cast<u32>(got.normal_image)] ==
-          std::string("D:/pack/") + roles[m / 2] + "/n.png");
+          std::string("pack:") + roles[m / 2] + "/n.png");
     // The tone is the factor on the set: 0.85 and 1.15, grey.
     const f32 tone = m % 2 == 0 ? .85f : 1.15f;
     CHECK(got.base_color.x == tone);

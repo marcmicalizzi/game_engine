@@ -850,7 +850,8 @@ int build_all(const BuildAllCommandOptions& options) {
       const MeshTask& task = tasks[m];
       const Vector<TextureSource>* list = &task.result.texture_sources;
       if (task.state == TaskState::Skipped) {
-        texture_sources_of_container(task.result.path, task.entry->source, from_containers[m]);
+        texture_sources_of_container(task.result.path, task.entry->source,
+                                     task.entry->options.materials, from_containers[m]);
         list = &from_containers[m];
       } else if (task.state != TaskState::Built) {
         continue;
@@ -1333,7 +1334,7 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
                                    {data.materials.data(), data.materials.size()},
                                    {data.material_sampling.data(), data.material_sampling.size()},
                                    static_cast<u32>(data.image_paths.size()), density);
-  const std::string_view dir = io::parent_path(data.source_path);
+  const materials::Pack* pack = pack_of_container(data, platform::executable_directory());
   JsonValue rows = JsonValue::array();
   u64 texture_bytes = 0;
   for (u32 i = 0; i < data.textures.size() && i < density.size(); ++i) {
@@ -1347,15 +1348,12 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
     row.set("uv_area", JsonValue(density[i].uv_area));
     row.set("uv_per_m", JsonValue(density[i].uv_per_m));
     row.set("uv_per_m_mean", JsonValue(density[i].uv_per_m_mean));
-    // The bytes: carried in the container, or the file beside the source.
+    // The bytes: carried in the container, or the file beside the source or in the pack.
     std::string file;
     std::span<const u8> bytes;
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       bytes = {data.images[i].bytes.data(), data.images[i].bytes.size()};
-    } else if (i < data.image_paths.size() && !data.image_paths[i].empty()) {
-      const std::string path = io::is_absolute_path(data.image_paths[i]) || dir.empty()
-                                   ? data.image_paths[i]
-                                   : io::join_path(dir, data.image_paths[i]);
+    } else if (const std::string path = container_image_file(data, i, pack); !path.empty()) {
       if (io::read_file(path, file) == io::Status::Ok)
         bytes = {reinterpret_cast<const u8*>(file.data()), file.size()};
     }
@@ -1786,11 +1784,11 @@ int read_command(int argc, char** argv, const char* name, int (*run)(const std::
 namespace engine::content {
 
 JsonValue generated_textures(const geometry::ClusterFileData& data, const std::string& source,
-                             const std::string& ddc, u32& failures) {
+                             const materials::Pack* pack, const std::string& ddc, u32& failures) {
   failures = 0;
   if (ddc.empty()) return textures_json(Vector<TextureResult>{}, ~u32{0}, false, true);
   Vector<TextureSource> sources;
-  collect_texture_sources(data, io::parent_path(source), sources);
+  collect_texture_sources(data, io::parent_path(source), pack, sources);
   Vector<const TextureSource*> pointers;
   for (const TextureSource& s : sources)
     pointers.push_back(&s);

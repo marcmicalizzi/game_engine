@@ -200,6 +200,62 @@ TEST_CASE("far tile: a load that bounds closed parts has an entry of its own, an
   CHECK(read_whole(bounded));
 }
 
+// G360: a far tile names its members' pack images from the pack's root, as they do, so the entry
+// answers for the pack wherever it stands and never for another: two packs under one derived-data
+// root may both have a file of that name.
+TEST_CASE("far tile: its entry is the pack's, wherever the pack stands") {
+  test::TempDir scratch;
+  std::string error;
+  const auto pack_in = [&](const char* where, const char* version) {
+    const std::string dir = scratch.file(where);
+    REQUIRE(io::make_directories(dir) == io::Status::Ok);
+    REQUIRE(io::write_file(
+                io::join_path(dir, "pack.json"),
+                std::string(R"({"format":"engine.materials.pack/1","name":"t","version":")") +
+                    version +
+                    R"(","roles":{"rock/granite":{"tile_m":1,"normal_convention":"opengl","maps":{)"
+                    R"("base_color":{"file":"c.png"},"normal":{"file":"n.png"},)"
+                    R"("roughness":{"file":"r.png"},"metallic":{"file":"m.png"},)"
+                    R"("height":{"file":"h.png"}}}}})") == io::Status::Ok);
+    return dir;
+  };
+  const std::string at_a = pack_in("a", "1");
+  const std::string at_b = pack_in("b", "1");
+  const std::string another = pack_in("c", "2");
+
+  const std::string path = scratch.file("boulders.clusters");
+  geometry::ClusterFileData data = boulders();
+  data.image_paths.push_back("pack:c.png");
+  data.images.resize(1);
+  data.materials[0].base_color_image = 0;
+  REQUIRE_MESSAGE(geometry::write_cluster_file(path, data, &error), error);
+  scene_gen::FarTile tile;
+  tile.level = 0;
+  tile.meshes.push_back(scene_gen::PlacementMesh(path, "boulders"));
+  tile.placements.push_back(scene_gen::FarTilePlacement{});
+  scene_gen::PlacementMesh mesh;
+  REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, scratch.path(), 40.0f, mesh, &error), error);
+
+  // Whether the entry was there; and the image is the asking load's own pack's either way.
+  const auto hit = [&](const std::string& pack) {
+    renderer::PlacementMeshOptions options;
+    options.ddc = scratch.file("ddc");
+    options.materials = pack;
+    renderer::PlacementMeshData loaded;
+    renderer::FarTileStats stats;
+    REQUIRE_MESSAGE(renderer::load_far_tile(mesh, options, loaded, error, &stats), error);
+    REQUIRE(loaded.source.data.images.size() == 1);
+    CHECK(loaded.source.data.images[0].uri == "pack:c.png");
+    CHECK(renderer::source_image_file(loaded.source, loaded.source.data.images[0]) ==
+          io::join_path(pack, "c.png"));
+    return stats.cache_hit;
+  };
+  CHECK_FALSE(hit(at_a));
+  CHECK(hit(at_b));           // moved
+  CHECK_FALSE(hit(another));  // another manifest
+  CHECK(hit(another));
+}
+
 // S91 (geometry.md, "Doors"): the leaves a container declares reach the tile's loaded source as
 // they were written, so a host places a door from the mesh it loaded and never from its triangles;
 // a container that declares none loads with none. Any mesh may declare one: this one is no

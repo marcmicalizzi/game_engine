@@ -355,20 +355,20 @@ TEST_CASE("bridges: each material names its role's set through the tile contract
   BridgeReport report;
   REQUIRE_MESSAGE(
       build_container(b, assets::MeshGeneratorInputs{&full}, {}, 0, data, report, error), error);
-  CHECK(image(data, k_stone) == "C:/stand-in/b.png");
-  CHECK(image(data, k_plank) == "C:/stand-in/p.png");
-  CHECK(image(data, k_log) == "C:/stand-in/l.png");
+  CHECK(image(data, k_stone) == "pack:b.png");
+  CHECK(image(data, k_plank) == "pack:p.png");
+  CHECK(image(data, k_log) == "pack:l.png");
   // The rock the pack lacks falls back to the granite; the timber it lacks keeps its colour.
   REQUIRE(
       build_container(b, assets::MeshGeneratorInputs{&granite_only}, {}, 0, data, report, error));
-  CHECK(image(data, k_stone) == "C:/stand-in/g.png");
+  CHECK(image(data, k_stone) == "pack:g.png");
   CHECK(image(data, k_plank).empty());
   CHECK(image(data, k_log).empty());
   CHECK(data.materials[k_plank].base_color.x != data.materials[k_log].base_color.x);
   // Stepping stones wear no timber, and name no timber image.
   REQUIRE(build_container(recipe(stream(2000, 300)), assets::MeshGeneratorInputs{&full}, {}, 0,
                           data, report, error));
-  CHECK(image(data, k_stone) == "C:/stand-in/g.png");
+  CHECK(image(data, k_stone) == "pack:g.png");
   CHECK(image(data, k_plank).empty());
   CHECK(image(data, k_log).empty());
 }

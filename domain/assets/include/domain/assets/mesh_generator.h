@@ -84,7 +84,8 @@ struct MeshGeneratorHosts {
   // The host's triangles. False, with a sentence, for a path that names no mesh this host reads.
   bool (*load)(void* context, std::string_view path, GeneratorHostMesh& out,
                std::string& error) = nullptr;
-  // Material image bytes, resolved beside the recipe (absolute pack paths stay absolute).
+  // Material image bytes, by the name a container records (`materials::image_file`): a pack's under
+  // the pack's root, any other beside the recipe.
   // Generators hash these same bytes before building baked representations.
   bool (*read_image)(void* context, std::string_view path, Vector<u8>& out,
                      std::string& error) = nullptr;
@@ -134,8 +135,9 @@ struct MeshGeneratorDesc {
   // Builds the container for a file's bytes and the host's inputs under these LOD options and this
   // page target (0: no page table), recording the source hash, `generated_mesh_build_key` as the
   // build key, and what made it (`ClusterFileData::generator`). `source_path` is left to the
-  // caller; image paths a recipe names are relative to it, a pack's are absolute. False, with a
-  // sentence, when the file or its parameters are refused.
+  // caller; image paths a recipe names are relative to it, a pack's to the pack's root and marked
+  // so (`materials::k_pack_image_prefix`). False, with a sentence, when the file or its parameters
+  // are refused.
   bool (*build)(std::span<const u8> bytes, const MeshGeneratorInputs& inputs,
                 const geometry::ClusterLodOptions& lod, u32 page_bytes,
                 geometry::ClusterFileData& out, std::string& error) = nullptr;
