@@ -33,7 +33,7 @@ shader. This is the compiler-and-CPU half of the gate, moved to where the work h
 ## The command
 
 ```powershell
-pwsh tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Repeat <n>]] [-Jobs <n>]
+pwsh tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Case '<name>'] [-Repeat <n>]] [-Jobs <n>]
                            [-Shell] [-Rebuild] [-Docs [-Base <rev>]] [-Sync:$false]
                            [-NoWait] [-Offline]
 pwsh tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf]
@@ -44,6 +44,7 @@ pwsh tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf
 | `-Preset` | one preset, or `all` for `linux-clang-debug`, `linux-gcc-release`, `linux-clang-minimal`, `linux-clang-no-ecs` — ci.yml's compile-and-test matrix, in ci.yml's order. Any other Linux preset works too: **`linux-clang-asan` is ci.yml's sanitizer job** (ASan and UBSan, undefined behaviour fatal, leaks reported; [what to run](what-to-run.md#sanitizers)) and is not in `all`, because it is a slower build the merge does not wait for. Default `all`. |
 | `-Test` | run CTest after the build. Without it the run is a compile check. |
 | `-Filter` | with `-Test`: a regex on test names, passed to `ctest -R` as one argument whatever characters it holds; see [How the filter reaches CTest](#how-the-filter-reaches-ctest). |
+| `-Case` | with `-Test`: one doctest case of the tests `-Filter` names, by its whole name (`*` and `?` its wildcards), for a case behind a sanitizer's first report. How many cases ran is printed, and a run in which none did fails; see [one case alone](one-case.md#in-a-linux-container). |
 | `-Repeat` | with `-Test`: run each selected test up to `<n>` times, stopping at its first failure (CTest's `--repeat until-fail:<n>`). A positive integer. This is how a case suspected of failing now and then is run twenty times here, rather than by a second command of one's own. |
 | `-Jobs` | parallel compile jobs, a positive integer. Default 8; see [Why eight jobs](#why-eight-jobs--and-why-the-worry-was-wrong). |
 | `-Rebuild` | delete `build/<preset>` inside the volume first, **all but ninja's `.ninja_log` and `.ninja_deps`**. The dependencies' sources are in another volume and survive, so this costs a compile and not a download, and since 2026-11-16 (roadmap T25) it is **the engine's compile, not the third-party code's**: the objects under `/deps/<preset>` survive, and with ninja's two records kept (each edge's command hash, the headers each object read) the regenerated `build.ninja` names the same commands for them and ninja leaves them alone; CMake's cache, every generated file and the engine's own objects go as before. Until then the records went with the tree and every third-party object was compiled again: 1116 edges on 2026-09-24, all 635 third-party ones among them. Measured on 2026-11-16, `linux-clang-debug` on a fresh checkout's volumes: the full build planned 2,557 edges with 766 third-party compiles; the `-Rebuild` after it planned 1,729, and of its first 716 compiles none was a dependency's (the run was cut off by the machine's crash at edge 1,147, so there is no time for it). |
@@ -64,7 +65,7 @@ the status is the first failure: nothing stops early, because a second compiler'
 entire reason for running four of them. 2 means another build held the lock and `-NoWait` was
 given; 3 means a wait for it gave up after four hours. `-Prune` exits 1 if docker refused a
 removal. Docker or git unreachable, or a switch given without the one it belongs to (`-Stale`
-without `-Prune`, `-WhatIf` on a build, `-Filter` or `-Repeat` without `-Test`), or a value the
+without `-Prune`, `-WhatIf` on a build, `-Filter`, `-Case` or `-Repeat` without `-Test`), or a value the
 script would splice into the container's line that is not what its flag documents (below), is one
 line on stderr and exit 1, not a PowerShell error record.
 
@@ -103,7 +104,8 @@ The test step is the script's **last line and an `exec`**, so the container's ex
 run's, is CTest's own. Beside the argument pin the script pins
 `$PSNativeCommandUseErrorActionPreference = $false`: a caller's session with it on would turn a red
 CTest into a PowerShell error, exit 1, and skip the rest of `all`. `-Repeat <n>` adds `--repeat until-fail:<n>` to that line, for the use that
-found the hole.
+found the hole. With `-Case` alone the test step is longer, since something is read after CTest has
+ended: [one case alone](one-case.md#in-a-linux-container).
 
 The other values the script puts into the container's line are held to what they document, before
 Docker is asked anything: **`-Preset`** is `all` or one of CMakePresets.json's visible `linux-`

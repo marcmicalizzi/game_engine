@@ -9,6 +9,10 @@
 
 Set-StrictMode -Version Latest
 
+# Which tests a named case is looked for in (Get-PresetScript, -OneCase). Without -Force: a script that
+# has the module already keeps the one it has.
+Import-Module (Join-Path $PSScriptRoot 'TestCase.psm1')
+
 # The only names a sweep may touch: the two a checkout's build creates. The two machine-wide volumes
 # (engine-linux-fetch-cache, engine-linux-ccache), buildx's state and every other project's volumes
 # never match.
@@ -485,6 +489,12 @@ function Get-PresetScript {
     commands. The name and the counts that are spliced are held to what they are: a preset name of
     letters, digits, dots, dashes and underscores; a job count and a repeat count that are integers.
     The ctest line is the script's last and an `exec`, so the run's exit status is CTest's own.
+
+    With -OneCase (roadmap T524; docs/ci/one-case.md) it is neither: the tests are held to the ones
+    that run cases, and what CTest's log says of the case is read after it
+    (tools/ci/test-case-verdict.ps1). The status is still CTest's own where CTest failed, and
+    otherwise the verdict's. The case's name is not in the script, any more than the filter: it is
+    the container's ENGINE_TEST_CASE (Get-PresetRunArgs), and the script stops if that is not set.
   #>
   param(
     # \A and \z, not ^ and $: .NET's $ also matches before a final newline, which would let a name
@@ -494,6 +504,7 @@ function Get-PresetScript {
     [switch]$Test,
     [string]$Filter,
     [ValidateRange(0, [int]::MaxValue)][int]$Repeat = 0,
+    [switch]$OneCase,
     [switch]$Rebuild,
     [Parameter(Mandatory)][string]$FetchCacheArgs,
     [switch]$CcacheShares
@@ -553,10 +564,25 @@ function Get-PresetScript {
     # (a caller of this function that skipped Get-PresetRunArgs, or a shell that lost its positional
     # parameters), stops with bash's own message instead of handing ctest -R "", which selects every
     # test and reads green. With no filter asked for, there is no -R at all.
-    $testCmd = "exec ctest --preset $Name"
+    $testCmd = "ctest --preset $Name"
     if ($Filter) { $testCmd += ' -R "${1:?}"' }
     if ($Repeat -gt 0) { $testCmd += " --repeat until-fail:$Repeat" }
-    $lines += $testCmd
+    if ($OneCase) {
+      # The old log goes first: a ctest that never came to write one would otherwise be judged by the
+      # run before it. The selection's words are this tree's own constants, in single quotes.
+      $log = "/src/build/$Name/Testing/Temporary/LastTest.log"
+      $selection = @(Get-TestCaseSelection | ForEach-Object { if ($_.StartsWith('-')) { $_ } else { "'$_'" } }) -join ' '
+      $lines += ': "${ENGINE_TEST_CASE:?}"'
+      $lines += "rm -f $log"
+      $lines += 'test_status=0'
+      $lines += "$testCmd $selection || test_status=`$?"
+      $lines += 'case_status=0'
+      $lines += "pwsh -NoProfile -File /src/tools/ci/test-case-verdict.ps1 -Log $log || case_status=`$?"
+      $lines += 'if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi'
+      $lines += 'exit "$case_status"'
+    } else {
+      $lines += "exec $testCmd"
+    }
   }
   return ($lines -join "`n")
 }
@@ -569,6 +595,9 @@ function Get-PresetRunArgs {
     the image, then `bash -lc <script>` (Get-PresetScript) and, with -Test and -Filter, `bash` and
     the filter as the script's $0 and $1. docker starts the command from this list without a shell,
     so the filter arrives in bash as one argument and is read only where the script says "${1:?}".
+    With -Test and -Case, a pattern (ConvertTo-TestCasePattern), the container's environment holds it
+    as ENGINE_TEST_CASE: `-e` and `ENGINE_TEST_CASE=<pattern>` are two elements of the list, so it
+    meets no shell either, and every test executable CTest starts in there inherits it.
     A function of its arguments, so tools/linux-build.Tests.ps1 holds the list without a daemon.
   #>
   param(
@@ -580,13 +609,17 @@ function Get-PresetRunArgs {
     [switch]$Test,
     [string]$Filter,
     [int]$Repeat = 0,
+    [string]$Case,
     [switch]$Rebuild,
     [Parameter(Mandatory)][string]$FetchCacheArgs,
     [switch]$CcacheShares
   )
-  $text = Get-PresetScript -Name $Name -Jobs $Jobs -Test:$Test -Filter $Filter -Repeat $Repeat -Rebuild:$Rebuild -FetchCacheArgs $FetchCacheArgs `
-                           -CcacheShares:$CcacheShares
-  $runArgs = @('run', '--name', $ContainerName) + @($BuildContainerArgs) + @($Image, 'bash', '-lc', $text)
+  $oneCase = $Test -and [bool]$Case
+  $text = Get-PresetScript -Name $Name -Jobs $Jobs -Test:$Test -Filter $Filter -Repeat $Repeat -OneCase:$oneCase -Rebuild:$Rebuild `
+                           -FetchCacheArgs $FetchCacheArgs -CcacheShares:$CcacheShares
+  $runArgs = @('run', '--name', $ContainerName) + @($BuildContainerArgs)
+  if ($oneCase) { $runArgs += @('-e', "ENGINE_TEST_CASE=$Case") }
+  $runArgs += @($Image, 'bash', '-lc', $text)
   if ($Test -and $Filter) { $runArgs += @('bash', $Filter) }
   return , $runArgs
 }

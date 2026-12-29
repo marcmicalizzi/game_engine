@@ -5,6 +5,7 @@ of it, still through CTest, with nothing registered for it (roadmap T524, 2026-1
 
 ```powershell
 tools/dev.ps1 test -Filter '^containers$' -Case 'FlatMap: empty map behaves'
+tools/linux-build.ps1 -Preset linux-clang-asan -Test -Filter '^containers$' -Case 'FlatMap: empty map behaves'
 ```
 
 `-Filter` is the regex on CTest tests it always was, and `-Case` is the doctest case in them. Without
@@ -43,7 +44,7 @@ refused before anything is built, as is one that holds a control character.
 ## A pattern that matches nothing is a failure
 
 doctest exits 0 when no case matches, and CTest passes the test: a mistyped name would read green. So the
-run reads CTest's log when it ends and prints what each test ran:
+run reads CTest's log when it ends and prints what each test ran, here over three tests:
 
 ```
 test-case: containers ran 1: FlatMap: empty map behaves
@@ -102,6 +103,22 @@ such filters are an either-or, and the test's own cases would be counted as the 
 
 A case marked `doctest::skip()` is not run by its name either, as on any run without `--no-skip`.
 
+## In a Linux container
+
+The pattern crosses into the container as `tools/linux-build.ps1` sets everything else there: `-e` and
+`ENGINE_TEST_CASE=<pattern>` are two elements of the argument list docker is started with, so no shell
+reads the name and the container's script holds none of it, as with
+[the filter](local-linux.md#how-the-filter-reaches-ctest). The caller's own `ENGINE_TEST_CASE` is not
+handed in.
+
+The log is in a volume the host does not read, so it is read in there: after `ctest`, the script runs
+`tools/ci/test-case-verdict.ps1` over it, by the same rule and in the same words as `tools/dev.ps1`. The
+container's status is CTest's own where CTest failed, and otherwise the verdict's. Without `-Case` the
+script is what it was, its last line an `exec` of `ctest`. The old log is removed before `ctest` starts,
+so that a run which wrote none is never judged by the one before it.
+
+`-Repeat` goes with `-Case`: the case is run up to that many times and still counts once.
+
 ## What holds it
 
 `core/platform/tests/named_case_tests.cpp` starts its own executable as a child with the variable set:
@@ -109,4 +126,6 @@ one case by its name, a name with commas in it, a name no case has, and a comman
 its own; and the case the first of them runs fails if it finds the variable still set.
 `tools.build_tree` holds the reading of the log over logs written in the test, and `tools/dev.ps1 test
 -Case` against a stand-in `ctest`: what it is asked, the count, a run in which no case ran, one that
-failed, a pattern left in the caller's session, and the refusals.
+failed, a pattern left in the caller's session, and the refusals. `tools.linux_build` holds the list
+docker is handed and the script's test step as text, the step's statuses by running it in bash over
+stand-ins for its programs, the verdict's three exits, and the refusals. It starts no container.

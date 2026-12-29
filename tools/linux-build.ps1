@@ -4,7 +4,7 @@
   Build and test the Linux presets in a container, from a Windows checkout.
 
 .DESCRIPTION
-  tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Repeat <n>]] [-Jobs <n>]
+  tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Case <name>] [-Repeat <n>]] [-Jobs <n>]
                         [-Shell] [-Rebuild] [-Docs [-Base <rev>]] [-Sync:$false]
                         [-NoWait] [-Offline]
   tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf]
@@ -55,6 +55,14 @@
                   it holds. It is handed to the container's bash as a positional parameter and
                   read as "${1:?}"; it never becomes part of a shell line (docs/ci/local-linux.md,
                   "How the filter reaches CTest").
+    -Case         with -Test: run one doctest case of the tests -Filter names, still through CTest:
+                  a case behind a sanitizer's first report, or the one case a mend taken out should
+                  fail (docs/ci/one-case.md). The whole name, in any case of letters, * for any text
+                  and ? for any one character; a comma in it is handed on as ?, since doctest splits
+                  a filter at commas, and a character outside ASCII as *. Only the tests that run
+                  doctest cases are started. How many cases ran is printed, and the run fails when
+                  none did; a case marked skip() is not run. The name goes into the container as
+                  ENGINE_TEST_CASE and never into a shell line.
     -Repeat       with -Test: run each selected test up to <n> times, stopping at its first
                   failure (CTest's --repeat until-fail:<n>). A positive integer.
     -Jobs         parallel compile jobs, a positive integer; default 8. See "Why eight" in
@@ -121,6 +129,7 @@ param(
   [string]$Preset = 'all',
   [switch]$Test,
   [string]$Filter,
+  [string]$Case,
   # Both counts are taken as text and held to digits below, so that 2.5 or 8x is refused in one line
   # rather than rounded or bound as a PowerShell error.
   [string]$Repeat = '',
@@ -150,6 +159,8 @@ $PSNativeCommandArgumentPassing = 'Standard'
 # red ctest in the container into a PowerShell error, exit 1, and skip the rest of `all`.
 $PSNativeCommandUseErrorActionPreference = $false
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
+# Before LinuxVolumes, which uses it too and keeps the one that is loaded.
+Import-Module (Join-Path $PSScriptRoot 'lib/TestCase.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 
 # The failures a caller can do something about — no docker, no daemon, a switch without the one it
@@ -445,11 +456,11 @@ function Invoke-Preset([string]$name) {
   Ensure-Image $target
   $image = Get-ImageTag $target
 
-  Write-Step "$name (jobs=$JobCount, container $target$(if ($Test) { ', with tests' })$(if ($RepeatCount -gt 0) { ", each up to $RepeatCount times" })$(if ($Offline) { ', no network' }))"
+  Write-Step "$name (jobs=$JobCount, container $target$(if ($Test) { ', with tests' })$(if ($CasePattern) { ", the case '$CasePattern' alone" })$(if ($RepeatCount -gt 0) { ", each up to $RepeatCount times" })$(if ($Offline) { ', no network' }))"
   $started = [DateTime]::UtcNow
   $script:CurrentContainer = "engine-linux-$VolumeId-$PID-$name"
   $runArgs = Get-PresetRunArgs -ContainerName $script:CurrentContainer -BuildContainerArgs (Get-RunArgs 'build') -Image $image `
-                               -Name $name -Jobs $JobCount -Test:$Test -Filter $Filter -Repeat $RepeatCount -Rebuild:$Rebuild `
+                               -Name $name -Jobs $JobCount -Test:$Test -Filter $Filter -Case $CasePattern -Repeat $RepeatCount -Rebuild:$Rebuild `
                                -FetchCacheArgs $FetchCacheArgs -CcacheShares:(Test-CcacheSharesOn $env:ENGINE_CCACHE_SHARES)
   # The compiler's diagnostics are the product of this script, so they go to the caller's
   # streams as they arrive. The status therefore cannot be this function's return value — that
@@ -708,6 +719,15 @@ $RepeatCount = if ($Repeat) { [int]$Repeat } else { 0 }
 if ($Filter -and -not $Test) { Stop-WithLine '-Filter is a -Test option: tools/linux-build.ps1 -Test -Filter <regex>' }
 if ($RepeatCount -gt 0 -and -not $Test) { Stop-WithLine '-Repeat is a -Test option: tools/linux-build.ps1 -Test -Repeat <n>' }
 if ($Filter -and $Filter.Contains([char]0)) { Stop-WithLine '-Filter holds a NUL character, which no process argument can carry' }
+# One doctest case (tools/lib/TestCase.psm1): asked for by the parameter being given, so that an empty
+# one is refused and never a run of everything.
+$CasePattern = ''
+if ($PSBoundParameters.ContainsKey('Case')) {
+  if (-not $Test) { Stop-WithLine '-Case is a -Test option: tools/linux-build.ps1 -Test -Filter <regex> -Case <name>' }
+  $refusal = Get-TestCaseRefusal $Case
+  if ($refusal) { Stop-WithLine $refusal }
+  $CasePattern = ConvertTo-TestCasePattern $Case
+}
 # -Base reaches only the host's git, as an argument of its own; one that begins with a dash would be
 # read by git as an option.
 if ($Base.StartsWith('-')) { Stop-WithLine '-Base is a revision, and a revision does not begin with a dash' }

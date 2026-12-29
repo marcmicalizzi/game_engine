@@ -1160,7 +1160,7 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 ### One case alone
 
-`tools/dev.ps1 test -Filter '<regex>' -Case '<name>'` runs one doctest case of the tests the filter names, through CTest, and fails when no case ran (T524). It is for a case behind a sanitizer's first report, which ends the process before the later cases, and for a mend taken out to see one case of several fail; never for a change's own test run. The name is the whole name, `*` and `?` its wildcards, and a comma is handed on as `?`. What is started, how the name reaches the case and what the printed count means: [one case alone](one-case.md).
+`tools/dev.ps1 test -Filter '<regex>' -Case '<name>'`, or `tools/linux-build.ps1 -Preset <name> -Test` with the same two, runs one doctest case of the tests the filter names, through CTest, and fails when no case ran (T524). It is for a case behind a sanitizer's first report, which ends the process before the later cases, and for a mend taken out to see one case of several fail; never for a change's own test run. The name is the whole name, `*` and `?` its wildcards, and a comma is handed on as `?`. What is started, how the name reaches the case and what the printed count means: [one case alone](one-case.md).
 
 ### Parts dealt by cost
 
