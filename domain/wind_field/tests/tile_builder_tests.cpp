@@ -463,20 +463,19 @@ TEST_CASE("wind_field: a box the key leaves out changes no byte of the tile") {
 }
 
 // **The key is the same number from every toolchain**, since a derived-data root is shared between
-// them: the street's tile in both forms. To be taken on MSVC and reproduced by GCC 13
-// (linux-gcc-release) and Clang 18 (linux-clang-debug). It moves with `k_tile_version` and with an
+// them: the street's tile in both forms. Taken on MSVC, for GCC 13 (linux-gcc-release) and
+// Clang 18 (linux-clang-debug) to reproduce. It moves with `k_tile_version` and with an
 // input the build gains, and with nothing else.
 TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
   gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
   const u64 of_many = key_of(d);
   d.reach = false;
   const u64 of_one = key_of(d);
-  // W216_TILE_KEY_PIN_OWED: 0 until the builder of this row fills them; the case fails and prints
-  // the values.
-  constexpr u64 k_of_many = 0;
-  constexpr u64 k_of_one = 0;
-  CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_KEY_PIN_OWED: a tile of many's key is ", of_many);
-  CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_KEY_PIN_OWED: the one-tile form's key is ", of_one);
+  // The first values, W216's: `k_tile_version` 1 as MSVC gave them (msvc-debug, 2026-12-28).
+  constexpr u64 k_of_many = 0x31bd1e4db101f25full;
+  constexpr u64 k_of_one = 0xb2409f4055334a76ull;
+  CHECK_MESSAGE(of_many == k_of_many, "a tile of many's key is ", of_many);
+  CHECK_MESSAGE(of_one == k_of_one, "the one-tile form's key is ", of_one);
 }
 
 // **A built tile's bytes, pinned**: a kept tile is found by its key alone, so a change of the build
@@ -484,8 +483,8 @@ TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
 // small tile of two boxes, one turned: a tile of many by the line solve, and the one-tile form by
 // multigrid, so both forms and both solves are in it. **When a hash here moves, `k_tile_version`
 // goes up in the same commit**, then the pins are taken again; a hash that holds is no proof that
-// no tile moved, two boxes being two boxes. To be taken on MSVC and reproduced by GCC 13
-// (linux-gcc-release) and Clang 18 (linux-clang-debug): a root is shared between them.
+// no tile moved, two boxes being two boxes. Taken on MSVC, for GCC 13 (linux-gcc-release)
+// and Clang 18 (linux-clang-debug) to reproduce: a root is shared between them.
 TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchain") {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   REQUIRE(builder != nullptr);
@@ -508,14 +507,11 @@ TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchai
   d.reach = false;
   d.multigrid = true;
   const u64 of_one = built_hash(d);
-  // W216_TILE_BYTES_PIN_OWED: 0 until the builder of this row fills them; the case fails and prints
-  // the values.
-  constexpr u64 k_of_many = 0;
-  constexpr u64 k_of_one = 0;
-  CHECK_MESSAGE(of_many == k_of_many, "W216_TILE_BYTES_PIN_OWED: a tile of many's bytes hash to ",
-                of_many);
-  CHECK_MESSAGE(of_one == k_of_one, "W216_TILE_BYTES_PIN_OWED: the one-tile form's bytes hash to ",
-                of_one);
+  // The first values, W216's: `k_tile_version` 1 as MSVC built them (msvc-debug, 2026-12-28).
+  constexpr u64 k_of_many = 0x74e828b0f4f80783ull;
+  constexpr u64 k_of_one = 0xd19f5318d24114c0ull;
+  CHECK_MESSAGE(of_many == k_of_many, "a tile of many's bytes hash to ", of_many);
+  CHECK_MESSAGE(of_one == k_of_one, "the one-tile form's bytes hash to ", of_one);
 }
 
 // **Each sector says where it is** (W277; wind_field.md, "What a city tile costs"): the report
