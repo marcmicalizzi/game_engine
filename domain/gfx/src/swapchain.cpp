@@ -322,6 +322,9 @@ bool Swapchain::create_chain(std::string* error) {
   images_.resize(count);
   views_.resize(count);
   render_finished_.resize(count);
+  // A failure below leaves no chain either, and for the same reason (roadmap T532). What was made
+  // for the images before it stands in these arrays, the rest of them null, so `destroy_chain`
+  // destroys what stands there and then the chain.
   for (u32 i = 0; i < count; ++i) {
     ImageResource& image = images_[i];
     image = ImageResource{};
@@ -339,6 +342,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateImageView(h.device, &view, nullptr, &image_view);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateImageView(swapchain)", r);
+      destroy_chain();
       return false;
     }
     views_[i] = vk::wrap(image_view);
@@ -348,6 +352,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateSemaphore(h.device, &semaphore, nullptr, &finished);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateSemaphore(render finished)", r);
+      destroy_chain();
       return false;
     }
     render_finished_[i] = vk::wrap(finished);
