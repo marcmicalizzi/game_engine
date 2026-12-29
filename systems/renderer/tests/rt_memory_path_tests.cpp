@@ -99,9 +99,8 @@ SceneInstance tail_of(const SceneData& data) {
 // step, so there is a capacity for the frames' own demand to bring down: a frame builds one cut of
 // each mesh and never every level of it.
 bool load_is_many_smallest_steps(const SceneData& data) {
-  const u32 load =
-      first_rt_capacity(std::min(k_least_limit, data.pair_count), data.pair_count, data.pair_count,
-                        k_initial_rt_clusters);
+  const u32 load = first_rt_capacity(std::min(k_least_limit, data.pair_count), data.pair_count,
+                                     data.pair_count, k_initial_rt_clusters);
   return data.instances.size() == 9 && load == data.pair_count && load >= 16 * k_smallest;
 }
 
@@ -139,8 +138,8 @@ bool tail_outgrows_the_load(const SceneData& data, const SceneInstance& tail) {
     return false;
   }
   const u32 stride = (end + end / 2 + 4095) / 4096 * 4096;
-  const u32 grown = first_rt_capacity(std::min(k_least_limit, stride), stride, end,
-                                      k_initial_rt_clusters);
+  const u32 grown =
+      first_rt_capacity(std::min(k_least_limit, stride), stride, end, k_initial_rt_clusters);
   return end > data.pair_count && grown > data.pair_count;
 }
 
