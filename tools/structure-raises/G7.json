@@ -1,12 +1,22 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G7",
-  "reason": "roadmap G7: domain/atlas joins the libm rule's modules, named on the rule's page and on the entry page",
-  "date": "2026-12-23",
-  "by": "Claude",
+  "reason": "G7: domain/atlas joins the libm rule's modules (geometry.md, texture.md). With it, what the joined pages need past the other raises: S41 the bus low-pass and the submixes' order (audio.md); D9 and D10 the partial open and the footprint (doc.md, experiments/README.md); S147 why a hook's entity goes (sim.md, ecs.md); W412 a layer a game can switch (world.md, protocol.md, sim.md); T206 the paths a schema marks (protocol.md); T275 and T230 the card's clocks and the common rise (bench.md)",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/geometry.md": 90,
-    "page:AGENTS.md": 16,
-    "page:docs/subsystems/texture.md": -38
+    "page:docs/subsystems/geometry.md": 65,
+    "page:docs/plan/05-simulation.md": -37,
+    "page:docs/subsystems/water.md": -2,
+    "page:docs/subsystems/protocol.md": 156,
+    "page:docs/subsystems/world.md": 193,
+    "page:AGENTS.md": -2,
+    "page:docs/subsystems/texture.md": -81,
+    "page:docs/subsystems/audio.md": 359,
+    "page:docs/experiments/README.md": 4,
+    "page:docs/subsystems/bench.md": 1652,
+    "page:docs/subsystems/ecs.md": 463,
+    "page:docs/subsystems/doc.md": 2164,
+    "page:docs/subsystems/sim.md": 505
   }
 }
