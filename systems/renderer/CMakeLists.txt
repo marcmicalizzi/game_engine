@@ -377,7 +377,9 @@ if(TARGET engine::sky)
        # held to domain/sky's constant.
        tests/sky_glow_scene_tests.cpp
        # W350: a scene with no glow draws the bytes the commit before the glow drew.
-       tests/sky_no_glow_bytes_tests.cpp)
+       tests/sky_no_glow_bytes_tests.cpp
+       # R576: what lights a sealed room at noon, reported term by term; it decides nothing.
+       tests/gi_dark_room_tests.cpp)
 endif()
 # Ten CTest tests over the one executable (renderer.1 to renderer.10, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work
