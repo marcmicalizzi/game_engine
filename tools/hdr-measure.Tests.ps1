@@ -15,7 +15,12 @@
     real ones would: the probe's report, the EXR, the code histogram and the benchmark), which
     checks the window's size comes from the probe, every histogram becomes a CSV, a format the
     display does not offer (the stand-in exits 3) is recorded and does not fail the run, and the
-    README's table carries the distinct codes and the present timings.
+    README's table carries the distinct codes and the present timings;
+  - the turn on the GPU (T525): over a lock file of the test's own (ENGINE_GPU_LOCK), a script that
+    answers for the machine (ENGINE_MACHINE_LOOK) and the same stand-ins, each writing one line with
+    whether the lock was held at that moment, the wait for quiet lies before the lock and everything
+    drawn under one hold; `lock_turn` says so; a caller's hold is refused; and the lock goes back
+    after a picture that failed and after an error.
   Every case works in its own folder under the system temp directory, a fresh GUID, removed after.
 
       pwsh tools/hdr-measure.Tests.ps1 [-KeepTemp]
@@ -24,13 +29,22 @@
 param([switch]$KeepTemp)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 
-$script = Join-Path $PSScriptRoot 'hdr-measure.ps1'
+$script =Join-Path $PSScriptRoot 'hdr-measure.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-hdr-measure-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $root | Out-Null
+# The caller's own settings are not this test's, and no case reads or takes the machine's own lock.
+$callerEnvironment = @{}
+foreach ($name in 'ENGINE_GPU_LOCK', 'ENGINE_GPU_LOCK_OWNER', 'ENGINE_GPU_LOCK_HOLDER', 'ENGINE_MACHINE_LOOK',
+                  'HDR_MEASURE_TEST_LOOKS', 'HDR_MEASURE_TEST_LOG', 'HDR_MEASURE_TEST_BIN', 'HDR_MEASURE_TEST_FAULT') {
+  $callerEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+  [Environment]::SetEnvironmentVariable($name, $null)
+}
+$env:ENGINE_GPU_LOCK = Join-Path $root 'gpu.lock'
 
 function Check([bool]$condition, [string]$what) {
   $script:checks++
@@ -79,7 +93,7 @@ try {
   foreach ($run in $plan.runs) {
     $a = @($run.args)
     $what = "$($run.view)/$($run.name)"
-    Check ($a -contains '--wait-quiet' -and $a[[array]::IndexOf($a, '--wait-quiet') + 1] -eq '60') "$what waits for a quiet machine"
+    Check ($a -contains '--wait-quiet' -and $a[[array]::IndexOf($a, '--wait-quiet') + 1] -eq '5') "$what waits five seconds more at most for a quiet machine: the turn's wait is before the lock"
     Check (-not ($a -contains '--present-max-hz')) "$what never lifts the present ceiling"
     Check ($a -contains '--capture' -and $a -contains '--benchmark') "$what captures and times"
     Check ($a[[array]::IndexOf($a, '--width') + 1] -eq '1280' -and $a[[array]::IndexOf($a, '--height') + 1] -eq '720') "$what is 1280 x 720"
@@ -118,6 +132,13 @@ try {
   $plan = Get-Content -LiteralPath (Join-Path $out 'plan.json') -Raw | ConvertFrom-Json
   $names = @($plan.runs | ForEach-Object { $_.name })
   Check (($names -join ',') -eq 'hdr10-pw150,hdr10-pw-windows,linear') "a subset plans only it (got $($names -join ','))"
+
+  # With no lock kept, a picture's own wait keeps no card from anybody: it is -WaitQuiet, whole.
+  $out = Join-Path $root 'no-lock'
+  $r = Invoke-Measure @('-Out', $out, '-DryRun', '-NoLock', '-WaitQuiet', '60', '-Formats', 'scrgb', '-Views', 'ramp')
+  $plan = Get-Content -LiteralPath (Join-Path $out 'plan.json') -Raw | ConvertFrom-Json
+  $waits = @($plan.runs | ForEach-Object { $a = @($_.args); $a[[array]::IndexOf($a, '--wait-quiet') + 1] })
+  Check (($waits -join ',') -eq '60,60') "with -NoLock each picture waits up to -WaitQuiet (got $($waits -join ','))"
 
   # ---- a run through stand-ins ------------------------------------------------------------------
   $bin = Join-Path $root 'bin'
@@ -172,8 +193,107 @@ exit 0
   Check ($readme -match '2/1/3 \(pq, 10 bits\)') 'the README carries the distinct codes'
   Check ($readme -match 'present_ms 1\.25/2\.5') 'the README carries the present timings'
   Check ($readme -match 'HDR is \*\*on\*\*') 'the README says what the probe found'
+  Check ($null -eq $plan.PSObject.Properties['lock_turn'] -and $readme -notmatch 'turn on the GPU') 'and with -NoLock no turn is recorded: none was taken'
+
+  # ---- the turn on the GPU (T525) ---------------------------------------------------------------
+  # Every stand-in says where the lock is as it runs: free, held (by the process the environment
+  # names, which is this run's), or another's.
+  $state = @'
+$state = if (-not (Test-Path -LiteralPath $env:ENGINE_GPU_LOCK)) { 'free' }
+  elseif ((Get-Content -LiteralPath $env:ENGINE_GPU_LOCK -Raw | ConvertFrom-Json).pid -eq $env:ENGINE_GPU_LOCK_HOLDER) { 'held' }
+  else { 'other' }
+'@
+  # A look takes the list's first line and leaves the last one standing.
+  $lookStub = Join-Path $bin 'look.ps1'
+  @($state, @'
+$looks = @(Get-Content -LiteralPath $env:HDR_MEASURE_TEST_LOOKS)
+if ($looks.Count -gt 1) { $looks[1..($looks.Count - 1)] | Set-Content -LiteralPath $env:HDR_MEASURE_TEST_LOOKS }
+"look $state" | Add-Content -LiteralPath $env:HDR_MEASURE_TEST_LOG
+$looks[0]
+'@) | Set-Content -LiteralPath $lookStub -Encoding utf8
+  $cliLogged = Join-Path $bin 'cli-logged.ps1'
+  @($state, @'
+"probe $state" | Add-Content -LiteralPath $env:HDR_MEASURE_TEST_LOG
+if ($env:HDR_MEASURE_TEST_FAULT -eq 'throw') { throw 'the stand-in does not start' }
+& (Join-Path $env:HDR_MEASURE_TEST_BIN 'engine-cli.ps1') @args
+exit 0
+'@) | Set-Content -LiteralPath $cliLogged -Encoding utf8
+  $viewLogged = Join-Path $bin 'view-logged.ps1'
+  @($state, @'
+"fly $state $($args -join ' ')" | Add-Content -LiteralPath $env:HDR_MEASURE_TEST_LOG
+if ($env:HDR_MEASURE_TEST_FAULT -eq 'exit') { exit 5 }
+& (Join-Path $env:HDR_MEASURE_TEST_BIN 'engine-view.ps1') @args
+exit $LASTEXITCODE
+'@) | Set-Content -LiteralPath $viewLogged -Encoding utf8
+  $env:HDR_MEASURE_TEST_BIN = $bin
+  $env:ENGINE_MACHINE_LOOK = $lookStub
+  $quiet = '1.5, 2'
+  $busy = '64.0, 2'
+  # A case's own lock, answers and log; three pictures: two of hdr10 and the linear radiance.
+  function Start-Turn([string]$name, [string[]]$looks, [string]$fault = '') {
+    $env:ENGINE_GPU_LOCK = Join-Path $root "$name.lock"
+    $env:HDR_MEASURE_TEST_LOOKS = Join-Path $root "$name.looks"
+    $env:HDR_MEASURE_TEST_LOG = Join-Path $root "$name.log"
+    $env:HDR_MEASURE_TEST_FAULT = $fault
+    $looks | Set-Content -LiteralPath $env:HDR_MEASURE_TEST_LOOKS
+  }
+  function Invoke-Turn([string]$name, [string[]]$more) {
+    return (Invoke-Measure (@('-Out', (Join-Path $root $name), '-EngineView', $viewLogged, '-EngineCli', $cliLogged,
+          '-Formats', 'hdr10', '-PaperWhites', '150', '-Views', 'ramp') + $more))
+  }
+  function Get-Log {
+    if (-not (Test-Path -LiteralPath $env:HDR_MEASURE_TEST_LOG)) { return @() }
+    return @(Get-Content -LiteralPath $env:HDR_MEASURE_TEST_LOG)
+  }
+  function Get-Steps { return (@(Get-Log | ForEach-Object { ($_ -split ' ')[0..1] -join ' ' }) -join '; ') }
+  function Test-LockFile { return (Test-Path -LiteralPath $env:ENGINE_GPU_LOCK) }
+
+  Start-Turn 'turn' @($busy, $quiet)
+  $r = Invoke-Turn 'turn' @('-WaitQuiet', '120')
+  $steps = Get-Steps
+  Check ($r.Code -eq 0) "a measurement in its own turn exits 0: $($r.Text)"
+  Check ($steps -eq 'look free; look free; look held; probe held; fly held; fly held; fly held') "the wait is made with no lock held and the probe and every picture under one hold (got $steps)"
+  Check (-not (Test-LockFile)) 'and the lock is given back'
+  $flown = @(Get-Log | Where-Object { $_ -like 'fly *' })
+  Check (@($flown | Where-Object { $_ -match '--wait-quiet 5( |$)' }).Count -eq 3) "no picture is given the wait: $($flown -join ' | ')"
+  $plan = Get-Content -LiteralPath (Join-Path $root 'turn/plan.json') -Raw | ConvertFrom-Json
+  Check ($plan.lock_turn.held_by -eq 'this run' -and $plan.lock_turn.waited_quiet_s -ge 4.9 -and $plan.lock_turn.wait_quiet_limit_s -eq 120 -and
+    $plan.lock_turn.looks -eq 3 -and $null -ne $plan.lock_turn.held_s -and $null -ne $plan.lock_turn.waited_lock_s) "plan.json says what the turn waited and held: $($plan.lock_turn)"
+  Check (@($plan.runs).Count -eq 3 -and $plan.format -eq 'engine.hdr-measure.v1' -and $plan.width -eq 800 -and @($plan.runs[0].args) -contains '--benchmark') 'and holds everything it held before'
+  $readme = Get-Content -LiteralPath (Join-Path $root 'turn/README.md') -Raw
+  Check ($readme -match 'The measurement waited \d+\.\d s for a quiet machine \(limit 120 s\)' -and $readme -match '## The commands') 'the README says it in words, after the rest'
+
+  $script:inside = $null
+  foreach ($more in @(@(), @('-NoLock'))) {
+    $name = "wrapped$($more -join '')"
+    Start-Turn $name @($quiet)
+    Invoke-WithMachineLock -Kind gpu -Purpose 'a wrapper' -ScriptBlock { $script:inside = Invoke-Turn $name $more }
+    $steps = Get-Steps
+    Check ($inside.Code -eq 2 -and $inside.Text -match 'without tools/gpu-lock\.ps1 run' -and $inside.Text -match 'round the whole measurement' -and $inside.Text -match '-WaitQuiet 0') "inside a caller's hold it refuses $($more -join ' '): $($inside.Text)"
+    Check ($steps -eq '' -and -not (Test-Path -LiteralPath (Join-Path $root $name))) "and nothing is looked at or made or drawn (got $steps)"
+  }
+  Start-Turn 'under' @($quiet)
+  Invoke-WithMachineLock -Kind gpu -Purpose 'a wrapper' -ScriptBlock {
+    $script:inside = Invoke-Turn 'under' @('-WaitQuiet', '0')
+    $script:stillThere = Test-LockFile
+  }
+  $steps = Get-Steps
+  Check ($inside.Code -eq 0 -and $stillThere -and $steps -eq 'probe held; fly held; fly held; fly held') "with -WaitQuiet 0 it measures under that hold and leaves it (got $steps): $($inside.Text)"
+  $plan = Get-Content -LiteralPath (Join-Path $root 'under/plan.json') -Raw | ConvertFrom-Json
+  Check ($plan.lock_turn.held_by -eq 'the caller' -and $plan.lock_turn.held_s -eq 0) 'and the hold is counted as the caller''s'
+
+  Start-Turn 'failed' @($quiet) 'exit'
+  $r = Invoke-Turn 'failed' @('-WaitQuiet', '120')
+  Check ($r.Code -eq 1 -and -not (Test-LockFile)) "a picture that fails exits 1 and the lock is given back: $($r.Text)"
+  $plan = Get-Content -LiteralPath (Join-Path $root 'failed/plan.json') -Raw | ConvertFrom-Json
+  Check ($plan.lock_turn.held_by -eq 'this run') 'with its turn recorded all the same'
+  Start-Turn 'thrown' @($quiet) 'throw'
+  $r = Invoke-Turn 'thrown' @('-WaitQuiet', '120')
+  $steps = Get-Steps
+  Check ($r.Code -eq 1 -and $steps -eq 'look free; look held; probe held' -and -not (Test-LockFile)) "an error in the middle of it gives the lock back too (got $steps)"
   Check $true 'no child was lost after the last check above'
 } finally {
+  foreach ($name in $callerEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $callerEnvironment[$name]) }
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
 }
 

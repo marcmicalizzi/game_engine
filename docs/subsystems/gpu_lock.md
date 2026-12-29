@@ -191,6 +191,8 @@ A process that ends without running its exit handlers left the lock behind, and 
 | `tools/ci/gpu-smoke.ps1` | `ctest`; `engine-view` for the captures | the tests their own; the script, around the captures, with `engine-view` finding it through `ENGINE_GPU_LOCK_HOLDER` (and taking nothing itself, since the switch is off) |
 | `tools/ci/reference-compare.ps1` | `engine-host` | the script; the child takes nothing (switch off) |
 | `tools/flythrough.ps1` | `engine-view`, once per run of the matrix | the script, round each run and not between them ([below](#a-flight-waits-for-quiet-before-it-asks-for-the-lock)); the child takes nothing (switch off) |
+| `tools/frame-budget.ps1` | `engine-view`, once per flight | the script, the same way: round each flight and not between them |
+| `tools/hdr-measure.ps1` | `engine-cli` for the probe, `engine-view` once per picture | the script, one hold round them all; the children take nothing |
 
 No test holds the lock itself while it waits for a child, and none holds a device while it starts one. The one arrangement that could still serialise against itself is two *siblings* that both need a device at the same time under a parent that holds none; see "What it does not do".
 
@@ -233,7 +235,12 @@ At the limit the run takes the lock and flies the machine as it is, as `--wait-q
 
 Each run's entry in `summary.json` carries `lock_turn`: `waited_quiet_s` (no lock held) and its limit, `waited_lock_s` (in the line), `held_s` over every hold, `held_by` (`this run`, `the caller`, or `nobody` on a machine without the protocol), `handed_back`, and the number of looks with the last one's figures; `summary.md` says the same in words under its table. `tools.flythrough` holds all of it over a scratch lock, a stand-in for engine-view and one for the machine: `ENGINE_MACHINE_LOOK` names a script whose last line is `<others' CPU %>, <GPU %>`, read in place of the counters and `nvidia-smi`.
 
-**Who else waits, and where.** `tools/gpu-pass-metrics.ps1 gate` waits before its lock (roadmap T266), for figures of its own. Three still wait inside: `tools/frame-budget.ps1` (engine-view's `--wait-quiet` in each flight's hold; its busy verdict and its limits were measured that way), `tools/hdr-measure.ps1` (one hold round every window it opens, on purpose), and a bench given `--gpu-lock` and `--wait-quiet` together ([bench](bench.md#measuring-on-a-shared-machine)).
+**The frame budgets and the HDR pictures take the same turn** (roadmap T525, 2026-12-28), through the same functions, with the same refusal inside a caller's hold and the same `lock_turn`:
+
+- **`tools/frame-budget.ps1`** takes one a flight, `-WaitQuiet` (600 s; the gate's 120) for each, in the order it always flew. `report.json` gains `lock_turn` on each run flown, a pair's result `lock_turns` (its five flights by name, each with its own), and `report.md` a list in words under its table. Nothing else in either moves and no verdict reads it: a run over its budget is over, or inconclusive, by its own summary's `quiet`, never by a look of the turn's. What did change is how long a machine that turns loud while the scene loads is waited for: five seconds and not the whole limit, so such a flight is flown sooner, and is inconclusive if it is over. `tools.frame_budget_turn` holds this over stand-ins.
+- **`tools/hdr-measure.ps1`** takes one for the whole measurement, since nothing else's work may land between two pictures that are compared. `-WaitQuiet` (300 s) was each picture's inside that hold and is now the turn's, before it; a picture waits five seconds at most. `lock_turn` is in `plan.json` and in words at the end of its `README.md`. With `-NoLock` there is no turn, and each picture waits by itself as it did.
+
+**Who else waits, and where.** `tools/gpu-pass-metrics.ps1 gate` waits before its lock (roadmap T266), for figures of its own. One still waits inside: a bench given `--gpu-lock` and `--wait-quiet` together ([bench](bench.md#measuring-on-a-shared-machine)).
 
 ## Elsewhere, and the limits
 
