@@ -4,13 +4,16 @@
 // maps) and `set.json`, which records the key the images were built for, so a second run builds
 // only the sets whose recipe or generator moved. `pack.json` beside them is a material pack's
 // manifest (materials.md, "A pack"), which `materials::pack_at` reads from `<pack>/generated`
-// behind the fetched pack's own roles. Nothing here is committed: the default directory is under
-// the git-ignored `content/materials/`.
+// behind the fetched pack's own roles. It records each map's SHA-256, over the file as it stands
+// when the run writes the manifest, so the pack's hash moves with an image and not only with what
+// the image was made from (G362; materials.md, "What the key does not notice"). Nothing here is
+// committed: the default directory is under the git-ignored `content/materials/`.
 #include "content_commands.h"
 
 #include <cstdio>
 #if ENGINE_CONTENT_MATGEN
 #include <core/containers/vector.h>
+#include <core/hash/sha256.h>
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <core/schema/json_reflect.h>
@@ -37,22 +40,61 @@ std::string hex16(u64 value) {
   return std::string(text);
 }
 
+// The image encoded and written, and the SHA-256 of the bytes written, taken while they are here.
 bool write_image(const std::string& path, u32 size, u32 channels, const Vector<u8>& pixels,
-                 u64& bytes) {
-  if (image::write_png(path, size, size, channels,
-                       std::span<const u8>(pixels.data(), pixels.size())) != io::Status::Ok)
+                 u64& bytes, std::string& sha) {
+  Vector<u8> png;
+  if (!image::encode_png(size, size, channels, std::span<const u8>(pixels.data(), pixels.size()),
+                         png))
     return false;
-  io::FileInfo info;
-  if (io::stat_file(path, info) == io::Status::Ok) bytes += info.size;
+  const std::string_view encoded(reinterpret_cast<const char*>(png.data()), png.size());
+  if (io::write_file_atomic(path, encoded) != io::Status::Ok) return false;
+  bytes += encoded.size();
+  sha = sha256_hex(sha256(encoded));
   return true;
 }
 
-JsonValue map_entry(const std::string& role, const char* file, u32 size) {
+// The SHA-256 of an image this run does not write.
+bool hash_image(const std::string& path, std::string& sha) {
+  std::string encoded;
+  if (io::read_file(path, encoded) != io::Status::Ok) return false;
+  sha = sha256_hex(sha256(encoded));
+  return true;
+}
+
+JsonValue map_entry(const std::string& role, const char* file, u32 size, const std::string& sha) {
   JsonValue map = JsonValue::object();
   map.set("file", JsonValue(role + "/" + file));
   map.set("width", JsonValue(size));
   map.set("height", JsonValue(size));
+  map.set("sha256", JsonValue(sha));
   return map;
+}
+
+// The manifest's entry for a role this run leaves alone, each map's hash taken again from the file
+// it names. Whether the entry had a hash, and which, is not looked at: one written before there was
+// any and one whose image was painted over since are the same case.
+bool rehash_role(const std::string& out_dir, JsonValue& entry, std::string& error) {
+  const JsonValue* maps = entry.find("maps");
+  if (maps == nullptr || !maps->is_object()) {
+    error = "it has no maps";
+    return false;
+  }
+  JsonValue hashed = JsonValue::object();
+  for (const auto& [name, held] : maps->as_object()) {
+    const JsonValue* file = held.find("file");
+    std::string sha;
+    if (file == nullptr || !file->is_string() ||
+        !hash_image(io::join_path(out_dir, file->as_string()), sha)) {
+      error = "its " + name + " image could not be read";
+      return false;
+    }
+    JsonValue map = held;
+    map.set("sha256", JsonValue(sha));
+    hashed.set(name, map);
+  }
+  entry.set("maps", hashed);
+  return true;
 }
 
 }  // namespace
@@ -126,7 +168,9 @@ int matgen_command(int argc, char** argv) {
     out_dir = io::join_path(pack, "generated");
   }
 
-  // The roles a pack already there holds stay in it; this run's replace their own.
+  // The roles a pack already there holds stay in it, their images hashed again; this run's replace
+  // their own. Before anything is built: a role whose image is gone cannot be written down, and the
+  // run says so with the pack as it was.
   const std::string manifest = io::join_path(out_dir, "pack.json");
   JsonValue roles = JsonValue::object();
   {
@@ -136,8 +180,18 @@ int matgen_command(int argc, char** argv) {
         old.is_object()) {
       const JsonValue* held = old.find("roles");
       if (held != nullptr && held->is_object()) {
-        for (const auto& [role, entry] : held->as_object())
-          roles.set(role, entry);
+        for (const auto& [role, entry] : held->as_object()) {
+          bool built_here = false;
+          for (const matgen::Set& set : sets)
+            built_here = built_here || set.role == role;
+          if (built_here) continue;
+          JsonValue kept = entry;
+          std::string error;
+          if (!rehash_role(out_dir, kept, error))
+            return fail("'" + manifest + "' holds the role '" + role + "' but " + error +
+                        ": build that set in this run too (--role or --set)");
+          roles.set(role, kept);
+        }
       }
     }
   }
@@ -151,6 +205,7 @@ int matgen_command(int argc, char** argv) {
     const std::string sidecar = io::join_path(dir, "set.json");
     const char* files[5] = {"base_color.png", "normal.png", "roughness.png", "height.png",
                             "metallic.png"};
+    std::string shas[5];  // of `files`, as the manifest records them
     bool current = !force;
     if (current) {
       std::string text;
@@ -195,11 +250,14 @@ int matgen_command(int argc, char** argv) {
         }
       }
       if (!write_image(io::join_path(dir, files[0]), images.size, outlined ? 4 : 3,
-                       outlined ? rgba : images.base_color, bytes) ||
-          !write_image(io::join_path(dir, files[1]), images.size, 3, images.normal, bytes) ||
-          !write_image(io::join_path(dir, files[2]), images.size, 1, images.roughness, bytes) ||
-          !write_image(io::join_path(dir, files[3]), images.size, 1, images.height, bytes) ||
-          !write_image(io::join_path(dir, files[4]), 4, 1, none, bytes))
+                       outlined ? rgba : images.base_color, bytes, shas[0]) ||
+          !write_image(io::join_path(dir, files[1]), images.size, 3, images.normal, bytes,
+                       shas[1]) ||
+          !write_image(io::join_path(dir, files[2]), images.size, 1, images.roughness, bytes,
+                       shas[2]) ||
+          !write_image(io::join_path(dir, files[3]), images.size, 1, images.height, bytes,
+                       shas[3]) ||
+          !write_image(io::join_path(dir, files[4]), 4, 1, none, bytes, shas[4]))
         return fail("an image of '" + dir + "' could not be written");
       const f64 write_ms = static_cast<f64>(time::monotonic_ns() - wrote) * 1.0e-6;
       // The sidecar last: a run that died half way leaves no key, and the next one rebuilds.
@@ -248,6 +306,12 @@ int matgen_command(int argc, char** argv) {
       line.set("write_ms", JsonValue(write_ms));
       line.set("png_bytes", JsonValue(bytes));
       line.set("measured", measured);
+    } else {
+      // Not built again, so its bytes are not in hand: the files say what they are now.
+      for (u32 i = 0; i < 5; ++i) {
+        if (!hash_image(io::join_path(dir, files[i]), shas[i]))
+          return fail("'" + io::join_path(dir, files[i]) + "' could not be read");
+      }
     }
     std::printf("%s\n", write_json(line, {.pretty = false}).c_str());
 
@@ -257,11 +321,11 @@ int matgen_command(int argc, char** argv) {
     role.set("normal_convention", JsonValue("opengl"));
     role.set("sampling", JsonValue(set.stochastic ? "stochastic" : "tiled"));
     JsonValue maps = JsonValue::object();
-    maps.set("base_color", map_entry(set.role, files[0], set.texels));
-    maps.set("normal", map_entry(set.role, files[1], set.texels));
-    maps.set("roughness", map_entry(set.role, files[2], set.texels));
-    maps.set("height", map_entry(set.role, files[3], set.texels));
-    maps.set("metallic", map_entry(set.role, files[4], 4));
+    maps.set("base_color", map_entry(set.role, files[0], set.texels, shas[0]));
+    maps.set("normal", map_entry(set.role, files[1], set.texels, shas[1]));
+    maps.set("roughness", map_entry(set.role, files[2], set.texels, shas[2]));
+    maps.set("height", map_entry(set.role, files[3], set.texels, shas[3]));
+    maps.set("metallic", map_entry(set.role, files[4], 4, shas[4]));
     role.set("maps", maps);
     JsonValue provenance = JsonValue::object();
     provenance.set("generator", JsonValue("engine.matgen"));
