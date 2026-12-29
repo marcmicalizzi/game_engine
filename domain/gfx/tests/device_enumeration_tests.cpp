@@ -956,7 +956,7 @@ TEST_CASE("gfx: a list of a device's offers that fails is probed as none") {
       CHECK(outcome.modes == (which == 1 ? 0u : outcome.offers));
       CHECK(outcome.hdr == (which == 2 ? 0u : outcome.offers));
       CHECK(outcome.unread.lines == outcome.offers);
-      CHECK(outcome.unread.call == k_calls[which]);
+      CHECK(outcome.unread.call == std::string(k_calls[which]));
       CHECK(outcome.errors_logged == 0);
       check_probe_left_clean(driver);
     }

@@ -611,6 +611,7 @@ const char* result_name(VkResult result) noexcept {
     case VK_SUCCESS: return "VK_SUCCESS";
     case VK_NOT_READY: return "VK_NOT_READY";
     case VK_TIMEOUT: return "VK_TIMEOUT";
+    case VK_INCOMPLETE: return "VK_INCOMPLETE";
     case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
     case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
     case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
@@ -1046,7 +1047,7 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   impl->features.validation = !layers.empty();
   if (options.validation && layers.empty()) {
     ENGINE_LOG_WARN(log_device,
-                    "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+                    "validation requested but VK_LAYER_KHRONOS_validation was not found");
   }
   if (validation.sync == detail::SyncChecks::not_offered) {
     ENGINE_LOG_WARN(log_device,

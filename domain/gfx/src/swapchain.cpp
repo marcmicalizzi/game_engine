@@ -292,20 +292,28 @@ bool Swapchain::create_chain(std::string* error) {
   if (has_metadata_) apply_hdr_metadata();
 
   // The chain's images (roadmap T529): one the driver did not write would be null, and Vulkan does
-  // not define a view of it. The old chain is gone by here, so a refusal leaves none, and `create`
-  // forgets the device right after it, so the new one is destroyed here or never.
+  // not define a view of it. Of this list a part is no answer, though `read_list` takes it for one:
+  // an acquire may give the index of an image that was left out, and `image` and `view` would be
+  // read past their ends. So the call's own result is kept, where VK_INCOMPLETE is a refusal, and
+  // the count to hold the list to. The old chain is gone by here, so a refusal leaves none, and
+  // `create` forgets the device right after it, so the new one is destroyed here or never.
   Vector<VkImage> raw;
-  const VkResult images_read = detail::read_list(raw, [&](u32* room, VkImage* entries) {
-    return vkGetSwapchainImagesKHR(h.device, swapchain_, room, entries);
+  u32 chain_images = 0;
+  VkResult images_read = VK_SUCCESS;
+  detail::read_list(raw, [&](u32* room, VkImage* entries) {
+    images_read = vkGetSwapchainImagesKHR(h.device, swapchain_, room, entries);
+    if (entries == nullptr) chain_images = *room;
+    return images_read;
   });
-  if (images_read != VK_SUCCESS || raw.empty()) {
-    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: its images could not be listed",
+  if (images_read != VK_SUCCESS || raw.empty() || raw.size() < chain_images) {
+    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: its images could not all be listed",
+                     log::field("call", "vkGetSwapchainImagesKHR"),
                      log::field("result", result_name(images_read)),
-                     log::field("images", raw.size()));
-    if (images_read != VK_SUCCESS) {
-      set_error(error, "vkGetSwapchainImagesKHR", images_read);
-    } else if (error != nullptr) {
-      *error = "Swapchain: vkGetSwapchainImagesKHR lists no images";
+                     log::field("listed", raw.size()), log::field("images", chain_images));
+    if (error != nullptr) {
+      *error = "Swapchain: vkGetSwapchainImagesKHR listed " + std::to_string(raw.size()) +
+               " of the chain's " + std::to_string(chain_images) +
+               " images: " + result_name(images_read);
     }
     destroy_chain();
     return false;
