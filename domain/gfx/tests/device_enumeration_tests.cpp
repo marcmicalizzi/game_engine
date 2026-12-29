@@ -5,7 +5,7 @@
 // each of the four list calls one `Device::create` makes, two for `enumerate_adapters` on an
 // instance of its own and two on the device's. The made-up device offers nothing, so a creation
 // that found it ends at the requirements table, before the GPU lock and before `vkCreateDevice`.
-// The error lines under `gfx.device` that these cases raise are theirs and expected.
+// The error lines these cases raise go to a ring of their own, which counts them.
 
 #include <core/base/types.h>
 #include <core/log/log.h>
@@ -220,11 +220,12 @@ class DriverScope {
 };
 
 // The loader library is asked for once a process and before anything else, so these cases need it
-// to be there, with or without a driver behind it.
+// to be there, with or without a driver behind it. Without it a case is a skip, in the words this
+// suite's skips are counted by (raster_path.h).
 bool loader_missing() {
   std::string why;
   if (gfx::vulkan_available(&why)) return false;
-  MESSAGE("nothing was checked: " << why);
+  MESSAGE("skipped: nothing was checked: " << why);
   return true;
 }
 
