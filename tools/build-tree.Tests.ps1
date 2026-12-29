@@ -17,7 +17,8 @@
   And what the same two commands write down (roadmap T401; docs/ci/run-records.md): the edge lines,
   the compiler cache's line and the test ledger, over tools/lib/RunRecord.psm1 and through the same
   copied dev.ps1, with a stand-in `ctest` and `ccache` beside the `cmake`. Here because this is the
-  CTest test that runs dev.ps1 against stand-ins.
+  CTest test that runs dev.ps1 against stand-ins; and so is `test -Case` (roadmap T524;
+  docs/ci/one-case.md), over tools/lib/TestCase.psm1 and logs written here in CTest's form.
 
       pwsh tools/build-tree.Tests.ps1 [-KeepTemp]
 #>
@@ -29,6 +30,7 @@ Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/BuildTree.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/RunRecord.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/CompilerCache.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/TestCase.psm1') -Force
 
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
@@ -153,9 +155,18 @@ if ($args[0] -eq '--build' -and $env:STUB_CCACHE) {
 if ($args[0] -eq '--build' -and $env:STUB_BUILD_EXIT) { exit ([int]$env:STUB_BUILD_EXIT) }
 exit 0
 '@)
-  # The stand-in ctest prints a canned end of a run and exits as told. The stand-in ccache answers
-  # the three questions dev.ps1 asks one: its version, the machine's counters, a stats log's counts.
+  # The stand-in ctest prints a canned end of a run and exits as told; with STUB_CTEST_LOG it leaves
+  # that file's text as the preset's LastTest.log, and with STUB_CTEST_ASKED it writes there what it
+  # was given, the variable a named case goes by and then its arguments, a line each. The stand-in
+  # ccache answers the three questions dev.ps1 asks one: its version, the machine's counters, a stats
+  # log's counts.
   [IO.File]::WriteAllText((Join-Path $stub 'ctest.ps1'), @'
+if ($env:STUB_CTEST_ASKED) { [IO.File]::WriteAllLines($env:STUB_CTEST_ASKED, [string[]](@("$env:ENGINE_TEST_CASE") + $args)) }
+if ($env:STUB_CTEST_LOG) {
+  $dir = Join-Path (Get-Location).ProviderPath "build/$($args[1])/Testing/Temporary"
+  [void](New-Item -ItemType Directory -Force -Path $dir)
+  [IO.File]::WriteAllText((Join-Path $dir 'LastTest.log'), [IO.File]::ReadAllText($env:STUB_CTEST_LOG))
+}
 if ($env:STUB_CTEST_OUT) { Get-Content -LiteralPath $env:STUB_CTEST_OUT }
 exit ([int]"0$env:STUB_CTEST_EXIT")
 '@)
@@ -303,7 +314,7 @@ exit 1
   }
   function New-Run([object[]]$passes, [string]$filter = '', [bool]$affected = $false, $identity = $null) {
     [pscustomobject]@{ Began = $noon; Preset = 'msvc-debug'; Filter = $filter; Affected = $affected; Base = 'main'; Jobs = 3
-                       NoDriver = $true; SkipInvariantGpu = $false; Identity = $identity; Passes = $passes }
+                       NoDriver = $true; SkipInvariantGpu = $false; Case = ''; Cases = $null; Identity = $identity; Passes = $passes }
   }
   $known = [pscustomobject]@{ Commit = 'c0'; Tree = 't0'; Dirty = $true; BaseCommit = 'b0' }
   $green = @('100% tests passed, 0 tests failed out of 3')
@@ -311,10 +322,10 @@ exit 1
   Test-That 'the ledger line: one line, every field in its place, two passes added up' {
     $fields = ($text | ConvertFrom-Json).PSObject.Properties.Name -join ','
     $text -notmatch '[\r\n]' -and
-    $fields -eq 'began,ended,commit,tree,dirty,preset,select,filter,base,base_commit,jobs,no_driver,skip_invariant_gpu,result,passed,failed,skipped,seconds,failed_tests,logs' -and
+    $fields -eq 'began,ended,commit,tree,dirty,preset,select,filter,base,base_commit,jobs,no_driver,skip_invariant_gpu,case,cases,result,passed,failed,skipped,seconds,failed_tests,logs' -and
     $text -match '^\{"began":"2026-12-22T12:00:00[+-]\d\d:\d\d","ended":"2026-12-22T12:01:00[+-]\d\d:\d\d",' -and
     $text.Contains('"commit":"c0","tree":"t0","dirty":true,"preset":"msvc-debug","select":"affected","filter":null,"base":"main","base_commit":"b0","jobs":3,"no_driver":true,"skip_invariant_gpu":false,') -and
-    $text.EndsWith('"result":"failed","passed":8,"failed":1,"skipped":2,"seconds":30.5,"failed_tests":["renderer.3"],"logs":["LastTest-1.log","LastTest-2.log"]}')
+    $text.EndsWith('"case":null,"cases":null,"result":"failed","passed":8,"failed":1,"skipped":2,"seconds":30.5,"failed_tests":["renderer.3"],"logs":["LastTest-1.log","LastTest-2.log"]}')
   }
   Test-That 'its result: passed, skipped, empty, interrupted and not-run, the counts null where nothing was counted' {
     $line = { param($passes) ConvertTo-TestLedgerLine -Run (New-Run $passes 'gfx') -Ended $noon }
@@ -420,6 +431,90 @@ foreach ($i in 1..40) { Add-LedgerLine -Path $Path -Line ('{"who":' + $Who + ',"
   $r = Invoke-Dev 'test' $true $real 'mend' -Also @{ STUB_CTEST_OUT = $canned } -Then $inTheWay
   Test-That 'dev.ps1 test: a ledger that cannot be written is one line, and the green run stays green' {
     $r.Code -eq 0 -and ([regex]::Matches($r.Out, 'record: adding to the test ledger failed, and the run goes on: ')).Count -eq 1 -and $r.Out -match '3 passed, 0 failed, 0 skipped'
+  }
+
+  # --- one case alone (roadmap T524; docs/ci/one-case.md) ------------------------------------------
+  # The parts of tools/lib/TestCase.psm1 first, over logs written here in CTest's form.
+  Test-That 'a case''s name as one pattern: a comma and a backslash are ?, text outside ASCII is *, the rest as it was' {
+    (ConvertTo-TestCasePattern 'process: spawn, read a line, and collect') -ceq 'process: spawn? read a line? and collect' -and
+    (ConvertTo-TestCasePattern "guards: depth $([char]0x2014)$([char]0x2014) a\b") -ceq 'guards: depth * a?b' -and
+    (ConvertTo-TestCasePattern 'FlatMap: "x" (y) * $1 ?') -ceq 'FlatMap: "x" (y) * $1 ?'
+  }
+  Test-That 'an empty name, a blank one and one with a line''s end are refused, a plain one is not' {
+    (Get-TestCaseRefusal '') -match 'it is empty' -and (Get-TestCaseRefusal '  ') -match 'it is empty' -and
+    (Get-TestCaseRefusal "a`nb") -match 'control character' -and (Get-TestCaseRefusal 'FlatMap: empty') -ceq ''
+  }
+  function New-LogTest([string]$name, [string[]]$output) {
+    @("1/2 Testing: $name", "1/2 Test: $name", "Command: `"engine_${name}_tests`" `"--duration=true`"", 'Directory: /x', 'Output:',
+      '----------------------------------------------------------') + $output + @('<end of output>', 'Test time =   0.10 sec', '')
+  }
+  $caseLog = Join-Path $root 'last-test.log'
+  $begins = { param([int]$n, [string]$name) "engine-test: case $n begins: $name" }
+  $setLog = { param([string[]]$lines) [IO.File]::WriteAllLines($caseLog, $lines) }
+  $flat = 'FlatMap: empty map behaves'
+  & $setLog ((New-LogTest 'containers' @((& $begins 1 $flat), '[doctest] Status: SUCCESS!')) + (New-LogTest 'base' @('[doctest] Status: SUCCESS!')))
+  $one = Get-TestCaseVerdict -Log $caseLog -Pattern 'FlatMap*'
+  Test-That 'one case in one of two tests: the test and the case by name, the one that ran none, and the count' {
+    $one.Ok -and $one.Cases -eq 1 -and ($one.Lines -join '|') -ceq
+      "test-case: containers ran 1: $flat|test-case: ran none: base|test-case: 'FlatMap*' ran 1 case(s) in 1 of 2 test(s) started"
+  }
+  & $setLog ((New-LogTest 'containers' @((& $begins 1 'a'), (& $begins 2 'b'))) + (New-LogTest 'containers' @((& $begins 1 'a'), (& $begins 2 'b'))))
+  Test-That 'a test run twice in one log counts its cases once' {
+    $v = Get-TestCaseVerdict -Log $caseLog -Pattern '*'
+    $v.Cases -eq 2 -and $v.Lines[0] -ceq 'test-case: containers ran 2'
+  }
+  & $setLog (New-LogTest 'texture' @((& $begins 1 'a'), "[doctest] doctest ver$(& $begins 2 'b')", '==7==ERROR: AddressSanitizer: stack-use-after-scope'))
+  Test-That 'a process that ended inside its second case has run two, one of them said in the middle of a line' {
+    (Get-TestCaseVerdict -Log $caseLog -Pattern '*').Cases -eq 2
+  }
+  $noCase = (New-LogTest 'containers' @('[doctest] Status: SUCCESS!')) + (New-LogTest 'base' @('[doctest] Status: SUCCESS!'))
+  & $setLog $noCase
+  Test-That 'no case in the tests started, and no log at all, are each a failure that says which' {
+    $none = Get-TestCaseVerdict -Log $caseLog -Pattern 'x'
+    $lost = Get-TestCaseVerdict -Log (Join-Path $root 'no-such.log') -Pattern 'x'
+    $null_ = Get-TestCaseVerdict -Log $null -Pattern 'x'
+    -not $none.Ok -and $none.Cases -eq 0 -and $none.Lines[-1] -match 'ran no case in the 2 test\(s\) started, which is a failure' -and
+    -not $lost.Ok -and $lost.Lines[-1] -match 'no test that holds cases was selected' -and -not $null_.Ok
+  }
+  # And dev.ps1 itself: what ctest is asked, what the run says and how it ends.
+  $asked = Join-Path $root 'ctest-asked.txt'
+  $caseEnv = @{ STUB_CTEST_OUT = $canned; STUB_CTEST_LOG = $caseLog; STUB_CTEST_ASKED = $asked }
+  & $setLog ((New-LogTest 'containers' @((& $begins 1 $flat))) + (New-LogTest 'base' @('ok')))
+  $r = Invoke-Dev 'test' $true $real 'mend' -Also $caseEnv -More @('-Filter', '^(containers|base)$', '-Case', 'FlatMap: empty, map')
+  $given = @(Get-Content -LiteralPath $asked)
+  Test-That 'dev.ps1 test -Case: the pattern goes by the variable, and the selection keeps to the tests that run cases' {
+    $given[0] -ceq 'FlatMap: empty? map' -and
+    ($given[1..($given.Count - 1)] -join '|') -ceq "--preset|$preset|-R|^(containers|base)`$|-L|^unit`$|-LE|^(frame_loop|generators)`$"
+  }
+  Test-That 'dev.ps1 test -Case: green with the count said, a log and a ledger line that say a case was named' {
+    $r.Code -eq 0 -and $r.Out.Contains("test-case: 'FlatMap: empty? map' ran 1 case(s) in 1 of 2 test(s) started") -and
+    $r.Ledger.Count -eq 1 -and $r.Ledger[0].Contains('"case":"FlatMap: empty? map","cases":1,"result":"passed",') -and
+    $r.Ledger[0] -match '"logs":\["LastTest-\d{8}-\d{6}-filter-case\.log"\]'
+  }
+  & $setLog $noCase
+  $r = Invoke-Dev 'test' $true $real 'mend' -Also $caseEnv -More @('-Filter', 'containers', '-Case', 'nothing of this name')
+  Test-That 'dev.ps1 test -Case: tests that passed without running the case are a failed run, empty in the ledger' {
+    $r.Code -eq 1 -and $r.Out -match "no case ran: -Case 'nothing of this name'" -and $r.Out -match 'ran none: containers, base' -and
+    $r.Ledger[0].Contains('"cases":0,"result":"empty",')
+  }
+  & $setLog (New-LogTest 'containers' @((& $begins 1 $flat)))
+  $r = Invoke-Dev 'test' $true $real 'mend' -Also ($caseEnv + @{ STUB_CTEST_EXIT = '8' }) -More @('-Filter', 'containers', '-Case', $flat)
+  Test-That 'dev.ps1 test -Case: a case that fails is the tests'' failure, with the count said first' {
+    $r.Code -eq 1 -and $r.Out -match "(?s)ran 1 case\(s\).*tests failed \(8\)" -and $r.Ledger[0].Contains('"cases":1,"result":"failed",')
+  }
+  $r = Invoke-Dev 'test' $true $real 'mend' -Also ($caseEnv + @{ ENGINE_TEST_CASE = 'left behind' }) -More @('-Filter', 'containers')
+  $given = @(Get-Content -LiteralPath $asked)
+  Test-That 'dev.ps1 test with no -Case: a pattern left in the session is not handed on, and nothing is asked of the cases' {
+    $r.Code -eq 0 -and $given[0] -ceq '' -and ($given -join '|') -ceq "|--preset|$preset|-R|containers" -and
+    $r.Out -notmatch 'test-case: ' -and $r.Ledger[0].Contains('"case":null,"cases":null,"result":"passed",')
+  }
+  Test-That 'dev.ps1 refuses -Case with a blank name, on a command that is no test run, and with -SkipInvariantGpu, before it builds' {
+    $blank = Invoke-Dev 'test' $true $real 'mend' -Also $caseEnv -More @('-Case', ' ')
+    $build = Invoke-Dev 'build' $true $real 'mend' -Also $caseEnv -More @('-Case', 'x')
+    $gate = Invoke-Dev 'test' $true $real 'mend' -Also $caseEnv -More @('-Case', 'x', '-SkipInvariantGpu')
+    $blank.Code -eq 1 -and $blank.Kinds -eq '' -and $blank.Out -match "-Case is a doctest case's whole name" -and
+    $build.Code -eq 1 -and $build.Kinds -eq '' -and $build.Out -match "-Case is a test run's" -and
+    $gate.Code -eq 1 -and $gate.Kinds -eq '' -and $gate.Out -match '-Case runs one case, and -SkipInvariantGpu'
   }
 
   # The cache on, which is Windows only (Get-CcachePlan): the scratch root made a repository, so

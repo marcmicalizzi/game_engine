@@ -99,8 +99,9 @@ function ConvertTo-TestLedgerLine {
   .SYNOPSIS
     One `tools/dev.ps1 test` as one line of JSON (docs/ci/run-records.md has the fields).
   .PARAMETER Run
-    Began, Preset, Filter, Affected, Base, Jobs, NoDriver, SkipInvariantGpu, Identity
-    (Get-TreeIdentity's, or $null) and Passes: one entry for each ctest begun, with Seconds, Exit
+    Began, Preset, Filter, Affected, Base, Jobs, NoDriver, SkipInvariantGpu, Case (-Case's pattern, or
+    empty), Cases (how many it ran; $null until they are counted), Identity (Get-TreeIdentity's, or
+    $null) and Passes: one entry for each ctest begun, with Seconds, Exit
     ($null while it runs), Summary (ConvertFrom-CTestSummary's) and Log (a file name, or empty).
   #>
   param([Parameter(Mandatory)][object]$Run, [Parameter(Mandatory)][datetime]$Ended)
@@ -122,7 +123,7 @@ function ConvertTo-TestLedgerLine {
     elseif (@($ended_ | Where-Object { $_.Exit -ne 0 }).Count -gt 0) { 'failed' }
     elseif ($ended_.Count -lt $passes.Count) { 'interrupted' }
     elseif ($skipped -gt 0) { 'skipped' }
-    elseif ($known -and $passed -eq 0) { 'empty' }
+    elseif (($known -and $passed -eq 0) -or ($Run.Case -and 0 -eq $Run.Cases)) { 'empty' }
     else { 'passed' }
   $seconds = 0.0
   foreach ($p in $ended_) { $seconds += $p.Seconds }
@@ -143,6 +144,8 @@ function ConvertTo-TestLedgerLine {
     jobs = [int]$Run.Jobs
     no_driver = [bool]$Run.NoDriver
     skip_invariant_gpu = [bool]$Run.SkipInvariantGpu
+    case = $(if ($Run.Case) { "$($Run.Case)" } else { $null })
+    cases = $Run.Cases
     result = $result
     passed = $passed
     failed = $failed

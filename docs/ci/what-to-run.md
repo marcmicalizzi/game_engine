@@ -1158,6 +1158,10 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
 
+### One case alone
+
+`tools/dev.ps1 test -Filter '<regex>' -Case '<name>'` runs one doctest case of the tests the filter names, through CTest, and fails when no case ran (T524). It is for a case behind a sanitizer's first report, which ends the process before the later cases, and for a mend taken out to see one case of several fail; never for a change's own test run. The name is the whole name, `*` and `?` its wildcards, and a comma is handed on as `?`. What is started, how the name reaches the case and what the printed count means: [one case alone](one-case.md).
+
 ### Parts dealt by cost
 
 `engine_module_tests(... PARTS <n>)` and `engine_app(... E2E_PARTS <n>)` register an executable
