@@ -3571,11 +3571,12 @@ reading each view's own `ResolveParams`):
   off). The pixel is decoded and reconstructed as the resolve does it, its cell found at its level
   **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it —
   the shadow rays' own query (`shadow_ray_blocked`, the same masks, micromaps, opaque proxy and
-  caster bit, offset by the same `ray_offset`). A ray that escapes carries `sky_environment` along its direction — the
-  sky-view table above the horizon, so the air's Rayleigh blue reaches the shade through the cache,
-  and the ground the sky's frame lights below it, which is what the reference tracer's escaped rays
-  carry — and one that hits carries nothing (stage 1a: the sky's visibility). The ratio is added in
-  integers to both cells' sums. **One pass touches and traces** because a trace pass over a list of
+  caster bit, offset by the same `ray_offset`). A ray that escapes carries `sky_environment` along
+  its direction — the sky-view table above the horizon, so the air's Rayleigh blue reaches the shade
+  through the cache, and the ground the sky's frame lights below it, which is what the reference
+  tracer's escaped rays carry — and one that hits carries nothing (stage 1a: the sky's visibility).
+  The ratio is added in integers to both cells' sums. **One pass touches and traces** because a
+  trace pass over a list of
   the frame's touched cells would trace from whichever pixel won each cell's slot in the list — the
   order threads reach an atomic — and the picture would depend on it; integer sums of every sampled
   pixel's ray are the same in any order, and `gi cache: a scene moved by whole cells draws the same
