@@ -149,15 +149,34 @@ struct PlacementTiles::Entry {
   }
 };
 
+// **A stand** (W453; world.md, "Builds off the frame's thread"): the surface at one time, and the
+// description it is made from. A `TerrainSampler` keeps the address of its description (terrain.h),
+// so the two are one object, the description declared first: the sampler is made over the member
+// and goes before it. Never copied nor moved, since the sampler holds the address of its own
+// owner's member; it changes hands by its pointer.
+struct PlacementTiles::Stand {
+  explicit Stand(renderer::TerrainDesc at) : desc(std::move(at)), sampler(desc) {}
+  Stand(const Stand&) = delete;
+  Stand& operator=(const Stand&) = delete;
+  Stand(Stand&&) = delete;
+  Stand& operator=(Stand&&) = delete;
+  const renderer::TerrainDesc desc;
+  const renderer::TerrainSampler sampler;
+};
+
 PlacementTiles::PlacementTiles() = default;
 PlacementTiles::~PlacementTiles() {
   // A job still building reads the entries this lets go.
   if (job_ != nullptr && job_->in_flight) build_jobs_->wait(job_->counter);
 }
 
+const renderer::TerrainSampler* PlacementTiles::stand_sampler() const noexcept {
+  return stand_ != nullptr ? &stand_->sampler : nullptr;
+}
+
 scene_gen::Context PlacementTiles::context_for(const Entry& entry, u8 ring,
                                                bool scene_ground) const noexcept {
-  return context_in(entry, ring, scene_ground ? nullptr : stand_.get(),
+  return context_in(entry, ring, scene_ground ? nullptr : stand_sampler(),
                     std::span<const scene_gen::Footprint>(earlier_.data(), earlier_.size()));
 }
 
@@ -884,7 +903,7 @@ bool PlacementTiles::build(TileCoord tile, u8 ring, TileBlock& out, u32 entries,
   // With room for a tile's meshes, what the tile draws now is kept while the build waits for its
   // own (`stage`); without, the build replaces it in place, as it always did.
   if (meshes_.enabled()) stage(out);
-  bool ok = generate(tile, ring, entries, false, stand_.get(), earlier_, out.instances, out.tags,
+  bool ok = generate(tile, ring, entries, false, stand_sampler(), earlier_, out.instances, out.tags,
                      out.forms, inline_);
   inline_.stood = stand_time_;
   ok = install(out, inline_) && ok;
@@ -948,9 +967,9 @@ u32 PlacementTiles::restand(f64 surface_time_s, u32 budget) {
     renderer::TerrainDesc at = scene_->terrain;
     at.time_s = surface_time_s;
     // A job in flight stands its tiles on the surface it was given, kept until it is collected.
-    if (job_ != nullptr && job_->in_flight && stand_ != nullptr && job_->stand == stand_.get())
+    if (job_ != nullptr && job_->in_flight && stand_ != nullptr && job_->stand == stand_sampler())
       job_stand_ = std::move(stand_);
-    stand_ = std::make_unique<renderer::TerrainSampler>(at);
+    stand_ = std::make_unique<Stand>(std::move(at));
     stand_time_ = surface_time_s;
   }
   // Built here, a job's tiles first: it asks the same entries (and may let a tile go).
@@ -1735,7 +1754,7 @@ void PlacementTiles::start_job() {
     slot.serial = block.serial;
   }
   job.count = count;
-  job.stand = stand_.get();
+  job.stand = stand_sampler();
   job.stood = stand_time_;
   job.in_flight = true;
   job.counter.add(1);

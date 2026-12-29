@@ -421,6 +421,12 @@ class PlacementTiles {
   // on the sand where it now is, and the tail is handed on. Returns how many were built.
   u32 restand(f64 surface_time_s, u32 budget);
   f64 stand_time() const noexcept { return stand_time_; }
+  // The surface at that time, with the description it was made from behind it
+  // (`TerrainSampler::desc`): null until a `restand` moves off the scene's own time. It lives until
+  // the `restand` that replaces it or, when a job in flight stands its tiles on it, until that job
+  // is collected; `create` and the consumer's own end let it go too. The committing thread's to
+  // call (W453).
+  const renderer::TerrainSampler* stand_sampler() const noexcept;
 
   // **The build budget** (W82; world.md, "The consumers"): with `budget` above zero, a tile that
   // activates — or moves to a ring that draws it differently — is not built in the event: it is
@@ -675,9 +681,11 @@ class PlacementTiles {
   u64 next_serial_ = 0;
   u64 commits_ = 0;  // admissions made: what a hold-off is counted in
   u64 mesh_commits_ = 0;  // R223: `admit_meshes` calls, what the band's bound is counted in
+  // A surface and the description its sampler reads, one object (W453; placement_tiles.cpp).
+  struct Stand;
   // The surface a job in flight stands its tiles on, kept until the job is collected when
   // `restand` moves on (`stand_` is the newest).
-  std::unique_ptr<renderer::TerrainSampler> job_stand_;
+  std::unique_ptr<Stand> job_stand_;
   // ---- the hand-off cells (G205; handoff_cells.cpp) ---------------------------------------------
   bool cells_on() const noexcept {
     return config_.handoff_cell_m > 0.0f && config_.handoff_to_m > 0.0f;
@@ -774,7 +782,7 @@ class PlacementTiles {
   Vector<f32> radius_of_;
   Vector<scene_gen::Footprint> earlier_;
   // The surface the tiles stand on now, when the host's ground has moved on from the scene's time.
-  std::unique_ptr<renderer::TerrainSampler> stand_;
+  std::unique_ptr<Stand> stand_;
   f64 stand_time_ = 0.0;
   // The ground before its cuts, for a generator that plans them (`scene_gen::Context::uncut`).
   std::unique_ptr<renderer::UncutGround> uncut_;
