@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <limits>
+#include <string>
 
 using namespace engine;
 using namespace engine::npc;
@@ -29,7 +30,7 @@ TEST_CASE("npc routine: every shipped table can be run") {
     CAPTURE(table.name);
     CHECK(static_cast<u32>(table.routine) == r);
     const char* error = nullptr;
-    CHECK_MESSAGE(valid_table(table, &error), (error != nullptr ? error : ""));
+    CHECK_MESSAGE(valid_table(table, &error), std::string(error != nullptr ? error : ""));
   }
 }
 
