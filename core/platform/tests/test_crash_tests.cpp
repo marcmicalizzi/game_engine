@@ -141,6 +141,30 @@ TEST_CASE("test crash: a case that aborts names itself and the call's stack") {
   CHECK(holds(line, "engine_platform_crash_probe"));
 }
 
+// The first fault goes on to a handler that never returns, and a second thread fails meanwhile
+// where the engine's first set answers: it waits, and then ends the process as that failure would
+// have. About ten seconds, which is the wait's bound; the probe's own limit is a minute, so a wait
+// with no bound is a red here and not a hang.
+TEST_CASE("test crash: a second thread's failure ends a run whose first fault does not") {
+#if ENGINE_FAULT_UNDER_SANITIZER
+  MESSAGE("not run: in a sanitizer build nothing of the engine's stands there to wait");
+#else
+  constexpr i32 k_ran_out_of_time = 98;
+#if ENGINE_PLATFORM_WINDOWS
+  constexpr i32 k_ended = static_cast<i32>(0xC0000409u);  // an invalid parameter's
+#else
+  constexpr i32 k_ended = -1;
+#endif
+  const std::string name = "fails on a second thread while the first stands still";
+  const Ended ended = run_case(name);
+  INFO("the probe's stderr: " << ended.stderr_text);
+  REQUIRE(ended.code != k_ran_out_of_time);
+  CHECK(ended.code == k_ended);
+  check_names_the_case(ended, name);
+  CHECK(holds(fault_line(ended), "writing 0x10 at engine_platform_crash_probe"));
+#endif
+}
+
 // The other half: a run that lives prints nothing of this, whatever faults were handled in it.
 TEST_CASE("test crash: a run that does not die prints no line of it") {
 #if ENGINE_PLATFORM_WINDOWS && !ENGINE_FAULT_UNDER_SANITIZER

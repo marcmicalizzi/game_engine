@@ -160,8 +160,13 @@ Text<256> g_second;  // the one line a second fault inside the hook writes
 // ---- a fault handed on, and the program's own line (crash.h, T526) ----
 std::atomic<const char*> g_note{nullptr};
 Text<1536> g_note_line;
-bool g_passes_on = false;         // the line's owner hands the fault on: written by it alone
-std::atomic<bool> g_told{false};  // and has written the whole line
+std::atomic<bool> g_passes_on{false};  // the line's owner hands the fault on
+std::atomic<bool> g_told{false};       // and has written the whole line
+// How long another thread's fault waits for a first one that is handed on. This file ends the
+// process after any other, but the handler that one went to may allocate and take locks, and the
+// thread that waits may be the one holding them. Past this the waiting thread ends the process with
+// its own fault's status. A first fault that is not handed on is waited for as long as it takes.
+constexpr u32 k_second_fault_wait_ms = 10'000;
 
 // Builds the program's own line, with `lead` before it; false when it has set none. `lead` ends a
 // line somebody else left open, so it goes before whichever of the two lines is first.
@@ -365,7 +370,7 @@ void put_thread() noexcept {
 }
 
 void put_exit(DWORD code) noexcept {
-  if (g_passes_on) {
+  if (g_passes_on.load(std::memory_order_acquire)) {
     g_line.put("; passed on");
     return;
   }
@@ -450,8 +455,9 @@ u64 stack_room() noexcept {
 }
 
 // Claims the line for this thread. A second thread that faults meanwhile waits for the first to
-// end the process; a fault inside the handler itself ends it at once with the first code, and one
-// inside the host's hook with the crashed code.
+// end the process (and ends it itself after a while when the first was handed on, T526); a fault
+// inside the handler itself ends it at once with the first code, and one inside the host's hook
+// with the crashed code.
 void claim(DWORD code) noexcept {
   const DWORD self = ::GetCurrentThreadId();
   if (self == g_hook_thread_id.load(std::memory_order_acquire) &&
@@ -460,25 +466,33 @@ void claim(DWORD code) noexcept {
   DWORD expected = 0;
   if (!g_owner.compare_exchange_strong(expected, self)) {
     if (expected == self) ::TerminateProcess(::GetCurrentProcess(), g_code);
-    for (;;)
-      ::Sleep(INFINITE);
+    for (;;) {
+      ::Sleep(k_second_fault_wait_ms);
+      if (g_passes_on.load(std::memory_order_acquire))
+        ::TerminateProcess(::GetCurrentProcess(), code);
+    }
   }
   g_code = hook_armed() ? static_cast<DWORD>(k_exit_crashed) : code;
 }
 
 // The same for a fault that is handed on: whether this thread writes the line. Not twice, so a
 // fault inside the handler, or in what the next handler does, goes straight on. Another thread's
-// waits for the first line to be whole, because the handler it goes on to may end the process.
+// waits for the first line to be whole, because the handler it goes on to may end the process; a
+// line that is not whole after `k_second_fault_wait_ms` never will be, and the process ends here.
 bool claim_to_pass_on(DWORD code) noexcept {
   const DWORD self = ::GetCurrentThreadId();
   DWORD expected = 0;
   if (g_owner.compare_exchange_strong(expected, self)) {
     g_code = code;
-    g_passes_on = true;
+    g_passes_on.store(true, std::memory_order_release);
     return true;
   }
-  while (expected != self && !g_told.load(std::memory_order_acquire))
+  const ULONGLONG start = ::GetTickCount64();
+  while (expected != self && !g_told.load(std::memory_order_acquire)) {
+    if (::GetTickCount64() - start >= k_second_fault_wait_ms)
+      ::TerminateProcess(::GetCurrentProcess(), code);
     ::Sleep(1);
+  }
   return false;
 }
 
@@ -1100,7 +1114,7 @@ ENGINE_NO_INLINE void describe_signal(int sig, const siginfo_t* info, const void
   g_info.main_thread = self == ::getpid();
   g_line.put("; signal ");
   g_line.dec(static_cast<u64>(sig));
-  if (g_passes_on) {
+  if (g_passes_on.load(std::memory_order_acquire)) {
     g_line.put(", passed on");
   } else if (hook_armed()) {
     g_line.put(", exit code ");
@@ -1156,8 +1170,16 @@ void on_signal(int sig, siginfo_t* info, void* context) {
       default_action(sig);
       return;
     }
-    for (;;)
-      ::pause();  // the first fault's thread is ending the process
+    // The first fault's thread is ending the process: waited for, but not for ever once that fault
+    // was handed on (T526).
+    const i64 start = monotonic_ms();
+    while (!g_passes_on.load(std::memory_order_acquire) ||
+           monotonic_ms() - start < k_second_fault_wait_ms) {
+      const timespec nap{1, 0};
+      (void)::nanosleep(&nap, nullptr);
+    }
+    default_action(sig);
+    return;
   }
   describe_signal(sig, info, context, self);
   for (u32 s = 0; s < g_pc_count; ++s)
@@ -1180,19 +1202,25 @@ constexpr u32 k_signal_count = sizeof(k_signals) / sizeof(k_signals[0]);
 struct sigaction g_next[k_signal_count];  // what stood there before `on_signal_first`, by k_signals
 
 // The same claim for a fault that is handed on: whether this thread writes the line. Not twice, so
-// a second fault on it goes straight on. Another thread's waits for the first line to be whole,
-// because the handler it goes on to may end the process.
+// a second fault on it goes straight on.
 bool claim_to_pass_on(pid_t self) noexcept {
   pid_t expected = 0;
-  if (g_owner.compare_exchange_strong(expected, self)) {
-    g_passes_on = true;
-    return true;
-  }
-  while (expected != self && !g_told.load(std::memory_order_acquire)) {
+  if (!g_owner.compare_exchange_strong(expected, self)) return false;
+  g_passes_on.store(true, std::memory_order_release);
+  return true;
+}
+
+// Another thread's fault waits for the first line to be whole, because the handler it goes on to
+// may end the process. False for a line that is not whole after `k_second_fault_wait_ms`: it never
+// will be, and the process is this thread's to end.
+bool wait_until_told() noexcept {
+  const i64 start = monotonic_ms();
+  while (!g_told.load(std::memory_order_acquire)) {
+    if (monotonic_ms() - start >= k_second_fault_wait_ms) return false;
     const timespec nap{0, 1'000'000};
     (void)::nanosleep(&nap, nullptr);
   }
-  return false;
+  return true;
 }
 
 void on_signal_first(int sig, siginfo_t* info, void* context) {
@@ -1200,6 +1228,9 @@ void on_signal_first(int sig, siginfo_t* info, void* context) {
   if (claim_to_pass_on(self)) {
     describe_signal(sig, info, context, self);
     g_told.store(true, std::memory_order_release);
+  } else if (g_owner.load(std::memory_order_acquire) != self && !wait_until_told()) {
+    default_action(sig);
+    return;
   }
   for (u32 i = 0; i < k_signal_count; ++i) {
     if (k_signals[i] != sig) continue;

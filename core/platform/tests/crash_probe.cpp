@@ -8,10 +8,13 @@
 
 #include <core/base/macros.h>
 #include <core/base/types.h>
+#include <core/platform/crash.h>
 #include <core/platform/thread.h>
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <thread>
 
@@ -20,7 +23,9 @@
 #define NOMINMAX
 #include <windows.h>
 #else
+#include <signal.h>
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 using namespace engine;
@@ -39,6 +44,52 @@ void leave_no_core() {
   (void)::setrlimit(RLIMIT_CORE, &no_core);
 #endif
 }
+
+// The probe's own time limit, for a case that would otherwise stand for ever if what it is about
+// did not work: a minute, then a status nothing else here ends with (test_crash_tests.cpp's
+// `k_ran_out_of_time`), and nothing of a broken process asked for on the way.
+void end_this_run_in_a_minute() {
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(60));
+#if defined(_WIN32)
+    ::TerminateProcess(::GetCurrentProcess(), 98);
+#else
+    ::_exit(98);
+#endif
+  }).detach();
+}
+
+// A framework's handler that stands still, as one would that waits for a lock.
+std::atomic<bool> g_standing_still{false};
+
+#if defined(_WIN32)
+LONG WINAPI stands_still(EXCEPTION_POINTERS*) {
+  g_standing_still.store(true);
+  for (;;)
+    ::Sleep(1000);
+}
+
+void stand_still_on_a_fault() { (void)::SetUnhandledExceptionFilter(stands_still); }
+
+// A failure that doctest takes no handler for, so that the engine's first set answers it.
+void fail_past_the_framework() { ::_invalid_parameter_noinfo(); }
+#else
+void stands_still(int) {
+  g_standing_still.store(true);
+  for (;;)
+    (void)::pause();
+}
+
+void stand_still_on_a_fault() {
+  struct sigaction still{};
+  still.sa_handler = stands_still;
+  still.sa_flags = SA_ONSTACK;
+  sigemptyset(&still.sa_mask);
+  (void)::sigaction(SIGSEGV, &still, nullptr);
+}
+
+void fail_past_the_framework() { (void)::raise(SIGBUS); }
+#endif
 
 }  // namespace
 
@@ -66,6 +117,22 @@ TEST_CASE("writes through a bad pointer on a thread") {
 TEST_CASE("aborts") {
   leave_no_core();
   std::abort();
+}
+
+// The first fault is handed on to a handler that never ends the process, and a second thread fails
+// after it.
+TEST_CASE("fails on a second thread while the first stands still") {
+  leave_no_core();
+  end_this_run_in_a_minute();
+  stand_still_on_a_fault();
+  REQUIRE(platform::report_faults_before_others());
+  std::thread second([] {
+    while (!g_standing_still.load())
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    fail_past_the_framework();
+  });
+  fault_write();
+  second.join();
 }
 
 #if defined(_WIN32)
