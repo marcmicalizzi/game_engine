@@ -155,6 +155,11 @@ void summarize_stats(const Stats& stats, scene::FlythroughSummary& out);
 // the images that shared another mesh's upload, and the bytes uploaded and saved
 // (docs/subsystems/renderer.md, "One upload per distinct image").
 void summarize_textures(const GpuScene& scene, scene::FlythroughTextures& out);
+// What the scene's geometry holds, streamed or whole, into the summary's `geometry` block (W202;
+// docs/subsystems/renderer.md, "What a streamed scene holds, counted"). Called once, after the run:
+// it walks the scene's clusters and pages and reads buffer sizes, so no frame does anything for it.
+void summarize_geometry(const GpuScene& scene, const GeometryStreamer& streamer,
+                        scene::FlythroughGeometry& out);
 
 // One submission of a flight, as the hook before it sees it (`FlightOptions::before_frame`).
 struct FlightStep {

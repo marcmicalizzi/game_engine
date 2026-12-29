@@ -447,8 +447,11 @@ struct FrameStats {
   u32 table_pairs = 0;
   u32 hole_pairs = 0;
   f64 gpu_pair_expand = 0.0;
-  // A moving terrain's fields (docs/subsystems/renderer.md, "The dunes in time-lapse"): the bytes
-  // of evaluated heights this frame copied onto the device; `gpu_terrain_upload` is the copy.
+  // The bytes this frame copied onto the device for the ground and what comes and goes: a moving
+  // terrain's evaluated heights (docs/subsystems/renderer.md, "The dunes in time-lapse"), a tile's
+  // or an admitted mesh's streams and textures, and of a mesh the room slid (R222) its patched
+  // descriptors, not the streams, which the device copies to itself. `gpu_terrain_upload` times
+  // all of them.
   u64 terrain_upload_bytes = 0;
   // What the frame passes reported (`Stats::visibility_m`), negative for none.
   f32 visibility_m = -1.0f;
@@ -759,7 +762,7 @@ struct Stats {
   // pass it feeds, so E25's "9.4 µs plus 0.9 µs per 1,000 visible clusters" is about the pool pass
   // alone; the cascaded maps' filtering is in `resolve`, where it runs.
   ENGINE_RENDERER_PASS_BUCKETS(ENGINE_RENDERER_PASS_FIELD)
-  // A moving terrain's field uploads' bytes, summed (`gpu_terrain_upload` is their time).
+  // `FrameStats::terrain_upload_bytes`, summed over the frames (`gpu_terrain_upload` is the time).
   u64 terrain_upload_bytes = 0;
   SkyStats sky;
   // The eye's adaptation (exposure.h): what the frame last recorded in this slot reached, read when
@@ -1103,6 +1106,7 @@ class SceneRenderer {
   // The geometry residency this renderer drives; inactive for a scene uploaded whole. A caller
   // that wants to measure convergence from cold calls `reset_residency()` on it.
   GeometryStreamer& streamer() noexcept { return streamer_; }
+  const GeometryStreamer& streamer() const noexcept { return streamer_; }
   gfx::ShaderLibrary& shaders() noexcept { return shaders_; }
   // The renderer's own color target; null when it was created without one.
   const gfx::ImageResource& color_target() const noexcept { return color_; }
@@ -1162,6 +1166,10 @@ class SceneRenderer {
   // names it any more. Refused inside a frame.
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
+  // **A run of free clusters for a mesh the room refused** (R222; renderer.md, "The arena
+  // compacts"; `MeshMover::make_run`): `none` inside a frame, and always with
+  // `renderer.meshes.compact_clusters` off, where the question only counts the refusal.
+  MeshRun make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters, u64 reserved_materials);
   // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
   // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on (the default since
   // batch 100), read at the load, a

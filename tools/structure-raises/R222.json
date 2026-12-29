@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R222",
+  "reason": "the mesh room's mover in the scene's header and source (its owner, its five calls), and the two pages' paragraphs on what a move is and when it is asked for; the timer paragraph's figures with the room's two more zones; what the gather declares to the render graph and why the write is last",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 5,
+    "renderer.gpu_scene_h.lines": 7,
+    "page:docs/subsystems/renderer.md": 4879,
+    "page:docs/subsystems/world.md": 1413
+  }
+}

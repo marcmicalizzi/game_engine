@@ -77,6 +77,8 @@ class PageSource {
   virtual u64 bytes_read() const noexcept = 0;
   virtual u64 reads() const noexcept = 0;
   virtual u64 released_bytes() const noexcept = 0;
+  // The host memory the source's own load buffers hold (W202); a source that says nothing is zero.
+  virtual u64 host_bytes() const noexcept { return 0; }
 };
 
 class FilePageSource final : public PageSource {
@@ -120,6 +122,7 @@ class FilePageSource final : public PageSource {
   // What the merged host streams cost, which is what releasing them saves.
   u64 released_bytes() const noexcept override { return released_bytes_; }
   void set_released_bytes(u64 bytes) noexcept { released_bytes_ = bytes; }
+  u64 host_bytes() const noexcept override { return buffers_.capacity(); }
 
  private:
   // One mesh's container, and the bases that turn a merged page's ranges back into the file's own.

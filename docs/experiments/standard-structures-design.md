@@ -201,7 +201,7 @@ The degradation sentence of `ray_tracing_degradation` changes when the first sta
 
 The pairs drawn are what tells whether one level an instance is affordable. When captures of the two paths are compared with the bounce on, `renderer.gi.cache_mib=1024` and `renderer.gi.young_rays=false` are set until R500 is done; timings are not affected. If the path is far too slow even here, that goes back to the owner, as the row says. The speed on another maker's card is R64's.
 
-**The frame timer.** The level dispatch is one zone a frame whatever the views, so the sum in `scene_renderer.cpp` ("The room the timer has for a frame's zones", T448) grows by one in the commit that adds it. R446's fill and build are two more, in theirs.
+**The frame timer.** The level dispatch is one zone a frame whatever the views, so the sum in `timer_room.h` ("The room the timer has for a frame's zones", T448) grows by one in the commit that adds it. R446's fill and build are two more, in theirs.
 
 ## 9. The stages
 

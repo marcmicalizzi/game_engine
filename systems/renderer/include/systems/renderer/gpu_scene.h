@@ -47,6 +47,7 @@
 #include <systems/renderer/flora_water.h>
 #include <systems/renderer/frame_places.h>
 #include <systems/renderer/frame_transfer.h>
+#include <systems/renderer/mesh_moves.h>
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/morph_bound.h>
 #include <systems/renderer/pair_account.h>
@@ -1687,12 +1688,15 @@ class GpuScene {
     u64 payload_bytes = 0;  // what they actually hold
     u64 admitted = 0;       // over the run
     u64 retired = 0;
-    u64 staged_bytes = 0;  // copied onto the device by admissions, over the run
+    u64 staged_bytes = 0;  // copied onto the device by admissions and slides (R222), over the run
   };
   MeshUse mesh_use() const noexcept;
   // Room now for a mesh (a slot is the caller's) beside others' reservations of the free total.
   bool mesh_fits(u32 clusters, u32 materials, u64 reserved_clusters = 0,
                  u64 reserved_materials = 0) const noexcept;
+  // The refusals and the moves (R222; renderer.md, "The arena compacts"), and the mover: null, off.
+  const MeshMoveStats& mesh_moves() const noexcept { return mesh_moves_; }
+  const MeshMover* mesh_mover() const noexcept { return mesh_mover_.get(); }
   // How many material table entries a mesh takes: its materials and the default after them.
   static u32 mesh_materials(const PlacementMeshData& mesh) noexcept {
     return mesh.source.data.materials.size() + 1u;
@@ -2357,6 +2361,9 @@ class GpuScene {
   Vector<gfx::ResolveMaterial> admit_records_;  // its images' textures, its records, and the
   Vector<u8> admit_texels_;                     // decoded level a texture's means are taken from
   Vector<Range> free_mesh_clusters_, free_mesh_materials_;
+  friend struct MeshMover;  // R222: it slides the room's meshes (src/mesh_mover.h)
+  std::unique_ptr<MeshMover, MeshMoverDelete> mesh_mover_;
+  MeshMoveStats mesh_moves_;
   u32 mesh_part_base_ = 0;      // slot 0's place in `slot_parts_`
   u32 mesh_cluster_base_ = 0;   // the arena's first cluster
   u64 mesh_vertex_base_ = 0;    // the arenas' first vertex and triangle: cluster c of the arena

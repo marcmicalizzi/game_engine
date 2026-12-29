@@ -3943,6 +3943,46 @@ struct FlythroughTextures @version(4) {
   residency_worst_demote_ms: f64 = 0 @since(4)
 }
 
+/// What a scene's geometry holds, streamed in pages or uploaded whole (W202;
+/// docs/subsystems/renderer.md, "What a streamed scene holds, counted"), read off the buffers once,
+/// after the run. The **payload** is the five streams a page is made of: quantized positions,
+/// attributes, packed triangles and, for the ray tracing chain, float positions and 8-bit indices.
+struct FlythroughGeometry @version(1) {
+  /// Whether the payload is a page pool (`--stream`, and the settings did not refuse it).
+  streamed: bool = false
+  meshes: u32 = 0
+  /// The page table's pages, those pinned whatever the budget (one a mesh at least), and the pool's
+  /// slots with one slot's payload bytes, sized for the largest page. Zero for a scene not streamed.
+  pages: u32 = 0
+  pinned_pages: u32 = 0
+  slots: u32 = 0
+  slot_bytes: u64 = 0
+  /// Device bytes resident whatever streaming does: the cluster, LOD and mesh records.
+  table_bytes: u64 = 0
+  /// Device bytes of the payload's buffers: the whole streams, or the pool, full or not. A pool
+  /// whose load kept sward records (G313) has them behind its attributes, four bytes a slot's
+  /// vertex: they are in this and in `slot_bytes`, and in neither of the two figures below.
+  payload_bytes: u64 = 0
+  /// Of them, what the pages that held a slot at the run's end take, and what the same streams of
+  /// every cluster take uploaded whole. The first is the second for a scene not streamed.
+  payload_used_bytes: u64 = 0
+  payload_whole_bytes: u64 = 0
+  /// The arenas a world's tiles arrive into (the mesh room and the terrain's rings): not the load's
+  /// geometry, and within `table_bytes` and `payload_bytes` but for their material entries and,
+  /// where the mesh room compacts, the scratch its moves copy through.
+  arena_bytes: u64 = 0
+  /// The streaming's own device buffers: the page table, the per-cluster page and child ranges, the
+  /// residency words and the request buffers; and its host-visible staging ring and feedback.
+  page_table_bytes: u64 = 0
+  staging_bytes: u64 = 0
+  /// Host bytes: the cluster and LOD records, which stay; the streams pages are copied from, which
+  /// stay unless every page is read from its container (the vertex ids beside them are not one, and
+  /// are not counted); and the page source's load buffers.
+  host_table_bytes: u64 = 0
+  host_payload_bytes: u64 = 0
+  host_source_bytes: u64 = 0
+}
+
 /// How a windowed run presented (`engine-view --interactive --benchmark`, and a replay flown in
 /// the window with `--windowed`): the swapchain it got, the frames it kept in flight, the pacer,
 /// and where the frames' waits went. What a frame-time distribution has to be read against,
@@ -4278,7 +4318,10 @@ struct FlythroughTimer @version(1) {
 ///
 /// Version 30 (W430): `reach`, the clusters the census's frames drew, kept only as casters and hit
 /// with a ray, by mesh and by page.
-struct FlythroughSummary @version(30) @additive(24, 25, 26, 27, 28, 29, 30) {
+///
+/// Version 31 (W202): `geometry`, what the scene's geometry held, streamed or whole
+/// (`FlythroughGeometry`).
+struct FlythroughSummary @version(31) @additive(24, 25, 26, 27, 28, 29, 30, 31) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4449,4 +4492,7 @@ struct FlythroughSummary @version(30) @additive(24, 25, 26, 27, 28, 29, 30) {
   /// their bytes, over the walk, at the most in a frame, by mesh and by frame
   /// (`renderer::reach_summary`). Null with the tunable off.
   reach: json @since(30)
+  /// Version 31 (W202): what the scene's geometry held on the device and on the host at the run's
+  /// end, by kind (see `FlythroughGeometry`). Null in a summary written before the count.
+  geometry: FlythroughGeometry? = null @since(31)
 }

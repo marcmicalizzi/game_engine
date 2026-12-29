@@ -42,6 +42,7 @@
 #include <exposure_pass.h>
 #include <geometry_copies.h>
 #include <memory>
+#include <mesh_mover.h>
 #include <motion_pass.h>
 #include <reconstruction_pass.h>
 #include <renderer_log.h>
@@ -80,6 +81,7 @@
 #include <shape_import.h>
 #include <sun_alternate.h>
 #include <texture_feedback.h>
+#include <timer_room.h>
 #include <white_balance_pass.h>
 
 namespace engine::renderer {
@@ -1148,32 +1150,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     rt_memory_.arm(rt_memory_sample_tunable(), rt_memory_sample_frames_tunable(),
                    desc.frames_in_flight, scene.rt_held());  // R550
   }
-  // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
-  // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
-  // room is timed by nobody and counted in `FrameGpu::timer_zones_lost`. What holds this sum is
-  // `timer_capacity_tests.cpp`, which draws the fullest frame the module's tests can make and
-  // requires none lost. It was last counted by hand on 2026-11-18, before several of the passes
-  // that stand now. The terms:
-  // - 65, the first view and what a frame has once. 28 for the view: two cull passes, two hardware
-  //   draws, two Hi-Z builds, three pool passes and their three allocations, the software raster,
-  //   six acceleration structure zones, the trace, the resolve, and room to spare. 12 for the
-  //   shadow cascades: their cull and their index expansion, pool pass, allocation and depth
-  //   raster. 2 for a streamed world's table update, 4 for a sky's tables, view, air and sums, 8
-  //   for the frame passes (frame_pass.h: the medium's four, the exposure, the accumulation and the
-  //   hosts' own) and 1 for the encode after them, 6 for the cluster cache's passes and its build,
-  //   1 for the chain's cut past its capacity ("ranges drop"), 2 for the rain (W407: its map's copy
-  //   and its dispatches, one zone for every view), 1 spare. R173's instance passes (the mesh
-  //   bounds, two a cull pass, two with the cascades) were counted into the spare room.
-  // - 16 a further view: its own cull, raster, Hi-Z, pool, trace and resolve zones.
-  // - 4 for sampling over time's inputs, the motion pass and the pool's second write, once a run:
-  //   whether the load asked for them or not, since a game may switch them in play (R496).
-  // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
-  // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
-  // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
-  const u32 timer_zones = desc.timer_zones != 0
-                              ? desc.timer_zones
-                              : 65 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
-                                    (frame_zones_ ? gfx::k_resolve_classes * views : 0u);
+  // **The room the timer has for a frame's zones** (T448): the sum, its terms and why none of it is
+  // to spare are timer_room.h's. A row that adds a timed pass adds its zones there.
+  const u32 timer_zones =
+      desc.timer_zones != 0 ? desc.timer_zones : timer_room(views, frame_zones_);
   if (!frames_.create(device, desc.frames_in_flight, error) ||
       !timer_.create(device, desc.frames_in_flight, timer_zones, error)) {
     destroy();
@@ -2564,6 +2544,12 @@ bool SceneRenderer::retire_mesh(u32 mesh, std::string* error) {
   if (mesh >= first && mesh - first < held_.size()) held_[mesh - first] = HeldMesh{};  // R402
   scene_->retire_mesh(mesh);
   return true;
+}
+
+MeshRun SceneRenderer::make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters,
+                                     u64 reserved_materials) {
+  if (scene_ == nullptr || recording_) return MeshRun::none;
+  return MeshMover::make_run(*scene_, clusters, materials, reserved_clusters, reserved_materials);
 }
 
 // A tile's mesh's texture, in and out (texture.md, "Textures that arrive after the load"): the
@@ -4386,6 +4372,17 @@ void set_field_cut(gfx::CullParams& cull, bool on, u64 deform, u64 motion, u64 f
   cull.field_motion = cut ? motion : 0u;
 }
 
+// **The meshes the room moved** (R222; mesh_mover.h), in front of "terrain upload": with the
+// frame's handles of the buffers that pass writes, `Geometry` being `record_frame`'s own struct.
+template <class Geometry>
+void add_mesh_moves(gfx::RenderGraph& graph, const GpuScene& scene, const Geometry& tg,
+                    gfx::GpuTimer& timer) {
+  if (!MeshMover::handed_over(scene)) return;
+  const gfx::RgBuffer streams[] = {tg.clusters,  tg.lods,     tg.quantized, tg.attributes,
+                                   tg.triangles, tg.vertices, tg.indices8,  tg.cluster_materials};
+  add_mesh_move_passes(graph, scene, timer, std::span<const gfx::RgBuffer>(streams));
+}
+
 }  // namespace
 
 // R347's run-time word (`ResolveParams::light_cap_rays`' upper half, `gfx::hit_lamps_word`): the
@@ -6198,7 +6195,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // instance") — and every pass that reads one declares it (`read_scene`), so
   // the graph orders it after the copies. Every other frame declares nothing, as a scene read whole
   // never has.
-  const bool terrain_geometry = !terrain_frame_.geometry.empty();
+  const bool terrain_geometry = !terrain_frame_.geometry.empty() || MeshMover::handed_over(scene);
   const bool mesh_records = !records_.meshes.empty();
   struct TerrainGeometry {
     gfx::RgBuffer clusters, lods, quantized, attributes, triangles, meshes, vertices, indices8;
@@ -6597,8 +6594,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // to the frame context once this frame is recorded, and are freed when it is done.
   // The textures admitted since the last frame go in the same pass (`GpuScene::acquire_texture`):
   // images the graph never sees, their barriers recorded with their copies.
-  const bool terrain_images = !terrain_frame_.images.empty();
-  if (terrain_copies > 0 || terrain_geometry || terrain_images) {
+  add_mesh_moves(graph, scene, tg, timer);  // R222: an admission may land where one was
+  if (terrain_copies > 0 || terrain_geometry || !terrain_frame_.images.empty()) {
     graph.add_pass(
         "terrain upload", gfx::PassKind::Transfer,
         [&, terrain_copies, terrain_geometry](gfx::PassBuilder& b) {
@@ -7955,7 +7952,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             });
       };
       auto groups = [](u32 extent) { return (extent + 7) / 8; };
-      if (!sky_.tables_built()) {
+      if (!sky_.tables_built()) {  // a zone a table: `k_sky_load_table_zones` (timer_room.h)
         add_sky("sky transmittance", &sky_push, sky_.transmittance_pipeline,
                 groups(gfx::k_sky_transmittance_width), groups(gfx::k_sky_transmittance_height),
                 sb_sky.transmittance, {}, {}, {}, false);
