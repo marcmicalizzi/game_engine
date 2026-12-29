@@ -72,7 +72,7 @@ TEST_CASE("content_build: an import names the mesh whose groups came back empty"
     options.loose_islands = false;
     std::string message;
     u64 source_hash = 0;
-    REQUIRE_MESSAGE(content_build::source_hash_of(input, source_hash, &message), message);
+    REQUIRE_MESSAGE(content_build::source_hash_of(input, options, source_hash, &message), message);
     const u64 key = content_build::mesh_build_key(input, source_hash, options);
     content_build::BuildResult result;
     content_build::Diagnostic error;

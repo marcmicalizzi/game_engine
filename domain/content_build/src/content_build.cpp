@@ -502,7 +502,8 @@ bool build_generated(const std::string& input, const std::string& output,
 
 }  // namespace
 
-bool source_hash_of(const std::string& path, u64& out, std::string* message) {
+bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
+                    std::string* message) {
   if (assets::mesh_generator_of(path).empty()) return assets::source_mesh_hash(path, out, message);
   std::string why;
   const assets::MeshGeneratorDesc* generator = generator_for(path, why);
@@ -512,8 +513,10 @@ bool source_hash_of(const std::string& path, u64& out, std::string* message) {
     why = "cannot read " + path + ": " + std::string(io::status_name(status));
   if (generator != nullptr && status == io::Status::Ok) {
     const std::span<const u8> bytes(reinterpret_cast<const u8*>(text.data()), text.size());
-    // Identity only: a host's source hash needs no LOD options.
-    const GeneratorHosts hosts(path, geometry::ClusterLodOptions{}, 0, nullptr);
+    // Identity only: a host's source hash needs no LOD options. It does need the pack
+    // `build_generated` builds with, since a recipe that bakes a pack's image has that image's
+    // bytes in its hash, as has one grown over such a host (G363).
+    const GeneratorHosts hosts(path, geometry::ClusterLodOptions{}, 0, options.materials);
     if (assets::generated_source_hash(*generator, bytes, hosts.inputs(), out, why)) return true;
     why = path + ": " + why;
   }
@@ -1811,7 +1814,7 @@ void run_mesh_task(void* data) {
   const ManifestEntry& entry = *task.entry;
   u64 source_hash = 0;
   std::string message;
-  if (!source_hash_of(entry.source, source_hash, &message)) {
+  if (!source_hash_of(entry.source, entry.options, source_hash, &message)) {
     task.error.rule = "source.unreadable";
     task.error.message = message;
     task.state = TaskState::Failed;

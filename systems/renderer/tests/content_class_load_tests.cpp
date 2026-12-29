@@ -2303,7 +2303,7 @@ TEST_CASE("content classes at load: a generator that names no host and asks for 
   // The content build's hash refuses it.
   u64 hash = 0;
   std::string message;
-  CHECK_FALSE(content_build::source_hash_of(recipe, hash, &message));
+  CHECK_FALSE(content_build::source_hash_of(recipe, options, hash, &message));
   names_the_lie(message);
   // The load's mesh stage refuses it.
   Grid ivy;

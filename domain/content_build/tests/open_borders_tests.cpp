@@ -26,7 +26,8 @@ void import_module(const std::string& input, const std::string& output, bool hol
   content_build::MeshOptions options;
   options.hold_borders = hold_borders;
   std::string message;
-  REQUIRE_MESSAGE(content_build::source_hash_of(input, out.source_hash, &message), message);
+  REQUIRE_MESSAGE(content_build::source_hash_of(input, options, out.source_hash, &message),
+                  message);
   const u64 key = content_build::mesh_build_key(input, out.source_hash, options);
   jobs::JobSystem pool(content_build::job_config(workers));
   content_build::Diagnostic error;

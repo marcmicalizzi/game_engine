@@ -475,7 +475,7 @@ int build(const BuildCommandOptions& options_in) {
   // and it is written into the container so that a later build can tell it is still the answer.
   u64 source_hash = 0;
   std::string message;
-  if (!source_hash_of(options.input, source_hash, &message)) return failed(message);
+  if (!source_hash_of(options.input, options.mesh, source_hash, &message)) return failed(message);
   // Its sidecar's class is part of the key when there is one (C62), and one that cannot be read
   // refuses the source.
   SourceClasses classes;

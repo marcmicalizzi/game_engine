@@ -213,10 +213,10 @@ TEST_CASE("renderer: a cache entry a load writes records its source, and build-a
   REQUIRE_MESSAGE(!entry.empty(), "the load wrote no cache entry");
 
   // What engine-content would record for this file at its defaults.
+  const content_build::MeshOptions defaults;
   u64 source_hash = 0;
   std::string message;
-  REQUIRE_MESSAGE(content_build::source_hash_of(mesh, source_hash, &message), message);
-  const content_build::MeshOptions defaults;
+  REQUIRE_MESSAGE(content_build::source_hash_of(mesh, defaults, source_hash, &message), message);
   const u64 key = content_build::mesh_build_key(mesh, source_hash, defaults);
   CHECK(entry == geometry::cluster_cache_path(ddc, key));
   geometry::ClusterFileData written;

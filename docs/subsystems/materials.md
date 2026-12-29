@@ -206,6 +206,15 @@ with no pack keys exactly as before packs existed. The source hash stays the rec
 scene that names a mesh by its hash still finds it. A changed pack rebuilds every generated mesh,
 which costs a second each; keying per role would save that and is not worth its complexity yet.
 
+**The one exception is a recipe that bakes a pack's images** into its far cards (a conifer and the
+other species with an impostor chain, the wetland's plants): their bytes are in its source hash, so
+the hash is taken with the pack the mesh is then built with. `engine-content flora` and the
+renderer's load always did; `build`, `build-all` and engine-host's `content.build` do since G363
+(2026-12-29), and until then refused every such recipe wherever its role was in the pack, because
+the generator found another hash than the one they had taken with none
+([content_build](content_build.md)). Those three read the recipe's few pack images on every run, a
+run that finds the mesh up to date included.
+
 ### What the key does not notice
 
 The key covers the manifests' text and **never an image's bytes**, because reading them would cost
@@ -371,8 +380,9 @@ the file a recorded name is, under either of two roots, and a climbing one left 
 once per directory and none where there is none. **A moved pack end to end** is
 `apps/engine_content/tests/pack_place_tests.cpp`: two repositories of the test's own with one pack at
 two places, `build-all` by the second skipping what the first built and writing the same bytes, no
-file naming either. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
-`cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
+file naming either; and a small conifer that bakes that pack's needles, built by `build-all`, up to
+date the second time and given the same identity by `build` (G363). The solvers' own tests hold them
+to it ([flora](flora.md), [rocks](rocks.md)), `cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
 `flora_scene_tests.cpp` takes a palm with a pack through the renderer's cache into built textures,
 and `tools/materials-pack.Tests.ps1` (`tools.materials_pack`) runs the two scripts.
 
