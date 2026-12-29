@@ -1,6 +1,9 @@
 #include "geology.h"
 
+#include <domain/materials/materials.h>
 #include <domain/rocks/rocks.h>
+
+#include <optional>
 
 namespace engine::rocks {
 
@@ -305,6 +308,29 @@ bool material_factors_in_range(const RockMaterial& m, std::string& error) {
   }
   if (m.roughness_factor && !(*m.roughness_factor >= 0.02f && *m.roughness_factor <= 1.0f)) {
     error = "engine.rocks.RockMaterial.roughness_factor is out of range (0.02 to 1)";
+    return false;
+  }
+  return true;
+}
+bool images_from_pack(const RockMaterial& m, std::string_view block, std::string& error) {
+  struct Slot {
+    const char* name;
+    const std::optional<std::string>* image;
+  };
+  const Slot slots[] = {{"base_color", &m.base_color},
+                        {"normal", &m.normal},
+                        {"roughness", &m.roughness},
+                        {"metallic", &m.metallic},
+                        {"height", &m.height}};
+  for (const Slot& slot : slots) {
+    const std::optional<std::string>& image = *slot.image;
+    if (!image.has_value() || image->empty() || materials::is_pack_image(*image)) continue;
+    error = std::string(block);
+    error += '.';
+    error += slot.name;
+    error += " names \"" + *image + "\", which is not a material pack's image: write ";
+    error += materials::k_pack_image_prefix;
+    error += "<its path from the material root>, so the recipe holds no folder of this machine";
     return false;
   }
   return true;

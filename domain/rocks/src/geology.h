@@ -6,6 +6,7 @@
 #include <domain/gfx/formation.h>
 
 #include <string>
+#include <string_view>
 
 namespace engine::rocks::detail {
 
@@ -55,6 +56,13 @@ bool valid_quality(RockQuality quality);
 u32 quality_budget(u32 budget, RockQuality quality, u32 floor);
 void material_factors(const RockMaterial& source, Vec4& colour, f32& roughness);
 bool material_factors_in_range(const RockMaterial& m, std::string& error);
+// **What a placement layer's material may name** (G364; materials.md, "A pack's image is named from
+// its root"): each image as a pack's, `pack:<path from the material root>`. The layer's recipes
+// stand under the derived-data root, away from the scene, so a path beside the scene would have to
+// be made absolute to be found, and the recipe, which is the mesh's key, would hold a folder of the
+// machine. False with a sentence that begins with `block`, the material's spelling in the layer,
+// for any other path. An image left empty names none.
+bool images_from_pack(const RockMaterial& m, std::string_view block, std::string& error);
 // A recipe's canonical JSON without the material blocks' absent `sampling` (R131, RockMaterial
 // version 5): the reflection writes an absent optional as null, and leaving it in would move every
 // rock's and deposit's source hash for a field that says nothing. A `sampling` that is set stays.

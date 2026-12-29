@@ -7,6 +7,7 @@
 #include <core/math/deterministic.h>
 #include <core/schema/json_reflect.h>
 #include <domain/gfx/formation.h>
+#include <domain/materials/materials.h>
 #include <domain/rocks/cliffs.h>
 #include <domain/rocks/exposure.h>
 #include <domain/rocks/ledges.h>
@@ -20,6 +21,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -714,6 +716,99 @@ TEST_CASE("ledges generator: tiles in any order are the whole read, a form a rin
   refused.desc = desc;
   CHECK_FALSE(desc->open(schema::to_json(bare), context, &refused.state, &error));
   CHECK(error.find("formation") != std::string::npos);
+}
+
+// A layer's own image is named from the material root (G364; materials.md, "A pack's image is named
+// from its root"): the deposits' case of the same name, over the recipes this generator writes.
+TEST_CASE("ledges generator: an image named from the material root gives one key from two roots") {
+  const test::TempDir scratch("ledges-pack-image");
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement(k_ledges_generator);
+  REQUIRE(desc != nullptr);
+  const std::string image = "pack:own/c.png";
+  const char* manifest =
+      R"({"format":"engine.materials.pack/1","name":"stand-in","version":"1","roles":{)"
+      R"("rock/sandstone":{"tile_m":1,"normal_convention":"opengl","maps":{)"
+      R"("base_color":{"file":"own/c.png"},"normal":{"file":"own/n.png"},)"
+      R"("roughness":{"file":"own/r.png"},"metallic":{"file":"own/m.png"},)"
+      R"("height":{"file":"own/h.png"}}}}})";
+  const Hill slope;
+  LedgeLayer layer = layer_of(beds());
+  layer.region_max[0] = 64.0;  // one tile
+  layer.region_max[1] = 64.0;
+  layer.material.base_color = image;
+  struct Host {
+    materials::Pack pack;
+    std::vector<std::string> names, recipes;
+    LedgePatch first;
+    geometry::ClusterFileData built;
+  };
+  Host hosts[2];
+  const char* folders[2] = {"first", "a-second"};
+  std::string error;
+  for (u32 h = 0; h < 2; ++h) {
+    Host& host = hosts[h];
+    const std::string root = scratch.file(folders[h]);
+    const std::string scene = root + "/scene", ddc = root + "/ddc", pack = root + "/materials";
+    std::filesystem::create_directories(scene);
+    std::filesystem::create_directories(pack + "/own");
+    REQUIRE(io::write_file_atomic(pack + "/own/c.png", "not read here") == io::Status::Ok);
+    REQUIRE_MESSAGE(materials::parse_pack(manifest, pack, host.pack, error), error);
+    REQUIRE(materials::pack_key(&host.pack) != 0);
+    scene_gen::Context context;
+    context.dir = scene;
+    context.ddc = ddc;
+    context.ground = ground_of(slope);
+    context.tile_size = 64.0f;
+    Opened opened;
+    opened.desc = desc;
+    REQUIRE_MESSAGE(desc->open(schema::to_json(layer), context, &opened.state, &error), error);
+    Vector<scene_gen::PlacementMesh> resident;
+    REQUIRE(desc->meshes(opened.state, context, resident, &error));
+    REQUIRE_FALSE(resident.empty());
+    for (const scene_gen::PlacementMesh& mesh : resident) {
+      std::string text;
+      REQUIRE(io::read_file(mesh.path, text) == io::Status::Ok);
+      host.names.push_back(mesh.name);
+      host.recipes.push_back(std::move(text));
+    }
+    // The first patch as a host's mesh generator reads it, built with this host's pack.
+    JsonValue json;
+    REQUIRE(parse_json(host.recipes[0], json).ok);
+    schema::ReadContext reader;
+    REQUIRE(schema::from_json(host.first, json, reader));
+    REQUIRE_MESSAGE(build_ledge_container(host.first, {}, 0, host.built, error, &host.pack), error);
+  }
+  const bool same_names = hosts[0].names == hosts[1].names;
+  const bool same_recipes = hosts[0].recipes == hosts[1].recipes;
+  CHECK(same_names);
+  CHECK(same_recipes);
+  CHECK(ledge_source_hash(hosts[0].first) == ledge_source_hash(hosts[1].first));
+  CHECK(hosts[0].built.build_key == hosts[1].built.build_key);
+  for (const Host& host : hosts) {
+    CHECK(host.first.material.base_color.value_or("") == image);
+    REQUIRE(host.built.image_paths.size() == 1);
+    CHECK(host.built.image_paths[0] == image);
+    CHECK(io::exists(materials::image_file(host.built.image_paths[0], "", host.pack.root)));
+  }
+
+  // A path beside the scene, or an absolute one, is refused by name: a recipe could hold either
+  // only as a folder of the machine.
+  const std::string dir = scratch.path();
+  scene_gen::Context context;
+  context.dir = dir;
+  context.ddc = dir;
+  context.ground = ground_of(slope);
+  context.tile_size = 64.0f;
+  const std::string plain[2] = {"own/h.png", scratch.file("own/h.png")};
+  for (const std::string& path : plain) {
+    LedgeLayer named = layer;
+    named.material.height = path;
+    Opened refused;
+    refused.desc = desc;
+    CHECK_FALSE(desc->open(schema::to_json(named), context, &refused.state, &error));
+    CHECK(error.rfind("ledges: material.height names \"" + path + "\"", 0) == 0);
+  }
 }
 
 // Printed, not asserted: a timing beside other load is an upper bound. The release numbers and

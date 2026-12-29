@@ -12,6 +12,8 @@
 // is no plan of the region. `open` checks the layer and plans nothing; a tile plans the cells its
 // samples belong to, with their aprons, the first time one is asked for, and the entry keeps the
 // cells asked for last (`CellStore`). A patch is made by the same function from either.
+#include "geology.h"
+
 #include <core/hash/hash.h>
 #include <core/json/json.h>
 #include <core/log/log.h>
@@ -27,7 +29,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -698,23 +699,11 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   std::string validation_error;
   if (!deposit_patch_in_range(validation, validation_error))
     return refused(error, validation_error);
-  auto absolute_image = [&](std::optional<std::string>& path) {
-    if (path && !path->empty()) {
-      std::error_code path_error;
-      const auto input = std::filesystem::path(*path);
-      const auto resolved = std::filesystem::absolute(
-          input.is_absolute() ? input : std::filesystem::path(context.dir) / input, path_error);
-      if (path_error) return false;
-      *path = resolved.generic_string();
-    }
-    return true;
-  };
-  auto& material = e->layer.patch.material;
-  if (!absolute_image(material.base_color) || !absolute_image(material.normal) ||
-      !absolute_image(material.roughness) || !absolute_image(material.metallic) ||
-      !absolute_image(material.height))
-    return refused(error, "deposits: cannot resolve material image path");
+  // G364: an image goes into the recipes as the pack names it, so a recipe, which is its mesh's key,
+  // is the same bytes wherever the scene, the pack and the derived-data root stand.
   std::string why;
+  if (!detail::images_from_pack(e->layer.patch.material, "deposits: patch.material", why))
+    return refused(error, why);
   e->world_seed = context.world_seed;
   if (e->layer.cell_m != 0.0f) {
     if (!open_cells(*e, context, why)) return refused(error, why);
