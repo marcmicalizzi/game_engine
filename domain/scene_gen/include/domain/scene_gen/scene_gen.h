@@ -149,13 +149,14 @@ struct Context {
   // generator handed an empty one refuses by name (`generator_derived_dir`) rather than guess.
   std::string_view ddc;
   // **Whether the host keeps derived data** (W458; scene_gen.md, "The derived-data root"): the
-  // load's own `cache`, handed on. False: this load reads no derived data and leaves no file, so a
-  // generator neither looks under `ddc` nor writes or makes a directory there. A mesh or a recipe
-  // it would have written is handed as its bytes (`PlacementMesh::recipe`, and `beside` for a file
-  // read with it), under the path it would have had; a plan or a solve it would have kept is made
-  // again and kept in memory; and a file it would read while the scene stands is held instead. An
-  // empty `ddc` does not say this: it only moves the files. A generator that does not ask it yet
-  // writes as before (the page names them; W459).
+  // load's own `cache`, set today by the scene file's two readers of the water alone (every other
+  // context keeps; W459). False: this load reads no derived data and leaves no file, so a generator
+  // neither looks under `ddc` nor writes or makes a directory there. A mesh or a recipe it would
+  // have written is handed as its bytes (`PlacementMesh::recipe`, and `beside` for a file read with
+  // it), under the path it would have had; a plan or a solve of its own is made again and kept in
+  // memory (not a plan an entry names by its key, an input made ahead: W459 decides that); and a
+  // file it would read while the scene stands is held instead. An empty `ddc` does not say this: it
+  // only moves the files. The page names the generators that do not ask it yet.
   bool keep = true;
   Ground ground;
   // **The moving ground** (scene_gen.md, "Context::stand"): the surface as it stands now, when a

@@ -326,7 +326,7 @@ TEST_CASE("water: a mesh handed as its bytes does not ask for the stochastic res
                      R"("normal_convention":"opengl","maps":{"base_color":)" +
                          map + R"(,"normal":)" + map + R"(,"roughness":)" + map +
                          R"(,"metallic":)" + map + R"(,"height":)" + map + "}}}}"));
-  const ResolvedSettings resolved;
+  const ResolvedSettings resolved{};
   std::string error;
   for (const bool cache : {true, false}) {
     CAPTURE(cache);
@@ -336,13 +336,13 @@ TEST_CASE("water: a mesh handed as its bytes does not ask for the stochastic res
     REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
     desc.materials = pack;
     REQUIRE(desc.recipes.size() == (cache ? 0u : 1u));
-    const ResolveVariant v = predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm);
-    CHECK(v.water);
-    CHECK_FALSE(v.stochastic);
-    // The pack does reach a scene that places generated meshes, so the answer above is the water's.
+    // The pack does reach a scene that places generated meshes, so the answer below is the water's.
     SceneDesc placed = desc;
     placed.placed_instances = 1;
     REQUIRE(predict_resolve_variant(placed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+    const ResolveVariant v = predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm);
+    CHECK(v.water);
+    CHECK_FALSE(v.stochastic);
   }
 }
 
