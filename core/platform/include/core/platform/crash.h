@@ -110,6 +110,23 @@ bool set_crash_hook(CrashHook hook, void* context, u32 deadline_ms) noexcept;
 // past 1023 bytes is refused (false).
 bool set_crash_file(std::string_view path) noexcept;
 
+// **For a program whose framework installs fault handlers of its own** (roadmap T526;
+// docs/subsystems/platform.md, "What a dying test prints"): the tests' doctest does, for the length
+// of each case, over the engine's.
+
+// One line of the program's own, without its newline, that a fault prints before its own line: what
+// the program was doing. The text is read in the handler and not copied, so it stays valid and
+// unchanged until another is set; null, as at the start, prints nothing.
+void set_fault_note(const char* text) noexcept;
+
+// Puts the engine's line in front of the fault handlers that stand now and are not the engine's: a
+// fault prints it, ending `passed on` where the exit status stands otherwise, and then goes to
+// theirs, which decide how the process ends; the crash file and the hook above are not theirs to
+// run and get no turn. Called after theirs are installed, each time they are; whoever puts back
+// what stood before theirs takes this out as well. False when there is nothing to stand in front
+// of, under a sanitizer, and with `ENGINE_ERROR_DIALOGS=1`.
+bool report_faults_before_others() noexcept;
+
 // The calling thread's id as a `CrashInfo::thread_id` names it (the OS's: GetCurrentThreadId,
 // gettid), so a host can record which thread is which and tell, in its hook, whether the fault
 // stopped one it owns (T216's review, H1: engine-view's frame thread). Never zero for a live

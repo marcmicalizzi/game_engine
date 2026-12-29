@@ -1,0 +1,165 @@
+// What a test executable that dies of a fault leaves behind (roadmap T526;
+// docs/subsystems/platform.md, "What a dying test prints"). Each case starts
+// `engine_platform_crash_probe`, a test executable with the shared test main, with one case that
+// dies on request, and reads its stderr, doctest's own report and how it ended. No device.
+//
+// doctest's report goes to a file of this case's scratch directory (`--out`), so everything that
+// comes through the pipe is the child's stderr.
+//
+// Under a sanitizer (ENGINE_FAULT_UNDER_SANITIZER) the engine installs nothing and puts nothing in
+// front of doctest: there the child still has to die, and no line of the engine's joins the
+// runtime's report.
+
+#include <core/base/types.h>
+#include <core/platform/crash.h>
+#include <core/platform/process.h>
+
+#include <doctest/doctest.h>
+#include <test_environment.h>
+#include <test_paths.h>
+#include <test_temp_dir.h>
+
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+using namespace engine;
+
+namespace {
+
+struct Ended {
+  i32 code = 0;  // `Process::wait`'s: -1 for a child that died of a signal
+  std::string stderr_text;
+  std::string report;  // doctest's
+};
+
+bool holds(const std::string& text, std::string_view what) {
+  return text.find(what) != std::string::npos;
+}
+
+Ended run_case(const std::string& name) {
+  const std::string exe = test::app_path(ENGINE_PLATFORM_CRASH_PROBE_PATH);
+  REQUIRE_MESSAGE(test::path_exists(exe), exe);
+  const test::TempDir dir("test_crash");
+  // The probe's test main makes scratch of its own, and a run that dies removes none of it: it goes
+  // inside this case's, which does.
+  const test::ScopedEnv scratch_tmp("TMP", dir.path());
+  const test::ScopedEnv scratch_temp("TEMP", dir.path());
+  const test::ScopedEnv scratch_tmpdir("TMPDIR", dir.path());
+  const std::string filter = "--test-case=" + name;
+  const std::string out = "--out=" + dir.file("report.txt");
+  const std::string_view argv[] = {exe, filter, out};
+  platform::Process p;
+  std::string error;
+  REQUIRE_MESSAGE(p.spawn(argv, &error, /*merge_stderr=*/true), error);
+  p.close_stdin();
+  Ended ended;
+  p.read_all(ended.stderr_text);
+  ended.code = p.wait();
+  std::ifstream in(dir.file("report.txt"), std::ios::binary);
+  ended.report.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return ended;
+}
+
+// The end is doctest's, as before T526: exit 1 on Windows, and elsewhere the signal.
+#if ENGINE_PLATFORM_WINDOWS
+constexpr i32 k_died = 1;
+#else
+constexpr i32 k_died = -1;
+#endif
+
+// The child died and doctest said so; answers whether there is a line of the engine's to read.
+bool check_died(const Ended& ended) {
+#if ENGINE_FAULT_UNDER_SANITIZER
+  MESSAGE("the line is not looked for: in a sanitizer build the runtime reports the fault");
+  REQUIRE(ended.code != 0);
+  CHECK_FALSE(holds(ended.stderr_text, "engine: fatal:"));
+  return false;
+#else
+  REQUIRE(ended.code == k_died);
+  CHECK(holds(ended.report, "FATAL ERROR: test case CRASHED: "));
+  return true;
+#endif
+}
+
+// The fault's line, without its newline, or "": the first of them, and there is never a second.
+std::string fault_line(const Ended& ended) {
+  constexpr std::string_view k_lead = "engine: fatal: ";
+  const usize at = ended.stderr_text.find(k_lead);
+  if (at == std::string::npos) return {};
+  CHECK(ended.stderr_text.find(k_lead, at + 1) == std::string::npos);
+  CHECK((at == 0 || ended.stderr_text[at - 1] == '\n'));
+  return ended.stderr_text.substr(at, ended.stderr_text.find('\n', at) - at);
+}
+
+void check_names_the_case(const Ended& ended, const std::string& name) {
+  // The case by name, file and line, a line of its own before the fault's.
+  const usize at =
+      ended.stderr_text.find("engine-test: the case that was running: \"" + name + "\" at ");
+  const bool named = at != std::string::npos;
+  CHECK(named);
+  if (!named) return;
+  const std::string line = ended.stderr_text.substr(at, ended.stderr_text.find('\n', at) - at);
+  CHECK(holds(line, "crash_probe.cpp:"));
+}
+
+}  // namespace
+
+TEST_CASE("test crash: a case that dies of a fault names itself and the fault's place") {
+  const std::string name = "writes through a bad pointer";
+  const Ended ended = run_case(name);
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  check_names_the_case(ended, name);
+  const std::string line = fault_line(ended);
+  MESSAGE(line);
+  // What, the address, the instruction as module plus offset, the thread and a stack.
+  CHECK(holds(line, "writing 0x10 at engine_platform_crash_probe"));
+  CHECK(holds(line, "(main)"));
+  CHECK(holds(line, "passed on; stack: engine_platform_crash_probe"));
+}
+
+// A fault may be a driver's thread's, which doctest answers for as well.
+TEST_CASE("test crash: a fault on another thread names that thread and the case") {
+  const std::string name = "writes through a bad pointer on a thread";
+  const Ended ended = run_case(name);
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  check_names_the_case(ended, name);
+  const std::string line = fault_line(ended);
+  CHECK(holds(line, "writing 0x10 at engine_platform_crash_probe"));
+  CHECK(holds(line, "\"crash-worker\""));
+  CHECK_FALSE(holds(line, "(main)"));
+}
+
+TEST_CASE("test crash: a case that aborts names itself and the call's stack") {
+  const Ended ended = run_case("aborts");
+  INFO("the probe's stderr: " << ended.stderr_text);
+  INFO("doctest's report: " << ended.report);
+  if (!check_died(ended)) return;
+  check_names_the_case(ended, "aborts");
+  const std::string line = fault_line(ended);
+  CHECK(holds(line, "abort()"));
+  CHECK(holds(line, "engine_platform_crash_probe"));
+}
+
+// The other half: a run that lives prints nothing of this, whatever faults were handled in it.
+TEST_CASE("test crash: a run that does not die prints no line of it") {
+#if ENGINE_PLATFORM_WINDOWS
+  const std::string names[] = {"passes", "handles a fault of its own"};
+#else
+  const std::string names[] = {"passes"};
+#endif
+  for (const std::string& name : names) {
+    CAPTURE(name);
+    const Ended ended = run_case(name);
+    INFO("the probe's stderr: " << ended.stderr_text);
+    CHECK(ended.code == 0);
+    CHECK(holds(ended.report, "1 passed"));
+    CHECK_FALSE(holds(ended.stderr_text, "engine: fatal:"));
+    CHECK_FALSE(holds(ended.stderr_text, "engine-test: the case that was running"));
+  }
+}
