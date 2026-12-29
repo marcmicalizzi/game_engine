@@ -543,7 +543,8 @@ over the bytes as written for a set the run builds, and over the file as it stan
 not build again and for a role the manifest already held that the run does not name; so a run reads
 every image of the pack it does not write. **A role it does not name whose image is gone stops the
 run** before anything is built (exit 1, the role named, the manifest as it was), because there is no
-hash to record: name that role too and it is built. What a changed image means for the keys, and what
+hash to record: name that role too and it is built, or, where its recipe is lost, take its entry out
+of `pack.json`. What a changed image means for the keys, and what
 becomes of a manifest from before the hashes, is
 [what the key does not notice](materials.md#what-the-key-does-not-notice). One JSON line a set and
 one for the pack.
@@ -624,7 +625,8 @@ five PNGs.
 | `ground/turf` | 1,424 | 386 | 6,300,743 | 6,167 | 1,461 | 22,902,104 |
 
 The whole command: **28.8 s and 51.3 MB of PNG at 1,024, 98.1 s and 177.8 MB at 2,048**, twelve
-sets, 73 files; run again with nothing changed, 3.3 s and 1.8 s (it reads twelve sidecars). An
+sets, 73 files; run again with nothing changed, 3.3 s and 1.8 s (it read twelve sidecars; since G362
+such a run also reads and hashes every image, a cost not measured yet). An
 earlier run of the same binary at 1,024 beside heavier load took 67 s, which is how far these
 move with the machine. The rock kind is the dearest a texel (1.7 to 2.2 microseconds at 2,048):
 some eighty lattice hashes in f64 for its crystals, relief, stain, joints and patches; nobody
