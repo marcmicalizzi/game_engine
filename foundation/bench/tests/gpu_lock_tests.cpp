@@ -327,7 +327,8 @@ TEST_CASE("bench: --gpu-lock waits for quiet before the lock and looks once more
   // Busy, quiet, quiet with the lock had; the last answer stands for the closing sample.
   LoggedSampler sampler(path, "bqq");
   bench::Options o = waiting_run(path, &sampler);
-  o.json_path = dir.file("run.jsonl");
+  const std::string json_path = dir.file("run.jsonl");  // outlives the run: Options keeps a view
+  o.json_path = json_path;
   g_probe_path = path;
   g_probe_saw_mine = false;
   Vector<bench::Result> results;
@@ -360,7 +361,8 @@ TEST_CASE("bench: the lock goes back when the machine is no longer quiet with it
   const std::string path = dir.file("gpu.lock");
   LoggedSampler sampler(path, "qbbqq");
   bench::Options o = waiting_run(path, &sampler);
-  o.json_path = dir.file("run.jsonl");
+  const std::string json_path = dir.file("run.jsonl");  // outlives the run: Options keeps a view
+  o.json_path = json_path;
   Vector<bench::Result> results;
   CHECK(bench::run(o, &results) == 0);
   CHECK(results.size() == 1);
@@ -377,7 +379,8 @@ TEST_CASE("bench: a card still showing the last holder's work is read again befo
   // The look's first reading is a card at 97 %, its second a second later is quiet: one look.
   LoggedSampler sampler(path, "gqqq");
   bench::Options o = waiting_run(path, &sampler);
-  o.json_path = dir.file("run.jsonl");
+  const std::string json_path = dir.file("run.jsonl");  // outlives the run: Options keeps a view
+  o.json_path = json_path;
   Vector<bench::Result> results;
   CHECK(bench::run(o, &results) == 0);
   CHECK(sampler.log == "free free held held");
@@ -393,7 +396,8 @@ TEST_CASE("bench: a machine never quiet is measured as it is once the wait is sp
   bench::Options o = waiting_run(path, &sampler);
   o.wait_quiet_s = 1;
   o.wait_quiet_poll_ms = 200;
-  o.json_path = dir.file("run.jsonl");
+  const std::string json_path = dir.file("run.jsonl");  // outlives the run: Options keeps a view
+  o.json_path = json_path;
   Vector<bench::Result> results;
   CHECK(bench::run(o, &results) == 0);
   REQUIRE(results.size() == 1);
@@ -445,7 +449,8 @@ TEST_CASE("bench: a wait for quiet inside a caller's hold is refused") {
   LoggedSampler under(path, "q");
   bench::Options at_once = waiting_run(path, &under);
   at_once.wait_quiet_s = 0;
-  at_once.json_path = dir.file("run.jsonl");
+  const std::string json_path = dir.file("run.jsonl");  // outlives the run: Options keeps a view
+  at_once.json_path = json_path;
   CHECK(bench::run(at_once, &results) == 0);
   CHECK(results.size() == 1);
   CHECK(under.log == "held held");
