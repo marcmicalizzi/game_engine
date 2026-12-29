@@ -20,10 +20,14 @@
 #include "long_frames.h"
 
 #include <core/base/types.h>
+#include <core/containers/vector.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/flythrough.h>
 
 #include <optional>
 #include <schemas/scene.h>
+#include <span>
+#include <string>
 
 namespace engine::view {
 
@@ -91,5 +95,17 @@ std::optional<scene::FrameSections> pending_sections(const PendingFrame& pending
 // in place, so a window that keeps no records allocates nothing a frame for its long frames.
 void classify_folded(const renderer::FrameStats& stats, const PendingFrame& pending,
                      LongFrames& into);
+
+// The `.jsonl` a benchmark writes: one record per line, then the summary line. Atomic. `samples`
+// are the memory samples of the frames that took one, in the records' order, each written with its
+// record (R550, `renderer::append_record_line`).
+io::Status write_benchmark(const std::string& path, std::span<const scene::FrameRecord> records,
+                           const std::string& summary_line,
+                           std::span<const renderer::RtMemoryLine> samples = {});
+// The session's: `note_rt_memory` as a window's frame folds, before its record is kept, or a
+// flight's moved in whole; what every end of the session writes with its records. Empty unless
+// `renderer.rt.memory_sample` is on.
+Vector<renderer::RtMemoryLine>& rt_memory_lines();
+void note_rt_memory(const renderer::SceneRenderer& renderer, u32 record);
 
 }  // namespace engine::view

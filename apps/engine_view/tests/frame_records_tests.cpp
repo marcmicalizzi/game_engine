@@ -603,6 +603,48 @@ TEST_CASE(
   CHECK(verify.find("last_recorded_frame")->is_null());
 }
 
+// R550 (frame_records.h, `write_benchmark`): a frame's memory sample is written with its own
+// record and no other, and with none the file is the one a benchmark always wrote.
+TEST_CASE("engine-view: a benchmark's file carries a memory sample on its own frame's line") {
+  const test::TempDir dir("engine_view_rt_memory_lines");
+  Vector<scene::FrameRecord> records(3);
+  for (u32 i = 0; i < 3; ++i)
+    records[i].frame = i;
+  Vector<renderer::RtMemoryLine> samples(1);
+  samples[0].record = 1;
+  samples[0].sample.steps = 1;
+  samples[0].sample.used_bytes = 123;
+  const std::span<const scene::FrameRecord> all(records.data(), records.size());
+  const auto lines_of = [](const std::string& path) {
+    Vector<std::string> lines;
+    std::ifstream file(path);
+    for (std::string line; std::getline(file, line);)
+      lines.push_back(line);
+    return lines;
+  };
+  const std::string with = dir.file("with.jsonl");
+  const std::string without = dir.file("without.jsonl");
+  REQUIRE(view::write_benchmark(with, all, "{}", {samples.data(), samples.size()}) ==
+          io::Status::Ok);
+  REQUIRE(view::write_benchmark(without, all, "{}") == io::Status::Ok);
+  const Vector<std::string> sampled = lines_of(with);
+  const Vector<std::string> plain = lines_of(without);
+  REQUIRE(sampled.size() == 4);
+  REQUIRE(plain.size() == 4);
+  CHECK(sampled[0] == plain[0]);
+  CHECK(sampled[1] != plain[1]);
+  CHECK(sampled[2] == plain[2]);
+  CHECK(sampled[3] == "{}");
+  JsonValue line;
+  REQUIRE(parse_json(sampled[1], line).ok);
+  REQUIRE(line.find("rt_memory") != nullptr);
+  u64 used = 0;
+  REQUIRE(line.find("rt_memory")->find("used_bytes")->get_u64(used));
+  CHECK(used == 123);
+  for (const std::string& text : plain)
+    CHECK(text.find("rt_memory") == std::string::npos);
+}
+
 // T373 (session_window.h; bench.md, "The card's watts beside a window session"): the report names
 // its frames' wall-clock window as a flight's summary names its repeats, so a sampler's watts are
 // reduced over a walk's frames and not its load. Driven with the clock given, as the window loop

@@ -1316,6 +1316,7 @@ void take_folded(const renderer::SceneRenderer& renderer, u64& folded,
   scene::FrameRecord record = renderer::frame_record(stats.last, 0, p.frame, p.time, &zone_names);
   view::fill_record(p, record);  // the loop's own numbers and its sections (frame_records.h)
   if (classify != nullptr) classify->add(record);
+  view::note_rt_memory(renderer, records.size());  // R550
   records.push_back(std::move(record));
   if (present_ids != nullptr) present_ids->push_back(p.present_id);
 }
@@ -3218,6 +3219,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       records = std::move(flight.records);
+      view::rt_memory_lines() = std::move(flight.rt_memory);  // R550
       for (scene::FrameRecord& record : records) {
         const u32 at = record.repeat * frames + record.frame;
         if (at < terrain_of.size()) record.terrain = terrain_of[at];
@@ -3682,7 +3684,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     if (!options.benchmark.empty()) {
       const io::Status status = view::write_benchmark(
           options.benchmark, std::span<const scene::FrameRecord>(records.data(), records.size()),
-          summary_line);
+          summary_line, {view::rt_memory_lines().data(), view::rt_memory_lines().size()});
       if (status != io::Status::Ok) {
         exit_code = fail("benchmark", std::string("cannot write ") + options.benchmark + ": " +
                                           io::status_name(status));
@@ -6496,7 +6498,8 @@ int run_view(int argc, char** argv) {
                                       window_capture_levels, hdr_metadata_set);
       const io::Status status = view::write_benchmark(
           options.benchmark, std::span<const scene::FrameRecord>(records.data(), records.size()),
-          write_json(schema::to_json(summary), JsonWriteOptions{.pretty = false}));
+          write_json(schema::to_json(summary), JsonWriteOptions{.pretty = false}),
+          {view::rt_memory_lines().data(), view::rt_memory_lines().size()});
       if (status != io::Status::Ok) {
         exit_code = fail("benchmark", std::string("cannot write ") + options.benchmark + ": " +
                                           io::status_name(status));

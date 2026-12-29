@@ -1,8 +1,8 @@
 #pragma once
 
 // **What a session leaves behind, however it ends** (roadmap T212; docs/subsystems/apps.md, "When
-// the device is lost"): the benchmark's `.jsonl` writer both loops share, and the lost device's
-// turn.
+// the device is lost"): the lost device's turn. The benchmark's `.jsonl` writer both loops share is
+// `write_benchmark` (frame_records.h).
 //
 // A frame loop names what it holds here once it has it (`lost_records()`: its records, its input
 // recording and where each goes), and every device engine-view makes carries `on_device_lost` as
@@ -68,10 +68,6 @@
 #include <string>
 
 namespace engine::view {
-
-// The `.jsonl` a benchmark writes: one record per line, then the summary line. Atomic.
-io::Status write_benchmark(const std::string& path, std::span<const scene::FrameRecord> records,
-                           const std::string& summary_line);
 
 // What the running loop holds, for the lost device's turn. Null and empty until a loop names them.
 struct LostRecords {
