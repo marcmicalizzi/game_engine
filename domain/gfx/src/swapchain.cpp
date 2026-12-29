@@ -1,3 +1,5 @@
+#include "vulkan_list.h"
+
 #include <core/log/log.h>
 #include <core/platform/thread.h>
 #include <domain/gfx/backend/vulkan/swapchain.h>
@@ -86,10 +88,17 @@ bool Swapchain::create_chain(std::string* error) {
   // Format (SwapchainDesc::color_bits): a UNORM format in the sRGB non-linear colour space, 10 bits
   // a channel where asked for and offered, the preferred 8-bit one otherwise, and the surface's
   // first format only when it offers none of them.
-  u32 format_count = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, &format_count, nullptr);
-  Vector<VkSurfaceFormatKHR> formats(format_count);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, &format_count, formats.data());
+  Vector<VkSurfaceFormatKHR> formats;
+  const VkResult formats_read =
+      detail::read_list(formats, [&](u32* count, VkSurfaceFormatKHR* entries) {
+        return vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, count, entries);
+      });
+  if (formats_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: the surface's formats could not be listed",
+                     log::field("result", result_name(formats_read)));
+    set_error(error, "vkGetPhysicalDeviceSurfaceFormatsKHR", formats_read);
+    return false;
+  }
   if (formats.empty()) {
     if (error != nullptr) *error = "Swapchain: the surface offers no formats";
     return false;
@@ -152,10 +161,17 @@ bool Swapchain::create_chain(std::string* error) {
   color_space_ = chosen.colorSpace;
 
   // Present mode.
-  u32 mode_count = 0;
-  vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, &mode_count, nullptr);
-  Vector<VkPresentModeKHR> modes(mode_count);
-  vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, &mode_count, modes.data());
+  Vector<VkPresentModeKHR> modes;
+  const VkResult modes_read = detail::read_list(modes, [&](u32* count, VkPresentModeKHR* entries) {
+    return vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, count, entries);
+  });
+  if (modes_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_swapchain,
+                     "swapchain refused: the surface's present modes could not be listed",
+                     log::field("result", result_name(modes_read)));
+    set_error(error, "vkGetPhysicalDeviceSurfacePresentModesKHR", modes_read);
+    return false;
+  }
   auto offers = [&](VkPresentModeKHR m) {
     for (const VkPresentModeKHR mode : modes) {
       if (mode == m) return true;
@@ -275,10 +291,26 @@ bool Swapchain::create_chain(std::string* error) {
   // A recreated chain (a resize) is a new swapchain object, and the metadata was the old one's.
   if (has_metadata_) apply_hdr_metadata();
 
-  u32 count = 0;
-  vkGetSwapchainImagesKHR(h.device, swapchain_, &count, nullptr);
-  Vector<VkImage> raw(count);
-  vkGetSwapchainImagesKHR(h.device, swapchain_, &count, raw.data());
+  // The chain's images (roadmap T529): one the driver did not write would be null, and Vulkan does
+  // not define a view of it. The old chain is gone by here, so a refusal leaves none, and `create`
+  // forgets the device right after it, so the new one is destroyed here or never.
+  Vector<VkImage> raw;
+  const VkResult images_read = detail::read_list(raw, [&](u32* room, VkImage* entries) {
+    return vkGetSwapchainImagesKHR(h.device, swapchain_, room, entries);
+  });
+  if (images_read != VK_SUCCESS || raw.empty()) {
+    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: its images could not be listed",
+                     log::field("result", result_name(images_read)),
+                     log::field("images", raw.size()));
+    if (images_read != VK_SUCCESS) {
+      set_error(error, "vkGetSwapchainImagesKHR", images_read);
+    } else if (error != nullptr) {
+      *error = "Swapchain: vkGetSwapchainImagesKHR lists no images";
+    }
+    destroy_chain();
+    return false;
+  }
+  const u32 count = raw.size();
   images_.resize(count);
   views_.resize(count);
   render_finished_.resize(count);
