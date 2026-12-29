@@ -36,8 +36,9 @@
   Quiet is the harness's rule (foundation/bench/machine_state.h, `QuietThresholds`): other processes at
   10 % of the CPU or less and the card at 20 % or less, and a figure nobody can read makes nothing
   loud. A card that reads busy is read again a second later and that reading counts if there is one (a
-  second reading that failed leaves the first), since the counter covers up to a second that is over (`k_gpu_utilization_period_ms`): the last holder's final
-  frames, or this script's own last flight, are not somebody's load.
+  second reading that failed leaves the first), since the counter covers up to a second that is over
+  (`k_gpu_utilization_period_ms`): the last holder's final frames, or this script's own last flight,
+  are not somebody's load.
 
   ENGINE_MACHINE_LOOK names a script that stands in for the machine, for the tests: its last line is
   `<others' CPU %>, <GPU %>`, `-` for a figure that is not known. Then neither the counters nor

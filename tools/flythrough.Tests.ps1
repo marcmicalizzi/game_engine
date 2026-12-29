@@ -210,9 +210,10 @@ try {
   }
   Test-That 'and is left as it was' { [IO.File]::ReadAllText($env:ENGINE_GPU_LOCK) -eq $before }
   # The first look of all is then the one with the lock in hand. The hold ends by its own lease here,
-  # two to three seconds away (the lock counts in whole seconds).
+  # five to six seconds away (the lock counts in whole seconds), so that a machine that stalls does not
+  # see it end before the turn has read it.
   Start-Case @($busy, $quiet)
-  Write-OtherLock 0.05
+  Write-OtherLock 0.1
   $turn = New-Turn 30
   try { $entered = Enter-FlightTurn $turn } finally { Exit-FlightTurn $turn }
   Test-That 'and when it ends on a busy machine the lock goes back before anything flies' {
