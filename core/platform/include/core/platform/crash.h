@@ -37,8 +37,8 @@
 // that runtime. Defined once, here, because the module's test and a host's crash case ask the same
 // question (roadmap F16, T216) and two copies could disagree. Read from the compiler, which knows
 // what it instrumented, rather than from a CMake option. `heap_totals` (address_space.h, T535) reads
-// it too, for a second thing true of these three: their runtimes replace `malloc`. A sanitizer that
-// does not is not added here without giving that reader a mark of its own.
+// it too, for a second thing true of these three: their runtimes replace `malloc`. A sanitizer
+// that does not is not added here without giving that reader a mark of its own.
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define ENGINE_FAULT_UNDER_SANITIZER 1
 #elif defined(__has_feature)
