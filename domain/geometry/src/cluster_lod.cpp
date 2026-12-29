@@ -1308,9 +1308,10 @@ GroupHold group_hold(const clodMesh& mesh, const SourceBox& box,
 
 // **Holds a grown closed island inside its group's box** (G351; geometry.md, "A closed part stays
 // inside its group's box"): along each axis it is moved back in by the least that will do, or,
-// where it has grown longer than the box, squeezed onto it. The island as it was lies in that
-// box, so one grown in every direction is then no shorter on any axis than it was. Returns the
-// area the island then has, which is its grown area unless it was squeezed.
+// where it has grown longer than the box, squeezed onto it. The island as it was lies in that box,
+// but for one the sloppy simplifier joined to a card that had left it, which is brought in; so any
+// other grown in every direction is then no shorter on any axis than it was. Returns the area the
+// island then has, which is its grown area unless it was squeezed.
 f64 hold_in_box(const clodMesh& mesh, const std::vector<unsigned int>& indices,
                 const GroupHold& hold, const IslandTriangles& of, u32 id, Growth& growth) noexcept {
   growth.held = false;
