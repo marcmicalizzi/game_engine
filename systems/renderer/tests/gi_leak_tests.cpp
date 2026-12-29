@@ -858,6 +858,19 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     Rig rig;
     REQUIRE_MESSAGE(rig.build(device, gltf, k_lit * 2.0f, false), rig.error);
     REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, twice), rig.error);
+    CHECK(rig.renderer.stats().lamp_lights == 1);
+    if (view.sees_lit) {
+      // The lamp is twice as bright and the picture shows it: without this the second step below is
+      // met by a lamp nobody turned up. The step adds the lamp's light over again, so a quarter of
+      // the reference's is asked of it as of the first. On 2026-12-28 from 6 m the reference's was
+      // 0.631, so 0.158 is asked; the direct light alone was 0.401, and doubling the lamp doubles
+      // that whatever the cache does with the bounces.
+      const RoomLight more = light_in(k_room_a, seen, truth, twice, lit);
+      MESSAGE(view.name << ", " << mode_name << ", " << room_name(k_room_a)
+                        << ": the lamp's light again at twice the lamp " << more.mean
+                        << ", the reference's " << more.reference);
+      CHECK(more.mean > more.reference * 0.25);
+    }
   }
   for (u32 room = k_room_b; room <= k_room_c; ++room) {
     if ((view.dark_rooms & (1u << room)) == 0u) continue;
@@ -896,6 +909,10 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     say_block("the second step (twice the lamp against lit)", next);
     CHECK(r.worst_block <= 1.0);
     CHECK(next.worst_block <= 1.0);
+    // A pixel that is not a finite number makes its block's ratio not a number, and the next
+    // block's takes that one's place. It stays in the room's mean, so the mean is asked to be
+    // finite, which it is for every finite picture: this is red for nothing else.
+    CHECK(std::isfinite(next.mean));
   }
   if (guided) say_what_parts_them(device, gltf, view, mode_name, seen, truth, lit, down, twice);
 }
