@@ -132,9 +132,9 @@ namespace {
 
 // The sward patch the hand-off's cases cook (handoff_tests.cpp), its leaf floor named: the 2.5 mm
 // these counts were taken at, before the default became 8 mm (G302). At 8 mm one pixel of a resting
-// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely cause
-// is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with nothing
-// holding the two to one rounding (R409; the floor can go from here with its mend).
+// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely
+// cause is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with
+// nothing holding the two to one rounding (R409; the floor can go from here with its mend).
 constexpr const char* k_sward =
     R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
     R"("tillers_per_clump":4,"leaves_per_tiller":3,"leaf_floor_mm":2.5,"clumpiness":0.6,)"
@@ -188,9 +188,10 @@ struct RowShot {
   std::string why;
 };
 
-// The row drawn by `raster` in a wind of `strength`, two seconds into the sway.
+// The row drawn by `raster` in a wind of `strength`, two seconds into the sway; `lit` with the
+// scene's lights and traced shadows.
 bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode raster, f32 strength,
-              RowShot& out, std::string& error) {
+              RowShot& out, std::string& error, bool lit = false) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
@@ -205,8 +206,8 @@ bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode ra
   if (!load_scene(desc, data, error)) return false;
   RenderSettings settings;
   settings.raster = raster;
-  settings.shadows = ShadowMode::Off;
-  settings.lights = false;
+  settings.shadows = lit ? ShadowMode::RayTraced : ShadowMode::Off;
+  settings.lights = lit;
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   const RenderAvailability availability = check_availability(resolved, device.features());
@@ -403,6 +404,46 @@ TEST_CASE(
     CHECK(built.stats.rt.built == off.stats.rt.built);
     CHECK(differing(on.frame, built.frame) == 0);
   }
+}
+
+// R583: a light's ray that lands on a blade at rest shades it, and that hit names the blade's
+// cached structure, never a visible entry. Its pool block was looked up by the marked index all the
+// same, two billion entries past the table's end, and the device was lost. No case above could
+// tell: a field is untraced by default, so only the picture's own rays met it, and those shade
+// nothing. Here every light's ray meets the blades (`renderer.sward.caster_m`) and a bounce shades
+// its hits.
+TEST_CASE("renderer: a bounce off a field at rest reads its rest pose, cached or built") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_field_rest_bounce");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  const ScopedTunable rest("renderer.flora.field_rest_m", k_rest_m);
+  const ScopedTunable fade("renderer.flora.field_rest_fade_m", k_fade_m);
+  const ScopedTunable casts("renderer.sward.caster_m", "200");
+  const ScopedTunable bounce("renderer.gi.mode", "bounce");
+  std::string error;
+  RowShot cached;
+  RowShot built;
+  REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, cached, error, true),
+                  error);
+  if (!cached.available) {
+    MESSAGE("the ray path is unavailable here: " << cached.why);
+    return;
+  }
+  {
+    const ScopedTunable no_cache("renderer.rt.cache", "false");
+    REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, built, error, true),
+                    error);
+  }
+  const u32 differ = differing(cached.frame, built.frame);
+  MESSAGE("references " << cached.stats.rt.references << ", differing pixels " << differ);
+  CHECK(cached.stats.rt.references > 0);
+  CHECK(built.stats.rt.references == 0);
+  CHECK(differ == 0);
 }
 
 // R413 (renderer.md, "What a ring's sway costs"): the census says which mover's entries a frame

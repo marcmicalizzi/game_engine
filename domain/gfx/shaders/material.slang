@@ -388,7 +388,10 @@ TriangleFetch fetch_triangle(SceneGeometry geo, InstanceDesc instance, uint entr
   const MeshDesc mesh = meshes[instance.mesh];
   const ClusterDesc cluster = clusters[cluster_index];
   const uint packed = triangles[cluster.triangle_offset + triangle];
-  const uint base = deform_base(mesh, instance, entry);
+  // A cached structure's hit has no visible entry (`k_hit_cached`), so its marked index is not one
+  // into the pool's table: the instance is rigid or a field at rest, met in its rest pose (R583).
+  const uint base =
+      (entry & k_hit_cached) != 0 ? k_no_pool_slot : deform_base(mesh, instance, entry);
   const float3 from_eye = instance_from_eye(instance, geo.eye);
   TriangleFetch fetched;
   fetched.pool_base = base;
