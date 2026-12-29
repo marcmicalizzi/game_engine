@@ -475,8 +475,8 @@ void claim(DWORD code) noexcept {
   g_code = hook_armed() ? static_cast<DWORD>(k_exit_crashed) : code;
 }
 
-// The same for a fault that is handed on: whether this thread writes the line. Not twice, so a
-// fault inside the handler, or in what the next handler does, goes straight on. Another thread's
+// The same for a fault that is handed on: whether this thread writes the line. Not twice, so what
+// this thread does after it, an abort() in the next handler for one, goes straight on. Another's
 // waits for the first line to be whole, because the handler it goes on to may end the process; a
 // line that is not whole after `k_second_fault_wait_ms` never will be, and the process ends here.
 bool claim_to_pass_on(DWORD code) noexcept {
@@ -607,8 +607,8 @@ void describe_exception(const EXCEPTION_POINTERS* info) noexcept {
   g_info.at = address_piece(reinterpret_cast<u64>(record.ExceptionAddress));
   put_thread();
   put_exit(code);
-  // The description goes out before the stack is walked: a walk that faults on a broken stack
-  // ends the process (claim) with the first half of the line already written.
+  // The description goes out before the stack is walked: a walk that faults on a broken stack ends
+  // the process, or the line where the fault is handed on, with the first half already written.
   write_line();
   if (code != EXCEPTION_STACK_OVERFLOW || stack_room() > 16 * 1024) {
     put_stack(*info->ContextRecord, 1);
@@ -698,7 +698,13 @@ std::atomic<std::terminate_handler> g_next_terminate{nullptr};
 
 LONG WINAPI fault_filter_first(EXCEPTION_POINTERS* info) {
   if (claim_to_pass_on(info->ExceptionRecord->ExceptionCode)) {
-    describe_exception(info);
+    // A fault in the description, from a walk over a smashed stack for one, is stopped here, with
+    // the line as far as it had got: the system asks no filter about a fault inside a filter, it
+    // ends the process, and the handler this goes on to would never be heard.
+    __try {
+      describe_exception(info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
     g_told.store(true, std::memory_order_release);
   }
   if (const LPTOP_LEVEL_EXCEPTION_FILTER next = g_next_filter.load()) return next(info);

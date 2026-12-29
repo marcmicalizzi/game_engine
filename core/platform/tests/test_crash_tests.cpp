@@ -144,15 +144,11 @@ TEST_CASE("test crash: a case that aborts names itself and the call's stack") {
 // The line is lost, being what the second fault stopped; what doctest says and how the run ends are
 // not.
 TEST_CASE("test crash: a fault inside the engine's own line still reaches doctest") {
-#if ENGINE_PLATFORM_WINDOWS
-  MESSAGE("not run: Windows ends a process whose exception filter faults, and asks no filter again");
-#else
   const Ended ended = run_case("faults again inside the engine's own line");
   INFO("the probe's stderr: " << ended.stderr_text);
   INFO("doctest's report: " << ended.report);
   if (!check_died(ended)) return;
   CHECK_FALSE(holds(ended.stderr_text, "engine: fatal:"));
-#endif
 }
 
 // The first fault goes on to a handler that never returns, and a second thread fails meanwhile
