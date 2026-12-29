@@ -199,7 +199,7 @@ Published values, for whichever form comes to use them. The table chooses no for
 
 **What should be measured**, at native 3840x2160 with traced primaries and shadows, the bounce on, reconstruction and accumulation off, on a quiet machine:
 
-- in a sealed box with no lamp: the frame's mean with each of the three terms out in turn (the hit's fallback, the pixel's lean on the harmonics, the air), which is what would name the sources of the light on this tree; `gi_dark_room_tests.cpp`, written and not run, reports less than that, at 320x180: the frame with the first out by its setting, which also cuts a hit's ladder from four levels to two, and with the air out by arithmetic, and it prints that no setting takes the pixel's lean out;
+- in a sealed box with no lamp: the frame's mean with each of the three terms out in turn (the hit's fallback, the pixel's lean on the harmonics, the air), which is what would name the sources of the light on this tree; `gi_dark_room_tests.cpp`, written and not run, reports that at 320x180, each of the three out alone by a bit of `renderer.debug.dark_room_terms` with a hit's ladder kept at four levels, and all of them out together with the open sky's ambient, which it asserts is black with the bounce off;
 - the share of sample hits that read a cell under its floor, at a cut, at 1 s and settled, indoors and in the forest: every ray count below is scaled by it;
 - the frames a room takes to brighten when a door opens and to darken when it shuts;
 - the pass's time for each form that is built, with the setting off and on in the same run;
