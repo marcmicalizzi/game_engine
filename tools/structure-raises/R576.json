@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R576",
+  "reason": "R576: the paragraph on the sealed room that is reported term by term, beside the section on the bounce it measures",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1132
+  }
+}
