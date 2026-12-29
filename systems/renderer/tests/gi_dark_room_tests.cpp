@@ -14,13 +14,13 @@
 //      once, with no lamp and no fire. The device case asks for the same room by the same
 //      function, so it cannot fly another.
 //   2. **The report.** At noon under a clear sky, at the bounce off, `sky`, `bounce`, and `bounce`
-//      with the guide and the memory: the picture as set, then with one setting changed at a time. **Not
-//      flown**, though other cases of the cache fly them: the guide alone and the memory alone
-//      under `bounce`, the guide under `sky`, and `renderer.gi.spread`. They change where a cell's
-//      rays go, how long it remembers and how its levels are weighed, not which lights reach the
-//      room, and each more form of the bounce would be two more renderers and 604 frames. The
-//      cache's other settings that those cases vary (`confident`, `show_level`, `face_blend`,
-//      `shell_m`, `shell_rays`, `preroll`) stand at their defaults.
+//      with the guide and the memory: the picture as set, then with one setting changed at a time.
+//      **Not flown**, though other cases of the cache fly them: the guide alone and the memory
+//      alone under `bounce`, the guide under `sky`, and `renderer.gi.spread`. They change where a
+//      cell's rays go, how long it remembers and how its levels are weighed, not which lights
+//      reach the room, and each more form of the bounce would be two more renderers and 604
+//      frames. The cache's other settings that those cases vary (`confident`, `show_level`,
+//      `face_blend`, `shell_m`, `shell_rays`, `preroll`) stand at their defaults.
 //
 // How each term is taken out, with the settings the engine has:
 //   - **the bounce**: `renderer.gi.mode off`, which is the first mode's run. It does not remove

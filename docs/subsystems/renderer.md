@@ -3730,11 +3730,11 @@ reaches. The guide alone, the memory alone, the guide under `sky` and `renderer.
 flown. **Two terms are not separated**: `renderer.gi.hit_fallback` off also cuts a hit's ladder from
 four levels to two, so its line is both; and a pixel's lean on the open sky where its cells hold few
 samples has no switch. The air has none either, so its line is the frame stopped before it with the
-exposure put back by arithmetic. **The case reports and decides nothing**: it requires that the room is closed (measured
-from its triangles in a case with no device), that the scene loaded and that each switch was read
-back as set, and holds no number to black. Turning the bounce off takes no light away: without the
-cache the resolve reads the open sky's harmonics whole, so that line is the bounce's light less
-theirs.
+exposure put back by arithmetic. **The case reports and decides nothing**: it requires that the room
+is closed (measured from its triangles in a case with no device), that the scene loaded and that
+each switch was read back as set, and holds no number to black. Turning the bounce off takes no
+light away: without the cache the resolve reads the open sky's harmonics whole, so that line is the
+bounce's light less theirs.
 
 ### Stage 4: the light round the eye
 
