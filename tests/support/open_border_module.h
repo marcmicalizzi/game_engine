@@ -22,13 +22,21 @@ struct OpenBorderModuleOptions {
   u32 materials = 2;   // 1 or 2
   bool split = false;  // each material has vertices of its own, with UVs of its own
   bool closed = false;  // an underside and walls; with one material only
+  // The relief turned a quarter, so that the long edges carry the ends' kind of profile: the
+  // grain's two steps change places, and the crown runs along the length, twice over it. The long
+  // edges are then one profile where `width` is a multiple of 7 and over half of `length`. As it
+  // stands otherwise, a long edge has the grain alone, in straight runs of three and four points,
+  // and the first coarser level drops the points inside them and moves the edge by nothing.
+  bool turned = false;
 };
 
 inline f32 module_height(const OpenBorderModuleOptions& options, u32 x, u32 y) {
   const i64 u = static_cast<i64>(x % options.length);
   const i64 v = static_cast<i64>(y);
-  const i64 crown = v * (static_cast<i64>(options.width) - v) / 16;
-  const i64 grain = (u * 5 + v * 11) % 7;
+  const i64 half = static_cast<i64>(options.length / 2);
+  const i64 crown = options.turned ? (u % half) * (half - u % half) / 16
+                                   : v * (static_cast<i64>(options.width) - v) / 16;
+  const i64 grain = (options.turned ? u * 11 + v * 5 : u * 5 + v * 11) % 7;
   const i64 du = u - static_cast<i64>(options.length / 2);
   const i64 dv = v - static_cast<i64>(options.width / 2);
   // A mound in the middle that ends a quarter of the length from it, well inside both ends.

@@ -9,10 +9,12 @@
 //     ask have gaps, or the views prove nothing.
 //   - **Side by side**, across its short way, the second row stands off the grid by up to half a
 //     step, under a millimetre here, on the paths that draw the grid. The count is said, and held
-//     only to be under the count of the strips that did not ask. That joint has the ground's grain
-//     alone, six 64ths of a metre, so the strips that did not ask part along it by about a pixel at
-//     most and in few places: it is looked at in many places and from both sides, and judged where
-//     they do. If they part in none, the case stops, for it has shown nothing.
+//     only to be under the count of the strips that did not ask. These strips' relief is turned a
+//     quarter, so that the long edges carry the ends' kind of profile: the other strip's are
+//     straight runs of grain, which the first coarser level thins without moving. The strips that
+//     did not ask part by a fraction of a pixel, so the joint is looked at in many places and from
+//     both sides, and judged where they do. If they part in none, the case stops, for it has shown
+//     nothing.
 //
 // **The software path leaves out a triangle whose pixel box is over 64 by 64**, or with a corner
 // behind the camera (cluster_sw_raster.slang): a frame gives it only clusters under 32 pixels
@@ -20,6 +22,11 @@
 // it everything. So a pixel such a triangle covers is counted by itself (`left_out`) and is no gap,
 // every other pixel that names no strip is one, and a view is judged by the cuts at which the path
 // left nothing out.
+//
+// **A seam is a hole the path leaves with nothing coarse drawn**: a pixel that is a gap in the same
+// view drawn at full detail, before the cuts. Pixel for pixel it is counted by itself at each cut
+// (`seams`) and is no gap. The rasterizers are held to none; the ray path's are printed, since a
+// ray within a float step of an edge two strips share can miss both (inferred; roadmap R582).
 //
 // A path is passed over, with a message, only where the device has not got what it needs; a scene
 // that does not load or is not created fails, and so does a run in which no path was drawn.
@@ -91,6 +98,27 @@ test::OpenBorderModuleOptions strip_options() {
   return options;
 }
 
+// One kind of strips, asked or not, as two files: the strip laid end to end, and the one laid side
+// by side, whose relief is turned a quarter.
+struct StripFiles {
+  std::string lengthwise;
+  std::string sideways;
+
+  bool empty() const { return lengthwise.empty() || sideways.empty(); }
+};
+
+StripFiles write_strips(const std::string& dir, const std::string& stem,
+                        const std::string& node_extras) {
+  test::OpenBorderModuleOptions options = strip_options();
+  StripFiles files;
+  files.lengthwise = test::write_part_border_gltf(test::make_open_border_module(options), dir, stem,
+                                                  ~0u, node_extras);
+  options.turned = true;
+  files.sideways = test::write_part_border_gltf(test::make_open_border_module(options), dir,
+                                                stem + "_turned", ~0u, node_extras);
+  return files;
+}
+
 // The strips' z is up and the world's is y: x stays, z becomes y and y becomes -z.
 SceneInstance laid_flat(u32 mesh, Vec3 at) {
   SceneInstance instance;
@@ -101,12 +129,13 @@ SceneInstance laid_flat(u32 mesh, Vec3 at) {
   return instance;
 }
 
-// `strips` copies `step` apart, and the floor three metres under them, the last instance.
-SceneDesc strips_over_floor(const std::string& strip, const std::string& floor,
+// `strips` copies `step` apart, along x or across it, and the floor three metres under them, the
+// last instance.
+SceneDesc strips_over_floor(const StripFiles& files, const std::string& floor,
                             const std::string& ddc, u32 strips, Vec3 step) {
   SceneDesc desc;
   desc.ddc = ddc;
-  desc.meshes.push_back(strip);
+  desc.meshes.push_back(step.x > 0.0f ? files.lengthwise : files.sideways);
   desc.meshes.push_back(floor);
   for (u32 i = 0; i < strips; ++i)
     desc.instances.push_back(laid_flat(0, step * static_cast<f32>(i)));
@@ -274,18 +303,21 @@ LeftOut left_out_of(const CapturedFrame& whole, const SceneData& data, const Cam
 
 // What one picture says of the strips.
 struct Counts {
-  u32 gaps = 0;    // pixels that name no strip, but for `left_out`
+  u32 gaps = 0;    // pixels that name no strip, but for `left_out` and `seams`
   u32 strips = 0;  // pixels that name one
   // Pixels that name no strip and that a triangle this path leaves out by design covers.
   u32 left_out = 0;
+  u32 seams = 0;  // pixels that would be gaps, and are gaps of the same view at full detail
   // Pixels beside or above one of another strip that is drawn at another level, by the clusters
   // the two name: a joint whose two sides are different cuts, which is where a gap can be.
   u32 uneven = 0;
 };
 
-// `left_out` is null for a path that draws every triangle.
+// `left_out` is null for a path that draws every triangle. `seams` is the view's, in order of the
+// pixels, and `gap_pixels` takes the gaps' places in that order, where it is asked for.
 Counts count_pixels(const CapturedFrame& shot, const SceneData& data, u32 strips,
-                    const LeftOut* left_out) {
+                    const LeftOut* left_out, const std::vector<u32>& seams,
+                    std::vector<u32>* gap_pixels = nullptr) {
   Counts out;
   const auto strip_at = [&](u32 p) { return shot.ids[p * k_id_words]; };
   const auto level_at = [&](u32 p) {
@@ -299,7 +331,14 @@ Counts count_pixels(const CapturedFrame& shot, const SceneData& data, u32 strips
     for (u32 x = 0; x < shot.width; ++x) {
       const u32 p = y * shot.width + x;
       if (strip_at(p) >= strips) {
-        ++(left_out != nullptr && left_out->covers(x, y) ? out.left_out : out.gaps);
+        if (left_out != nullptr && left_out->covers(x, y)) {
+          ++out.left_out;
+        } else if (std::binary_search(seams.begin(), seams.end(), p)) {
+          ++out.seams;
+        } else {
+          ++out.gaps;
+          if (gap_pixels != nullptr) gap_pixels->push_back(p);
+        }
         continue;
       }
       ++out.strips;
@@ -321,6 +360,54 @@ constexpr Path k_paths[] = {{"mesh", RasterMode::Hardware},
                             {"ray visibility", RasterMode::RayTrace}};
 constexpr f32 k_cuts_px[] = {1.0f, 2.0f, 4.0f};
 constexpr u32 k_cut_count = static_cast<u32>(std::size(k_cuts_px));
+
+// **What makes a threshold of zero full detail.** The cull pass draws a cluster whose own error is
+// at or under the threshold and whose parent's is over it, so at zero a coarser level that moved
+// nothing would be drawn in the finest's place. No level above the finest has an error of zero
+// here, so what is drawn is the finest level and all of it.
+void require_no_free_level(const SceneData& data) {
+  u32 free_levels = 0;
+  for (const geometry::ClusterLodDesc& lod : data.lod.lod) {
+    if (!((lod.level == 0 ? lod.parent_error : lod.own_error) > 0.0f)) ++free_levels;
+  }
+  REQUIRE(free_levels == 0);
+}
+
+// The view's seams: the pixels that are gaps with every cluster at its finest level. `whole_rig`
+// is the scene on the path that leaves nothing out, for the software path, and null for the rest.
+std::vector<u32> seams_of(Rig& rig, Rig* whole_rig, const Camera& camera, u32 strips) {
+  CaptureChannels channels;
+  channels.ids = true;
+  FrameDesc frame;
+  frame.camera = camera;
+  frame.lod_px = 0.0f;
+  std::string why;
+  CapturedFrame shot;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &why), why);
+  REQUIRE(shot.ids.size() == shot.width * shot.height * k_id_words);
+  LeftOut left_out;
+  if (whole_rig != nullptr) {
+    CapturedFrame whole;
+    REQUIRE_MESSAGE(whole_rig->renderer.capture(frame, channels, whole, &why), why);
+    REQUIRE(whole.ids.size() == shot.ids.size());
+    left_out = left_out_of(whole, rig.data, camera, strips);
+  }
+  std::vector<u32> seams;
+  const Counts full = count_pixels(shot, rig.data, strips,
+                                   whole_rig != nullptr ? &left_out : nullptr, {}, &seams);
+  // It is full detail: every pixel of a strip names a cluster of the finest level, so no joint
+  // lies between two.
+  u32 coarser = 0;
+  for (u32 p = 0; p < shot.width * shot.height; ++p) {
+    const u32 cluster = shot.ids[p * k_id_words + 1];
+    if (shot.ids[p * k_id_words] < strips &&
+        (cluster >= rig.data.lod.lod.size() || rig.data.lod.lod[cluster].level != 0))
+      ++coarser;
+  }
+  REQUIRE(coarser == 0);
+  REQUIRE(full.uneven == 0);
+  return seams;
+}
 
 // The counts of every view at every cut, in that order; false when this device has not got the
 // path.
@@ -347,7 +434,27 @@ bool count_views(const gfx::Device& device, const Path& path, const SceneDesc& d
   CaptureChannels channels;
   channels.ids = true;
   const u32 strips = desc.instances.size() - 1;
+  require_no_free_level(rig.data);
+  const std::string strips_file = desc.meshes[0].substr(desc.meshes[0].find_last_of("/\\") + 1);
+  CAPTURE(strips_file);
   for (const Camera& camera : cameras) {
+    const u32 view = static_cast<u32>(counts.size()) / k_cut_count;
+    CAPTURE(view);
+    const std::vector<u32> seams = seams_of(rig, software ? &whole_rig : nullptr, camera, strips);
+    const u32 seam_count = static_cast<u32>(seams.size());
+    if (path.raster == RasterMode::RayTrace) {
+      // Not held to none: a ray within a float step of an edge two instances share can miss both,
+      // where a rasterizer's fill rule gives the pixel to one of them (roadmap R582).
+      WARN(seam_count == 0);
+      if (seam_count != 0) {
+        MESSAGE(std::string(path.name)
+                << ", " << strips_file << ", view " << view << ": seams at full detail "
+                << seam_count << ", the first at pixel " << seams[0] % k_picture_width << ", "
+                << seams[0] / k_picture_width);
+      }
+    } else {
+      CHECK(seam_count == 0);
+    }
     for (const f32 cut : k_cuts_px) {
       FrameDesc frame;
       frame.camera = camera;
@@ -356,7 +463,7 @@ bool count_views(const gfx::Device& device, const Path& path, const SceneDesc& d
       REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &why), why);
       REQUIRE(shot.ids.size() == shot.width * shot.height * k_id_words);
       if (!software) {
-        counts.push_back(count_pixels(shot, rig.data, strips, nullptr));
+        counts.push_back(count_pixels(shot, rig.data, strips, nullptr, seams));
         continue;
       }
       CapturedFrame whole;
@@ -372,7 +479,7 @@ bool count_views(const gfx::Device& device, const Path& path, const SceneDesc& d
           ++named;
       }
       CHECK(named == 0);
-      counts.push_back(count_pixels(shot, rig.data, strips, &left_out));
+      counts.push_back(count_pixels(shot, rig.data, strips, &left_out, seams));
     }
   }
   return true;
@@ -446,10 +553,8 @@ TEST_CASE("open borders drawn: strips laid edge to edge show no floor through a 
   const test::TempDir tmp("engine_open_borders_drawn");
   REQUIRE(tmp.ok());
   const test::OpenBorderModuleOptions options = strip_options();
-  const test::PartBorderWall strip = test::make_open_border_module(options);
-  const std::string asks =
-      test::write_part_border_gltf(strip, tmp.path(), "asks", ~0u, "{\"hold_borders\":true}");
-  const std::string plain = test::write_part_border_gltf(strip, tmp.path(), "plain");
+  const StripFiles asks = write_strips(tmp.path(), "asks", "{\"hold_borders\":true}");
+  const StripFiles plain = write_strips(tmp.path(), "plain", "");
   const std::string floor = test::write_part_border_gltf(make_floor(), tmp.path(), "floor");
   REQUIRE(!asks.empty());
   REQUIRE(!plain.empty());
@@ -498,6 +603,9 @@ TEST_CASE("open borders drawn: strips laid edge to edge show no floor through a 
             << ", end to end: pixels of triangles this path leaves to the hardware, no gaps, held "
             << listed(held, &Counts::left_out) << "; not asked "
             << listed(loose, &Counts::left_out));
+    MESSAGE(std::string(path.name)
+            << ", end to end: seams, holes at full detail too and no gaps, held "
+            << listed(held, &Counts::seams) << "; not asked " << listed(loose, &Counts::seams));
     REQUIRE(total(held, &Counts::strips) > 0);
     REQUIRE(total(loose, &Counts::strips) > 0);
     for (u32 view = 0; view < along.size(); ++view) {
@@ -540,6 +648,10 @@ TEST_CASE("open borders drawn: strips laid edge to edge show no floor through a 
             << ", side by side: pixels of triangles this path leaves to the hardware, no gaps, "
             << "held " << listed_by_cut(held, &Counts::left_out) << "; not asked "
             << listed_by_cut(loose, &Counts::left_out));
+    MESSAGE(std::string(path.name)
+            << ", side by side: seams, holes at full detail too and no gaps, held "
+            << listed_by_cut(held, &Counts::seams) << "; not asked "
+            << listed_by_cut(loose, &Counts::seams));
     REQUIRE(total(held, &Counts::strips) > 0);
     REQUIRE(judged > 0);
     CHECK(total(held, &Counts::gaps) < total(loose, &Counts::gaps));
