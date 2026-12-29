@@ -2457,7 +2457,8 @@ struct TestCheck @version(1) {
   message: string
   /// Pathed findings: the document validator's `<layer>/<id>/<property>` paths.
   diagnostics: Diagnostic[]
-  /// A tissue row's measured value; null elsewhere.
+  /// A tissue row's measured value; for `content.images`, `{"unresolved_pack_images": n}`, how many
+  /// of a material pack's images this host has no file for; null elsewhere.
   value: json
 }
 

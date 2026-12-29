@@ -1324,7 +1324,10 @@ JsonValue texture_records_json(const geometry::ClusterFileData& data) {
 // in the format its slots ask for (what a load uploads; a normal map's variance chain not
 // counted), and the density its level 0 puts on the mesh: `texels_per_m` along the least stretched
 // direction with all but 1% of the surface at least that dense (`texture::ImageDensity`), times
-// the image's shorter side, at scale 1. An image whose file cannot be read reports no size.
+// the image's shorter side, at scale 1. An image whose file cannot be read reports no size; a
+// material pack's that is not in the pack this program looks in, the repository's, is said to be
+// `unresolved` by the name it was looked for under, and `unresolved_pack_images` counts them, so a
+// `texture_bytes` short of them says so (G360).
 JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes) {
   JsonValue cost = JsonValue::object();
   cost.set("geometry_bytes", JsonValue(total_bytes - std::min(total_bytes, image_bytes)));
@@ -1335,6 +1338,9 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
                                    {data.material_sampling.data(), data.material_sampling.size()},
                                    static_cast<u32>(data.image_paths.size()), density);
   const materials::Pack* pack = pack_of_container(data, platform::executable_directory());
+  u32 unresolved = 0;
+  for (u32 i = 0; i < data.image_paths.size(); ++i)
+    unresolved += unresolved_pack_image(data, i, pack) ? 1u : 0u;
   JsonValue rows = JsonValue::array();
   u64 texture_bytes = 0;
   for (u32 i = 0; i < data.textures.size() && i < density.size(); ++i) {
@@ -1375,10 +1381,13 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
       row.set("built_bytes", JsonValue(chain));
       row.set("texels_per_m", JsonValue(density[i].uv_per_m * static_cast<f64>(shorter)));
       row.set("texels_per_m_mean", JsonValue(density[i].uv_per_m_mean * static_cast<f64>(shorter)));
+    } else if (unresolved_pack_image(data, i, pack)) {
+      row.set("unresolved", JsonValue(data.image_paths[i]));
     }
     rows.push_back(std::move(row));
   }
   cost.set("texture_bytes", JsonValue(texture_bytes));
+  cost.set("unresolved_pack_images", JsonValue(unresolved));
   cost.set("images", std::move(rows));
   return cost;
 }

@@ -229,4 +229,44 @@ TEST_CASE(
   CHECK_MESSAGE(count(changed, "built") == 2, changed.out);
 }
 
+TEST_CASE("engine-content info: a pack's image that is not here is counted and named") {
+  const test::TempDir tmp("engine_content_pack_info");
+  REQUIRE(tmp.ok());
+  const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
+  const std::string content = make_repository(tmp, "here");
+  REQUIRE(io::write_file(tmp.file("palm.flora.json"),
+                         R"({"species":"date_palm","palm":{"seed":9,"height_m":5,"frond_count":8,)"
+                         R"("leaflet_count":12,"dead_skirt_fronds":2,"triangle_budget":2000}})") ==
+          io::Status::Ok);
+  const std::string container = tmp.file("palm.clusters");
+  const Run built = run({content, "build", tmp.file("palm.flora.json"), container});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.out);
+
+  // The pack here, then gone: the same nine images, sized and then said to be missing.
+  for (const bool here : {true, false}) {
+    CAPTURE(here);
+    if (!here) std::filesystem::rename(tmp.native_file("here/content"), tmp.native_file("gone"));
+    const Run info = run({content, "info", container});
+    REQUIRE_MESSAGE(info.exit_code == 0, info.out);
+    REQUIRE_MESSAGE(info.lines.size() == 1, info.out);
+    const JsonValue* cost = info.lines[0].find("cost");
+    REQUIRE(cost != nullptr);
+    u64 unresolved = ~u64{0}, texture_bytes = ~u64{0};
+    REQUIRE(cost->find("unresolved_pack_images") != nullptr);
+    REQUIRE(cost->find("unresolved_pack_images")->get_u64(unresolved));
+    REQUIRE(cost->find("texture_bytes")->get_u64(texture_bytes));
+    CHECK(unresolved == (here ? 0u : 9u));
+    CHECK((texture_bytes > 0) == here);
+    const JsonValue* images = cost->find("images");
+    REQUIRE((images != nullptr && images->size() == 9));
+    for (usize i = 0; i < images->size(); ++i) {
+      CAPTURE(i);
+      CHECK(((*images)[i].find("width") != nullptr) == here);
+      const JsonValue* named = (*images)[i].find("unresolved");
+      CHECK((named == nullptr) == here);
+      if (named != nullptr) CHECK(materials::is_pack_image(named->as_string()));
+    }
+  }
+}
+
 #endif  // ENGINE_CONTENT_FLORA

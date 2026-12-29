@@ -142,6 +142,12 @@ const materials::Pack* pack_of_container(const geometry::ClusterFileData& data,
 // source the container records. Empty for an image that names none.
 std::string container_image_file(const geometry::ClusterFileData& data, u32 image,
                                  const materials::Pack* pack);
+// Whether image `image` of a container is a material pack's that no file answers here: no pack was
+// found (`pack` null), its name leaves the pack's root, or the root holds no such file. A command
+// that reads a container alone looks in the repository's pack and no other, so one built with
+// another folder's says how many it could not find beside the sizes it could not take.
+bool unresolved_pack_image(const geometry::ClusterFileData& data, u32 image,
+                           const materials::Pack* pack);
 
 // Every key a build records: `geometry::cluster_cache_key` over the source hash and the options,
 // then moved by the three steps outside the geometry — `--no-morph`, `--no-hold-borders` and

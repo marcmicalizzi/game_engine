@@ -144,7 +144,12 @@ beside the source mesh or itself when absolute. The root is the one the default 
 `--materials` gave, in which the fetched pack's roles already stand before the generated ones. With no
 pack to look in, or for a name that would leave the root (the manifest's own rule, applied again
 because a container is bytes from anywhere), the recorded string comes back unresolved: a file that is
-not there, which every reader already answers for.
+not there, which every reader already answers for. **Two readers are given a container alone** and
+look in the repository's pack and no other, so one built with `--materials` of another folder's, or
+read by a program with no repository above it, has images they cannot find. They say so rather than
+leave them out: `engine-content info` counts them in its `cost` (`unresolved_pack_images`, and each
+such image's row says `unresolved` with the name in place of its size), and engine-host's
+`content.images` in its message and its `value`.
 
 **`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
 name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image

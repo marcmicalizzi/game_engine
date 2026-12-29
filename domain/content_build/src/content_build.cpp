@@ -205,6 +205,15 @@ std::string container_image_file(const geometry::ClusterFileData& data, u32 imag
                                materials::root_of(pack));
 }
 
+bool unresolved_pack_image(const geometry::ClusterFileData& data, u32 image,
+                           const materials::Pack* pack) {
+  if (image >= data.image_paths.size() || !materials::is_pack_image(data.image_paths[image]))
+    return false;
+  if (image < data.images.size() && !data.images[image].bytes.empty()) return false;
+  const std::string file = container_image_file(data, image, pack);
+  return materials::is_pack_image(file) || !io::exists(file);
+}
+
 // Every key a build records: the geometry's, then the three steps outside it.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept {
   u64 key = geometry::cluster_cache_key(source_hash, import_lod_options_of(options), options.weld,
