@@ -31,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 
-$script =Join-Path $PSScriptRoot 'hdr-measure.ps1'
+$script = Join-Path $PSScriptRoot 'hdr-measure.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
