@@ -32,8 +32,8 @@ namespace engine::gfx {
 
 // The outputs and, per Vulkan device, what a hidden window on each is offered.
 // `swapchain_colorspace` says whether the loader had the extension. False, with `error`, when the
-// probe cannot run (no loader, not Windows, DXGI refused); an output whose surface could not be
-// made is reported with no `surfaces`.
+// probe cannot run (no loader, not Windows, DXGI refused, or Vulkan could not list its devices); an
+// output whose surface could not be made is reported with no `surfaces`.
 bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace,
                     std::string* error = nullptr);
 

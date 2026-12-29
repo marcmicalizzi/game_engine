@@ -6,12 +6,19 @@
 // instance of its own and two on the device's. The made-up device offers nothing, so a creation
 // that found it ends at the requirements table, before the GPU lock and before `vkCreateDevice`.
 // The error lines these cases raise go to a ring of their own, which counts them.
+//
+// The display probe lists the devices on an instance of its own by the same rule, and its cases
+// stand here over the same driver, on Windows, the only place it runs. The displays are the
+// machine's own, asked of DXGI, and where the list is good the probe makes and destroys its hidden
+// window on each; the surface on that window is made up as well.
 
 #include <core/base/types.h>
+#include <core/containers/vector.h>
 #include <core/log/log.h>
 #include <domain/gfx/adapter.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/display_probe.h>
 
 #include <doctest/doctest.h>
 
@@ -19,6 +26,12 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+
+#if defined(_WIN32)
+// vulkan_win32.h's, which needs windows.h: the made-up surface takes a pointer to it and reads
+// nothing through it.
+struct VkWin32SurfaceCreateInfoKHR;
+#endif
 
 using namespace engine;
 
@@ -76,6 +89,8 @@ struct MadeUpDriver {
   u32 instances_made = 0;
   u32 instances_destroyed = 0;
   u32 devices_asked = 0;
+  u32 surfaces_made = 0;
+  u32 surfaces_destroyed = 0;
   // Queries of a handle this driver never gave out, a null one among them: what a real driver may
   // answer with a crash.
   u32 unknown_handles = 0;
@@ -107,9 +122,19 @@ VKAPI_ATTR void VKAPI_CALL destroy_instance(VkInstance, const VkAllocationCallba
   ++g_driver->instances_destroyed;
 }
 
+// The two the display probe asks for. A device's creation enables neither: no case here brings it
+// surface extensions.
 VKAPI_ATTR VkResult VKAPI_CALL instance_extensions(const char*, u32* count,
-                                                   VkExtensionProperties*) {
-  *count = 0;
+                                                   VkExtensionProperties* out) {
+  constexpr u32 k_offered = 2;
+  constexpr std::string_view k_names[k_offered] = {"VK_KHR_surface", "VK_KHR_win32_surface"};
+  if (out != nullptr) {
+    for (u32 i = 0; i < k_offered && i < *count; ++i) {
+      out[i] = VkExtensionProperties{};
+      std::memcpy(out[i].extensionName, k_names[i].data(), k_names[i].size());
+    }
+  }
+  *count = k_offered;
   return VK_SUCCESS;
 }
 
@@ -165,6 +190,25 @@ VKAPI_ATTR VkResult VKAPI_CALL create_device(VkPhysicalDevice, const VkDeviceCre
   return VK_ERROR_INITIALIZATION_FAILED;
 }
 
+#if defined(_WIN32)
+VKAPI_ATTR VkResult VKAPI_CALL create_surface(VkInstance, const VkWin32SurfaceCreateInfoKHR*,
+                                              const VkAllocationCallbacks*, VkSurfaceKHR* out) {
+  ++g_driver->surfaces_made;
+  *out = reinterpret_cast<VkSurfaceKHR>(std::uintptr_t{0x4000});
+  return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL destroy_surface(VkInstance, VkSurfaceKHR, const VkAllocationCallbacks*) {
+  ++g_driver->surfaces_destroyed;
+}
+
+// No family presents, so the probe asks a device for nothing past this.
+VKAPI_ATTR VkResult VKAPI_CALL surface_support(VkPhysicalDevice, u32, VkSurfaceKHR, VkBool32* out) {
+  *out = VK_FALSE;
+  return VK_SUCCESS;
+}
+#endif
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL entry_point(VkInstance, const char* wanted) {
   struct Entry {
     std::string_view name;
@@ -183,6 +227,12 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL entry_point(VkInstance, const char* wan
       {"vkGetPhysicalDeviceQueueFamilyProperties",
        reinterpret_cast<PFN_vkVoidFunction>(&queue_families)},
       {"vkCreateDevice", reinterpret_cast<PFN_vkVoidFunction>(&create_device)},
+#if defined(_WIN32)
+      {"vkCreateWin32SurfaceKHR", reinterpret_cast<PFN_vkVoidFunction>(&create_surface)},
+      {"vkDestroySurfaceKHR", reinterpret_cast<PFN_vkVoidFunction>(&destroy_surface)},
+      {"vkGetPhysicalDeviceSurfaceSupportKHR",
+       reinterpret_cast<PFN_vkVoidFunction>(&surface_support)},
+#endif
   };
   for (const Entry& entry : entries) {
     if (entry.name == wanted) return entry.function;
@@ -229,6 +279,14 @@ bool loader_missing() {
   return true;
 }
 
+u32 errors_in(const log::RingSink& ring) {
+  u32 errors = 0;
+  ring.for_each(0, [&](const log::RingSink::Entry& entry) {
+    if (entry.level == log::Level::Error) ++errors;
+  });
+  return errors;
+}
+
 struct Outcome {
   bool created = false;
   std::string error;
@@ -253,9 +311,7 @@ Outcome create_over(MadeUpDriver& driver, const ListAnswer& count, const ListAns
     outcome.created = device.create(options, &outcome.error);
   }
   log::remove_sink(&ring);
-  ring.for_each(0, [&](const log::RingSink::Entry& entry) {
-    if (entry.level == log::Level::Error) ++outcome.errors_logged;
-  });
+  outcome.errors_logged = errors_in(ring);
   return outcome;
 }
 
@@ -271,6 +327,52 @@ void check_left_clean(const MadeUpDriver& driver, const Outcome& outcome) {
 bool reached_the_requirements(const Outcome& outcome) {
   return outcome.error.starts_with("this device cannot run the renderer");
 }
+
+#if defined(_WIN32)
+// The probe asks DXGI for the outputs before it asks Vulkan for anything.
+bool displays_unreadable() {
+  Vector<gfx::DisplayOutput> outputs;
+  std::string why;
+  if (gfx::display_outputs(outputs, &why)) return false;
+  MESSAGE("skipped: nothing was checked: " << why);
+  return true;
+}
+
+struct ProbeOutcome {
+  bool probed = false;
+  std::string error;
+  u32 errors_logged = 0;
+  u32 offers = 0;  // devices reported, over every output
+};
+
+ProbeOutcome probe_over(MadeUpDriver& driver, const ListAnswer& count, const ListAnswer& list) {
+  driver.answers[0] = count;
+  driver.answers[1] = list;
+  ProbeOutcome outcome;
+  Vector<gfx::DisplayOutput> outputs;
+  log::RingSink ring(32);
+  log::add_sink(&ring);
+  {
+    const DriverScope scope(driver);
+    bool colorspace = false;
+    outcome.probed = gfx::probe_displays(outputs, colorspace, &outcome.error);
+  }
+  log::remove_sink(&ring);
+  outcome.errors_logged = errors_in(ring);
+  for (const gfx::DisplayOutput& output : outputs)
+    outcome.offers += static_cast<u32>(output.surfaces.size());
+  return outcome;
+}
+
+// What holds of every probe here, refused or not.
+void check_probe_left_clean(const MadeUpDriver& driver) {
+  CHECK(driver.unknown_handles == 0);
+  CHECK(driver.devices_asked == 0);
+  CHECK(driver.instances_made == 1);
+  CHECK(driver.instances_destroyed == 1);
+  CHECK(driver.surfaces_destroyed == driver.surfaces_made);
+}
+#endif
 
 }  // namespace
 
@@ -338,3 +440,59 @@ TEST_CASE("gfx: a device list that grew still finds the chosen device") {
   CHECK(driver.list_calls == 4);
   check_left_clean(driver, outcome);
 }
+
+#if defined(_WIN32)
+TEST_CASE("gfx: a device list that fails refuses the display probe") {
+  if (loader_missing() || displays_unreadable()) return;
+  SUBCASE("at its count") {
+    MadeUpDriver driver;
+    const ProbeOutcome outcome = probe_over(driver, failed(VK_ERROR_OUT_OF_HOST_MEMORY, 2),
+                                            failed(VK_ERROR_OUT_OF_HOST_MEMORY, 2));
+    CHECK_FALSE(outcome.probed);
+    CHECK(outcome.error == "vkEnumeratePhysicalDevices failed: VK_ERROR_OUT_OF_HOST_MEMORY");
+    CHECK(outcome.errors_logged == 1);
+    CHECK(driver.list_calls == 1);
+    CHECK(driver.surfaces_made == 0);
+    check_probe_left_clean(driver);
+  }
+  SUBCASE("after its count") {
+    MadeUpDriver driver;
+    const ProbeOutcome outcome =
+        probe_over(driver, counted(2), failed(VK_ERROR_INITIALIZATION_FAILED, 2));
+    CHECK_FALSE(outcome.probed);
+    CHECK(outcome.error == "vkEnumeratePhysicalDevices failed: VK_ERROR_INITIALIZATION_FAILED");
+    CHECK(outcome.errors_logged == 1);
+    CHECK(driver.list_calls == 2);
+    CHECK(driver.surfaces_made == 0);
+    check_probe_left_clean(driver);
+  }
+}
+
+TEST_CASE("gfx: a device list that shrank is probed no further than it was written") {
+  if (loader_missing() || displays_unreadable()) return;
+  MadeUpDriver driver;
+  const ProbeOutcome outcome = probe_over(driver, counted(2), listed(chosen_device()));
+  // Devices are asked once a surface stands on a display's window, so with no display none is.
+  if (outcome.probed && driver.surfaces_made == 0) {
+    MESSAGE("skipped: nothing was checked: no display here took the probe's window");
+    return;
+  }
+  CHECK_MESSAGE(outcome.probed, outcome.error);
+  CHECK(outcome.errors_logged == 0);
+  CHECK(driver.list_calls == 2);
+  CHECK(outcome.offers == driver.surfaces_made);
+  check_probe_left_clean(driver);
+}
+
+TEST_CASE("gfx: a device list that grew still answers the display probe") {
+  if (loader_missing() || displays_unreadable()) return;
+  MadeUpDriver driver;
+  const ProbeOutcome outcome =
+      probe_over(driver, counted(1), listed(chosen_device(), VK_INCOMPLETE));
+  CHECK_MESSAGE(outcome.probed, outcome.error);
+  CHECK(outcome.errors_logged == 0);
+  CHECK(driver.list_calls == 2);
+  CHECK(outcome.offers == driver.surfaces_made);
+  check_probe_left_clean(driver);
+}
+#endif
