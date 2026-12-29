@@ -25,8 +25,10 @@
 // switch says: the reference renderer's (`FrameDesc::rt_complete`), whose path tracer's first ray
 // is a camera ray against these structures; a frame under `renderer.sward.caster_m`, where a blade
 // near the eye is a caster through its drawn structure (tlas_references.slang, `near_field`) and
-// leaving it out would remove a shadow; and a frame of more than one view, which no case holds yet
-// (the pass below draws every view, and a wrong region would be another view's pixels). The last
+// leaving it out would remove a shadow (not where the field casts a coarser cut in records of its
+// own, `renderer.sward.caster_error_m`, G269, which stay in the structures); and a frame of more
+// than one view, which no case holds yet (the pass below draws every view, and a wrong region
+// would be another view's pixels). The last
 // two are refusals, `drawn_only_refusal`: counted, and the first said in the log. The scene is
 // still sized as a traced scene (`GpuScene`'s estimate and its resident cache count the untraced
 // instances); the per-frame capacity follows what recent frames built (`RtCapacity`), so a radius
@@ -58,8 +60,9 @@ tunables::Bool trace_raster_drawn_only{
     "approximation of the fully traced picture: a pixel holds the nearer of the trace without "
     "those instances and the rasterizer's word for them, so it differs on their silhouettes, along "
     "an alpha-tested one's cut edges, and where one lies within the two writers' depth difference "
-    "of a traced surface. A frame of more than one view, one under renderer.sward.caster_m, and "
-    "the reference's are traced whole (R226; "
+    "of a traced surface. A frame of more than one view, one under renderer.sward.caster_m "
+    "without renderer.sward.caster_error_m's own casters, and the reference's are traced whole "
+    "(R226; "
     "docs/subsystems/renderer.md, \"Drawn-only instances by the rasterizer in a traced frame\"; "
     "read when a renderer is made)"};
 
@@ -90,9 +93,12 @@ void SceneRenderer::add_drawn_only_shader() {
                         shaders::k_cluster_mesh_drawn_only_spirv_size);
 }
 
-const char* drawn_only_refusal(u32 views, f32 sward_caster_m) noexcept {
+const char* drawn_only_refusal(u32 views, f32 sward_caster_m, bool coarse_casters) noexcept {
   if (views > 1) return "more than one view";
-  if (sward_caster_m > 0.0f) return "a blade near the eye is a caster (renderer.sward.caster_m)";
+  // A coarser caster cut stands in records of its own (G269), so the drawn blades cast nothing.
+  if (sward_caster_m > 0.0f && !coarse_casters) {
+    return "a blade near the eye is a caster (renderer.sward.caster_m)";
+  }
   return nullptr;
 }
 
@@ -105,7 +111,9 @@ bool SceneRenderer::drawn_only_frame(bool traced, bool rt_complete) noexcept {
       (scene_->has_masked() && !pipelines_.drawn_only_masked.valid())) {
     return false;
   }
-  if (const char* why = drawn_only_refusal(views_.size(), sward_caster_m_tunable())) {
+  if (const char* why = drawn_only_refusal(
+          views_.size(), sward_caster_m_tunable(),
+          sward_caster_error_m_tunable() > 0.0f && resolved_.caster_instances)) {
     ++stats_.drawn_only_refused;
     if (!drawn_only_refused_logged_) {
       drawn_only_refused_logged_ = true;

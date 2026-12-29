@@ -410,7 +410,9 @@ void records_main(uint3 thread_id : SV_DispatchThreadID) {
   // (G269, `near_field_casts`) and whose own record the lights' rays meet in place of the drawn one.
   if ((instance.flags & k_instance_untraced) != 0) {
     const uint field = k_instance_untraced | k_instance_shadow_rest;
-    if (!untraced_drawn() || (caster && ((instance.flags & field) != field || !caster_instances())))
+    // A caster's test does not ask for `untraced_drawn`: a frame whose rasterizer draws these
+    // instances (R226) still gives the lights' rays the coarser cut.
+    if (caster ? ((instance.flags & field) != field || !caster_instances()) : !untraced_drawn())
       return;
 #ifdef RECORDS_FIELD_OUT
     // R321 (measurement only; clas_records_field_out.slang): the field kinds' drawn entries out,

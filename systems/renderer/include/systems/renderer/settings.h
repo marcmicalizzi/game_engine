@@ -752,8 +752,9 @@ bool shadow_opaque_rays_tunable() noexcept;
 bool trace_raster_drawn_only_tunable() noexcept;
 // Why a traced frame under that switch is traced whole all the same: it draws more than one view,
 // which no case holds yet, or a blade near the eye is a caster through its drawn structure
-// (`renderer.sward.caster_m` above 0). Null where the frame may be drawn mixed.
-const char* drawn_only_refusal(u32 views, f32 sward_caster_m) noexcept;
+// (`renderer.sward.caster_m` above 0, with no coarser cut in records of its own: G269's
+// `renderer.sward.caster_error_m`, `coarse_casters`). Null where the frame may be drawn mixed.
+const char* drawn_only_refusal(u32 views, f32 sward_caster_m, bool coarse_casters) noexcept;
 // `renderer.resolve.stop_after` (none), a measurement switch: the `gfx::ResolveStop` the frame of
 // that index draws its resolve to — the tunable's stage, or under `cycle` the frame index modulo
 // `gfx::k_resolve_stops` — and 0, the picture, by default (R115; renderer.md, "Where the resolve's

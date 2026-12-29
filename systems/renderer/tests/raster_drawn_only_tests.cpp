@@ -236,11 +236,13 @@ TEST_CASE("renderer: the drawn-only switch resolves on the ray path of a mesh-sh
 
 // Off any device: which frames are traced whole under the switch.
 TEST_CASE("renderer: the drawn-only switch is refused past one view and beside near casters") {
-  CHECK(drawn_only_refusal(1, 0.0f) == nullptr);
-  CHECK(drawn_only_refusal(2, 0.0f) != nullptr);
-  CHECK(drawn_only_refusal(3, 0.0f) != nullptr);
-  CHECK(drawn_only_refusal(1, 0.5f) != nullptr);
-  CHECK(drawn_only_refusal(3, 0.5f) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.0f, false) == nullptr);
+  CHECK(drawn_only_refusal(2, 0.0f, false) != nullptr);
+  CHECK(drawn_only_refusal(3, 0.0f, false) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.5f, false) != nullptr);
+  CHECK(drawn_only_refusal(3, 0.5f, false) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.5f, true) == nullptr);  // the coarser cut casts, not the blades
+  CHECK(drawn_only_refusal(2, 0.5f, true) != nullptr);
 }
 
 TEST_CASE("renderer: a traced frame's drawn-only instance is rasterized and leaves the chain") {

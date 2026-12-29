@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R226",
+  "reason": "The page says when a frame with near grass casters may still rasterize its blades: where the casters are the coarser cut in records of its own",
+  "date": "2026-12-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 278
+  }
+}
