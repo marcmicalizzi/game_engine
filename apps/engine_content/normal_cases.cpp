@@ -230,7 +230,7 @@ f64 frame_scale(D3 u, D3 v) noexcept {
                           std::fabs(v.y), std::fabs(v.z)});
   if (!(m > 0.0)) return 1.0;
   int e = 0;
-  std::frexp(m, &e);
+  (void)std::frexp(m, &e);
   return std::ldexp(1.0, e - 1);
 }
 

@@ -51,7 +51,7 @@ bool squared_in_range(f32 squared) noexcept {
 int scale_exponent(Vec3 v) noexcept {
   const f32 m = std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
   int e = 0;
-  if (m > 0.0f && std::isfinite(m)) std::frexp(m, &e);
+  if (m > 0.0f && std::isfinite(m)) (void)std::frexp(m, &e);
   return e;
 }
 
