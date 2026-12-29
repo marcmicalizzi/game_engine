@@ -30,8 +30,9 @@ and says:
   do not fit in one message, how many more there are;
 - for the first eight, the telling lines themselves: a compiler's, a linker's or slangc's error, the
   warning that `/WX` made one, a sanitizer's headline, a failed check with its case and its values,
-  an engine assertion, a fault's line and the case it names; and where there is none, the last words
-  of the step or the test.
+  an engine assertion, a fault's line and the case it names (the last two such lines a test printed,
+  beside its other lines and not instead of them, since a test may quote the faults of children that
+  die on purpose); and where there is none, the last words of the step or the test.
 
 Eight names and 4,000 characters, because the runner keeps ten errors a step and cuts a message at
 4,096 (`actions/runner`, `ExecutionContext.cs`, read 2026-12-21). A step before the configure, "The

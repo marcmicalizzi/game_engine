@@ -135,18 +135,27 @@ function Read-TestFailures([string[]]$text) {
       # case's name is kept only when an error follows it.
       $case = ''
       $last = [System.Collections.Generic.Queue[string]]::new()
-      for ($j = $run.From; $j -lt $summary -and $lines.Count -lt 8 -and $text[$j] -notmatch $boundary; $j++) {
+      # A test's own death is the last fault it prints, its case's line and the fault's; one that
+      # starts children that die quotes theirs before it. The last two are kept apart from the eight
+      # lines, so that they neither push out the check that failed nor are pushed out by the rest.
+      $faults = [System.Collections.Generic.Queue[string]]::new()
+      for ($j = $run.From; $j -lt $summary -and $text[$j] -notmatch $boundary; $j++) {
         $line = $text[$j].Trim()
         if (-not $line) { continue }
         $last.Enqueue($line)
         if ($last.Count -gt 3) { $null = $last.Dequeue() }
         if ($line -like 'TEST CASE:*') { $case = $line; continue }
         # A fault names its own case, or came outside every one: never under the last case's name.
-        if ($line -cmatch '^engine: fatal: |^engine-test: the case that was running: ') { if (-not $lines.Contains($line)) { $lines.Add($line) }; continue }
-        if ($line -notmatch $telling -or $lines.Contains($line)) { continue }
+        if ($line -cmatch '^engine: fatal: |^engine-test: the case that was running: ') {
+          if (-not $faults.Contains($line)) { $faults.Enqueue($line) }
+          if ($faults.Count -gt 2) { $null = $faults.Dequeue() }
+          continue
+        }
+        if ($lines.Count -ge 8 -or $line -notmatch $telling -or $lines.Contains($line)) { continue }
         if ($case) { $lines.Add($case); $case = '' }
         $lines.Add($line)
       }
+      $lines.InsertRange(0, $faults.ToArray())
       # Nothing telling, as in most timeouts: its last words, which say how far it got.
       if ($lines.Count -eq 0) { foreach ($line in $last) { $lines.Add($line) } }
     }
