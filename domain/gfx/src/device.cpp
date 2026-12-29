@@ -2,6 +2,7 @@
 #include "pipeline_recorder.h"
 #include "validation.h"
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/base/assert.h>
 #include <core/base/macros.h>
@@ -74,11 +75,19 @@ struct ExtensionSet {
   }
 };
 
+// False when the layers could not be listed, with a warning that says so: validation is a wish, and
+// a device is created without it.
 bool has_layer(const char* name) {
-  u32 count = 0;
-  vkEnumerateInstanceLayerProperties(&count, nullptr);
-  Vector<VkLayerProperties> layers(count);
-  vkEnumerateInstanceLayerProperties(&count, layers.data());
+  Vector<VkLayerProperties> layers;
+  const VkResult layers_read =
+      detail::read_list(layers, [](u32* count, VkLayerProperties* entries) {
+        return vkEnumerateInstanceLayerProperties(count, entries);
+      });
+  if (layers_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_device, "the instance's layers could not be listed",
+                    log::field("call", "vkEnumerateInstanceLayerProperties"),
+                    log::field("result", result_name(layers_read)));
+  }
   for (const VkLayerProperties& l : layers) {
     if (std::strcmp(l.layerName, name) == 0) return true;
   }
@@ -86,12 +95,19 @@ bool has_layer(const char* name) {
 }
 
 // Whether an installed layer brings the instance extension `extension` itself. The loader's own
-// list (a null layer name) does not show what a layer brings.
+// list (a null layer name) does not show what a layer brings. False, with a warning, when the
+// layer's extensions could not be listed.
 bool layer_offers(const char* layer, const char* extension) {
-  u32 count = 0;
-  vkEnumerateInstanceExtensionProperties(layer, &count, nullptr);
-  Vector<VkExtensionProperties> offered(count);
-  vkEnumerateInstanceExtensionProperties(layer, &count, offered.data());
+  Vector<VkExtensionProperties> offered;
+  const VkResult offered_read =
+      detail::read_list(offered, [&](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(layer, count, entries);
+      });
+  if (offered_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_device, "a layer's extensions could not be listed",
+                    log::field("call", "vkEnumerateInstanceExtensionProperties"),
+                    log::field("layer", layer), log::field("result", result_name(offered_read)));
+  }
   for (const VkExtensionProperties& e : offered) {
     if (std::strcmp(e.extensionName, extension) == 0) return true;
   }
@@ -1036,12 +1052,17 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
     ENGINE_LOG_WARN(log_device,
                     "synchronization validation requested but the layer does not offer it");
   }
-  u32 instance_extension_count = 0;
-  vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
   ExtensionSet instance_extensions;
-  instance_extensions.available.resize(instance_extension_count);
-  vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count,
-                                         instance_extensions.available.data());
+  const VkResult instance_extensions_read = detail::read_list(
+      instance_extensions.available, [](u32* room, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(nullptr, room, entries);
+      });
+  if (instance_extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the instance's extensions could not be listed",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(instance_extensions_read)));
+    return fail("vkEnumerateInstanceExtensionProperties", instance_extensions_read);
+  }
   const bool debug_utils =
       options.debug_messenger && instance_extensions.enable_if_available("VK_EXT_debug_utils");
   for (u32 i = 0; i < options.instance_extension_count; ++i) {
@@ -1223,11 +1244,16 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
 
   // ---- extensions ----
   ExtensionSet device_extensions;
-  u32 device_extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(h.physical, nullptr, &device_extension_count, nullptr);
-  device_extensions.available.resize(device_extension_count);
-  vkEnumerateDeviceExtensionProperties(h.physical, nullptr, &device_extension_count,
-                                       device_extensions.available.data());
+  const VkResult device_extensions_read = detail::read_list(
+      device_extensions.available, [&](u32* room, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(h.physical, nullptr, room, entries);
+      });
+  if (device_extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_device, "device refused: its extensions could not be listed",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(device_extensions_read)));
+    return fail("vkEnumerateDeviceExtensionProperties", device_extensions_read);
+  }
   auto enable_ext = [&](const char* name, u32 wanted) {
     return wanted != 0 && device_extensions.enable_if_available(name);
   };
