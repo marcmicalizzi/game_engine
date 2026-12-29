@@ -644,7 +644,7 @@ What it weighs: the search is every end against every other channel's line, reje
 
 **What a first load waits for.** The resolve's water modules are the largest pipelines the engine compiles, and on a root whose pipeline cache does not hold them a load waits for one of them alone: on the forest S106 measured 304 s of a 581 s first load in `visibility_resolve_rt_water_terrain_stochastic` (5.6 MB of SPIR-V), and on this row's judging scene — a kilometre of stream on a tile source's ground, 129 meshes — **`visibility_resolve_rt_water_terrain` (4,658,892 bytes of SPIR-V) took 497 s of a 536 s load** at the base (2026-11-14 21:20, `msvc-release`, RTX 5090, beside other agents' loads: free commit fell to 3.2 GB while it compiled, so an upper bound). The whole of the rest — 39 other pipelines — is under half a second. What makes it so large is the volume tier written out once for every call: the ground's layered material under the water (`sample_terrain_material`), two shadow queries, the reflection's trace and the shading of what it meets, the refraction's — and until S108 it was called from three places, a body's pixel, a channel's and the open sea's plane. S108 takes the channel's away ("One call shades every water", below). **After it** (the same scene and settings, 22:03 the same night, the machine busier still: free commit fell to 1.5 GB): **3,936,804 bytes and 434 s of a 467 s load** — 15 % less SPIR-V and 13 % less time, so one copy of the tier is about a seventh of the module and the wait is still seven minutes. A second load of the same root, its pipeline cache warm, is 28 s. What would cut it by the half it needs is not another call folded in but the tier compiled once: the open sea's plane is the next call of the same kind (not folded: it is entered from another place of the resolve's main), and past that the ground's layered material, which the tier holds whole beside the main path's copy. *Not measured*: the stochastic variant the forest draws through, and the forest's first load.
 
-**The early compile starts the water module the load draws** (R396, 2026-12-16; [renderer](renderer.md), "The resolve compiles from the scene file"). Since a module is minutes cold, a wrong guess is minutes for nothing: on wind-street the early compile read the oaks as reaching the pack's stochastic rock and plaster roles and started `visibility_resolve_rt_water_stochastic`, about 106 s, while the load drew `visibility_resolve_rt_water`. A flora file now reaches only its own roles. `early_variant_tests.cpp` holds it (built where the flora capability is): off a device, wind-street's prediction beside a stochastic rock pack is the plain module, and the stochastic one when the scene's `Mesh.sampling` asks; on a device, a pool, a palm and a textured plane load with the early water module taken, no mismatch and one compile of it, plain and then stochastic.
+**The early compile starts the water module the load draws** (R396, 2026-12-16; [renderer](renderer.md), "The resolve compiles from the scene file"). Since a module is minutes cold, a wrong guess is minutes for nothing: on wind-street the early compile read the oaks as reaching the pack's stochastic rock and plaster roles and started `visibility_resolve_rt_water_stochastic`, about 106 s, while the load drew `visibility_resolve_rt_water`. A flora file now reaches only its own roles. `early_variant_tests.cpp` holds it (built where the flora capability is, its wind-street half where the dunes, the sky and the wind field are too): off a device, wind-street's prediction beside a stochastic rock pack is the plain module, and the stochastic one when the scene's `Mesh.sampling` asks; on a device, a pool, a palm and a textured plane load with the early water module taken, no mismatch and one compile of it, plain and then stochastic.
 
 ### Shading
 
@@ -805,6 +805,18 @@ checks an authored bowl through the stock `TerrainSampler`: native streamed latt
 the ground view used for wading, mesh vertex depths and quantized depth-map samples agree.
 Terrain streaming does not introduce a second bottom for water.
 
+The wind street's cases (`tests/wind_street_tests.cpp`, and the wind-street case of
+`tests/early_variant_tests.cpp`, a file that needs the flora capability too) read
+`content/test-scenes/wind-street`, which names the dunes, the earth's sky and a wind field: the
+scene reader refuses it where any one of `terrain`, `sky` and `wind_field` is off. The water
+requires none of the three, so `systems/water/CMakeLists.txt` lists the first file, and defines
+`ENGINE_WATER_TESTS_WIND_STREET` for the second's case, only where all three are built (T508;
+2026-12-28: green with each off, MSVC alone). Every preset that builds the water builds all
+three, the `*-no-ecs` ones included, and has the cases; `msvc-minimal` and `linux-clang-minimal`
+build no water. No preset has the water on and one of the three off, so that build is configured
+by hand, with `-DENGINE_WITH_WIND_FIELD=OFF` for one; the commands for the terrain and the
+sky are under "The water without the capabilities".
+
 R151's GPU case (`tests/resolve_class_water_tests.cpp`) draws the shore test's basin with the
 resolve split by pixel class ([renderer](renderer.md#the-resolve-by-pixel-class)): under `modules`
 the ground that no shore record can wet is drawn by the resolve module without water and is the
@@ -823,7 +835,7 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 
 | Registration point | This capability | Status |
 |---|---|---|
-| Capabilities it requires | none | stands alone; tests link terrain, sky and scatter for the oasis scene, and tileset for an authored bowl |
+| Capabilities it requires | none | stands alone; tests link terrain, sky and scatter for the oasis scene, terrain, sky and the wind field for the wind street, flora for the scenes with a tree, and tileset for an authored bowl |
 | Component and event types | none | a body is scene data (`engine.scene.WaterBody`, the scene format's), not entity state |
 | Tick scheduler entry | none | nothing ticks: the waves are a function of the frame's clock, drawn by the resolve |
 | Render-graph passes | none | the surface is an instance; its shading is a material class of the resolve |
@@ -839,6 +851,33 @@ This is a capability: it was added without editing `core/`, `foundation/`, the r
 | Removal proof | `ENGINE_WITH_WATER`, off in the minimal build | works: a block is refused with a sentence |
 
 **Removing it.** `cmake --preset msvc-minimal` (or `-DENGINE_WITH_WATER=OFF`) drops the module and its tests; the module disappears from `build/<preset>/modules.json` and is listed there under `disabled_capabilities`. Everything else builds and passes, and a scene with a `water` block is refused.
+
+**The water without the capabilities its tests link** (T472; **the three passes have been built with MSVC only, 2026-12-28; neither GCC nor Clang has seen them**). The water requires none of `terrain`, `sky` and `scatter`, so it can be built with any one of them off (`volumetrics`, which requires `terrain`, goes off with it). `systems/water/CMakeLists.txt` defines `ENGINE_WATER_TESTS_DUNES` only where all three are targets; a test file guards the cases of the dunes' scenes with it, and whatever a case outside the guard uses is defined outside it. No preset has the water on and one of the three off, so a name left inside a guard shows only here. One build directory is configured three times, so the dependencies are fetched and compiled once. **What each pass proves**: the water's own test files are compiled by the first; the guard is off in all three, so the later two prove the configure and the link, and one that finds nothing to compile is not a fault. Delete `build/water-alone` first to compile from nothing. The first pass is close to a whole compile of what the target needs: on Windows a bare `cmake --preset ... -B` passes none of what `tools/dev.ps1 configure` adds in a worktree (the compiler cache's launcher, the debug information in the object, the shader cache), and on Linux the directory is new, where the compiler cache is expected to miss because debug information records the directory (reasoned, not tested). Hence the job cap on every build line. Nothing removes `build/water-alone` (`tools/dev.ps1 clean` removes a preset's directory alone): delete it when done; in the container it goes with the checkout's volumes, `tools/linux-build.ps1 -Prune`. From the repository's root on Windows, all in one PowerShell process, since the first line brings in the compiler's environment:
+
+```powershell
+tools/dev.ps1 configure -Preset msvc-debug
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=OFF -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=ON && cmake --build build/water-alone -j 8 --target engine_water_tests
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=OFF -DENGINE_WITH_SCATTER=ON && cmake --build build/water-alone -j 8 --target engine_water_tests
+cmake --preset msvc-debug -B build/water-alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=OFF && cmake --build build/water-alone -j 8 --target engine_water_tests
+```
+
+On Linux, in the shell `tools/linux-build.ps1 -Preset linux-clang-debug -Shell` opens (the script brings the tree over first; the shell takes no build lock, so no other container build may be running, and one that another checkout starts meanwhile does not wait for the shell either), with the script's own [cache arguments](../ci/local-linux.md#the-compiler-cache):
+
+```sh
+water_alone() {
+  cmake --preset linux-clang-debug -B build/water-alone "$@" \
+    -DFETCHCONTENT_BASE_DIR=/deps/water-alone -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
+    -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=/src/tools/ci/fetch-cache.cmake -DENGINE_FETCH_CACHE=/fetch \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+    -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DENGINE_SHADER_CACHE_DIR=/ccache/engine-shaders &&
+  cmake --build build/water-alone -j 8 --target engine_water_tests
+}
+water_alone -DENGINE_WITH_TERRAIN=OFF -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=ON
+water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=OFF -DENGINE_WITH_SCATTER=ON
+water_alone -DENGINE_WITH_TERRAIN=ON -DENGINE_WITH_SKY=ON -DENGINE_WITH_SCATTER=OFF
+```
+
+They prove a build and not a run; run with no driver, the suite was green in all three. The cases that read `content/test-scenes/wind-street` are not compiled with `terrain` or `sky` off (T508, "The wind street's cases" above), because its read is refused there.
 
 ## Not yet
 

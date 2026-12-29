@@ -567,9 +567,9 @@ TEST_CASE("water ripples: a light wind walked up and down never jumps on any pat
   CHECK(held_sea.swell_height_m == doctest::Approx(excess).epsilon(1e-12));
 }
 
-// This case and the file's last read a scene with a sky, whose provider ("earth") the water tests
-// link only where the oasis pool's three capabilities are all built (this module's CMakeLists.txt),
-// so they stand where wind_scene_tests.cpp's sky scenes do. The other two scene cases read no sky.
+// This case and the file's last read a scene with a sky, whose provider ("earth") is the sky
+// capability's (this module's CMakeLists.txt links it where it is built), so they stand under the
+// oasis pool's guard, where wind_scene_tests.cpp's sky scenes do. The other two read no sky.
 #if ENGINE_WATER_TESTS_DUNES
 
 // **A varying wind that stays under the onset is glass** (wind.h, `water_wind_range`;
