@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R576",
-  "reason": "R576: the paragraph on the sealed room that is reported term by term and the corrected rays of the sample pass in the renderer page, and the index line of the page that grounds it",
+  "reason": "R576: the sealed room reported term by term, the diagnosis mask that takes each term out and its row in the constants table, with the sample pass's rays and their code, in the renderer page; the mask's constant in the gfx page; the index line of the page that grounds it",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 1621,
+    "page:docs/subsystems/renderer.md": 4083,
+    "page:docs/subsystems/gfx.md": 471,
     "page:docs/experiments/README.md": 621
   }
 }
