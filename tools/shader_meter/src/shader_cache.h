@@ -44,11 +44,10 @@ struct CacheRequest {
 // uncached and slangc reports the problem).
 std::string cache_manifest_key(const CacheRequest& request);
 
-// Serves a stored compile: true when an entry of the manifest matched, with the SPIR-V copied to
+// Serves a stored compile: true when an entry of the manifest matched, with the SPIR-V written to
 // the output, the cost file written (its stored lines and `cache hit`) and slangc's stored output
-// in `log`. The output's time is the hit's, never the stored file's, so it is newer than the
-// sources it was served for, as a compile's is (roadmap T537). False on any miss or any failure to
-// restore, in which case the caller compiles.
+// in `log`. The output is written anew, so its time is the hit's and never the stored file's
+// (roadmap T537). False on any miss or any failure to restore, in which case the caller compiles.
 bool cache_lookup(const CacheRequest& request, const std::string& manifest_key, std::string& log);
 
 // Stores a compile that succeeded: the SPIR-V at the output, the cost file the meter just wrote,

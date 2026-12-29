@@ -180,7 +180,7 @@ if(_nstored EQUAL 1)
     endif()
   endforeach()
 endif()
-_expect("premise: the one stored result (${_nstored}) is older than both, or the next is empty"
+_expect("premise: one stored result (${_nstored} found), older than both sources just touched"
         "_premise")
 _compile(aged "${_dir}/b" b1aged on)
 set(_newer TRUE)
