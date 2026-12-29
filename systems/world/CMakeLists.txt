@@ -64,7 +64,10 @@ set(_world_tests tests/world_tests.cpp tests/tile_store_tests.cpp tests/consumer
                  tests/far_offered_tests.cpp
                  # G205: a tile's near hand-off placements handed by the cells their band
                  # reaches, over a generator of the test's own.
-                 tests/handoff_cells_tests.cpp)
+                 tests/handoff_cells_tests.cpp
+                 # R485: the ground texels two frames of a recorded camera path have in common.
+                 # Here because this suite opens no device and is dealt into no parts.
+                 tests/ground_window_tests.cpp)
 if(TARGET engine::ruins)
   # The placements consumer over a streamed ruins entry: the ruins reach it through the registry,
   # so the test links the capability as a host does.
@@ -93,6 +96,10 @@ endif()
 # that read a save and an event written before a rename (roadmap D41).
 engine_module_tests(NAME world NO_DEVICE SOURCES ${_world_tests} DEPS doc_test_types)
 engine_test_generators(engine_world_tests authored city rocks ruins sky terrain)
+if(TARGET engine_world_tests)
+  # Where ground_window_tests.cpp finds the committed camera paths (tests/support/test_paths.h).
+  target_compile_definitions(engine_world_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
 
 # The ring's update over a moving observer at the default rings, a first fill, and one tile's round
 # trip through the store; the ruins consumer's activation is measured where it runs, in E35's
