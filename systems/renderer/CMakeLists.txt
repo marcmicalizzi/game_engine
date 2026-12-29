@@ -42,6 +42,8 @@ engine_module(NAME renderer LAYER systems
           src/reach_census.cpp src/reach_rays.cpp
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
+          # R550: the device's memory at a step of the ray tracing chain (rt_memory_sample.h).
+          src/rt_memory_sample.cpp
           src/terrain_time.cpp
           # R440: a frame's geometry copies, one command a pair of buffers (geometry_copies.h).
           src/geometry_copies.cpp
@@ -133,6 +135,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp
                     tests/visibility_tie_tests.cpp tests/rt_capacity_tests.cpp
+                    # R577: the memory sample on the chain's routes beside the worker's.
+                    tests/rt_memory_path_tests.cpp
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp

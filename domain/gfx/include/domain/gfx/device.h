@@ -132,6 +132,11 @@ struct MemoryBudget {
   u64 heap_budget_bytes = 0;
   u64 heap_used_bytes = 0;
   u64 heap_free_bytes = 0;
+  // **The rest** (R550), from the same answer: every heap that is not device-local, which is the
+  // system's memory the driver maps for the device. What a full card's driver moves off it would be
+  // looked for here. Zero without the extension, and on a device whose every heap is its own.
+  u64 host_budget_bytes = 0;
+  u64 host_used_bytes = 0;
 };
 
 struct Handles;  // the backend's handles; see domain/gfx/backend/vulkan/vulkan.h

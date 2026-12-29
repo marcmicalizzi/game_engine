@@ -663,7 +663,8 @@ struct RtFreer {
     bool pending = false;  // asked for and not yet taken or dropped
     bool made = false;
     i64 asked_ns = 0;
-    u32 from = 0;  // the capacity the scene held when it was asked for
+    u32 from = 0;         // the capacity the scene held when it was asked for
+    u64 used_before = 0;  // and what the device had in use, 0 when it did not say (R550)
     jobs::Counter done;
   };
   static void make(void* data) {
@@ -1144,6 +1145,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     rt_reference_policy_.first_is_guess(scene.rt_reference_capacity() < scene.rt_union_clusters());
     rt_guess_estimate_ = scene.rt_frame_estimate() + scene.rt_reference_estimate();
     note_rt_bytes();
+    rt_memory_.arm(rt_memory_sample_tunable(), rt_memory_sample_frames_tunable(),
+                   desc.frames_in_flight, scene.rt_held());  // R550
   }
   // **The room the timer has for a frame's zones** (T448; renderer.md, "The timer says when it is
   // full"). A row that adds a timed pass adds its zones here in the same commit: a zone past the
@@ -1451,12 +1454,16 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   return true;
 }
 
+bool SceneRenderer::device_memory(gfx::MemoryBudget& out) const noexcept {
+  out = gfx::MemoryBudget{};
+  return device_ != nullptr && read_device_memory(*device_, {}, out);
+}
+
 // A driver query, so it is not in the frame path: the caller samples it around a run. It
 // survives reset_stats() being called between runs only because every caller samples again.
 void SceneRenderer::sample_gpu_memory() noexcept {
-  if (device_ == nullptr) return;
   gfx::MemoryBudget budget;
-  if (!device_->memory_budget(budget)) return;
+  if (!device_memory(budget)) return;
   constexpr u64 k_mib = 1024 * 1024;
   stats_.gpu_memory.valid = budget.valid;
   stats_.gpu_memory.budget_mib = budget.budget_bytes / k_mib;
@@ -2449,6 +2456,7 @@ void SceneRenderer::destroy() noexcept {
   rt_cache_grow_to_ = 0;
   rt_capacity_ = RtCapacity{};
   rt_reference_policy_ = RtCapacity{};
+  rt_memory_ = RtMemorySampler{};
   rt_overflow_warned_ = 0;
   stats_.rt = RtStats{};
 }
@@ -2698,6 +2706,7 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
       rt_capacity_.relimit(scene_->rt_capacity_limit(), scene_->rt_capacity(), now);
       rt_reference_policy_.relimit(scene_->rt_reference_limit(), scene_->rt_reference_capacity(),
                                    now);
+      rt_memory_.step(*device_, scene_->rt_held());  // R550: the capacities kept, the buffers not
     }
     ++stats_.tiles.relayouts;
     stats_.tiles.relayout_ns += static_cast<f64>(time::monotonic_ns() - waited);
@@ -2729,6 +2738,7 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
         const f64 now = static_cast<f64>(time::monotonic_ns()) / 1.0e9;
         rt_capacity_.resized(scene_->rt_capacity(), now);
         rt_reference_policy_.resized(scene_->rt_reference_capacity(), now);
+        rt_memory_.step(*device_, scene_->rt_held());  // R550: no frame yet, so not a counted step
       }
     }
     // The tail changed the union, and with it whether what the chain holds is all of it (R81).
@@ -3194,6 +3204,7 @@ void SceneRenderer::collect_slot(u32 slot) {
   // frame is folded, which a growth between the two has already moved, so a frame short of its
   // demand read against it looked short of a capacity it never had.
   last.rt_built_capacity = slot < slot_rt_capacity_.size() ? slot_rt_capacity_[slot] : 0u;
+  rt_memory_.folded(slot);  // R550
   last.rt_references = stats_.rt.references;
   last.rt_cache_built = stats_.rt.cache_built;
   last.rt_cache_overflow = stats_.rt.cache_frame_overflow;  // R444
@@ -3602,7 +3613,7 @@ void SceneRenderer::begin_frame() {
             // smallest step, which a frame can still record into, rather than drawing with nothing.
             ENGINE_LOG_ERROR(log_renderer, "the ray tracing chain could not be resized",
                              log::field("capacity", next));
-            (void)apply_rt_capacity(rt_capacity_.config().step, nullptr);
+            if (apply_rt_capacity(rt_capacity_.config().step, nullptr)) rt_memory_.fell_back();
           }
         }
       }
@@ -3615,6 +3626,7 @@ void SceneRenderer::begin_frame() {
     }
     step_runs(begin_started);  // the visible list's runs by the frame's fill (W51-5)
   }
+  rt_memory_.frame(*device_);  // R550: the sparse sample, inside `begin_ms` as a step's is
   frame_cpu_.begin_ms = static_cast<f64>(time::monotonic_ns() - begin_started) / 1.0e6;
   recording_ = true;
 }
@@ -3703,6 +3715,7 @@ bool SceneRenderer::apply_rt_capacity(u32 capacity, std::string* error, bool bey
   const bool room =
       !device_->memory_budget(budget) || !budget.valid ||
       budget.used_bytes + scene.rt_step_bytes(capacity, references) <= budget.budget_bytes;
+  rt_memory_.before(budget.used_bytes);  // R550
   if (rt_swap_resize_tunable() && room) {
     GpuScene::RtRetired retired;
     if (scene.resize_ray_tracing(capacity, nullptr, beyond_budget, references, &retired)) {
@@ -3758,6 +3771,7 @@ void SceneRenderer::note_rt_step(u32 before, u32 references_before) {
     ++chain.reference_shrinks;
   }
   note_rt_bytes();
+  rt_memory_.step(*device_, scene.rt_held());  // R550
   ENGINE_LOG_INFO(log_renderer, "ray tracing chain resized", log::field("from", before),
                   log::field("to", scene.rt_capacity()), log::field("wanted", chain.wanted),
                   log::field("chunks", scene.rt_chunk_count()),
@@ -3799,6 +3813,7 @@ bool SceneRenderer::start_rt_step(u32 capacity, u32 references) {
   s.made = false;
   s.asked_ns = time::monotonic_ns();
   s.from = scene_->rt_capacity();
+  s.used_before = budget.used_bytes;
   s.done.add(1);
   rt_freer_->jobs.schedule(jobs::Pool::Performance, jobs::Job{&RtFreer::make, &s, &s.done});
   return true;
@@ -3857,6 +3872,7 @@ bool SceneRenderer::take_rt_step(bool wait) {
         log::field("blas_ms", static_cast<f64>(cost.blas_ns) / 1.0e6),
         log::field("scratch_ms", static_cast<f64>(cost.scratch_ns) / 1.0e6));
   }
+  rt_memory_.before(s.used_before);  // R550
   note_rt_step(before, references_before);
   return true;
 }
@@ -4091,6 +4107,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (value == 0) scene_->reflect_far().top.forget();  // R276: nor its far top level's build
+  rt_memory_.submitted(slot);  // R550
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;

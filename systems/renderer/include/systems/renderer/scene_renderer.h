@@ -57,6 +57,7 @@
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/rt_memory_sample.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
@@ -1088,6 +1089,13 @@ class SceneRenderer {
   // run — create() does it once so a summary always has a figure, and a host that measures
   // calls it again at the end, which is when the contention it reports actually matters.
   void sample_gpu_memory() noexcept;
+  // **The device's memory now** (R550; rt_memory_sample.h): the driver's budget and use, the
+  // device's heaps and the rest, for a host that shows them. A driver call each time, so a host
+  // that draws them asks once in many frames. False before `create`.
+  bool device_memory(gfx::MemoryBudget& out) const noexcept;
+  // What `stats().last`'s frame sampled as the ray tracing chain stepped, or in between; null when
+  // it sampled nothing, and always with `renderer.rt.memory_sample` off.
+  const RtMemorySample* rt_memory_sample() const noexcept { return rt_memory_.last(); }
   const ResolvedSettings& settings() const noexcept { return resolved_; }
   // R298's count (`renderer.trace.tie_count`; `gfx::k_tie_count_*`): every view's counters added
   // up over the frames collected since the renderer was made, each also logged as ray tie counters.
@@ -2247,6 +2255,7 @@ class SceneRenderer {
   // The cluster cache's references (renderer.md, "The resident cluster structure cache"), by the
   // same arithmetic as the capacity.
   RtCapacity rt_reference_policy_;
+  RtMemorySampler rt_memory_;  // R550: told at every step of the two; off, holds nothing
   // **The visible list's runs** (W51-5; renderer.md, "The visible list's runs are sized by the
   // frame"): the same arithmetic over the fullest run each folded frame filled, with its own
   // headroom and step, and the step that applies it (scene_renderer_runs.cpp). Set at a scene's

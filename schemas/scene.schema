@@ -3311,6 +3311,50 @@ struct FrameWind @version(1) {
   sea_period_s: f64 = 0 @unit(s)
 }
 
+/// The device's memory at one frame (R550; docs/subsystems/renderer.md, "What the card's memory
+/// does at a step"), taken where the ray tracing chain stepped and, when asked, once in a while
+/// between. Not a field of `FrameRecord`: a benchmark writes it as the key `rt_memory` in the line
+/// of a frame that has one, and the other frames' lines have no such key, so a run with
+/// `renderer.rt.memory_sample` off writes the lines it always did.
+struct FrameRtMemory @version(1) {
+  /// The chain's steps taken before the frame recorded (its layouts counted); 0 for a sparse sample.
+  steps: u32 = 0
+  /// Clusters the chain may build, before the first of the steps and after the last; and the
+  /// cluster cache's references, 0 without it.
+  capacity_from: u32 = 0
+  capacity_to: u32 = 0
+  references_from: u32 = 0
+  references_to: u32 = 0
+  /// The last of the steps is the smallest the chain takes, made because the one asked for could not
+  /// be: a shrink the demand did not ask for.
+  fell_back: bool = false
+  /// The sizes of the buffers the steps made and let go, summed; and of what was let go, what had
+  /// been destroyed when `used_bytes` was read. A swapped step lets its old buffers go to be freed
+  /// once the frames in flight have completed: `freed_bytes` is 0 and `used_bytes` holds old and new
+  /// together. A step that waited (no room beside the old) destroyed them before it made the new:
+  /// `freed_bytes` is all of `let_go_bytes`, and `used_bytes` no longer holds them.
+  made_bytes: u64 = 0
+  let_go_bytes: u64 = 0
+  freed_bytes: u64 = 0
+  /// `used_bytes` as it was read before the first of the steps was made (a worker's: when it was
+  /// asked for); 0 where nothing read it there: a sparse sample, a relayout, the first capacity made
+  /// before any frame.
+  used_before_bytes: u64 = 0
+  /// What the driver answered after the last step: false when it answered no budget.
+  valid: bool = false
+  /// Every device-local heap, and the largest of them alone.
+  budget_bytes: u64 = 0
+  used_bytes: u64 = 0
+  heap_budget_bytes: u64 = 0
+  heap_used_bytes: u64 = 0
+  heap_free_bytes: u64 = 0
+  /// Every other heap: the system's memory, as this process may use it and does.
+  host_budget_bytes: u64 = 0
+  host_used_bytes: u64 = 0
+  /// The frame thread's time inside the driver's answer.
+  query_ms: f64 = 0
+}
+
 /// One frame of a flythrough benchmark, or of an interactive session measured with
 /// `engine-view --interactive --benchmark`. One line of the `.jsonl` a run writes.
 ///

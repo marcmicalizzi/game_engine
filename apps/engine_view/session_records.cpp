@@ -1,5 +1,6 @@
 #include "session_records.h"
 
+#include "frame_records.h"
 #include "startup.h"
 
 #include <core/json/json.h>
@@ -34,18 +35,6 @@ std::string hex_of(u64 value) {
 }
 
 }  // namespace
-
-io::Status write_benchmark(const std::string& path, std::span<const scene::FrameRecord> records,
-                           const std::string& summary_line) {
-  std::string text;
-  for (const scene::FrameRecord& record : records) {
-    write_json(schema::to_json(record), text, JsonWriteOptions{.pretty = false});
-    text.push_back('\n');
-  }
-  text += summary_line;
-  text.push_back('\n');
-  return io::write_file_atomic(path, text);  // whole or not at all (T212)
-}
 
 LostRecords& lost_records() {
   static LostRecords records;
@@ -151,7 +140,8 @@ void write_session_end(RunReport* report, const char* reason, i32 exit_code,
     JsonValue last = JsonValue::object();
     last.set(key, block);
     if (write_benchmark(held.benchmark, records,
-                        write_json(last, JsonWriteOptions{.pretty = false})) != io::Status::Ok)
+                        write_json(last, JsonWriteOptions{.pretty = false}),
+                        {rt_memory_lines().data(), rt_memory_lines().size()}) != io::Status::Ok)
       std::fprintf(stderr, "engine-view: cannot write %s\n", held.benchmark.c_str());
   }
   // 5. The startup trace (written whole or not at all, core/profiling's writer).

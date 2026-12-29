@@ -40,6 +40,21 @@ struct RtResizeCost {
   i64 free_ns = 0, records_ns = 0, clas_ns = 0, references_ns = 0, blas_ns = 0, scratch_ns = 0;
 };
 
+// **What the frame's set holds, and what its steps have moved** (R550; renderer.md, "What the
+// card's memory does at a step"): the two capacities now, and the bytes of every buffer a step has
+// made and let go since the scene was created, each the buffer's own size, counted where it is made
+// and where it is retired or destroyed. The difference between two readings is what the steps
+// between them moved. A swapped step's old buffers are retired, and freed once the frames in flight
+// have completed; a waited one's are destroyed there and then, before the new are made, and
+// `freed_bytes` counts those among what was let go.
+struct RtChainHeld {
+  u32 capacity = 0;
+  u32 references = 0;
+  u64 made_bytes = 0;
+  u64 let_go_bytes = 0;
+  u64 freed_bytes = 0;
+};
+
 // **A step in two halves** (R152; renderer.md, "A step is made on the worker"): what a step
 // makes is made from a copy of what it needs of the scene (`rt_step_inputs`), by any thread
 // (`make_rt_step`: allocations and driver size queries, nothing of the scene read or written),
@@ -77,6 +92,7 @@ struct RtStep {
   gfx::ClusterBlasSet blas;
   gfx::BufferResource scratch;  // made only when the builds need more than the scene's
   gfx::BufferResource references, reference_keys, misses;
+  u64 made_bytes = 0;  // every buffer above that the step made, its own size (R550)
   RtResizeCost cost;
 };
 

@@ -21,7 +21,9 @@
 // cases skip on a device without cluster acceleration structures and ray queries.
 #include "test_device.h"
 
+#include <core/json/json.h>
 #include <core/log/log.h>
+#include <core/schema/json_reflect.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
@@ -30,6 +32,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/rt_memory_sample.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -2725,6 +2728,336 @@ TEST_CASE("rt capacity: a rising demand is met without a short frame") {
   CHECK(steady.ahead(50000) == 90000);          // a rise of 10,000, four frames on
   CHECK(steady.ahead(300000) == config.limit);  // never past the limit on a projection
   CHECK(steady.observe(39000, 2.0) == 65536);   // a fall is no rise
+}
+
+// The device's memory at a step (R550; renderer.md, "What the card's memory does at a step"), with
+// no device: the capacity policy steps, a stand-in answers for the driver and counts how often it
+// was asked, and the frames go through their slots as the renderer's do.
+namespace {
+
+struct StandInMemory {
+  u32 calls = 0;
+  u64 used = 1000;  // moves by one a call, so a record says which call filled it
+};
+
+bool stand_in_memory(void* context, const gfx::Device&, gfx::MemoryBudget& out) {
+  StandInMemory& memory = *static_cast<StandInMemory*>(context);
+  ++memory.calls;
+  out.valid = true;
+  out.budget_bytes = 9000;
+  out.used_bytes = memory.used + memory.calls;
+  out.heap_budget_bytes = 8000;
+  out.heap_used_bytes = 7000;
+  out.heap_free_bytes = 600;
+  out.host_budget_bytes = 5000;
+  out.host_used_bytes = 40;
+  return true;
+}
+
+// The policy's step for `wanted` clusters, as the scene's chain holds it once it is taken.
+RtChainHeld stepped(RtCapacity& policy, u32 wanted, f64 now, const RtChainHeld& before) {
+  RtChainHeld held = before;
+  held.capacity = policy.observe(wanted, now);
+  REQUIRE(held.capacity != before.capacity);
+  held.made_bytes += u64{held.capacity} * 100;
+  held.let_go_bytes += u64{before.capacity} * 60;
+  policy.resized(held.capacity, now);
+  return held;
+}
+
+// `held` as the scene has it once it destroyed the whole set at 60 bytes a cluster and made
+// `capacity` in its place: a step that waited. At 0, one that could then make nothing.
+RtChainHeld waited(const RtChainHeld& before, u32 capacity) {
+  RtChainHeld held = before;
+  held.capacity = capacity;
+  held.let_go_bytes += u64{before.capacity} * 60;
+  held.freed_bytes += u64{before.capacity} * 60;
+  held.made_bytes += u64{capacity} * 100;
+  return held;
+}
+
+RtCapacity policy_at(u32 capacity) {
+  RtCapacityConfig config;
+  config.limit = 1u << 20;
+  RtCapacity policy;
+  policy.reset(config, capacity, 0.0);
+  return policy;
+}
+
+}  // namespace
+
+TEST_CASE("rt capacity: a step's record carries the device's memory and what the step moved") {
+  const gfx::Device device;  // never created: the stand-in answers in its place
+  StandInMemory memory;
+  RtCapacity policy = policy_at(65536);
+  RtChainHeld held{65536, 0, 5'000'000, 1'000'000, 300'000};  // what was made before is no step's
+  RtMemorySampler sampler;
+  sampler.arm(RtMemorySampling::StepsAndSparse, 3, 2, held, {&stand_in_memory, &memory});
+  REQUIRE(sampler.on());
+
+  // Frame 0, slot 0: the sparse sample of a run's first frame, with no step in it.
+  sampler.frame(device);
+  sampler.submitted(0);
+  CHECK(memory.calls == 1);
+  // Frame 1, slot 1: the chain steps before it records.
+  const RtChainHeld before = held;
+  held = stepped(policy, 90000, 1.0, held);
+  CHECK(held.capacity > before.capacity);
+  sampler.before(777);  // what its maker read as it asked for room: no call of the sampler's
+  sampler.step(device, held);
+  sampler.frame(device);
+  sampler.submitted(1);
+  CHECK(memory.calls == 2);
+  CHECK(sampler.last() == nullptr);  // nothing has come back yet
+
+  // Frame 0 comes back in slot 0, then frame 2 records there with nothing to say.
+  sampler.folded(0);
+  REQUIRE(sampler.last() != nullptr);
+  CHECK(sampler.last()->steps == 0);
+  CHECK(sampler.last()->capacity_from == 65536);
+  CHECK(sampler.last()->capacity_to == 65536);
+  CHECK(sampler.last()->made_bytes == 0);
+  CHECK(sampler.last()->memory.used_bytes == 1001);
+  sampler.step(device, held);  // told again of the chain it knows: no step
+  sampler.frame(device);
+  sampler.submitted(0);
+  CHECK(memory.calls == 2);
+
+  // Frame 1's record: the step from the policy's capacity to its answer, the bytes it moved, and
+  // the driver's figures as they stood after it.
+  sampler.folded(1);
+  REQUIRE(sampler.last() != nullptr);
+  const scene::FrameRtMemory step = frame_rt_memory(*sampler.last());
+  CHECK(step.steps == 1);
+  CHECK(step.capacity_from == before.capacity);
+  CHECK(step.capacity_to == held.capacity);
+  CHECK(step.made_bytes == u64{held.capacity} * 100);
+  CHECK(step.let_go_bytes == u64{before.capacity} * 60);
+  CHECK(step.freed_bytes == 0);  // swapped: the old set still stands in `used_bytes`
+  CHECK(step.used_before_bytes == 777);
+  CHECK(!step.fell_back);
+  CHECK(step.valid);
+  CHECK(step.budget_bytes == 9000);
+  CHECK(step.used_bytes == 1002);
+  CHECK(step.heap_budget_bytes == 8000);
+  CHECK(step.heap_used_bytes == 7000);
+  CHECK(step.heap_free_bytes == 600);
+  CHECK(step.host_budget_bytes == 5000);
+  CHECK(step.host_used_bytes == 40);
+  CHECK(step.query_ms >= 0.0);
+
+  // Frame 3, slot 1: the sparse period comes round. Two steps before the frame after it are one
+  // sample, from the first's capacity to the last's.
+  sampler.frame(device);
+  sampler.submitted(1);
+  CHECK(memory.calls == 3);
+  sampler.folded(0);
+  CHECK(sampler.last() == nullptr);  // frame 2 took none
+  const RtChainHeld grown = held;
+  held = stepped(policy, 150000, 2.0, held);
+  sampler.step(device, held);
+  held = stepped(policy, 300000, 3.0, held);
+  sampler.step(device, held);
+  sampler.frame(device);
+  sampler.submitted(0);
+  CHECK(memory.calls == 5);
+  sampler.folded(0);
+  REQUIRE(sampler.last() != nullptr);
+  CHECK(sampler.last()->steps == 2);
+  CHECK(sampler.last()->capacity_from == grown.capacity);
+  CHECK(sampler.last()->capacity_to == held.capacity);
+  CHECK(sampler.last()->made_bytes == held.made_bytes - grown.made_bytes);
+  CHECK(sampler.last()->let_go_bytes == held.let_go_bytes - grown.let_go_bytes);
+  CHECK(sampler.last()->used_before_bytes == 0);  // nobody read it here, and frame 1's is not kept
+
+  // The benchmark's line: the record's own and one key more, in the keys' order; that key taken out
+  // of the text, the record's own is what is left.
+  scene::FrameRecord record;
+  record.frame = 7;
+  std::string plain, sampled;
+  append_record_line(record, nullptr, plain);
+  append_record_line(record, &step, sampled);
+  std::string key = "\"rt_memory\":";
+  write_json(schema::to_json(step), key, JsonWriteOptions{.pretty = false});
+  key.push_back(',');
+  const usize at = sampled.find(key);
+  REQUIRE(at != std::string::npos);
+  sampled.erase(at, key.size());
+  CHECK(sampled == plain);
+
+  // `steps` alone never asks between them.
+  StandInMemory only_steps;
+  sampler.arm(RtMemorySampling::Steps, 1, 2, held, {&stand_in_memory, &only_steps});
+  CHECK(sampler.last() == nullptr);
+  sampler.frame(device);
+  CHECK(only_steps.calls == 0);
+  held = stepped(policy, 500000, 4.0, held);
+  sampler.step(device, held);
+  CHECK(only_steps.calls == 1);
+}
+
+// A step that had no room beside the old set, and the smallest step after one that could not be
+// made (R550): the record says what was destroyed before the driver was asked, and that the chain
+// fell back. The calls are those `SceneRenderer::apply_rt_capacity` and `begin_frame` make, with
+// the scene's own arithmetic stood in for by `waited`: making a step fail takes a device, so that
+// the renderer makes these calls is rt_memory_path_tests.cpp's to hold (R577).
+TEST_CASE("rt capacity: a step's record tells what was freed first and a step that fell back") {
+  const gfx::Device device;
+  StandInMemory memory;
+  RtChainHeld held{65536, 0, 0, 0, 0};
+  RtMemorySampler sampler;
+  sampler.arm(RtMemorySampling::Steps, 1, 1, held, {&stand_in_memory, &memory});
+  const auto record_of = [&] {
+    sampler.submitted(0);
+    sampler.folded(0);
+    REQUIRE(sampler.last() != nullptr);
+    return frame_rt_memory(*sampler.last());
+  };
+
+  // Waited: all it let go was gone before the new set was made.
+  sampler.before(500);
+  held = waited(held, 131072);
+  sampler.step(device, held);
+  const scene::FrameRtMemory first = record_of();
+  CHECK(first.steps == 1);
+  CHECK(first.let_go_bytes == u64{65536} * 60);
+  CHECK(first.freed_bytes == first.let_go_bytes);
+  CHECK(first.used_before_bytes == 500);
+  CHECK(!first.fell_back);
+
+  // The next could not be made: its set went, and nothing told the sampler. The smallest step then
+  // makes one, and the sample counts from before both: the capacity, the bytes and the use.
+  sampler.before(600);
+  held = waited(held, 0);
+  sampler.before(40);
+  held.capacity = 16384;
+  held.made_bytes += u64{16384} * 100;
+  sampler.step(device, held);
+  sampler.fell_back();
+  const scene::FrameRtMemory second = record_of();
+  CHECK(second.fell_back);
+  CHECK(second.steps == 1);
+  CHECK(second.capacity_from == 131072);
+  CHECK(second.capacity_to == 16384);
+  CHECK(second.made_bytes == u64{16384} * 100);
+  CHECK(second.let_go_bytes == u64{131072} * 60);
+  CHECK(second.freed_bytes == second.let_go_bytes);
+  CHECK(second.used_before_bytes == 600);
+
+  // An ordinary shrink after it says neither, and a smallest step that failed too leaves no sample.
+  RtChainHeld shrunk = held;
+  shrunk.capacity = 8192;
+  shrunk.let_go_bytes += 7;
+  sampler.step(device, shrunk);
+  const scene::FrameRtMemory third = record_of();
+  CHECK(!third.fell_back);
+  CHECK(third.let_go_bytes == 7);
+  CHECK(third.freed_bytes == 0);
+  CHECK(third.used_before_bytes == 0);
+  sampler.before(900);
+  sampler.submitted(0);
+  sampler.folded(0);
+  CHECK(sampler.last() == nullptr);
+  CHECK(memory.calls == 3);  // one a sample, none for `before`
+}
+
+TEST_CASE("rt capacity: with the memory sample off nothing is asked and the record is the same") {
+  CHECK(rt_memory_sample_tunable() == RtMemorySampling::Off);  // the default
+  const gfx::Device device;
+  StandInMemory memory;
+  RtCapacity policy = policy_at(65536);
+  RtChainHeld held{65536, 0, 0, 0, 0};
+  RtMemorySampler sampler;
+  sampler.arm(rt_memory_sample_tunable(), 1, 2, held, {&stand_in_memory, &memory});
+  CHECK(!sampler.on());
+  const u32 wanted[] = {90000, 150000, 300000};
+  for (u32 f = 0; f < 3; ++f) {
+    held = stepped(policy, wanted[f], 1.0 + f, held);
+    sampler.before(1);
+    sampler.step(device, held);
+    sampler.fell_back();
+    sampler.frame(device);
+    sampler.submitted(f % 2);
+    sampler.folded(f % 2);
+    CHECK(sampler.last() == nullptr);
+  }
+  CHECK(memory.calls == 0);
+  // And a frame with no sample writes the line it always wrote.
+  scene::FrameRecord record;
+  record.frame = 7;
+  std::string line;
+  append_record_line(record, nullptr, line);
+  CHECK(line == write_json(schema::to_json(record), JsonWriteOptions{.pretty = false}));
+  CHECK(line.find("rt_memory") == std::string::npos);
+}
+
+// The same on a device: every frame whose capacity is not the frame before's has a sample that says
+// from which to which, and the bytes it made less those it let go are what the chain's bytes moved.
+TEST_CASE("rt capacity: a frame that stepped samples the device and adds up to the chain's bytes") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) || !traces(device)) {
+    MESSAGE("tracing unavailable: " << error);
+    return;
+  }
+  {
+    RenderSettings settings;
+    settings.raster = RasterMode::RayTrace;
+    settings.shadows = ShadowMode::RayTraced;
+    Rig moving;
+    {
+      ScopedTunable sampled("renderer.rt.memory_sample", "steps");
+      ScopedTunable soon("renderer.rt.shrink_seconds", "0");
+      ScopedTunable one("renderer.rt.shrink_frames", "1");
+      ScopedTunable no_floor("renderer.rt.floor_pct", "0");
+      ScopedTunable no_peak("renderer.rt.peak_seconds", "0");
+      ScopedTunable no_peak_frames("renderer.rt.peak_frames", "0");
+      ScopedTunable tight("renderer.rt.headroom_pct", "0");
+      ScopedTunable fine("renderer.rt.step_clusters", "64");
+      ScopedTunable first("renderer.rt.initial_clusters", "64");
+      REQUIRE_MESSAGE(moving.build(device, settings, error), error);
+    }
+    const f32 distances[] = {9.0f, 1.4f, 9.0f, 0.8f, 5.0f, 1.4f};
+    u32 capacity_at[64] = {};
+    u64 bytes_at[64] = {};
+    u64 frame_index = 0;
+    u32 steps = 0;
+    for (const f32 distance : distances) {
+      for (u32 k = 0; k < 6; ++k, ++frame_index) {
+        moving.renderer.begin_frame();
+        const FrameStats& last = moving.renderer.stats().last;
+        if (moving.renderer.stats().folded > 0 && last.frame > 0 && last.frame < frame_index) {
+          const u64 at = last.frame % 64;
+          const u64 previous = (last.frame - 1) % 64;
+          const RtMemorySample* sample = moving.renderer.rt_memory_sample();
+          if (capacity_at[at] != capacity_at[previous]) REQUIRE(sample != nullptr);
+          if (sample != nullptr) {
+            ++steps;
+            CHECK(sample->steps > 0);
+            CHECK(sample->capacity_from == capacity_at[previous]);
+            CHECK(sample->capacity_to == capacity_at[at]);
+            CHECK(bytes_at[previous] + sample->made_bytes == bytes_at[at] + sample->let_go_bytes);
+            CHECK(sample->memory.device_local_bytes > 0);
+            CHECK(sample->freed_bytes <= sample->let_go_bytes);
+            if (sample->memory.valid) CHECK(sample->used_before_bytes > 0);  // its maker asked
+            CHECK(!sample->fell_back);
+          }
+        }
+        capacity_at[frame_index % 64] = moving.renderer.scene().rt_capacity();
+        bytes_at[frame_index % 64] = moving.renderer.scene().rt_bytes();
+        REQUIRE_MESSAGE(
+            moving.renderer.submit_frame(frame_at(moving.data, distance, frame_index), &error) != 0,
+            error);
+      }
+    }
+    moving.renderer.wait_idle();
+    MESSAGE(steps << " frames sampled a step");
+    CHECK(steps > 0);
+    gfx::MemoryBudget now;
+    CHECK(moving.renderer.device_memory(now));
+    CHECK(now.device_local_bytes > 0);
+  }
+  device.destroy();
 }
 
 // A frame's counts name the capacity they were built against (R128): `rt_capacity` in the record
