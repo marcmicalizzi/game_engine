@@ -31,6 +31,12 @@ tunables::Int placements_max_builds{"world.placements.max_builds", 4, 0, 1 << 16
                                     "update, innermost ring first, then nearest; the rest draw "
                                     "what they held (or nothing) until a later commit. 0 is "
                                     "unlimited"};
+// T530 (world.md, "Builds off the frame's thread"): the pattern of `renderer.textures.read_wait`.
+tunables::Int placements_build_wait_ms{
+    "world.placements.build_wait_ms", 0, 0, 600'000,
+    "Milliseconds a budgeted update waits, at most, for the tile job the last one started, so a "
+    "tile is handed over the update after it is asked for however late the worker is (tests and "
+    "captures). 0, the default: an update takes what is done and never waits"};
 
 bool in_rings(u8 mask, u8 ring) noexcept { return ring < 8 && ((mask >> ring) & 1u) != 0; }
 
@@ -39,6 +45,7 @@ bool in_rings(u8 mask, u8 ring) noexcept { return ring < 8 && ((mask >> ring) & 
 u32 max_activations_tunable() noexcept { return static_cast<u32>(ring_max_activations.get()); }
 u32 max_deactivations_tunable() noexcept { return static_cast<u32>(ring_max_deactivations.get()); }
 u32 max_builds_tunable() noexcept { return static_cast<u32>(placements_max_builds.get()); }
+u32 build_wait_ms_tunable() noexcept { return static_cast<u32>(placements_build_wait_ms.get()); }
 
 bool World::configure(const RingParams& params, const char** error) {
   if (!valid_ring_params(params, error)) return false;

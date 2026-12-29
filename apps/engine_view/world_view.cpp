@@ -369,6 +369,9 @@ bool ViewWorld::update(const renderer::Camera& camera, u64 tick, Mode mode, u32 
     placements_before_ = placements_.stats();
     tiles_before_ = renderer_->stats().tiles;
   }
+  // T530: off (0) an update never waits for a build; a test's flight may, for a while.
+  if (const u32 wait_ms = world::build_wait_ms_tunable(); wait_ms != 0 && budgeted)
+    (void)placements_.settle_within(wait_ms);
   world_.update(observers_, tick, mode != Mode::Budgeted);
   ring_ns_ += world_.last().ring_ns;  // the frame record's `world.ring_ms` (W155)
   // The due tiles a burst left, on an update whose events did not touch the placements.

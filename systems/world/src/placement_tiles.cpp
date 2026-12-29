@@ -1,4 +1,5 @@
 #include <core/log/log.h>
+#include <core/platform/thread.h>
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <foundation/tunables/tunables.h>
@@ -426,6 +427,19 @@ void PlacementTiles::set_build_jobs(jobs::JobSystem* jobs) noexcept {
 }
 
 void PlacementTiles::settle() { collect(true); }
+
+bool PlacementTiles::settle_within(u32 at_most_ms) {
+  if (job_ == nullptr || !job_->in_flight) return true;
+  const i64 until = time::monotonic_ns() + static_cast<i64>(at_most_ms) * 1'000'000;
+  // A sleep and not a spin: the worker runs below normal priority, and this thread off its core is
+  // what lets it on. `JobSystem::wait` has no bound.
+  while (!job_->counter.done()) {
+    if (time::monotonic_ns() >= until) return false;
+    platform::sleep_ms(1);
+  }
+  collect(false);
+  return true;
+}
 
 void PlacementTiles::release_tickets(Vector<u32>& tickets) noexcept {
   for (const u32 slot : tickets)

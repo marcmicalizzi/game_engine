@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W449",
-  "reason": "apps.md gains the refused tiles' three counts in a frame's record and the summary's block, and what they leave out of account; world.md the rule for a tile with none of its own meshes in, its cost, limits and figures, and what of its cost is not measured; renderer.md its line in the far forest's hand-off (W449, both stages)",
-  "date": "2026-12-28",
+  "reason": "apps.md gains the refused tiles' three counts in a frame's record and the summary's block, and what they leave out of account; world.md the rule for a tile with none of its own meshes in, its cost, limits and figures, and what of its cost is not measured, and how a flight of a test waits for its tiles (T530, met on this row's card run); renderer.md its line in the far forest's hand-off (W449, both stages)",
+  "date": "2026-12-29",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 186,
     "page:docs/subsystems/apps.md": 1041,
-    "page:docs/subsystems/world.md": 6711
+    "page:docs/subsystems/world.md": 7384
   }
 }

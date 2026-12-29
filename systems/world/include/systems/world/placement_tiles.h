@@ -306,6 +306,10 @@ class PlacementTiles {
   // Waits for a job in flight and takes what it built. Called before anything that asks a
   // generator on this thread (a whole commit, a query's tile, `restand` without a job system).
   void settle();
+  // The same, giving up after `at_most_ms` (T530): true when no job is left in flight, false when
+  // the worker has still not finished it, and nothing was taken. Called between `begin_update` and
+  // the world's update, before an event can ask again for a tile the job built.
+  bool settle_within(u32 at_most_ms);
 
   // The tail as it was last handed on, in tile order. With a run sink (`set_run_sink`) a commit
   // writes no tail, and this writes it out of the drawn tiles when first asked after a commit.
@@ -456,7 +460,8 @@ class PlacementTiles {
   // draws what it held (a ring change's old representation) or nothing (a new tile) until its
   // build. Zero, the default, builds every tile in its event, as before. Which tiles a commit
   // builds is a function of the tiles held, their rings, the observers and the budget, never of
-  // timing, so the tail is too. A host brackets each update of the world with `begin_update`, the
+  // timing, so the tail is too (not on a job, `set_build_jobs`: a tile then arrives when the
+  // worker is done with it). A host brackets each update of the world with `begin_update`, the
   // budget for it — zero for an update that must be whole (a restart, a capture's complete fill),
   // the tunable's otherwise — and `end_update`, which commits the next due tiles when the world
   // committed nothing (it commits only a consumer an event touched, and a camera that stopped
