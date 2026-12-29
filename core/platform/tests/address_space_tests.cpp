@@ -1,4 +1,5 @@
 #include <core/platform/address_space.h>
+#include <core/platform/crash.h>  // ENGINE_FAULT_UNDER_SANITIZER
 
 #include <doctest/doctest.h>
 
@@ -152,13 +153,26 @@ TEST_CASE("address space: reserved address space costs no commit and is counted 
 
 TEST_CASE("address space: the C runtime's heaps report what they committed and handed out") {
   HeapTotals heaps;
-  if (!heap_totals(heaps)) {
+  const bool answered = heap_totals(heaps);
+  CHECK(answered == heaps.valid);
+#if ENGINE_FAULT_UNDER_SANITIZER && !ENGINE_PLATFORM_WINDOWS
+  // A sanitizer's allocator answers `malloc` here, so the runtime's heaps cannot be read (T535):
+  // the report has to say that, and give no figure that could be taken for one.
+  CHECK(heaps.allocator_replaced);
+  CHECK_FALSE(answered);
+  CHECK(heaps.heaps == 0);
+  CHECK(heaps.committed == 0);
+  CHECK(heaps.allocated == 0);
+#else
+  CHECK_FALSE(heaps.allocator_replaced);
+  if (!answered) {
     MESSAGE("no heap summary on this C library");
     return;
   }
   CHECK(heaps.heaps >= 1);
   CHECK(heaps.committed > 0);
   CHECK(heaps.allocated <= heaps.committed);
+#endif
 }
 
 TEST_CASE("address space: the kinds have names") {
