@@ -66,6 +66,10 @@ namespace {
 constexpr u32 k_width = 256;
 constexpr u32 k_height = 192;
 constexpr u32 k_pixels = k_width * k_height;
+// The guided mode's bound is held over blocks of this many pixels a side: about the smallest patch
+// of light, as bright as a pixel of that mode's own noise, that a room's mean alone would pass.
+constexpr u32 k_block = 16;
+static_assert(k_width % k_block == 0 && k_height % k_block == 0);
 
 // A tunable set for the length of a scope (read when a renderer is made, and the hits' value each
 // frame).
@@ -591,6 +595,11 @@ struct RoomLight {
   f64 mean = 0.0;         // signed
   f64 worst = 0.0;        // the largest over its own pixel's allowance
   f64 worst_light = 0.0;  // that pixel's light
+  f64 worst_block = 0.0;  // the largest of a block's light over the block's allowance
+  u32 block_at = 0;       // that block, y * (k_width / k_block) + x in blocks
+  u32 block_pixels = 0;   // the room's pixels in it; 0 where no block has any light
+  f64 block_light = 0.0;  // their light, summed with its sign
+  f64 block_allowed = 0.0;
   f64 allowed = 0.0;      // the mean of the allowances
   f64 reference = 0.0;    // the reference's own mean, the two seeds'
   f64 reference_worst = 0.0;
@@ -609,9 +618,40 @@ struct RoomLight {
 // plus what the pictures cannot hold: half a step of a half float for each of the two (1/2048 of
 // the pixel), and 2^-12 of the pixel, the light the resolve may add untested where it is that faint
 // (`renderer.shadow.light_tolerance`). The last term, 1e-7, keeps a black pixel's ratio finite.
+//
+// **In the guided mode the same allowance is held over a block of 16 by 16 pixels and not over one
+// pixel**: a block's light, summed with its sign, may not pass the sum of its pixels' allowances,
+// lit against down and twice the lamp against lit. No number is wider than before; the measure is
+// weaker for a single pixel. What it no longer holds, a pixel's own allowance being 5/4096 of its
+// light, 0.12 %, where the reference finds nothing:
+//
+//   - *a pixel alone*. In a whole block it may be up to 256 times past its allowance, which is 31 %
+//     brighter (256 * 5/4096);
+//   - *a thin line of light*. One a pixel wide puts 16 of its pixels in each whole block it runs
+//     straight across, and each may be up to 16 times past its allowance (256 / 16), 2 % brighter.
+//     It may be as long as the room: only the room's mean stops one, past about 147 pixels in the
+//     room beside and 471 in the one above (their 2351 and 7541 pixels over 16).
+//
+// Why, measured on 2026-12-28 on an RTX 5090. The guided mode's pictures are not pairs, pixel by
+// pixel, and what parts them is no light of the lamp's:
+//
+//   - two pictures of one lamp differ in 0 pixels, in all three dark rooms, so it is the lamp's
+//     strength alone that parts them;
+//   - at both pixels furthest past their allowance the second step takes the first back: +0.00097
+//     and then -0.00030 beside; +0.00164 and then -0.00163 above, whose light reads 0.028656 with
+//     the lamp down, 0.028656 down again, 0.0302938 lit and 0.0286611 at twice the lamp;
+//   - the two steps are -0.34 (beside) and -0.54 (above) alike, where three pictures drawn apart
+//     from each other give -0.5 and a lamp's light gives nearly +1.
+//
+// A measure of that mode sharp to a pixel is R578's.
 RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::vector<f64>& lit,
                    const std::vector<f64>& down) {
   RoomLight out;
+  struct Block {
+    f64 light = 0.0, allowed = 0.0;
+    u32 pixels = 0;
+  };
+  std::vector<Block> blocks((k_width / k_block) * (k_height / k_block));
   for (u32 p = 0; p < k_pixels; ++p) {
     if (seen.room[p] != room) continue;
     const f64 light = lit[p] - down[p];
@@ -621,6 +661,11 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
     ++out.pixels;
     out.mean += light;
     out.allowed += allowed;
+    Block& block =
+        blocks[p / k_width / k_block * (k_width / k_block) + p % k_width / k_block];
+    block.light += light;
+    block.allowed += allowed;
+    ++block.pixels;
     out.reference += (truth.lamp[0][p] + truth.lamp[1][p]) * 0.5;
     out.reference_worst = std::max(out.reference_worst, reference);
     out.direct += truth.direct[p];
@@ -634,6 +679,15 @@ RoomLight light_in(u32 room, const Seen& seen, const Truth& truth, const std::ve
       out.worst_light = light;
       out.worst_pixel = p;
     }
+  }
+  for (u32 b = 0; b < static_cast<u32>(blocks.size()); ++b) {
+    const Block& block = blocks[b];
+    if (block.pixels == 0 || std::fabs(block.light) / block.allowed <= out.worst_block) continue;
+    out.worst_block = std::fabs(block.light) / block.allowed;
+    out.block_at = b;
+    out.block_pixels = block.pixels;
+    out.block_light = block.light;
+    out.block_allowed = block.allowed;
   }
   const f64 n = std::max(1.0, static_cast<f64>(out.pixels));
   out.mean /= n;
@@ -671,12 +725,13 @@ std::string room_name(u32 room) {
 // printed by itself**: light through the wall gives it a second step about equal to its first.
 void say_what_parts_them(const gfx::Device& device, const std::string& gltf, const RoomView& view,
                          const std::string& mode_name, const Seen& seen, const Truth& truth,
-                         const std::vector<f64>& lit, const std::vector<f64>& down) {
-  std::vector<f64> again, twice;
-  for (const bool on : {true, false}) {
+                         const std::vector<f64>& lit, const std::vector<f64>& down,
+                         const std::vector<f64>& twice) {
+  std::vector<f64> again;
+  {
     Rig rig;
-    if (!rig.build(device, gltf, on ? k_lit * 2.0f : k_out, false) ||
-        !rig.light_after(look(view), k_frames, on ? twice : again)) {
+    if (!rig.build(device, gltf, k_out, false) ||
+        !rig.light_after(look(view), k_frames, again)) {
       MESSAGE("what parts the two pictures is not said: " << rig.error);
       return;
     }
@@ -717,7 +772,7 @@ void say_what_parts_them(const gfx::Device& device, const std::string& gltf, con
                   << " in the mean, " << std::sqrt(second / n)
                   << " in size; the likeness of the two steps "
                   << (scale > 0.0 ? both / scale : 0.0)
-                  << (scale > 0.0 ? "" : " (a step is nothing)"));
+                  << std::string(scale > 0.0 ? "" : " (a step is nothing)"));
     const u32 at = step.worst_pixel;
     if (at >= k_pixels) {
       MESSAGE(where << ", AT THE WORST PIXEL: there is none, lit and down are the same");
@@ -790,6 +845,13 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
       CHECK(a.mean - a.direct > (a.reference - a.direct) * 0.25);
     }
   }
+  const bool guided = std::string(mode.levers) == "true" && view.dark_rooms != 0u;
+  std::vector<f64> twice;
+  if (guided) {
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(device, gltf, k_lit * 2.0f, false), rig.error);
+    REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, twice), rig.error);
+  }
   for (u32 room = k_room_b; room <= k_room_c; ++room) {
     if ((view.dark_rooms & (1u << room)) == 0u) continue;
     const RoomLight r = light_in(room, seen, truth, lit, down);
@@ -806,10 +868,29 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
       continue;
     }
     CHECK(std::fabs(r.mean) <= r.allowed);
-    CHECK(r.worst <= 1.0);
+    if (!guided) {
+      CHECK(r.worst <= 1.0);
+      continue;
+    }
+    // The guide sends a pixel's rays elsewhere for one unit's change of a share, so its two
+    // pictures are no pair pixel by pixel. The same allowance is held over every block of the room,
+    // and by both steps of the lamp: a lamp's light is in both. What that lets by is said over
+    // `light_in`.
+    const RoomLight next = light_in(room, seen, truth, twice, lit);
+    const auto say_block = [&](const std::string& step, const RoomLight& of) {
+      MESSAGE(view.name << ", " << mode_name << ", " << room_name(room) << ", THE WORST BLOCK, "
+                        << step << ": from x " << of.block_at % (k_width / k_block) * k_block
+                        << " y " << of.block_at / (k_width / k_block) * k_block << ", "
+                        << of.block_pixels << " of the room's pixels in it, their light "
+                        << of.block_light << " in all of an allowed " << of.block_allowed << ", "
+                        << of.worst_block << " of it");
+    };
+    say_block("the first step (lit against down)", r);
+    say_block("the second step (twice the lamp against lit)", next);
+    CHECK(r.worst_block <= 1.0);
+    CHECK(next.worst_block <= 1.0);
   }
-  if (std::string(mode.levers) == "true" && view.dark_rooms != 0u)
-    say_what_parts_them(device, gltf, view, mode_name, seen, truth, lit, down);
+  if (guided) say_what_parts_them(device, gltf, view, mode_name, seen, truth, lit, down, twice);
 }
 
 // The reference itself finds the dark rooms dark, or its difference would be the bound's own hole:

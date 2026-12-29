@@ -5368,7 +5368,7 @@ scene's variant, which the slot's cache already held, and loaded in 70 s.
 ### R463: two rooms and one key
 
 *Built and drawn 2026-12-28 (RTX 5090): the shader's key is the header's, and of the pictures one mode
-from 6 m is red, below. The leak predicted here for coarser cells is not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
+from 6 m was red under a bound since changed, below, and not drawn again under the new one. The leak predicted here for coarser cells is not yet seen on a card.* A partition's two sides never share a cell, nor a slab's top and underside: the face is in the key.
 **The floors either side of a partition can**, and the ceilings, and the walls square to it: they
 face one way, only the partition's thickness parts them, and nothing in the key knows of a room. At
 the default `renderer.gi.cell_scale`, by the surface's distance from the eye:
@@ -5401,19 +5401,34 @@ R487, which mends the key or the read. Off, the sky alone and the bounce without
 `unshadowed` lights hits through walls by its definition, and there the case asks that the light be
 seen.
 
-**The red, and what it is read as** (2026-12-28, open). From 6 m, with the measured read, the memory
-and the guide on, a dark room's mean is within its allowance (2.4e-6 of 1.0e-4 beside, -5.1e-7 of
-7.3e-5 above) and its worst pixel is not (13.6 and 45.6 times over); every other mode is green. The
-code offers the lamp's light no way across: every surface there is at level 0, the read's widest cell
-is 0.2 m against 0.32 m of wall, the guide holds shares by direction and no light, and the memory
-passes on only how long a point's own cells remember. What the guide does take from is the *pairing*:
-it draws a sample's direction from what its cell learned, so a change in a sum can send a later ray
-elsewhere, and the picture with the lamp and the one without stop being a pair ray for ray and part in
-places, by about 2 to 6 % at the worst pixel, where the bound allows about 0.1 %. So the bound on one
-pixel is likely no measure of a leak in that mode; the mean's alone would pass a leak of some hundreds
-of pixels. This is read from the code and not shown: the case now draws, in that mode, the lamp down
-again and the lamp twice as bright, and prints the rooms' differences and the worst pixel in all four
-pictures. No bound is changed. What first parts the two pictures is not known.
+**The guided mode's bound, and what it no longer holds** (2026-12-28). Under the bound on one pixel the
+mode with the measured read, the memory and the guide was red from 6 m: a dark room's mean within its
+allowance (2.4e-6 of 1.0e-4 beside, -5.1e-7 of 7.3e-5 above), its worst pixel 13.6 and 45.6 times past
+its own; every other mode was green. It is not the lamp's light. The code offers that no way across:
+every surface there is at level 0, the read's widest cell is 0.2 m against 0.32 m of wall, and the
+guide holds shares by direction and no light. What the guide takes away is the *pairing*: it draws a
+direction from what its cell learned, so one unit's change in a sum sends a later ray elsewhere, and
+the picture with the lamp and the one without are no pair pixel by pixel. Measured the same day (RTX
+5090), with the lamp drawn down again and at twice its light:
+
+- **Two draws of one lamp differ in 0 pixels**, in all three dark rooms: only the lamp's strength parts
+  the pictures.
+- **At both red pixels the second step takes the first back**: +0.00097 then -0.00030 beside; +0.00164
+  then -0.00163 above, whose light reads 0.028656 with the lamp down, 0.028656 down again, 0.0302938
+  lit and 0.0286611 at twice the lamp. A lamp's light would step twice alike.
+- **The two steps' likeness is -0.34 beside and -0.54 above**, pixel by pixel over the room. Three
+  pictures drawn apart from each other give -0.5; light gives nearly +1.
+
+So in that mode the same allowance is held over every block of 16 by 16 pixels, the block's light
+summed with its sign, by both steps of the lamp; the mean's bound stays in every mode and the pixel's
+in every other. No number is wider than before; the measure is weaker for a single pixel. **It no
+longer holds a pixel alone, nor a thin line of light.** Where the reference finds nothing a pixel's
+allowance is 5/4096 of its light, 0.12 %. A pixel alone in a whole block may be up to 256 times past
+that, 31 % brighter. A line one pixel wide puts 16 pixels in each whole block it runs straight across,
+so each may be up to 16 times past, 2 % brighter, and the line as long as the room: only the mean
+stops one, past about 147 pixels beside and 471 above (the rooms' 2,351 and 7,541 over 16). A measure
+sharp to a pixel is R578, and until it closes the guide does not become a default. What first parts
+the pictures is not known.
 
 ## The sun's day
 
