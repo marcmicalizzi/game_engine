@@ -3566,9 +3566,10 @@ the part of the sky it cannot see.
 reading each view's own `ResolveParams`):
 - **`gi sample`** (`FrameRecord.gpu_ms.gi_trace`): one pixel in every `gi_stride` of every view's
   visibility region, at an offset that turns with the cache's own frame count, so a frame traces at
-  most `renderer.gi.rays_per_frame` (two million; 1.66 million at 3840×2160, stride 5). The pixel is
-  decoded and reconstructed as the resolve does it, its cell found at its level **and the next
-  coarser one** (inserting them), and **one cosine-weighted ray** traced from it — the shadow rays'
+  most `renderer.gi.rays_per_frame` (two million; at 3840×2160 the stride is 9, 921,600 rays, and
+  young cells may take the budget's other half; 5 and 1.66 million with `renderer.gi.young_rays`
+  off). The pixel is decoded and reconstructed as the resolve does it, its cell found at its level
+  **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it — the shadow rays'
   own query (`shadow_ray_blocked`, the same masks, micromaps, opaque proxy and caster bit, offset by
   the same `ray_offset`). A ray that escapes carries `sky_environment` along its direction — the
   sky-view table above the horizon, so the air's Rayleigh blue reaches the shade through the cache,
