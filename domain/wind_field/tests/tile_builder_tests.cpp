@@ -383,6 +383,9 @@ TEST_CASE("wind_field: a tile's key moves with each input its build reads") {
     box_moves("a box's height", [](Street& s) { s[2].top_y += 0.25; });
     box_moves("a box's base alone", [](Street& s) { s[2].base_y += 0.25; });
     box_moves("a box's turn", [](Street& s) { s[2].axis_x = 0.6, s[2].axis_z = 0.8; });
+    // Each axis number alone, the turned box's: a mirrored turn is another box.
+    box_moves("a box's axis x alone", [](Street& s) { s[3].axis_x = -s[3].axis_x; });
+    box_moves("a box's axis z alone", [](Street& s) { s[3].axis_z = -s[3].axis_z; });
     box_moves("the boxes' order", [](Street& s) { std::swap(s[0], s[2]); });
     moves("a box fewer", [](Desc& d) { d.boxes = d.boxes.first(3); });
   }
@@ -470,15 +473,15 @@ TEST_CASE("wind_field: a box the key leaves out changes no byte of the tile") {
 }
 
 // **The key is the same number from every toolchain**, since a derived-data root is shared between
-// them: the street's tile in both forms. Taken on MSVC, for GCC 13 (linux-gcc-release) and
-// Clang 18 (linux-clang-debug) to reproduce. It moves with `k_tile_version` and with an
-// input the build gains, and with nothing else.
+// them: the street's tile in both forms. Taken on MSVC 14.51 (msvc-debug) and reproduced by
+// GCC 13 (linux-gcc-release) and Clang 18 (linux-clang-debug), 2026-12-28. It moves with
+// `k_tile_version` and with an input the build gains, and with nothing else.
 TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
   gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
   const u64 of_many = key_of(d);
   d.reach = false;
   const u64 of_one = key_of(d);
-  // The first values, W216's: `k_tile_version` 1 as MSVC gave them (msvc-debug, 2026-12-28).
+  // The first values, W216's: `k_tile_version` 1 as MSVC 14.51 gave them (msvc-debug, 2026-12-28).
   constexpr u64 k_of_many = 0x31bd1e4db101f25full;
   constexpr u64 k_of_one = 0xb2409f4055334a76ull;
   CHECK_MESSAGE(of_many == k_of_many, "a tile of many's key is ", of_many);
@@ -490,8 +493,9 @@ TEST_CASE("wind_field: a tile's key is one number on every toolchain") {
 // small tile of two boxes, one turned: a tile of many by the line solve, and the one-tile form by
 // multigrid, so both forms and both solves are in it. **When a hash here moves, `k_tile_version`
 // goes up in the same commit**, then the pins are taken again; a hash that holds is no proof that
-// no tile moved, two boxes being two boxes. Taken on MSVC, for GCC 13 (linux-gcc-release)
-// and Clang 18 (linux-clang-debug) to reproduce: a root is shared between them.
+// no tile moved, two boxes being two boxes. Taken on MSVC 14.51 (msvc-debug) and reproduced by
+// GCC 13 (linux-gcc-release) and Clang 18 (linux-clang-debug), 2026-12-28: a root is shared
+// between them.
 TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchain") {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   REQUIRE(builder != nullptr);
@@ -514,7 +518,7 @@ TEST_CASE("wind_field: a built tile's bytes are the version's, on every toolchai
   d.reach = false;
   d.multigrid = true;
   const u64 of_one = built_hash(d);
-  // The first values, W216's: `k_tile_version` 1 as MSVC built them (msvc-debug, 2026-12-28).
+  // The first values, W216's: `k_tile_version` 1 as MSVC 14.51 built them (msvc-debug, 2026-12-28).
   constexpr u64 k_of_many = 0x74e828b0f4f80783ull;
   constexpr u64 k_of_one = 0xd19f5318d24114c0ull;
   CHECK_MESSAGE(of_many == k_of_many, "a tile of many's bytes hash to ", of_many);

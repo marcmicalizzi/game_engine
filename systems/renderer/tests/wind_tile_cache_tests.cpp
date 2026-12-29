@@ -330,9 +330,10 @@ TEST_CASE("wind tiles kept: the wind field's own tile is the same bytes built, k
 
 // **The file's bytes, pinned**: the same from every toolchain, since a root is shared between them.
 // The length is the layout's by hand: 40 of header, five records of 24, then 32 of place, 8 of
-// slices, 3 x 2 x 2 x 16 cells of 4, 6 heights and 2 of padding, 16 of account. The hash is
-// taken on MSVC, for GCC 13 (linux-gcc-release) and Clang 18 (linux-clang-debug) to reproduce; a
-// change of it without a change of `k_wind_tile_layout` is a change of the format.
+// slices, 3 x 2 x 2 x 16 cells of 4, 6 heights and 2 of padding, 16 of account. The hash was
+// taken on MSVC 14.51 (msvc-debug) and reproduced by GCC 13 (linux-gcc-release) and Clang 18
+// (linux-clang-debug), 2026-12-28; a change of it without a change of `k_wind_tile_layout` is a
+// change of the format.
 TEST_CASE("wind tiles kept: a file's bytes are the format's, on every toolchain") {
   const std::string bytes = hand_file();
   CHECK(bytes.size() == 40u + 5u * 24u + 32u + 8u + 768u + 8u + 16u);
@@ -345,7 +346,7 @@ TEST_CASE("wind tiles kept: a file's bytes are the format's, on every toolchain"
   CHECK(number_at(bytes, 32, 4) == 7u);
   CHECK(number_at(bytes, 36, 4) == k_hand_sections);
   CHECK(hand_file() == bytes);
-  // The first value, W216's: layout 1 as MSVC wrote it (msvc-debug, 2026-12-28).
+  // The first value, W216's: layout 1 as MSVC 14.51 wrote it (msvc-debug, 2026-12-28).
   constexpr u64 k_file_pin = 0xfd3486a54c6d39c4ull;
   const u64 hash = hash_bytes(bytes.data(), bytes.size());
   CHECK_MESSAGE(hash == k_file_pin, "the file's hash is ", hash);
