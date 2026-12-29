@@ -7031,9 +7031,11 @@ thread builds the tile's meshes:
    versions and the load's LOD options, a word when its members' closed parts are bounded
    (G351, `far_lod_key`), and the material pack's key when the load has one, because the entry
    names the pack's images from the pack's root and two packs may both have a file of that name
-   (G360; wherever the pack stands, it is one entry). The build's version is 4 since G355 moved an
-   import's coarsest clusters, which its far form is held at, under a constant this key does not
-   hold. Activated again it is read whole, no member touched (33 ms for the forest tile below, debug).
+   (G360; wherever the pack stands, it is one entry). The build's version is 5: 4 since G355 moved
+   an import's coarsest clusters, which its far form is held at, under a constant this key does not
+   hold; 5 since the pack's key came in, because a tile built before that with a pack stands under
+   the key a load with none asks for, and names that pack's files. Activated again it is
+   read whole, no member touched (33 ms for the forest tile below, debug).
 
 So the far tile is **one instance**: one run of pairs, one bottom-level structure, one admission into
 the mesh room, where the meshes it stands for were one each; and **they need not be resident** — a
