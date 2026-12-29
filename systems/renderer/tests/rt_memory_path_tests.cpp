@@ -1,8 +1,9 @@
 // The routes by which the ray tracing chain is stepped beside the worker's, driven on a device with
 // the memory sample on (R577; docs/subsystems/renderer.md, "What the card's memory does at a
-// step"). `RtMemorySampler` is told of each by a line of its own in the renderer, and
-// rt_capacity_tests.cpp holds the worker's route on a device and the sampler alone without one, so
-// a line that went missing on another route left every case green. Four routes, a case each:
+// step"). `RtMemorySampler` is told of each by lines of the renderer's, some of them that route's
+// alone, and rt_capacity_tests.cpp holds the worker's route on a device and the sampler alone
+// without one, so a line that went missing on another route left every case green. Four routes, a
+// case each:
 //
 // - a step that is **waited** for: the device idle, the old set destroyed, the new one made;
 // - the **fallback**: the step asked for could not be made and the smallest was;
@@ -230,9 +231,24 @@ void fly(Rig& rig, f32 distance, std::vector<FrameFacts>& facts) {
   REQUIRE_MESSAGE(rig.renderer.submit_frame(frame, &error) != 0, error);
 }
 
-bool open_device(gfx::Device& device) {
+// `unstated`: the device reports no memory budget, for the two cases whose tail relays the chain.
+// Under a budget the renderer swaps a relayout in or waits for it by what else holds the card's
+// memory that minute (`GpuScene::rt_relayout_fits`); with none it always tries the swap. The way is
+// the device's own overrides, which take the `VK_EXT_memory_budget` row away.
+//
+// **What else differs on such a device** is what `gfx::Device::memory_budget` answers, and nothing
+// that is made: `valid` is false and the budget and the use are zero, the heaps' size stands, so
+// the chain's budget and the cluster cache's are the card's as ever, and the allocator never asked
+// for the extension. The others that ask it for room (a step of the chain, a growth of the cluster
+// cache, the accumulation) go ahead without an answer, and a worker's step is not counted past a
+// budget: none of them is what these two cases hold. **One thing cannot be held there**: that a
+// sample's `used_before_bytes` is zero because nobody read the use, since a use read would be zero
+// too. Those cases check instead that the driver was asked at the step, by the heaps' size.
+bool open_device(gfx::Device& device, bool unstated = false) {
   std::string error;
-  if (device.create(renderer_test::device_options(), &error) && traces(device)) return true;
+  gfx::DeviceOptions options = renderer_test::device_options();
+  if (unstated) options.overrides.absent.push_back("VK_EXT_memory_budget");
+  if (device.create(options, &error) && traces(device)) return true;
   MESSAGE("skipped: tracing unavailable: " << error);
   return false;
 }
@@ -431,14 +447,19 @@ TEST_CASE("rt memory path: a step that could not be made leaves a sample that fe
 // **A relayout that waits** (`SceneRenderer::set_dynamic_instances`): a tail outgrows the stride,
 // the chain's step fails in the swapped relayout, and the renderer waits and lays the chain out
 // whole. The capacity is kept and the buffers are not, so the sample is a step from a capacity to
-// the same, all it let go destroyed first, and no use before it, which nobody asked for.
+// the same, with all it let go destroyed first.
 //
-// The route is known by `TileStats::relayout_waits`, with the one relayout and the grown stride.
+// The device reports no memory budget (`open_device`): on a card too full for the swap to be tried,
+// the planted failure would meet the waited lay-out instead, which has nothing to fall back to.
+// The route is known by `TileStats::relayout_waits`, with the one relayout and the grown stride: a
+// relayout that was swapped in raises no wait.
+//
 // **Three frames begin before the tail comes**: until one has been folded the same call goes on to
 // size the first capacity again (the case after this one), and the sample would hold both.
 TEST_CASE("rt memory path: a relayout that waited is a step from a capacity to the same") {
   gfx::Device device;
-  if (!open_device(device)) return;
+  if (!open_device(device, true)) return;
+  REQUIRE_FALSE(device.features().memory_budget);
   {
     std::string error;
     Rig rig;
@@ -490,7 +511,7 @@ TEST_CASE("rt memory path: a relayout that waited is a step from a capacity to t
     CHECK(sample.made_bytes > 0);
     CHECK(sample.let_go_bytes > 0);
     CHECK(sample.freed_bytes == sample.let_go_bytes);
-    CHECK(sample.used_before_bytes == 0);
+    CHECK(sample.memory.device_local_bytes > 0);  // the driver was asked at the step
     CHECK_FALSE(sample.fell_back);
     CHECK_FALSE(facts[told - 1].sampled);  // the frame before it had no step
   }
@@ -500,13 +521,17 @@ TEST_CASE("rt memory path: a relayout that waited is a step from a capacity to t
 // **The first capacity, before any frame** (`SceneRenderer::set_dynamic_instances`): a tail that
 // comes before the first frame grows the chain's layout and then its capacity, with nothing in
 // flight. The first frame's sample is both, from the load's capacity to the one it is built
-// against; the second destroyed what it replaced, and nobody read the use before.
+// against: the layout swapped in, its old buffers retired, and then the capacity, which destroyed
+// what it replaced.
 //
 // The route is known by the capacity, which rose in the call with no frame begun, by a wait for
 // the device in it, and by the chain's counts, still zero: a step at any other time is counted.
+// The device reports no memory budget (`open_device`), so the relayout is one route, the swapped,
+// whatever else the card holds, and its count of waits, still zero, says so.
 TEST_CASE("rt memory path: the first capacity before any frame is in the first frame's sample") {
   gfx::Device device;
-  if (!open_device(device)) return;
+  if (!open_device(device, true)) return;
+  REQUIRE_FALSE(device.features().memory_budget);
   {
     std::string error;
     ScopedTunable per_frame("renderer.rt.cache", "false");
@@ -526,6 +551,7 @@ TEST_CASE("rt memory path: the first capacity before any frame is in the first f
     REQUIRE(after.capacity > before.capacity);
     REQUIRE(gfx::device_waits_on_thread() > waits);
     REQUIRE(tiles.relayouts == 1);
+    REQUIRE(tiles.relayout_waits == 0);
     REQUIRE(chain.grows == 0);
     REQUIRE(chain.shrinks == 0);
 
@@ -538,8 +564,7 @@ TEST_CASE("rt memory path: the first capacity before any frame is in the first f
     REQUIRE(facts[0].sampled);
     const RtMemorySample& sample = facts[0].sample;
     MESSAGE("from " << sample.capacity_from << " clusters to " << sample.capacity_to << " in "
-                    << sample.steps << " steps, " << tiles.relayout_waits
-                    << " relayouts waited, freed " << sample.freed_bytes << " of "
+                    << sample.steps << " steps, freed " << sample.freed_bytes << " of "
                     << sample.let_go_bytes << " bytes");
     CHECK(sample.steps == 2);
     CHECK(sample.capacity_from == before.capacity);
@@ -549,12 +574,8 @@ TEST_CASE("rt memory path: the first capacity before any frame is in the first f
     CHECK(sample.freed_bytes == after.freed_bytes - before.freed_bytes);
     CHECK(sample.made_bytes > 0);
     CHECK(sample.freed_bytes > 0);
-    if (tiles.relayout_waits == 0) {
-      CHECK(sample.freed_bytes < sample.let_go_bytes);  // the relayout's old buffers are retired
-    } else {
-      CHECK(sample.freed_bytes == sample.let_go_bytes);  // no room for it beside the old set
-    }
-    CHECK(sample.used_before_bytes == 0);
+    CHECK(sample.freed_bytes < sample.let_go_bytes);  // the relayout's old buffers are retired
+    CHECK(sample.memory.device_local_bytes > 0);      // the driver was asked at the step
     CHECK_FALSE(sample.fell_back);
   }
   device.destroy();

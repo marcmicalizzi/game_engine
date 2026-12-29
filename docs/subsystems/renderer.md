@@ -990,6 +990,8 @@ Roadmap R550 (2026-12-28; the row has the walk that asked for it). **A measureme
 - a relayout that waited: `rt memory path: a relayout that waited is a step from a capacity to the same`, the swapped one made to fail, known by `TileStats::relayout_waits`;
 - the first capacity: `rt memory path: the first capacity before any frame is in the first frame's sample`, known by a capacity that rose with no frame begun and nothing counted. That sample holds two steps, the relayout the tail also asked for and the capacity.
 
+The last two make their device without `VK_EXT_memory_budget`: with a budget, whether a relayout is swapped in or waited for hangs on what else holds the card's memory that minute, and without one the swap is always tried. A use read there is zero, so neither can say that `used_before_bytes` is zero because nobody asked.
+
 ### Past the capacity, by size on screen
 
 **Since R174** (2026-11-18; [ADR-0074](../adr/0074-a-frame-past-its-capacity-keeps-by-size-on-screen.md), proposed, which holds the reasoning and what was weighed). **What a frame past its capacity keeps is a function of the scene, the camera and the capacity, never of the order the layout lists the instances in**, for a frame whose cache built every miss ([below](#the-caches-misses-and-the-guarantee)). Until then the capacity was spent first-fit along the layout's order, and the same placements handed over in another order (G205's hand-off cells against the whole hand-over, the engine meadow, `--raster rt`) dropped 19,674 instances' structures in both runs with traced pictures 3.5% apart at 3840 × 2160 ([world](world.md#a-hand-off-placement-is-held-by-its-band)).
