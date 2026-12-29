@@ -3569,8 +3569,8 @@ reading each view's own `ResolveParams`):
   most `renderer.gi.rays_per_frame` (two million; at 3840×2160 the stride is 9, 921,600 rays, by
   `gfx::gi_trickle_stride` in `gi_cache.h`, the stride of half the budget, and young cells may take
   the other half; 5 and 1.66 million, by `gfx::gi_stride`, with `renderer.gi.young_rays` off:
-  `scene_renderer.cpp` picks between the two where it sets `gi_stride`). The pixel is decoded and reconstructed as the resolve does it, its cell found at its level
-  **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it —
+  `scene_renderer.cpp` picks between the two where it sets `gi_stride`). The pixel
+  is decoded and reconstructed as the resolve does it, its cell found at its level **and the next coarser one** (inserting them), and **one cosine-weighted ray** traced from it —
   the shadow rays' own query (`shadow_ray_blocked`, the same masks, micromaps, opaque proxy and
   caster bit, offset by the same `ray_offset`). A ray that escapes carries `sky_environment` along
   its direction — the sky-view table above the horizon, so the air's Rayleigh blue reaches the shade
