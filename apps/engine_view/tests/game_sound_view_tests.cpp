@@ -1092,7 +1092,8 @@ TEST_CASE("engine-view: a flying session hands the ears no walker, a walking one
     for (u64 t = 1; t <= 10; ++t)
       cursor = session.run(std::span<const input::RawEvent>{}, cursor, SimTick{t});
     REQUIRE(session.walking() == walking);
-    CHECK_MESSAGE(host.walker() == (walking ? &walker : nullptr), (walking ? "walking" : "flying"));
+    CHECK_MESSAGE(host.walker() == (walking ? &walker : nullptr),
+                  std::string(walking ? "walking" : "flying"));
     session.set_tick_observer(nullptr, nullptr);
   }
   std::string close_error;
