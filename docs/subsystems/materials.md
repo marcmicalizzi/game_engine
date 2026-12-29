@@ -245,8 +245,10 @@ it, and it did not move for the hashes, since no image's bytes did. Nor did the 
 fetched packs share and whose maps have a `sha256` already. A manifest written before the hashes is
 replaced whole by the next matgen run, no set being built again for it, and there is no reading of
 the older shape to keep: no host reads a `sha256`, and matgen does not look whether one was there.
-Until that run the older text is its own pack with the key it always had. The new text moves, once,
-the key of every mesh and far tile built with the generated sets, and the pack's image index.
+**A manifest written before G362 carries no map's hash, and every host still reads it under the key it
+always had, so it protects no better than it did until `engine-content matgen` has run once.** The new
+text moves, once, the key of every mesh and far tile built with the generated sets, and the pack's
+image index.
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
