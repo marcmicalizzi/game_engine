@@ -1,12 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R564",
-  "reason": "R564, the bounce in two passes: record_frame hands the pass over the listed hits what the sample pass it completes reads, and renderer.md says where it pays, where it is a loss, what its equal bytes rest on, its memory and its refusals",
+  "reason": "R564, the bounce in two passes: record_frame hands the pass over the listed hits what the sample pass it completes reads, engine-view's report names the split and the one probe, and renderer.md says where the split pays, where it is a loss, what its equal bytes rest on, its memory and its refusals",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 17,
+    "engine_view.main_cpp.lines": 2,
     "page:docs/subsystems/renderer.md": 2534,
+    "page:docs/subsystems/apps.md": 139,
     "page:docs/experiments/README.md": 438
   }
 }
