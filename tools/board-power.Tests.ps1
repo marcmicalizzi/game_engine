@@ -420,10 +420,12 @@ try {
   ) | Set-Content $view
   $flyOut = Join-Path $scratch 'fly'
   $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = Join-Path $flyOut 'substitute-640x360-occlusion-on.power.csv'
+  $savedFlyLock = $env:ENGINE_GPU_LOCK
   try {
+    $env:ENGINE_GPU_LOCK = Join-Path $scratch 'fly-gpu.lock'   # the tool takes the lock itself (T523)
     $null = Invoke-TestScript (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut
     $code = $LASTEXITCODE
-  } finally { $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
+  } finally { $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = ''; $env:ENGINE_GPU_LOCK = $savedFlyLock }
   $summary = @(Get-Content (Join-Path $flyOut 'summary.json') -Raw | ConvertFrom-Json)[0]
   Test-That 'the run succeeds and its summary carries the watts of its measured frames' {
     $code -eq 0 -and $summary.board_power.count -ge 5 -and $summary.board_power.watts.median -ge 300 -and -not $summary.board_power.absent

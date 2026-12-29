@@ -189,7 +189,8 @@ A process that ends without running its exit handlers left the lock behind, and 
 | `engine_content`, `engine_input`, `engine_image` | the app | nobody: they open no device (`engine-input`'s window is not a Vulkan one) |
 | `gpu_lock` | `engine_gpu_lock_probe` | the probe, or its parent probe with the child in `Parents` mode |
 | `tools/ci/gpu-smoke.ps1` | `ctest`; `engine-view` for the captures | the tests their own; the script, around the captures, with `engine-view` finding it through `ENGINE_GPU_LOCK_HOLDER` (and taking nothing itself, since the switch is off) |
-| `tools/ci/reference-compare.ps1`, `tools/flythrough.ps1` under `gpu-lock.ps1 run` | `engine-host`, `engine-view` | the script or the wrapper; the children take nothing (switch off) |
+| `tools/ci/reference-compare.ps1` | `engine-host` | the script; the child takes nothing (switch off) |
+| `tools/flythrough.ps1` | `engine-view`, once per run of the matrix | the script, round each run and not between them ([below](#a-flight-waits-for-quiet-before-it-asks-for-the-lock)); the child takes nothing (switch off) |
 
 No test holds the lock itself while it waits for a child, and none holds a device while it starts one. The one arrangement that could still serialise against itself is two *siblings* that both need a device at the same time under a parent that holds none; see "What it does not do".
 
@@ -217,6 +218,22 @@ driver establishes the Visual Studio and Ninja environment. Calling CMake from
 an uninitialized shell can invalidate the compiler selection in an existing cache;
 restore it through `dev.ps1 configure` before applying the override. This changes
 the local build's queue allowance and matching CTest timeout, not its assertions.
+
+## A flight waits for quiet before it asks for the lock
+
+**`tools/flythrough.ps1` takes the lock itself, round each flight, and makes its wait for a quiet machine before it asks** (roadmap T523, 2026-12-28; `tools/lib/FlightTurn.psm1`). Until then it was started inside `gpu-lock.ps1 run`, and the wait, up to ten minutes a run, was engine-view's `--wait-quiet` inside that hold: the card stood idle, kept from everybody, for as long as other programs were busy, and it could feed itself, since what is busy may be a build whose tests are waiting for this lock. One run's turn is now:
+
+1. **Wait for quiet, no lock held**: a look every five seconds by the harness's rule ([bench](bench.md#measuring-on-a-shared-machine): others at 10% of the CPU or less, the card at 20% or less, an unknown figure never loud), at most `-WaitQuiet` seconds (600). While another process holds the lock nothing is looked at, because the card is busy by definition: the run goes to [the line](#the-line), where waiting costs nobody anything.
+2. **Take the lock**, `-LockTimeoutMinutes` (240) at most in the line; a run that does not get it ends the matrix.
+3. **Look once more with the lock held**, since the line can be long. Quiet, it flies; not quiet, the lock goes back at once and the run is at 1 again. The seconds of 1 add up over the rounds and each round spends one look's time at least, so the rounds end at the limit.
+
+At the limit the run takes the lock and flies the machine as it is, as `--wait-quiet` always did, and the flight's machine state says so; with `-RequireQuiet` it is not flown. A card that reads busy is read again a second later and the second reading counts, because the counter covers up to a second that is over ([bench](bench.md#measuring-on-a-shared-machine), the end sample's rule). What is left inside the hold is the flight's own load and, when engine-view finds the machine busy after it, one more look five seconds later (`--wait-quiet 5`): its own uploads can still stand in the card's utilization then. With `-RequireQuiet` a machine still busy there is engine-view's exit 4, and the run gives the lock back and waits again while the limit lasts, that hold counted against it. In the plain form a machine that turns loud during the load is no longer waited for; the summary's `quiet` and its WARNING say it, as for any other load that comes in mid-flight.
+
+**Inside a caller's hold it refuses to start**: exit 2 before anything is made, with a line that says to start it without `gpu-lock.ps1 run`. It would not deadlock, since a session inside its caller's hold takes nothing, but its wait would be made inside that hold, which is the fault itself, and the old command line is what people have in their notes. With `-WaitQuiet 0` there is no wait, so it flies under the caller's hold: that is how several tools share one hold on purpose. A lock taken by a separate `gpu-lock.ps1 acquire` is nobody's caller, and the run waits in the line behind it.
+
+Each run's entry in `summary.json` carries `lock_turn`: `waited_quiet_s` (no lock held) and its limit, `waited_lock_s` (in the line), `held_s` over every hold, `held_by` (`this run`, `the caller`, or `nobody` on a machine without the protocol), `handed_back`, and the number of looks with the last one's figures; `summary.md` says the same in words under its table. `tools.flythrough` holds all of it over a scratch lock, a stand-in for engine-view and one for the machine: `ENGINE_MACHINE_LOOK` names a script whose last line is `<others' CPU %>, <GPU %>`, read in place of the counters and `nvidia-smi`.
+
+**Who else waits, and where.** `tools/gpu-pass-metrics.ps1 gate` waits before its lock (roadmap T266), for figures of its own. Three still wait inside: `tools/frame-budget.ps1` (engine-view's `--wait-quiet` in each flight's hold; its busy verdict and its limits were measured that way), `tools/hdr-measure.ps1` (one hold round every window it opens, on purpose), and a bench given `--gpu-lock` and `--wait-quiet` together ([bench](bench.md#measuring-on-a-shared-machine)).
 
 ## Elsewhere, and the limits
 

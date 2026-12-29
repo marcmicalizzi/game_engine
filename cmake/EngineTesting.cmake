@@ -665,6 +665,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.board_power PROPERTIES LABELS "tools")
 
+  # A flight's turn on the GPU (tools/lib/FlightTurn.psm1, roadmap T523): the wait for a quiet machine
+  # before the lock and never inside it, over a stand-in for the machine, a stand-in for engine-view
+  # and a lock file of the test's own. No GPU, no nvidia-smi and not the machine's lock.
+  add_test(NAME tools.flythrough
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/flythrough.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.flythrough PROPERTIES LABELS "tools")
+
   # The game author's kit (tools/export-game-sdk.ps1, tools/new-game-repo.ps1, templates/game-repo;
   # docs/game-authoring.md, roadmap P42), one script as two tests (T489). The first is what the
   # exporter refuses to write over (T481, T484, T488), over stand-in repositories in the test's

@@ -1070,8 +1070,11 @@ try {
   $env:ENGINE_TEST_STUB_RECONSTRUCTED = '0'
   # Hermetic: no real nvidia-smi beside these stand-in flights (the sampler is flythrough.ps1's
   # default; tools/board-power.Tests.ps1 tests it with a stand-in of its own).
+  # And a lock of the test's own: flythrough.ps1 takes the GPU lock itself (T523).
   $savedPower = $env:ENGINE_BOARD_POWER
+  $savedFlyLock = $env:ENGINE_GPU_LOCK
   $env:ENGINE_BOARD_POWER = '0'
+  $env:ENGINE_GPU_LOCK = Join-Path $scratch 'fly-gpu.lock'
   $nativeOut = Join-Path $scratch 'fly-native'
   $null = Invoke-TestScript $fly @flyArgs -Out $nativeOut
   Test-That 'flythrough.ps1 tabulates a native run' { $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $nativeOut 'summary.md') -Raw) -match '\| 2\.000 \|' }
@@ -1083,6 +1086,7 @@ try {
   Test-That 'flythrough.ps1 refuses a reconstructed run: exit 1, a row that says refused, and no number of it' { $LASTEXITCODE -eq 1 -and $table -match 'refused: reconstructed \(engine' -and $table -notmatch '\| 2\.000 \|' }
   Remove-Item Env:ENGINE_TEST_STUB_RECONSTRUCTED -ErrorAction SilentlyContinue
   $env:ENGINE_BOARD_POWER = $savedPower
+  $env:ENGINE_GPU_LOCK = $savedFlyLock
   Test-That 'no child was lost after the last check above' { $true }
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue

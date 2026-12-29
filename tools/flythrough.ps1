@@ -10,6 +10,7 @@
                        [-Occlusion on,off] [-Raster hw] [-Shadows off|rt|csm|auto] [-Repeat 3] [-Warmup 240]
                        [-Frames 0] [-PageBudgetPct 0] [-Census] [-Verify] [-Markers]
                        [-Out <dir>] [-Overlay <manifest>] [-WaitQuiet 600] [-RequireQuiet]
+                       [-LockTimeoutMinutes 240]
                        [-Exe <engine-view>] [-Scene <scene.json>] [-CameraPath <path.json>]
 
   Runs `engine-view --benchmark` once per (resolution, occlusion) pair and keeps each run's
@@ -28,14 +29,30 @@
   `--census-pixels` run at 640x360 with occlusion culling on and one with it off, and one line per
   marker with each landmark's pixels and its visible pairs on/off.
 
-  Measure under the machine-wide GPU lock, never beside another agent's GPU work:
+  **Start it by itself, not inside `tools/gpu-lock.ps1 run`** (roadmap T523;
+  docs/subsystems/gpu_lock.md, "A flight waits for quiet before it asks for the lock"):
 
-    tools/gpu-lock.ps1 run -Purpose "flythrough" -Exec "pwsh tools/flythrough.ps1 -Set substitute"
+    tools/flythrough.ps1 -Set substitute
 
-  `gpu-lock.ps1 run` marks the lock as held for everything it starts, so engine-view's own
-  machine-state check sees the lock as its own (docs/subsystems/bench.md, "The GPU lock").
-  -WaitQuiet (seconds, default 600) waits for a quiet machine before each run and then runs either
-  way; -RequireQuiet refuses to measure on a busy one (engine-view exits 4 and the run is marked).
+  Each run of the matrix waits for a quiet machine with no lock held, then takes the machine-wide GPU
+  lock, looks once more and flies; when the machine is no longer quiet with the lock in hand it gives
+  the lock back and waits again, inside the same limit. So the card is kept for the flight and not
+  for the wait, and others get it between two runs. engine-view finds the lock held on its behalf, so
+  its own machine-state check sees it as its own (docs/subsystems/bench.md, "The GPU lock").
+  -WaitQuiet (seconds, default 600) is that limit for each run, and at its end the run flies either
+  way; with -RequireQuiet it is not flown, and one engine-view itself finds busy after its load (exit
+  4) gives the lock back and waits again while the limit lasts. -WaitQuiet 0 is no wait and no look:
+  the lock, then the flight. -LockTimeoutMinutes bounds a run's time in the lock's line; a run that
+  does not get the lock ends the matrix there, with what flew before it written.
+
+  Under a lock its caller holds (`gpu-lock.ps1 run`) it refuses to start with exit 2, because the wait
+  would be made inside that hold; with -WaitQuiet 0 there is no wait and it flies under the caller's
+  hold. -Markers measures no time, so it takes the lock round each of its two runs and never waits
+  for quiet.
+
+  Every run's entry in summary.json says what its turn cost as `lock_turn`: `waited_quiet_s` with no
+  lock held, `waited_lock_s` in the line, `held_s`, how often the lock was given back, and the last
+  look. summary.md lists the same under the table.
 
   Every row is a native measurement (ADR-0064): the matrix passes no flag that turns sampling over
   time on, and a run whose summary says otherwise (a `reconstruction` block with a provider or an
@@ -52,7 +69,8 @@
   own count, so each run then waits for its last round, about five seconds. ENGINE_BOARD_POWER=0
   turns both off.
 
-  Exit code: 0 when every run succeeded, 1 otherwise.
+  Exit code: 0 when every run succeeded, 2 when it refused to start under its caller's GPU lock,
+  1 otherwise.
 #>
 [CmdletBinding()]
 param(
@@ -73,6 +91,7 @@ param(
   [string]$Overlay = '',
   [int]$WaitQuiet = 600,
   [switch]$RequireQuiet,
+  [double]$LockTimeoutMinutes = 240,
   [string]$Exe = '',
   [string]$Scene = '',
   [string]$CameraPath = '',
@@ -86,6 +105,17 @@ Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
 # The card's watts beside each run, over its measured frames only (T257; bench.md, "The card's
 # watts beside a flight").
 Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
+# The wait for a quiet machine and the GPU lock, in that order (T523).
+Import-Module (Join-Path $PSScriptRoot 'lib/FlightTurn.psm1') -Force
+# Before anything is made or started: a wait inside the caller's hold is the fault T523 closed, and a
+# matrix that found out at its first run would have queued for the card to say so.
+if ($WaitQuiet -gt 0 -and -not $Markers) {
+  $refusal = Get-FlightTurnRefusal
+  if ($refusal) {
+    [Console]::Error.WriteLine("flythrough: $refusal")
+    exit 2
+  }
+}
 if (-not $Exe) {
   $Exe = Join-Path $Root ("build/$Preset/bin/engine-view" + $(if ($IsWin) { '.exe' } else { '' }))
 }
@@ -147,7 +177,11 @@ if ($Markers) {
     $argv = $common + @('--benchmark', $jsonl, '--repeat', '1', '--warmup', '30', '--census-pixels',
                         '--width', '640', '--height', '360')
     if ($o -eq 'off') { $argv += '--no-occlusion' }
-    $r = Invoke-View $argv
+    $turn = New-FlightTurn -Purpose "flythrough: markers, occlusion $o" -WaitQuiet 0 -LockTimeoutMinutes $LockTimeoutMinutes
+    try {
+      if (-not (Enter-FlightTurn $turn)) { throw "flythrough: the $o census was not flown: $($turn.Why)" }
+      $r = Invoke-View $argv
+    } finally { Exit-FlightTurn $turn }
     if ($r.Code -ne 0) { $r.Output | Select-Object -Last 5; throw "flythrough: the $o census failed ($($r.Code))" }
     # Not $frames: PowerShell names are case-insensitive, and that one is the [int] -Frames parameter.
     $byFrame = @{}
@@ -174,12 +208,12 @@ if ($Markers) {
 
 $results = @()
 $failed = 0
-# A list given on a `pwsh -File` command line (as `gpu-lock.ps1 run -Exec` passes it) arrives as one
-# string, so commas split it here as well as in PowerShell.
+# A list given on a `pwsh -File` command line arrives as one string, so commas split it here as well
+# as in PowerShell.
 $Resolutions = @($Resolutions | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $Occlusion = @($Occlusion | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 foreach ($o in $Occlusion) { if ($o -notin @("on", "off")) { throw "flythrough: -Occlusion takes on and off, not '$o'" } }
-foreach ($res in $Resolutions) {
+:matrix foreach ($res in $Resolutions) {
   if ($res -notmatch '^(\d+)x(\d+)$') { throw "flythrough: '$res' is not WIDTHxHEIGHT" }
   $w = [int]$Matches[1]; $h = [int]$Matches[2]
   foreach ($o in $Occlusion) {
@@ -192,17 +226,41 @@ foreach ($res in $Resolutions) {
     if ($Frames -gt 0) { $argv += @('--frames', "$Frames") }
     if ($Census) { $argv += '--census' }
     if ($Verify) { $argv += '--verify-occlusion' }
-    if ($WaitQuiet -gt 0) { $argv += @('--wait-quiet', "$WaitQuiet") }
+    # The wait for quiet is the turn's below, with no lock held, and never -WaitQuiet's seconds here:
+    # engine-view would make it with the lock held for it. What engine-view gets is one look more,
+    # five seconds after a busy one: its load's own uploads and builds can still stand in the card's
+    # utilization when it looks, and they are nobody else's.
+    if ($WaitQuiet -gt 0) { $argv += @('--wait-quiet', '5') }
     if ($RequireQuiet) { $argv += '--require-quiet' }
     Write-Host "== $tag" -ForegroundColor Cyan
-    # The sampler is this script's child for exactly the run: stopped on every way out of it.
-    $sampler = $null
-    $linkSampler = $null  # the link's (R227), started only with ENGINE_BOARD_LINK=1
-    try {
-      $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
-      $linkSampler = Start-BoardLinkSampler -Path (Join-Path $Out "$tag.link.txt")
-      $r = Invoke-View $argv
-    } finally { Stop-BoardPowerSampler $sampler; Stop-BoardPowerSampler $linkSampler }
+    $turn = New-FlightTurn -Purpose "flythrough: $tag" -WaitQuiet $WaitQuiet -RequireQuiet:$RequireQuiet -LockTimeoutMinutes $LockTimeoutMinutes
+    do {
+      $r = $null
+      # The sampler is this script's child for exactly the run: stopped on every way out of it, and
+      # before the lock goes back, so that no query of it sits beside the next holder's work.
+      $sampler = $null
+      $linkSampler = $null  # the link's (R227), started only with ENGINE_BOARD_LINK=1
+      try {
+        if (-not (Enter-FlightTurn $turn)) { break }
+        $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
+        $linkSampler = Start-BoardLinkSampler -Path (Join-Path $Out "$tag.link.txt")
+        $r = Invoke-View $argv
+      } finally {
+        try { Stop-BoardPowerSampler $sampler; Stop-BoardPowerSampler $linkSampler } finally { Exit-FlightTurn $turn }
+      }
+    } while ($RequireQuiet -and $r.Code -eq 4 -and (Request-FlightTurnAgain $turn))
+    $turnRecord = Get-FlightTurnRecord $turn
+    Write-Host "   $(Format-FlightTurn $turnRecord)"
+    if ($null -eq $r) {
+      $failed++
+      Write-Warning "flythrough: $tag was not flown: $($turn.Why)"
+      # Without the lock there is no next run to try: the same holder is in front of it.
+      if ($turn.LockRefused) {
+        Write-Warning 'flythrough: the matrix stops here, for want of the GPU lock'
+        break matrix
+      }
+      continue
+    }
     if ($r.Code -ne 0 -or $null -eq $r.Summary) {
       $failed++
       Write-Warning "flythrough: $tag exited $($r.Code)"
@@ -210,6 +268,8 @@ foreach ($res in $Resolutions) {
       continue
     }
     $r.Warnings | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+    # What the turn waited and held, in the flight's own record (summary.json's `lock_turn`).
+    $r.Summary | Add-Member -NotePropertyName lock_turn -NotePropertyValue ([pscustomobject]$turnRecord) -Force
     # The watts go into the run's summary beside its milliseconds (summary.json's `board_power`).
     $power = Get-BoardPower -Sampler $sampler -Summary $r.Summary
     $r.Summary | Add-Member -NotePropertyName board_power -NotePropertyValue $power -Force
@@ -257,6 +317,10 @@ foreach ($r in $results) {
 }
 if ($results.Count -gt 0) {
   $first = $results[0].Summary
+  $md += ''
+  $md += 'Each run''s turn on the GPU (docs/subsystems/gpu_lock.md, "A flight waits for quiet before it asks for the lock"):'
+  $md += ''
+  foreach ($r in $results) { $md += "- $($r.Resolution), occlusion $($r.Occlusion): $(Format-FlightTurn $r.Summary.lock_turn)" }
   $md += ''
   $md += "Scene ``$($first.scene)`` $($first.scene_hash), path ``$($first.path)`` $($first.path_hash), identity $($first.identity); $($first.instances) instances, $($first.pairs) pairs, $($first.clusters) clusters."
   $md += ''
