@@ -5,10 +5,12 @@
 // strength, and a transform that moves its texture to TEXCOORD_1 — which the importer refuses as
 // it refuses a reference's own texCoord of 1. Then the same materials through the `.clusters`
 // container and back, and through a container written before the section existed, which reads
-// every slot at the glTF defaults.
+// every slot at the glTF defaults. And what a file's own image is recorded as when it is spelled
+// as a material pack's (G360).
 #include <domain/assets/gltf.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
+#include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -188,6 +190,33 @@ TEST_CASE("gltf samplers: wraps, filters and texture transforms reach the materi
       error);
   REQUIRE(mesh.materials.size() == 3);
   check_sampling(mesh.materials.data());
+}
+
+TEST_CASE("gltf images: a file's own image spelled as a material pack's is a plain path") {
+  // `pack:` names an image from a material root (G360), and nothing of a glTF's own does: neither
+  // the spelling itself nor one whose colon the URI escapes, which is the same name once decoded.
+  std::string json = quad_gltf();
+  const char* spelled[][2] = {{"bricks.png", "pack:a.png"}, {"bricks_normal.png", "pack%3Ab.png"}};
+  for (const auto& [was, is] : spelled) {
+    const usize at = json.find(was);
+    REQUIRE(at != std::string::npos);
+    json.replace(at, std::strlen(was), is);
+  }
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(
+      load_gltf_memory(std::span<const u8>(reinterpret_cast<const u8*>(json.data()), json.size()),
+                       "", mesh, &error),
+      error);
+  REQUIRE(mesh.images.size() == 3);
+  const char* names[] = {"a", "b"};
+  for (u32 i = 0; i < 2; ++i) {
+    const std::string file = std::string("pack:") + names[i] + ".png";
+    CAPTURE(file);
+    CHECK(mesh.images[i].uri == "./" + file);
+    CHECK_FALSE(materials::is_pack_image(mesh.images[i].uri));
+    CHECK(materials::image_file(mesh.images[i].uri, "D:/m", "D:/root") == "D:/m/" + file);
+  }
 }
 
 TEST_CASE("gltf samplers: the container carries them, and an older container reads the defaults") {
