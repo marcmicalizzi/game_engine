@@ -43,6 +43,8 @@ struct LargestHeap {
   u64 budget = 0;
   u64 used = 0;
   u64 free = 0;
+  u64 host_budget = 0;  // every heap that is not device-local, summed (R550)
+  u64 host_used = 0;
   bool operator==(const LargestHeap&) const = default;
 };
 
@@ -59,7 +61,11 @@ LargestHeap largest_heap(const gfx::Device& device) {
   LargestHeap out;
   u64 size = 0;
   for (u32 i = 0; i < memory.memoryHeapCount; ++i) {
-    if ((memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
+    if ((memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+      out.host_budget += budget.heapBudget[i];  // zeros where the extension did not fill them
+      out.host_used += budget.heapUsage[i];
+      continue;
+    }
     ++out.device_local_heaps;
     if (memory.memoryHeaps[i].size <= size) continue;
     size = memory.memoryHeaps[i].size;
@@ -158,6 +164,8 @@ TEST_CASE("gfx: the memory budget gives the largest device-local heap alone") {
   if (steady) {
     CHECK(before.heap_budget_bytes == read.budget);
     CHECK(before.heap_used_bytes == read.used);
+    CHECK(before.host_budget_bytes == read.host_budget);
+    CHECK(before.host_used_bytes == read.host_used);
   } else {
     MESSAGE("part skipped: the driver's figures: they moved between every two reads");
   }

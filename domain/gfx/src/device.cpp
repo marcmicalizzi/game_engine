@@ -682,12 +682,18 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
   out = MemoryBudget{};
   out.valid = impl_->features.memory_budget;
   const VkPhysicalDeviceMemoryProperties& mem = properties.memoryProperties;
-  // Device-local heaps only: host memory is the system's and is reported elsewhere. On an
-  // integrated GPU every heap is device-local and the totals are the shared pool, which is the
-  // honest answer there.
+  // The device-local heaps in the totals, the host's apart from them (R550). On an integrated GPU
+  // every heap is device-local and the totals are the shared pool, which is the honest answer
+  // there.
   u32 largest = VK_MAX_MEMORY_HEAPS;
   for (u32 i = 0; i < mem.memoryHeapCount; ++i) {
-    if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
+    if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+      if (out.valid) {
+        out.host_budget_bytes += budget.heapBudget[i];
+        out.host_used_bytes += budget.heapUsage[i];
+      }
+      continue;
+    }
     out.device_local_bytes += mem.memoryHeaps[i].size;
     if (out.valid) {
       out.budget_bytes += budget.heapBudget[i];

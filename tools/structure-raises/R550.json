@@ -1,0 +1,17 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R550",
+  "reason": "the ray tracing chain's memory sample: the scene's byte totals and getter, the lines both frame loops give the sample, and the pages that say how it is taken",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 2,
+    "renderer.gpu_scene_h.lines": 7,
+    "engine_view.main_cpp.lines": 3,
+    "engine_view.run_view.lines": 1,
+    "engine_view.run_offscreen.lines": 1,
+    "page:docs/subsystems/renderer.md": 5094,
+    "page:docs/subsystems/apps.md": 1014,
+    "page:docs/subsystems/gfx.md": 204
+  }
+}
