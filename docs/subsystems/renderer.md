@@ -4201,14 +4201,15 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   6.57 to 3.75 ms where 62 % of the rays escape and 3.88 to 4.20, dearer, where 8 % do (2026-12-28,
   an RTX 4070 Laptop GPU at 1920x1080). As it stands here it has been timed on no card. Who asks for
   a young ray, who is given one, which window a thread takes and how a hit is lit are one function
-  each for both forms, and the record rounds nothing (`gfx::GiHitRecord`, 80 bytes), so by the arithmetic of the source the picture is the one-pass
-  form's to the byte **while none of R500's three races is run**: with the young half off, the guide
-  off, a cache of 1,024 MiB and `dropped` read at 0. With the young half on it holds while that half
-  cannot run out: at the default budget it cannot at 1920x1080 (691,200 windows, 868,928 places) and
-  can at 3840x2160 (921,600), where `renderer.gi.shell_rays=0` makes room. **That is an argument and
-  not yet a fact**: the two programs are compiled apart, and nothing holds the driver to the same
-  floating-point contraction in both. The device case (`gi cache: the bounce in two passes draws the
-  same bytes, frame by frame`) is what settles it, and it has not run. **What it costs in memory**:
+  each for both forms, and the record rounds nothing (`gfx::GiHitRecord`, 80 bytes), so by the
+  arithmetic of the source the picture is the one-pass form's to the byte **while none of
+  R500's three races is run**: with the young half off, the guide off, a cache of 1,024 MiB and
+  `dropped` read at 0. With the young half on it holds while that half cannot run out: at the default
+  budget it cannot at 1920x1080 (691,200 windows, 868,928 places) and can at 3840x2160 (921,600), where
+  `renderer.gi.shell_rays=0` makes room. **That is an argument and not yet a fact**: the two programs
+  are compiled apart, and nothing holds the driver to the same floating-point contraction in both. The
+  device case (`gi cache: the bounce in two passes draws the same bytes, frame by frame`) is what
+  settles it, and it has not run. **What it costs in memory**:
   the list holds every ray a step may trace, 152.7 MiB a view at the default
   `renderer.gi.rays_per_frame` whatever the resolution, because the cache's buffer outlives a resize,
   so about 458 MiB for three views, a good part of an 8 GB card; it is made at the load, whose `gi
