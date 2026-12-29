@@ -172,8 +172,9 @@ TEST_CASE("water_state: the fully implicit friction slows a flow and never rever
     const f64 speed = std::sqrt(u * u + v * v);
     const f64 s = dt * k_g * n * n * speed / (h * det::exp(det::log(h) / 3.0));
     const f64 denom = form == 1 ? 0.5 * (1.0 + std::sqrt(1.0 + 4.0 * s)) : 1.0 + s;
-    MESSAGE("form " << (form == 1 ? "fully implicit" : "linearly implicit") << ": dt " << dt
-                    << " s, s " << s << ", momentum kept " << solver.momentum_x()[1] / (h * u));
+    MESSAGE("form " << std::string(form == 1 ? "fully implicit" : "linearly implicit") << ": dt "
+                    << dt << " s, s " << s << ", momentum kept "
+                    << solver.momentum_x()[1] / (h * u));
     for (u32 x = 0; x < 4; ++x) {
       CHECK(solver.depth()[x] == h);
       CHECK(std::fabs(solver.momentum_x()[x] / (h * u / denom) - 1.0) <= 1e-14);
