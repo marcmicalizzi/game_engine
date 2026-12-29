@@ -194,6 +194,46 @@ TEST_CASE("cooked load: a scene whose textures are built reads no source image")
   CHECK(torn.load.built == 1);
 }
 
+// G360 (materials.md, "A pack's image is named from its root"): one derived-data root, and the pack
+// somewhere else at the second load. Its containers, its textures and its pack's index are all
+// found, and every image it names is a file of the pack that is there now.
+TEST_CASE("cooked load: a pack that moved is read from the entries its first place built") {
+  const test::TempDir tmp("renderer_cooked_moved_pack");
+  REQUIRE(tmp.ok());
+  make_pack(tmp);
+  REQUIRE(write_text(tmp.file("a.flora.json"), palm_recipe(9)));
+  std::string error;
+  SceneDesc desc = scene_of(tmp, {"a.flora.json"});
+  SceneData first;
+  REQUIRE_MESSAGE(load_scene(desc, first, error), error);
+  REQUIRE(std::string(first.sources[0].cache) == "miss");
+
+  std::filesystem::create_directories(tmp.native_file("moved"));
+  std::filesystem::rename(tmp.native_file("pack"), tmp.native_file("moved/pack"));
+  desc.materials = tmp.file("moved/pack");
+  SceneData second;
+  REQUIRE_MESSAGE(load_scene(desc, second, error), error);
+  CHECK(std::string(second.sources[0].cache) == "hit");
+  CHECK(second.sources[0].container == first.sources[0].container);
+  CHECK(second.load.built == 0);
+  CHECK(second.load.source_image_reads == 0);
+  CHECK(second.load.images_from_index == second.load.textures);
+  CHECK(tables_hash(second) == tables_hash(first));  // the records and the names, the same
+
+  u32 named = 0;
+  for (const assets::ImageRef& image : second.sources[0].data.images) {
+    if (image.uri.empty()) continue;
+    ++named;
+    CAPTURE(image.uri);
+    CHECK(materials::is_pack_image(image.uri));
+    const std::string file = source_image_file(second.sources[0], image);
+    CHECK_MESSAGE(io::exists(file), file);
+    CHECK(file.find("moved/pack/palm/") != std::string::npos);
+    CHECK_FALSE(io::exists(source_image_file(first.sources[0], image)));  // where it was
+  }
+  CHECK(named == 9);
+}
+
 TEST_CASE("cooked load: a recipe's own image is hashed each load, so a repainted one is rebuilt") {
   const test::TempDir tmp("renderer_cooked_recipe");
   REQUIRE(tmp.ok());

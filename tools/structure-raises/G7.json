@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G7",
-  "reason": "G7: domain/atlas joins the libm rule's modules (geometry.md, texture.md). With it, what the joined pages need past the other raises: S41 the bus low-pass and the submixes' order (audio.md); D9 and D10 the partial open and the footprint (doc.md, experiments/README.md); S147 why a hook's entity goes (sim.md, ecs.md); W412 a layer a game can switch (world.md, protocol.md, sim.md); T206 the paths a schema marks (protocol.md); T275 and T230 the card's clocks and the common rise (bench.md); R222 and W202, whose raises were measured apart from the other rows of the page: the arena that compacts, the timer's figures and what a streamed scene holds, counted; and R550 when a redraw's growth is sampled (renderer.md); and, joined after those: R564 the timer's zones with the second pass and what ran on a card, with R463, T242 and R539, whose raises were measured apart (renderer.md); R536 and R539 the constants counted (gfx.md); R564 and R578 beside R539 (experiments/README.md); and how long a sub-agent's wait is and why (what-to-run.md); and, joined after those: R579 what a tile behind a run being made draws, a sentence that R222 and W449 need together and neither raise has (world.md)",
+  "reason": "G7: domain/atlas joins the libm rule's modules (geometry.md, texture.md). With it, what the joined pages need past the other raises: S41 the bus low-pass and the submixes' order (audio.md); D9 and D10 the partial open and the footprint (doc.md, experiments/README.md); S147 why a hook's entity goes (sim.md, ecs.md); W412 a layer a game can switch (world.md, protocol.md, sim.md); T206 the paths a schema marks (protocol.md); T275 and T230 the card's clocks and the common rise (bench.md); R222 and W202, whose raises were measured apart from the other rows of the page: the arena that compacts, the timer's figures and what a streamed scene holds, counted; and R550 when a redraw's growth is sampled (renderer.md); and, joined after those: R564 the timer's zones with the second pass and what ran on a card, with R463, T242 and R539, whose raises were measured apart (renderer.md); R536 and R539 the constants counted (gfx.md); R564 and R578 beside R539 (experiments/README.md); and how long a sub-agent's wait is and why (what-to-run.md); and, joined after those: R579 what a tile behind a run being made draws, a sentence that R222 and W449 need together and neither raise has (world.md); and, joined after those: W445 the image files a stats line can leave unread, in one line with G360's unresolved images (apps.md); G335 and G348, whose raises were measured apart (assets.md)",
   "date": "2026-12-29",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 5058,
+    "page:docs/subsystems/renderer.md": 5049,
+    "page:docs/subsystems/apps.md": 17,
     "page:docs/subsystems/gfx.md": 206,
     "page:docs/subsystems/geometry.md": 65,
     "page:docs/plan/05-simulation.md": -37,
@@ -18,6 +19,7 @@
     "page:docs/subsystems/audio.md": 359,
     "page:docs/experiments/README.md": 529,
     "page:docs/subsystems/bench.md": 1652,
+    "page:docs/subsystems/assets.md": 2,
     "page:docs/subsystems/ecs.md": 463,
     "page:docs/subsystems/doc.md": 2164,
     "page:docs/subsystems/sim.md": 505

@@ -527,8 +527,7 @@ bool find_built_textures(const SourceMesh& mesh, const SceneTextures& known, boo
         why = image + " has neither bytes nor a path";
         return false;
       }
-      const std::string file =
-          mesh.image_dir.empty() ? ref.uri : io::join_path(mesh.image_dir, ref.uri);
+      const std::string file = source_image_file(mesh, ref);
       std::string bytes;
       if (io::read_file(file, bytes) != io::Status::Ok) {
         why = image + " ('" + file + "') cannot be read";
@@ -4901,7 +4900,6 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       Vector<bool> image_tried(mesh_data.images.size(), false);
       Vector<SceneTexture> image_made(mesh_data.images.size());  // its mean, for R131
       bool variance_upload_failed = false;
-      const std::string& mesh_dir = source_mesh.image_dir;  // the glTF's or the container's
       auto texture_slot_of = [&](i32 image_index, gfx::Format format) -> u32 {
         if (image_index < 0 || static_cast<u32>(image_index) >= mesh_data.images.size())
           return gfx::k_no_texture;
@@ -4973,7 +4971,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
             encoded = std::span<const u8>(ref.bytes.data(), ref.bytes.size());
             ok = true;
           } else if (!ref.uri.empty()) {
-            const std::string path = mesh_dir.empty() ? ref.uri : io::join_path(mesh_dir, ref.uri);
+            const std::string path = source_image_file(source_mesh, ref);
             const io::Status status = io::read_file(path, file_bytes);
             ok = status == io::Status::Ok;
             if (ok) {

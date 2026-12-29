@@ -728,8 +728,7 @@ void admission_after_meshes(SceneDesc& desc, SceneData& out, LoadAdmission& stat
     for (u32 i = 0; i < source.data.images.size(); ++i) {
       const assets::ImageRef& image = source.data.images[i];
       if (!image.bytes.empty() || image.uri.empty()) continue;  // embedded: the container's class
-      const std::string path = io::normalize_path(
-          source.image_dir.empty() ? image.uri : io::join_path(source.image_dir, image.uri));
+      const std::string path = io::normalize_path(source_image_file(source, image));
       const u64 key = hash_bytes(path.data(), path.size());
       u32 index = ~0u;
       const u32* found = probed.find_value(key);

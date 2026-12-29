@@ -136,11 +136,13 @@ struct ClusterLodOptions {
   // along its open border, for half the card's width of error) and a bought tree stands bare
   // (roadmap T147). With this set, a group whose free islands the
   // regular simplifier cannot halve, or halves by halving each card, is coarsened **by islands**:
-  // one of each neighbouring pair removed whole, the other grown until it covers the area of both
-  // (new vertices, each standing for the corner it was copied from), and the level's error the
-  // **covered size** of what it removed: the side of the square whose area is the most the island
-  // can cover on a screen (geometry.md, "What the eye loses when an island goes"), which for a
-  // compact island is near its width and for a twig or a needle far under its length; and any
+  // one of each neighbouring pair removed whole, the other grown until it covers the area of both,
+  // or as much of it as the source's box has room for, unless the group is a crown's loose cards
+  // (new vertices, each standing for the corner it was copied from: geometry.md, "A grown island
+  // stays inside its source"), and the level's
+  // error the **covered size** of what it removed: the side of the square whose area is the most
+  // the island can cover on a screen (geometry.md, "What the eye loses when an island goes"), which
+  // for a compact island is near its width and for a twig or a needle far under its length; and any
   // simplifier's result admits to at least the covered size of every island it removed whole. It
   // reads nothing but the triangles: no material, no generator. A group that is one connected
   // surface is built exactly as before, and so is every heightfield (`up`). False is the build
@@ -170,30 +172,95 @@ struct ClusterLodOptions {
   // threshold and the coarse levels cost no memory. For a mesh whose coarse levels' errors do not
   // say what they lose (a rest pose another pass moves). False builds every level, byte for byte.
   bool finest_only = false;
+
+  // **The borders two parts share are held** (G346; geometry.md, "Part borders: locked where two
+  // parts meet"). `build_cluster_lod` does not read it: it builds one part and cannot see the
+  // others. It asks the importer that splits a mesh into parts to find what they share
+  // (`lock_part_borders`) and hand it over as `AttributeSource::locked`, and it is here because
+  // the answer is another mesh from the same source, so `cluster_cache_key` takes it. False is the
+  // build before the rule, byte for byte.
+  bool part_borders = false;
+
+  // **A closed part grows inside its group's box** (G351; geometry.md, "A closed part stays inside
+  // its group's box"): a part of the source that is closed, a wall, a beam, a stone, is grown by
+  // the loose-island rule only inside the box of its group, and the level's error is at least the
+  // sum of the moves its corners have made. An open part, which a leaf card is, has neither. Read
+  // only with `loose_islands`; `cluster_cache_key` takes it when both are set. False is the build
+  // before the rule, byte for byte: the source is not asked which of its parts are closed, and no
+  // corner's moves are added up.
+  bool bound_closed_parts = false;
 };
 
+// **Whether an import holds the borders its parts share when nobody says** (G346). The one place:
+// the content build's options start from it and `imported_lod_options` takes it for every other
+// host. Off, because holding them can take a mesh's coarsest cut over the far forest's limit, where
+// it would no longer be drawn at all (geometry.md, "Part borders: locked where two parts meet").
+inline constexpr bool k_import_part_borders = false;
+
+// **Whether an import's closed parts are held to their groups' boxes when nobody says** (G351), the
+// one place in the same way. Off, because it changes what a mesh with closed parts draws and would
+// build every import again for it (geometry.md, "A closed part stays inside its group's box").
+inline constexpr bool k_import_bound_closed_parts = false;
+
 // The options an imported mesh's levels are built with: the caller's, with the loose-island rule
-// on. One function, so that every host that imports a mesh builds the same container under the
-// same cache key.
+// on, and the borders its parts share held and its closed parts bounded where the caller asks or
+// the defaults above do. One function, so that every host that imports a mesh builds the same
+// container under the same cache key.
 inline ClusterLodOptions imported_lod_options(ClusterLodOptions options) noexcept {
   options.loose_islands = true;
+  options.part_borders = options.part_borders || k_import_part_borders;
+  options.bound_closed_parts = options.bound_closed_parts || k_import_bound_closed_parts;
   return options;
 }
 
 // What the loose-island rule did during one build, counted by the builder and **not stored in a
 // container**: a mesh read from a file reports zeros, and so does a heightfield (`up`), whose
-// groups are never read for islands.
+// groups are never read for islands, in everything but `emptied`, which every build counts.
 struct AggregateStats {
   u32 groups = 0;           // groups simplified
   u32 regular = 0;          // kept the regular simplifier's result
   u32 by_islands = 0;       // coarsened by removing islands and growing their neighbours
   u32 sloppy = 0;           // took the sloppy fallback
   u32 islands_removed = 0;  // by the island rule, all levels
+  // These two are the islands that got new corners. One that spans the source's box and keeps its
+  // own is in neither, and in `cut_short`.
   u32 islands_grown = 0;
   u32 islands_restored = 0;  // open islands a regular result shrank, grown back to their area
   u32 vertices_added = 0;    // the grown islands' corners: positions no source vertex has
   u32 errors_raised =
       0;  // regular or sloppy results raised to the extent of an island they removed
+  // Groups whose simplification came back with no triangle at all, whichever simplifier made it
+  // (geometry.md, "A group simplified to nothing").
+  u32 emptied = 0;
+  // The source's own parts, counted once a build and not a level: closed when every edge joins at
+  // least two triangles whose third corners are not all one point, open for one edge that does not.
+  // These two and the next three are 0 unless the build was asked to bound its closed parts
+  // (`bound_closed_parts`).
+  u32 closed_parts = 0;
+  u32 open_parts = 0;
+  u32 closed_grown = 0;  // of `islands_grown`: held to its group's box, its moves added up
+  // Pairs left as they were, the closed survivor having no room to grow, in every group the island
+  // rule was tried on, one that then left all its pairs among them.
+  u32 closed_left = 0;
+  // Groups whose error is under the sum of the moves of a corner of an open island, which no error
+  // adds up: the error a cut goes by says less than that corner has moved. Counted, and nothing
+  // done about it; a build that was not asked keeps no sums to count it by.
+  u32 open_short = 0;
+  // What the source's box left no room for (geometry.md, "A grown island stays inside its source"),
+  // or room only where it would have bent a part for little area, on every build with the rule on.
+  // Pairs left as they were because the survivor, one no group's box holds, could have had under
+  // three quarters of the area of both, counted as `closed_left` is; islands given less than the
+  // area they were to have, by a pairing or by a regular level's giving back; and the area those
+  // are short of, in square metres of the mesh. The last two are summed over every group of every
+  // level, so a loss a level hands to the next is not the mesh's.
+  u32 pairs_left = 0;
+  u32 cut_short = 0;
+  f64 area_lost = 0.0;
+  // Where the levels above the finest stand against it (`measure_lod_reach`): the vertices outside
+  // the source's box, and how far out the farthest is, in the mesh's own metres. Measured on every
+  // build with the rule on, of the levels it made and not of a caller's authored ones.
+  u32 vertices_outside = 0;
+  f64 farthest_outside = 0.0;
 };
 
 // What the heightfield guard saw during one build (`ClusterLodOptions::up`), counted by the
@@ -237,6 +304,54 @@ f32 measure_mask_cover(std::span<const Vec3> positions, std::span<const Vec2> uv
                        std::span<const u32> indices, std::span<const u8> alpha, u32 width,
                        u32 height, f32 alpha_factor, f32 alpha_cutoff, Vec2 scale = {1.0f, 1.0f},
                        Vec2 offset = {0.0f, 0.0f}) noexcept;
+
+// How far a mesh's coarser levels reach outside its finest (G355; geometry.md, "A grown island
+// stays inside its source"). The box is that of the level 0 clusters' vertices, which are the
+// source's exactly, so a mesh read from a container is measured as well as one just built; the
+// compare is exact, with no tolerance. `vertices` counts the cluster vertices of every other level
+// that lie outside it, one a cluster that names the corner, and `farthest` is the largest straight
+// distance from one of them to the box, in mesh units. A caster rung (`lod_caster_only`), which
+// says level 0 and is not the source, is in neither.
+struct LodReach {
+  u32 vertices = 0;
+  f64 farthest = 0.0;
+};
+LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept;
+
+// How tightly a mesh's clusters hold their triangles (R546; geometry.md, "What a cluster holds"),
+// over one set of them. A cluster's **spread** is the surface area of the axis-aligned box of its
+// triangles' corners over the triangles' summed area, both in the mesh's own axes: 2 for a flat
+// patch that fills a rectangle in an axis plane, and more for a flat one that does not fill it (a
+// lone right triangle there reads 4), that lies oblique to the axes, or that is made of parts
+// apart. A folded or closed one can read under 2: a closed box along the axes reads 1. A cluster
+// whose triangles have no area has no spread: it is counted in `degenerate` and is in none of the
+// three spread figures. Its **pieces** are the connected parts among its triangles, two triangles
+// being connected when they share a corner's exact position: vertices split for a normal or a UV,
+// or never welded, still join, and two parts of a mesh that touch at a corner are one piece. A
+// cluster with a position that is not a finite number, which a container can hold though no import
+// makes one, is counted in `clusters` and `degenerate` and is in no other figure. A median is the
+// upper middle and the 95th percentile the element at n * 95 / 100 of the sorted n, so each is a
+// value some cluster has; all are 0 for a set with nothing to order.
+struct ClusterShape {
+  u32 clusters = 0;
+  u32 degenerate = 0;
+  u32 many_pieces = 0;  // clusters of more than one piece
+  f64 spread_median = 0.0;
+  f64 spread_p95 = 0.0;
+  f64 spread_worst = 0.0;
+  u32 pieces_median = 0;
+  u32 pieces_p95 = 0;
+  u32 pieces_worst = 0;
+};
+// The finest level's clusters, and every level's. The level is each cluster's own record's, since
+// nothing promises that clusters are stored in level order; a caster rung (`lod_caster_only`),
+// which no picture draws, is in neither set. A function of the clusters and not of their order or
+// of any thread, and it changes nothing in the mesh.
+struct ClusterShapes {
+  ClusterShape finest;
+  ClusterShape all;
+};
+ClusterShapes measure_cluster_shapes(const ClusterLodMesh& mesh);
 
 bool build_cluster_lod(std::span<const Vec3> positions, std::span<const u32> indices,
                        const ClusterLodOptions& options, ClusterLodMesh& out,

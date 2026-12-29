@@ -190,7 +190,9 @@ constexpr u32 k_source_path_kind = 14;
 // rule changes none of its triangles), and the same day its second leg renamed the rule in the
 // key (a removed island's error is its covered size; coverage errors for a `MASK` part), which
 // moved row 15 alone once more: the fixture has no island and no masked material, so no
-// section 39 appears. 723 clusters. The empty
+// section 39 appears. 723 clusters. On 2026-12-28 it moved to 17 (G353) and the rule's constant in
+// the key moved with it (G355), and row 15 alone moved again, here and in the two below; they were
+// 0xd2c629572352cde7, 0xd53d63e31bcf7544 and 0xf8a9b0c2d896e8e4. The empty
 // sections all hash to 0x9ca066f1a4ab2eea, `hash_bytes` of nothing.
 constexpr SectionHash k_golden[] = {
     {1, 0xcf16170acf2289bdull},   // clusters
@@ -206,7 +208,7 @@ constexpr SectionHash k_golden[] = {
     {11, 0x9ca066f1a4ab2eeaull},  // strings
     {12, 0xabbe4b9547eecfedull},  // scalars
     {13, 0x8de2d34a8650a3bcull},  // quantized
-    {15, 0xd2c629572352cde7ull},  // source_hash: the source's hash and the build key
+    {15, 0xecb7e2f68f011c32ull},  // source_hash: the source's hash and the build key
     {16, 0x4e5e346448e74edeull},  // pages
     {17, 0xcac3ebbc6dcebd3aull},  // page_children
     {18, 0x1d46f3ca5f069ef3ull},  // page_scalars
@@ -227,15 +229,123 @@ constexpr SectionHash k_golden[] = {
     {33, 0x58857a9ce8175a5eull},  // material_sampling: the fixture's materials, at the defaults
 };
 
-}  // namespace
+// The rows the same fixture has of its own when the borders its parts share are held
+// (`--part-borders`, G346, 2026-12-26, taken on MSVC): its two primitives share column 64, whose
+// 129 points then stand at every level, so the coarse levels' sections differ, and row 15 with the
+// build key. 729 clusters. Every other row is `k_golden`'s, `page_children` among them.
+constexpr SectionHash k_golden_held[] = {
+    {1, 0xb09f4a8e83eaf363ull},   // clusters
+    {2, 0x3a69e5629a2102c1ull},   // lod
+    {3, 0x41117847ac21f967ull},   // vertices
+    {4, 0xad636632527f0fddull},   // attributes
+    {5, 0x42e1fdb35f86f919ull},   // triangles
+    {6, 0x0da110a36179a518ull},   // vertex_source
+    {7, 0x6d201fb6f5fc0938ull},   // level_cluster_counts
+    {8, 0xac91044106ad9272ull},   // cluster_material
+    {12, 0xe4ecd440ccb432a8ull},  // scalars
+    {13, 0xb1f6c1fd71befef8ull},  // quantized
+    {15, 0x6ed3566be739e52aull},  // source_hash: the source's hash and the build key
+    {16, 0xed02e5a0bcc3c24cull},  // pages
+    {30, 0x2fe55811e957e7c3ull},  // vertex_ids
+};
 
-TEST_CASE("engine-content: a build writes the committed bytes on every toolchain") {
-  const test::TempDir tmp("engine_content_determinism");
-  const std::string mesh = tmp.file("fixture.glb");
-  const std::string out = tmp.file("fixture.clusters");
-  REQUIRE(write_fixture(mesh));
-  const Output built = run({"build", mesh, out, "--jobs", "2"});
-  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+// The one row that is its own when its closed parts are bounded (`--bound-closed-parts`, G351,
+// 2026-12-27, taken on MSVC): the fixture's surface is open, so there is nothing to bound and only
+// the build key differs.
+constexpr SectionHash k_golden_bound = {15, 0x36612f6f867d626eull};  // source_hash
+
+// The positions a build says it held.
+u64 positions_held(const Output& built) {
+  JsonValue line;
+  REQUIRE(parse_json(built.text, line).ok);
+  const JsonValue* borders = line.find("part_borders");
+  REQUIRE(borders != nullptr);
+  u64 positions = 0;
+  REQUIRE(borders->find("positions") != nullptr);
+  REQUIRE(borders->find("positions")->get_u64(positions));
+  return positions;
+}
+
+// Whether a build's summary counts what bounding closed parts did (G351): all five counts, which
+// only a build that was asked has, or none, which is the summary from before the rule. The groups
+// simplified to nothing (G353) are counted in every import's, and said here, because a fixture with
+// none keeps its sections to the bit through a change of what such a group becomes.
+void check_bound_counts(const Output& built, bool asked) {
+  JsonValue line;
+  REQUIRE(parse_json(built.text, line).ok);
+  const JsonValue* loose = line.find("loose_islands");
+  REQUIRE(loose != nullptr);
+  REQUIRE(loose->find("groups") != nullptr);
+  u64 emptied = 0;
+  REQUIRE(loose->find("emptied") != nullptr);
+  REQUIRE(loose->find("emptied")->get_u64(emptied));
+  MESSAGE("groups simplified to nothing: " << emptied);
+  // And in every import's, the levels' vertices outside their source's box (G355). None here: no
+  // part of the fixture is loose, so nothing of it is ever grown.
+  u64 outside = 0;
+  REQUIRE(loose->find("outside") != nullptr);
+  REQUIRE(loose->find("outside")->get_u64(outside));
+  CHECK(outside == 0);
+  f64 farthest = 0.0;
+  REQUIRE(loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(loose->find("outside_farthest_m")->get_f64(farthest));
+  CHECK(farthest == 0.0);
+  // What that box left no room for (G355): nothing either.
+  for (const char* key : {"pairs_left", "cut_short"}) {
+    CAPTURE(std::string(key));
+    u64 count = 1;
+    REQUIRE(loose->find(key) != nullptr);
+    REQUIRE(loose->find(key)->get_u64(count));
+    CHECK(count == 0);
+  }
+  f64 area_lost = 1.0;
+  REQUIRE(loose->find("area_lost_m2") != nullptr);
+  REQUIRE(loose->find("area_lost_m2")->get_f64(area_lost));
+  CHECK(area_lost == 0.0);
+  // And how tightly the clusters hold their triangles (R546), over the finest level and over every
+  // level, whose clusters are the summary's own two counts; each set of figures in its order.
+  const JsonValue* shape = line.find("cluster_shape");
+  REQUIRE(shape != nullptr);
+  for (const char* set : {"level_0", "all_levels"}) {
+    CAPTURE(std::string(set));
+    const JsonValue* of = shape->find(set);
+    REQUIRE(of != nullptr);
+    u64 in_set = 0, in_mesh = 1;
+    REQUIRE(of->find("clusters") != nullptr);
+    REQUIRE(of->find("clusters")->get_u64(in_set));
+    const bool finest = std::string(set) == "level_0";
+    const JsonValue* counted = line.find(finest ? "leaf_clusters" : "clusters");
+    REQUIRE(counted != nullptr);
+    REQUIRE(counted->get_u64(in_mesh));
+    CHECK(in_set == in_mesh);
+    for (const char* key : {"degenerate", "many_pieces"}) {
+      CAPTURE(std::string(key));
+      CHECK(of->find(key) != nullptr);
+    }
+    for (const char* key : {"spread", "pieces"}) {
+      CAPTURE(std::string(key));
+      const JsonValue* figures = of->find(key);
+      REQUIRE(figures != nullptr);
+      f64 median = 0.0, p95 = 0.0, worst = 0.0;
+      REQUIRE(figures->find("median") != nullptr);
+      REQUIRE(figures->find("median")->get_f64(median));
+      REQUIRE(figures->find("p95") != nullptr);
+      REQUIRE(figures->find("p95")->get_f64(p95));
+      REQUIRE(figures->find("worst") != nullptr);
+      REQUIRE(figures->find("worst")->get_f64(worst));
+      CHECK(median > 0.0);
+      CHECK(median <= p95);
+      CHECK(p95 <= worst);
+    }
+  }
+  for (const char* key :
+       {"closed_parts", "open_parts", "closed_grown", "closed_left", "open_short"}) {
+    CAPTURE(std::string(key));
+    CHECK((loose->find(key) != nullptr) == asked);
+  }
+}
+
+void check_sections(const std::string& out, const std::vector<SectionHash>& golden) {
   const Output info = run({"info", out});
   REQUIRE_MESSAGE(info.exit_code == 0, info.text);
   JsonValue summary;
@@ -263,14 +373,14 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
   REQUIRE(summary.find("clusters")->get_u64(clusters));
   MESSAGE("fixture: " << clusters << " clusters");
 
-  bool same = got.size() == std::size(k_golden);
+  bool same = got.size() == golden.size();
   for (usize i = 0; same && i < got.size(); ++i)
-    same = got[i].kind == k_golden[i].kind && got[i].hash == k_golden[i].hash;
+    same = got[i].kind == golden[i].kind && got[i].hash == golden[i].hash;
   if (!same) {
     std::string table = "this build's table:\n";
     for (const SectionHash& s : got) {
       bool known = false;
-      for (const SectionHash& g : k_golden)
+      for (const SectionHash& g : golden)
         known = known || (g.kind == s.kind && g.hash == s.hash);
       char line[96];
       std::snprintf(line, sizeof(line), "    {%u, 0x%016llxull},%s\n", s.kind,
@@ -279,6 +389,44 @@ TEST_CASE("engine-content: a build writes the committed bytes on every toolchain
     }
     FAIL_CHECK("the container does not match the committed hashes; " << table);
   }
+}
+
+}  // namespace
+
+TEST_CASE("engine-content: a build writes the committed bytes on every toolchain") {
+  const test::TempDir tmp("engine_content_determinism");
+  const std::string mesh = tmp.file("fixture.glb");
+  REQUIRE(write_fixture(mesh));
+  std::vector<SectionHash> golden(std::begin(k_golden), std::end(k_golden));
+
+  const std::string out = tmp.file("fixture.clusters");
+  const Output built = run({"build", mesh, out, "--jobs", "2"});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  CHECK(positions_held(built) == 0);  // nothing is held that was not asked for
+  check_bound_counts(built, false);
+  check_sections(out, golden);
+
+  std::vector<SectionHash> bound = golden;
+  for (SectionHash& row : bound) {
+    if (row.kind == k_golden_bound.kind) row.hash = k_golden_bound.hash;
+  }
+  const std::string bound_out = tmp.file("bound.clusters");
+  const Output bounded = run({"build", mesh, bound_out, "--bound-closed-parts", "--jobs", "2"});
+  REQUIRE_MESSAGE(bounded.exit_code == 0, bounded.text);
+  check_bound_counts(bounded, true);
+  check_sections(bound_out, bound);
+
+  for (SectionHash& row : golden) {
+    for (const SectionHash& held : k_golden_held) {
+      if (held.kind == row.kind) row.hash = held.hash;
+    }
+  }
+  const std::string held_out = tmp.file("held.clusters");
+  const Output held = run({"build", mesh, held_out, "--part-borders", "--jobs", "2"});
+  REQUIRE_MESSAGE(held.exit_code == 0, held.text);
+  CHECK(positions_held(held) == 129);  // the column the two primitives share, end to end
+  check_bound_counts(held, false);
+  check_sections(held_out, golden);
 }
 
 #if ENGINE_CONTENT_RUINS
@@ -542,14 +690,17 @@ TEST_CASE("engine-content: city makes the committed plan, fragment and yield on 
 // R202's second step: the bakes' convention moved from the shape key into the container's key of
 // a family that bakes a normal, after the shape key; the identity moved alone, and it was
 // 0xdac73586f9b5fff7.
-constexpr u64 k_broadleaf_container_golden = 0x53a925c8adaeab89ull;
+// G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves section 15 alone in all three
+// trees; this one was 0x53a925c8adaeab89.
+constexpr u64 k_broadleaf_container_golden = 0xd796d3419dc811c6ull;
 // sweep-P1 (2026-11-18, MSVC alone): the ancient tree's levels are baked with the coverage kept
 // and fitted, the broadleaf's rule (G121) now its solver's, with `k_ancient_chain_version` in
 // section 15, so its atlases and identity move (the 100 m tree's own comparison: 1.22 to 1.34 of
 // its leaves' coverage plain, 1.00 to 1.10 kept); the broadleaf and the pine do not. It was
 // 0x5b688161bda21d84.
 // R202's second step, as the broadleaf's; it was 0x296290c2811d94b5.
-constexpr u64 k_ancient_container_golden = 0x41de59359a079c19ull;
+// G353, as the broadleaf's; it was 0x41de59359a079c19.
+constexpr u64 k_ancient_container_golden = 0x694736f80f453b39ull;
 // G120 (2026-11-01, MSVC 14.51): a pine, the conifer solver's chain — one three-plane card group a
 // live branch and the star, coverage-kept and fitted to the needles' coverage — at small tiles so
 // a debug run builds it in seconds. Its section 15 carries `k_conifer_chain_version`.
@@ -558,7 +709,8 @@ constexpr u64 k_ancient_container_golden = 0x41de59359a079c19ull;
 // broadleaf's and the ancient tree's did not. R164: the needles' optics and `k_flora_version` 13,
 // as above; it was 0xac0cb951cd8d4dc8.
 // R202's second step, as the broadleaf's; it was 0x72455eb7aef307c4.
-constexpr u64 k_pine_container_golden = 0x988287efe5ef53e7ull;
+// G353, as the broadleaf's; it was 0x988287efe5ef53e7.
+constexpr u64 k_pine_container_golden = 0x709f9918272b6b1full;
 
 TEST_CASE("engine-content: the allometric crowns build the committed bytes on every toolchain") {
   const test::TempDir tmp("engine_content_flora_determinism");

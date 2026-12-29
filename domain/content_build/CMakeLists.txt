@@ -19,6 +19,7 @@ engine_module(NAME content_build LAYER domain
 engine_module_tests(NAME content_build
   SOURCES tests/content_build_tests.cpp tests/image_identities_tests.cpp tests/named_parts_tests.cpp
           tests/shape_mask_step_tests.cpp
+          tests/part_borders_tests.cpp tests/open_borders_tests.cpp tests/emptied_groups_tests.cpp
   DEPS schemas schema)
 # The shape mask step's case imports a committed glTF (content/test-scenes/turned-boxes), found
 # through tests/support/test_paths.h.

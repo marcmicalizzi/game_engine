@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G346",
+  "reason": "geometry.md takes the section on the borders an import shares and holds, with its limits and its price; apps.md the build flag and summary fields; assets.md the two functions both glTF builders call",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 91,
+    "page:docs/subsystems/geometry.md": 6399,
+    "page:docs/subsystems/assets.md": 259
+  }
+}

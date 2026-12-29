@@ -525,7 +525,9 @@ TEST_CASE("nurse-log plants share the cover budget and are deterministic noncoll
   std::snprintf(pin, sizeof(pin), "%016llx",
                 static_cast<unsigned long long>(geometry::cluster_file_hash(container)));
   MESSAGE("nurse-log container: " << pin);
-  CHECK(std::string(pin) == "4fa3b4dddeb82baf");  // G124, section-40/motion/LOD/container pin.
+  // G124, section-40/motion/LOD/container pin. G353 (2026-12-28, MSVC first):
+  // `k_cluster_cache_version` 17 moves the build key alone; it was 4fa3b4dddeb82baf.
+  CHECK(std::string(pin) == "ac07c1897c327802");
 
   // Nonholding host parts must not inflate the reported suitable seedbed area.
   u32 top = 0;
@@ -599,7 +601,9 @@ TEST_CASE("the generators build companions through the host seam, the mask in se
   MESSAGE("containers: " << text);
   // G124: cover version 2 records habitat inputs; the vine stays at its version-1 pin.
   // Before G124 (base 86d76acd): cover 09e1eaf9313d8022. Only canonical metadata moved.
-  CHECK(std::string(text) == "9cb906a303a4611a e3e7eb494653eab9");
+  // G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves the build key alone, in these
+  // and in the pin below; they were 9cb906a303a4611a, e3e7eb494653eab9 and 09e1eaf9313d8022.
+  CHECK(std::string(text) == "ccf780680ee85595 9d7a20b5c5a700b7");
   // Restore only version-1 metadata, and the entire legacy container must match its old pin.
   // This proves geometry, materials, mask, motion and LOD are unchanged, not merely repeatable.
   JsonValue legacy;
@@ -615,5 +619,5 @@ TEST_CASE("the generators build companions through the host seam, the mask in se
   old_hash = hash_combine(old_hash, context.mesh.identity);
   cover_data.source_hash = old_hash;
   cover_data.build_key = assets::generated_mesh_build_key(old_hash, inputs, lod, 65536u);
-  CHECK(geometry::cluster_file_hash(cover_data) == 0x09e1eaf9313d8022ull);
+  CHECK(geometry::cluster_file_hash(cover_data) == 0xdc5e534334cc9d2aull);
 }

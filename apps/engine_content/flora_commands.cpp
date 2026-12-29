@@ -144,11 +144,13 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
       roles.set(role_names[r], JsonValue("procedural"));
       continue;
     }
-    if (!set->base_color.empty() &&
-        image::read_image(set->base_color, role_images[2 * r], 4, &error) == io::Status::Ok)
+    const std::string colour = materials::image_file(set->base_color, {}, pack->root);
+    const std::string roughness = materials::image_file(set->roughness, {}, pack->root);
+    if (!colour.empty() &&
+        image::read_image(colour, role_images[2 * r], 4, &error) == io::Status::Ok)
       parts[r]->colour_image = &role_images[2 * r];
-    if (!set->roughness.empty() &&
-        image::read_image(set->roughness, role_images[2 * r + 1], 4, &error) == io::Status::Ok)
+    if (!roughness.empty() &&
+        image::read_image(roughness, role_images[2 * r + 1], 4, &error) == io::Status::Ok)
       parts[r]->roughness_image = &role_images[2 * r + 1];
     parts[r]->tile_m = set->tile_m;
     roles.set(role_names[r], JsonValue(set->base_color));
@@ -477,8 +479,9 @@ int flora(int argc, char** argv) {
   summary.set("pages", JsonValue(data.pages.pages.size()));
   // The texture step beside the container, when there is a derived-data root to put textures in.
   u32 texture_failures = 0;
-  summary.set("textures", generated_textures(data, input, cache || ddc_named ? ddc : std::string(),
-                                             texture_failures));
+  summary.set("textures",
+              generated_textures(data, input, pack, cache || ddc_named ? ddc : std::string(),
+                                 texture_failures));
   if (have_report && file.species != flora::k_species_date_palm) {
     // A branching species' budget, and for the allometric crowns what the structure is (flora.md,
     // "Allometry"): the twigs and orders, the cards, the merge level, and the realised leaf area

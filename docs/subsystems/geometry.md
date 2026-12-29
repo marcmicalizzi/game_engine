@@ -10,15 +10,43 @@ paged with vertices, and validated for stride/count on full read. Unknown reader
 
 **Format (v1).** `ClusterDesc` (48 bytes, GPU-mirrored): vertex and triangle offsets and counts, a bounding sphere, and a normal cone for backface culling in meshoptimizer's form (an apex as three floats and one `u32` packing the axis as three snorm8 and the cutoff as a snorm8; `encode_cone`/`decode_cone`, `NormalCone`), **fit by `quantize_positions` to the triangles as floats and on the grid, with `k_cone_margin` of slack** ([Normal cones](#normal-cones-fit-to-what-is-drawn)). A cluster is entirely backfacing when `dot(normalize(cone_apex - camera), axis) >= cutoff`, which `cluster_backfacing` evaluates on the packed values exactly as the GPU pass does; a cutoff of 1 (`k_cone_none`) marks a cluster that is never culled, either because its normals spread too far or because the mesh is two-sided (`normal_cones = false` in either builder's options). Winding is the convention: counter-clockwise seen from outside is the front, the same rule the rasterizer uses. `ClusterMesh` holds the descriptors, cluster-ordered vertex positions (source vertices shared between clusters are duplicated, and `vertex_source` remembers where each came from), a parallel `VertexAttributes` stream (8 bytes per vertex: an octahedral normal in two snorm16, a UV in two half floats; `encode_normal_oct`/`decode_normal_oct`, `encode_half2`/`decode_half2`), and one packed `u32` per triangle holding three 8-bit local indices. Beside them, host side only, `vertex_ids` names every vertex by the point of the canonical base it stands for ([Canonical vertex identity](#canonical-vertex-identity)), which is the name a file written beside the mesh uses because `vertex_source` does not survive a rebuild.
 
-**Quantized positions.** Positions also exist on one 16-bit grid per mesh: `quantized` (three `u16` per vertex, cluster-ordered, parallel to `vertices`) with `quant_origin` at the AABB minimum of `vertices` and `quant_scale` = the largest AABB extent / 65535, so q = round((p − origin) / step) clamped to 0..65535 per axis and a degenerate mesh keeps step 1. `quantize_positions` fills all three; every builder calls it last, so a merged mesh gets one grid over all of its parts rather than one grid per part. `dequantize_position` is the CPU reference for the shaders' `load_position`, and `validate_clusters` checks every vertex is within half a step (a 20-unit terrain quantizes to a 3.05e-4 step, a unit mesh to 1.53e-5, a thousand-unit mesh to 0.0153). **Six bytes of position per vertex instead of twelve** on the GPU: the mesh-shader, vertex, and software rasterizers and the material resolve all read this stream (`gfx::MeshDesc`), so the float `vertices` are uploaded only where the acceleration structure builders need them. The stream is padded with one zero to an even `u16` count so a shader may read the last triple as two whole 32-bit words. Welded meshes stay crack-free: every cluster's copy of a shared source vertex quantizes the same float position on the same mesh-wide grid, so the copies land on the same integer triple and a seam's two sides move by exactly the same amount. Both builders take an optional `AttributeSource` (normals and UVs indexed like the source positions); missing normals are computed area-weighted from the faces (`compute_vertex_normals`), missing UVs are zero, and `fill_cluster_attributes` maps them through `vertex_source`, which also gives every LOD level its attributes because clusterlod keeps original vertices. Limits: at most 255 vertices and 512 triangles per cluster by the format; the builder default is 64 vertices and 124 triangles, which fits one mesh-shader workgroup.
+**Quantized positions.** Positions also exist on one 16-bit grid per mesh: `quantized` (three `u16` per vertex, cluster-ordered, parallel to `vertices`) with `quant_origin` at the AABB minimum of `vertices` and `quant_scale` = the largest AABB extent / 65535, so q = round((p − origin) / step) clamped to 0..65535 per axis and a degenerate mesh keeps step 1. `quantize_positions` fills all three; every builder calls it last, so a merged mesh gets one grid over all of its parts rather than one grid per part. `dequantize_position` is the CPU reference for the shaders' `load_position`, and `validate_clusters` checks every vertex is within half a step and the floats' rounding ("What the grid check allows", next; a 20-unit terrain quantizes to a 3.05e-4 step, a unit mesh to 1.53e-5, a thousand-unit mesh to 0.0153). **Six bytes of position per vertex instead of twelve** on the GPU: the mesh-shader, vertex, and software rasterizers and the material resolve all read this stream (`gfx::MeshDesc`), so the float `vertices` are uploaded only where the acceleration structure builders need them. The stream is padded with one zero to an even `u16` count so a shader may read the last triple as two whole 32-bit words. Welded meshes stay crack-free: every cluster's copy of a shared source vertex quantizes the same float position on the same mesh-wide grid, so the copies land on the same integer triple and a seam's two sides move by exactly the same amount. Both builders take an optional `AttributeSource` (normals and UVs indexed like the source positions); missing normals are computed area-weighted from the faces (`compute_vertex_normals`), missing UVs are zero, and `fill_cluster_attributes` maps them through `vertex_source`, which also gives every LOD level its attributes because clusterlod keeps original vertices. Limits: at most 255 vertices and 512 triangles per cluster by the format; the builder default is 64 vertices and 124 triangles, which fits one mesh-shader workgroup.
+
+**What the grid check allows** (G354, 2026-12-27; `grid_error_bound`, `cluster.cpp`). A coordinate
+`p` that did not move comes back as `r`, off by half a step `s` from the rounding to an integer `q`,
+and by what 32-bit floats round away. Each operation is off by at most `u` = 2^-24 of its result.
+On the way there are three, `p - origin`, `1 / s` and their product, which together put `p`'s place
+on the grid out by at most `3u / (1 - 3u)` of `|p - origin|`; `std::round` is exact, and the clamp
+moves nothing, since that place never rounds past 65535. On the way back are two, `q * s` and the
+sum with the origin. So
+
+    |r - p| <= s / 2 + |p - origin| * 3u / (1 - 3u) + u * q * s + u * |r|
+
+taken for each coordinate from its own numbers, and compared in double so the check rounds nothing of
+its own; a coordinate that is not finite is refused outright. It was a fixed 1e-6 m past the half
+step, which refused large meshes that were right: of coordinates at whole 64ths of a metre, 4 of
+4,961 over 77.5 m, by up to 3.8e-6 m past the half step. The slack is widest at the end farthest
+from the grid's origin. For a mesh that starts at zero it is five `u` of the extent there, and what
+is refused is a coordinate farther from its grid point than:
+
+| Extent | Half a step | Slack | Refused past | Before |
+|---|---|---|---|---|
+| 1 m | 7.63e-6 m | 2.98e-7 m | 7.93e-6 m | 8.63e-6 m |
+| 77.5 m | 5.91e-4 m | 2.31e-5 m | 6.14e-4 m | 5.92e-4 m |
+| 1,000 m | 7.63e-3 m | 2.98e-4 m | 7.93e-3 m | 7.63e-3 m |
+
+So it is tighter than it was up to about 3.4 m and wider past that, never by more than a twenty-fifth
+of the half step. **A mesh far from its own zero is allowed more, because its floats are coarser**:
+1 m long at 999 m, the last sum alone rounds by up to 6e-5 m, eight times the half step. Such a mesh
+has lost that much before any grid is made, and the remedy is to build it about its own origin.
 
 **Builder.** `weld_vertices` comes first when the source is an exported file: it merges vertices whose position, normal, UV, skin binding, morph deltas, and canonical id are identical and drops unreferenced ones (meshoptimizer's multi-stream remap), because exporters write unindexed or seam-split meshes and the 64-vertex cluster limit then caps clusters at 21 triangles with no shared edges for the LOD builder to collapse (Suzanne: 11,808 vertices become 2,012 and 188 leaf clusters become 42; the SciFiHelmet: 70,074 become 14,085). Vertices that differ in any attribute stay apart, so seams keep their normals and UVs. It renumbers every vertex by first use in the index buffer, so **every per-vertex stream has to go through it** or be left in the old numbering; both builders therefore reach it through `assets::weld_vertices(MeshData&)`, which hands it everything the imported mesh owns ([assets](assets.md#the-weld), and "The builders' half, which was missing" under "Morph channels" below for what happened while they did not). `build_clusters` runs `meshopt_buildMeshlets`, `meshopt_optimizeMeshlet`, and `meshopt_computeMeshletBounds`, then lays the result out in the format above; the LOD builder computes the same meshlet bounds on each cluster's local indices because clusterlod's own bounds carry no cone. `validate_clusters` checks the invariants tests rely on: ranges and limits, every source triangle present exactly once (by sorted corner triple), every vertex inside its cluster's sphere, and every non-degenerate face normal inside its cluster's cone (within the half-angle whose sine is the cutoff, with slack for the snorm8 packing).
 
-**LOD DAG.** `build_cluster_lod` (`cluster_lod.h`) runs meshoptimizer's reference cluster LOD builder (`demo/clusterlod.h`: clusterize, partition clusters into groups, simplify each group, repeat until one cluster remains) and lays every level out in the shared format, level 0 first. **What it hands that builder is the subject of its own section below** ("What the simplifier is given, and why"): the positions, the UVs as a weighted attribute, and a tag on every vertex that sits on an atlas seam — and deliberately not the normals, which cost between 28% and four times the triangles for nothing this defect cares about. Each cluster carries a `ClusterLodDesc` (48 bytes, GPU-mirrored) with two spheres and two errors: `own` is the bound of the group the cluster was simplified from (error 0 for original geometry) and `parent` the bound of its own group's simplified output (infinite when the group could not be simplified further). A view-dependent cut is one test per cluster with no hierarchy traversal: render when the projected own error is at or under the threshold and the projected parent error is over it. Errors are monotonic along every DAG path, so exactly one cluster per path passes for any threshold and the cut is crack-free by construction. `lod_selects`, `select_lod`, and `projected_error` are the CPU reference for the GPU pass in `domain/gfx/shaders/cluster_cull.slang` (error / max(distance - radius, znear) * cot(fov/2) * height / 2, in pixels). A 129×129 heightfield (32,768 triangles) becomes 727 clusters in 10 levels (341 leaves down to 1) in about 200 ms; engine-view's 257×257 terrain (131,072 triangles) takes 860 ms for 2,898 clusters in 12 levels. `merge_cluster_lod` joins DAGs built over parts of one mesh into one (streams concatenated, offsets and group indices shifted, level counts added, every level-0 cluster first) and reports which part each cluster came from; engine-view builds one DAG per glTF primitive so that every cluster has a single material, at the price of clustering and simplifying each material's triangles on their own. **Parts that must meet: `AttributeSource::locked`.** Parts built apart simplify their own borders, and two parts that share a border then disagree about it at every coarse level — a crack. A non-zero entry of `locked` is a vertex the simplifier never moves (`meshopt_SimplifyVertex_Lock`, spread by clusterlod to every vertex at its position), so a caller that locks every vertex two parts share gets parts that meet exactly at every level. The price is that a part's coarsest level keeps its locked border. The terrain rings are the first user: a ring is built in 128-cell chunks on the job pool and merged ([terrain](terrain.md#rings) has the numbers). Empty locks nothing and costs nothing; it is an attribute of the source, not an option, so it is no part of `cluster_cache_key` and the content build never sets it.
+**LOD DAG.** `build_cluster_lod` (`cluster_lod.h`) runs meshoptimizer's reference cluster LOD builder (`demo/clusterlod.h`: clusterize, partition clusters into groups, simplify each group, repeat until one cluster remains) and lays every level out in the shared format, level 0 first. **What it hands that builder is the subject of its own section below** ("What the simplifier is given, and why"): the positions, the UVs as a weighted attribute, and a tag on every vertex that sits on an atlas seam — and deliberately not the normals, which cost between 28% and four times the triangles for nothing this defect cares about. Each cluster carries a `ClusterLodDesc` (48 bytes, GPU-mirrored) with two spheres and two errors: `own` is the bound of the group the cluster was simplified from (error 0 for original geometry) and `parent` the bound of its own group's simplified output (infinite when the group could not be simplified further). A view-dependent cut is one test per cluster with no hierarchy traversal: render when the projected own error is at or under the threshold and the projected parent error is over it. Errors are monotonic along every DAG path, so exactly one cluster per path passes for any threshold and the cut is crack-free by construction. `lod_selects`, `select_lod`, and `projected_error` are the CPU reference for the GPU pass in `domain/gfx/shaders/cluster_cull.slang` (error / max(distance - radius, znear) * cot(fov/2) * height / 2, in pixels). A 129×129 heightfield (32,768 triangles) becomes 727 clusters in 10 levels (341 leaves down to 1) in about 200 ms; engine-view's 257×257 terrain (131,072 triangles) takes 860 ms for 2,898 clusters in 12 levels. `merge_cluster_lod` joins DAGs built over parts of one mesh into one (streams concatenated, offsets and group indices shifted, level counts added, every level-0 cluster first) and reports which part each cluster came from; engine-view builds one DAG per glTF primitive so that every cluster has a single material, at the price of clustering and simplifying each material's triangles on their own. **Parts that must meet: `AttributeSource::locked`.** Parts built apart simplify their own borders, and two parts that share a border then disagree about it at every coarse level — a crack. A non-zero entry of `locked` is a vertex the simplifier never moves (`meshopt_SimplifyVertex_Lock`), and a caller cannot leave the spreading to the builder: a lock reaches the other vertices at its position only from the first of them by index, so a caller that marks every vertex at a position two parts share, every copy of it, gets parts that meet exactly at every level. The price is that a part's coarsest level keeps its locked border. The terrain rings are the first user: a ring is built in 128-cell chunks on the job pool and merged ([terrain](terrain.md#rings) has the numbers). Empty locks nothing and costs nothing; it is an attribute of the source, not an option, so it is no part of `cluster_cache_key`. An import's builders set it under an option that is ([part borders](#part-borders-locked-where-two-parts-meet)).
 
 **A scene's meshes: one set of buffers, a grid each.** `merge_cluster_meshes` joins DAGs built over *separate meshes* into the one set of buffers a scene draws from, and differs from `merge_cluster_lod` in the two ways a scene needs. Each mesh **keeps its own 16-bit grid**: `quantized` is concatenated untouched (three `u16` at the merged vertex index, the whole stream padded to an even count once at the end) and `ClusterMeshPart` reports the origin and step to decode that mesh's vertices with, because quantizing a scene on one grid would spend the 16 bits on the distance between meshes rather than on each mesh's own detail — a 2 cm avocado beside a 20 m terrain would quantize to the terrain's step. And every mesh's clusters stay **contiguous**, so `{first_cluster, cluster_count}` names them and an instance reaches a cluster as `first_cluster + local`; within a mesh the level-0 clusters still come first, so a direct draw of the leaves is still the first `leaf_cluster_count` of them. **That reorders a mesh**, whenever its leaves were not already first — and a mesh laid out in pages, which is every mesh read from a `.clusters` container, has them last — so a caller's own per-cluster arrays have to be reordered with it: the optional `source_of_cluster` receives, for every merged cluster, the index it had in its own mesh, and mesh *m*'s run of it is what `permute_cluster_array` takes. The renderer's material map is such an array and was not reordered until 2026-09-24, which drew every multi-material mesh of every multi-mesh scene with other clusters' materials ([renderer](renderer.md#invariants), [the write-up](../experiments/first-interactive-session-2026-09-24.md)); `cluster_lod_tests.cpp` checks that every merged cluster is the one its entry names, that a paged mesh moves under `leaves_first` and nothing moves under `keep`, and that a per-cluster array permuted by the run lines up with the merge. `out.quant_origin`/`quant_scale` are the first mesh's, so a one-mesh merge behaves as before and `dequantize_position` on the merged mesh is only correct for that mesh. `gfx::MeshDesc` mirrors a `ClusterMeshPart` on the GPU.
 
-**Cluster file.** `cluster_file.h` is the `.clusters` container `engine-content build` writes and the renderer loads instead of importing glTF and clustering at startup (docs/plan/07-content-pipeline.md §7.3): one `ClusterLodMesh`, a material index per cluster, the materials as a 64-byte GPU-shaped record (`ClusterFileMaterial`), the image paths those slots name, as the source gave them, the encoded bytes of the images the source embedded rather than named ("Embedded images" below), and the source mesh those paths are relative to. The layout is a 32-byte header — magic `CLST`, version, flags, section count, total bytes, content hash — then a table of `{kind, element_size, element_count, offset}` records, then the payloads, each at a 16-byte aligned offset from the start of the file. Little-endian, no pointers, every section an array of one fixed-size element that the reader and the writer move with `memcpy`, so a mapped file is already the bytes the GPU wants. The kinds (1 clusters, 2 lod, 3 vertices, 4 attributes, 5 triangles, 6 vertex_source, 7 level_cluster_counts, 8 cluster_material, 9 materials, 10 image_paths, 11 strings, 12 scalars, 13 quantized positions as `u16` triples, with the grid origin and step in the scalars record, 14 source_path, one NUL-terminated string naming the mesh the container was built from as it was given to the builder, 15 source_hash, two `u64` holding that source's content hash (`assets::source_mesh_hash`) and the build key over it and the options (`cluster_cache_key`)) are fixed and append-only, and **a reader skips a section whose kind it does not know**, so a file written by a newer build still loads as long as the sections this build requires are present; removing a required kind or changing an element's layout is a version bump. Everything that can be wrong is refused with its own message and leaves the output empty: a truncated file, the wrong magic, an unsupported version, a section that runs past the end, a content hash that does not match, a missing required section, or counts that do not agree — and, since T187, **a cluster whose vertex or triangle run reaches past its stream, or a triangle naming a vertex its cluster does not hold**, checked once at load before anything indexes by them (requantizing an older file included), because the hash is not cryptographic, a client names a container to `render.load`, and the same offsets become device addresses; the paged reader checks the runs against its section table's lengths and holds the per-vertex streams' lengths to the vertex count (`hostile_cluster_file_tests.cpp`). The paged reader carries no triangles, so **a page's triangles are checked as they land** (T194, `check_page_triangles` in `cluster_pages.h`: every cluster's runs inside its page's, every triangle's three locals below its cluster's vertex count, at the cost of the page's triangles once), and the renderer's streamer refuses a page that fails by name and never stages it ("cluster pages hostile: a landed page whose triangle leaves its cluster is refused"). The hash (`core/hash`'s `hash_bytes`) covers every byte after the header, so it pins the section table as well as the payloads, and `cluster_file_hash` computes the same value from a `ClusterFileData` in memory: that is the identity the derived-data cache addresses a built mesh by. Writes go through `io::publish_file` ([io](io.md#writing-a-file)), so a reader sees the old bytes or the new ones and never a mix; a rename refused because the file there is held is a success when that file already holds these bytes, and is otherwise tried again after waits of 5, 5, 10, 20, 40 and 80 ms before it fails. Suzanne is 199 KB (88 clusters in 7 levels), the FlightHelmet 5.3 MB (2,348 clusters in 10 levels). The source path is what tells a reader where an image *file* is: it resolves the relative image paths against `parent_path(source_path)`, and against the container's own directory when the file does not say (an older file, or a mesh built from bytes with no file behind them). An image the source did not put in a file of its own travels inside the container instead, which is what makes one drawable on its own ("Embedded images" below). The source *identity* is what makes an incremental build possible: `ClusterFileData::source_hash` and `build_key` are the two words of section 15, and `read_cluster_file_identity(path, ...)` reads them — the header, the section table, and the content hash checked exactly as a full read checks them, and then the sixteen bytes — without rebuilding the mesh. Both are zero in a container that recorded none, which an incremental build reads as "rebuild it" rather than as a hit: `engine-content build-all` skips an entry only when both match what it computes from the source now ([apps](apps.md)).
+**Cluster file.** `cluster_file.h` is the `.clusters` container `engine-content build` writes and the renderer loads instead of importing glTF and clustering at startup (docs/plan/07-content-pipeline.md §7.3): one `ClusterLodMesh`, a material index per cluster, the materials as a 64-byte GPU-shaped record (`ClusterFileMaterial`), the image paths those slots name, as the source gave them, or `pack:<path>` for a material pack's image, which stands under the reading host's pack and not beside the source ([materials](materials.md#a-packs-image-is-named-from-its-root), G360), the encoded bytes of the images the source embedded rather than named ("Embedded images" below), and the source mesh those paths are relative to. The layout is a 32-byte header — magic `CLST`, version, flags, section count, total bytes, content hash — then a table of `{kind, element_size, element_count, offset}` records, then the payloads, each at a 16-byte aligned offset from the start of the file. Little-endian, no pointers, every section an array of one fixed-size element that the reader and the writer move with `memcpy`, so a mapped file is already the bytes the GPU wants. The kinds (1 clusters, 2 lod, 3 vertices, 4 attributes, 5 triangles, 6 vertex_source, 7 level_cluster_counts, 8 cluster_material, 9 materials, 10 image_paths, 11 strings, 12 scalars, 13 quantized positions as `u16` triples, with the grid origin and step in the scalars record, 14 source_path, one NUL-terminated string naming the mesh the container was built from as it was given to the builder, 15 source_hash, two `u64` holding that source's content hash (`assets::source_mesh_hash`) and the build key over it and the options (`cluster_cache_key`)) are fixed and append-only, and **a reader skips a section whose kind it does not know**, so a file written by a newer build still loads as long as the sections this build requires are present; removing a required kind or changing an element's layout is a version bump. Everything that can be wrong is refused with its own message and leaves the output empty: a truncated file, the wrong magic, an unsupported version, a section that runs past the end, a content hash that does not match, a missing required section, or counts that do not agree — and, since T187, **a cluster whose vertex or triangle run reaches past its stream, or a triangle naming a vertex its cluster does not hold**, checked once at load before anything indexes by them (requantizing an older file included), because the hash is not cryptographic, a client names a container to `render.load`, and the same offsets become device addresses; the paged reader checks the runs against its section table's lengths and holds the per-vertex streams' lengths to the vertex count (`hostile_cluster_file_tests.cpp`). The paged reader carries no triangles, so **a page's triangles are checked as they land** (T194, `check_page_triangles` in `cluster_pages.h`: every cluster's runs inside its page's, every triangle's three locals below its cluster's vertex count, at the cost of the page's triangles once), and the renderer's streamer refuses a page that fails by name and never stages it ("cluster pages hostile: a landed page whose triangle leaves its cluster is refused"). The hash (`core/hash`'s `hash_bytes`) covers every byte after the header, so it pins the section table as well as the payloads, and `cluster_file_hash` computes the same value from a `ClusterFileData` in memory: that is the identity the derived-data cache addresses a built mesh by. Writes go through `io::publish_file` ([io](io.md#writing-a-file)), so a reader sees the old bytes or the new ones and never a mix; a rename refused because the file there is held is a success when that file already holds these bytes, and is otherwise tried again after waits of 5, 5, 10, 20, 40 and 80 ms before it fails. Suzanne is 199 KB (88 clusters in 7 levels), the FlightHelmet 5.3 MB (2,348 clusters in 10 levels). The source path is what tells a reader where an image *file* is: it resolves the relative image paths against `parent_path(source_path)`, and against the container's own directory when the file does not say (an older file, or a mesh built from bytes with no file behind them). An image the source did not put in a file of its own travels inside the container instead, which is what makes one drawable on its own ("Embedded images" below). The source *identity* is what makes an incremental build possible: `ClusterFileData::source_hash` and `build_key` are the two words of section 15, and `read_cluster_file_identity(path, ...)` reads them — the header, the section table, and the content hash checked exactly as a full read checks them, and then the sixteen bytes — without rebuilding the mesh. Both are zero in a container that recorded none, which an incremental build reads as "rebuild it" rather than as a hit: `engine-content build-all` skips an entry only when both match what it computes from the source now ([apps](apps.md)).
 
 **Sections 35 and 36: a generated tree's motion contract** ([flora](flora.md#motion-attributes)). 35 `motion_parts` is one `ClusterFileMotionPart` (32 bytes: pivot, rest direction, length, parent, `k_motion_no_parent` for the root) per part that bends as one — a trunk, a frond, a branch — and 36 `motion_vertices` one `ClusterFileMotionVertex` (4 bytes: the part, and the bend weight as a 16-bit unorm) per cluster vertex, parallel to `Vertices` and paged with it as `Skin` is, while the table is resident. They are two kinds because the format's rule is one fixed-size element per section. Like 34 they are **written only when a generator emits them** (`ClusterFileData::motion_parts` not empty), so every imported mesh's container is the bytes it was and no cache version moved; a file without them is a rigid mesh. A reader refuses a stream whose length is not the vertex count or that names a part the table does not have. The renderer reads neither yet: they are what the trees' deform stage will read.
 
@@ -32,7 +60,7 @@ paged with vertices, and validated for stride/count on full read. Unknown reader
 
 **Not yet.** Quantized positions for the acceleration structure builders (`gfx/acceleration.h`, `gfx/cluster_acceleration.h` and engine-view's `--raster rt` still read the float `vertices`, which is why both streams are kept; the builders take a vertex format, so this is a format change, not a shader change), per-cluster grids finer than the mesh-wide one, tangents, the per-level BVH clusterlod can build over groups (the flat cut is one thread per cluster, which is fine until scenes reach millions of clusters), the GPU half of streaming (pages are built and stored — see "Pages and streaming" below — but the feedback buffer and the GPU residency manager are not), and precomputed cluster-AS inputs.
 
-**Public API.** `domain/geometry/cluster.h`: `ClusterDesc`, `k_cone_none`, `k_cone_margin`, `k_cone_margin_cos`, `k_cone_margin_sin`, `NormalCone`, `encode_cone`, `decode_cone`, `cluster_backfacing`, `VertexAttributes`, `SkinBinding`, `k_max_skin_joints`, `make_skin_binding`, `MorphChannel`, `MorphSlice`, `MorphChannelSource`, `VertexIdSource`, `k_no_vertex_id`, `vertex_id_source_name`, `position_weld_ids`, `AttributeSource` (with `vertex_ids`, `vertex_id_source` and `locked`), `ClusterBuildOptions`, `ClusterMesh`, `weld_vertices`, `morph_vertex_keys`, `build_clusters`, `fill_cluster_attributes`, `fill_cluster_morph`, `pad_morph_streams`, `append_cluster_morph`, `morph_delta_at`, `validate_morph_stream`, `morph_bounds_padding`, `compute_vertex_normals`, `encode_normal_oct`, `decode_normal_oct`, `encode_half2`, `decode_half2`, `f32_to_f16`, `f16_to_f32`, `quantize_positions`, `dequantize_position`, `validate_clusters`. `domain/geometry/limit_surface.h`: `CsrMatrix` (`rows`, `nonzeros`, `max_row_width`, `bytes`), `apply`, `k_loop_max_level`, `LoopParentKind`, `LoopParent`, `LoopSurfaceOptions`, `LoopLimitSurface`, `build_loop_limit_surface`, `limit_normals`. `domain/geometry/surface_binding.h`: `SurfaceBinding` (10 bytes, pinned by the size table), `k_surface_binding_max_triangles`, `surface_binding_can_represent`, `binding_weight`, `binding_barycentrics`, `binding_normal_offset`, `SurfaceBindOptions`, `SurfaceBindReport`, `bind_to_surface`, `validate_surface_bindings`, `surface_displacement`, `apply_binding`. `domain/geometry/cluster_lod.h`: `ClusterLodDesc`, `SeamRule`, `ClusterLodOptions` (including `id_seams`, `up`, `refuse_folds` and `loose_islands`), `imported_lod_options`, `FoldGuardStats`, `AggregateStats`, `ClusterLodMesh` (including `fold_guard` and `aggregate`), `k_lod_cover_bitmap`, `LodCutCover`, `measure_lod_cover`, `build_cluster_lod`, `ClusterLodLevel`, `build_cluster_lod_levels`, `authored_lod_sphere`, `widen_lod_spheres`, `ClusterLodHierarchyLevel`, `build_cluster_lod_hierarchy`, `k_lod_no_coverage`, `k_default_foliage_px`, `pack_lod_coverage`, `lod_coverage_own`, `lod_coverage_parent`, `lod_fade_split`, `merge_cluster_lod`, `ClusterMeshPart` (including `vertex_id_source`), `merge_cluster_meshes`, `LodView` (with `foliage_px` and `fade`), `projected_error`, `lod_selects` (with or without a coverage word), `select_lod` (likewise), `select_lod_raw`, `validate_cluster_lod`, `k_fold_facing`, `LodFoldLevel`, `count_lod_folds`, `AttributeErrorOptions`, `AttributeError`, `measure_lod_attribute_error`. `domain/geometry/stress_mesh.h`: `ShreddedAtlasOptions`, `ShreddedAtlasMesh`, `build_shredded_atlas_torus`, `build_atlas_probe_texture`, `MorphFixtureOptions`, `MorphFixtureMesh`, `build_morph_sphere`, `morph_fixture_position`, `morph_fixture_normal`. `domain/geometry/uv_repair.h`: `k_uv_degenerate_texels`, `UvRepairRange`, `UvRepairOptions`, `UvRepairReport`, `repair_uv_degenerate_triangles`, `uv_area_texels`, `stored_uv_area_texels`. `domain/geometry/zero_area_repair.h`: `ZeroAreaRepairRange`, `ZeroAreaRepairReport`, `spans_zero_area`, `repair_zero_area_triangles`. `domain/geometry/cluster_file.h`: `k_cluster_file_version`, `k_cluster_file_alignment`, `ClusterSection`, `cluster_section_name`, `ClusterFileHeader`, `ClusterFileSection`, `ClusterFileScalars`, `ClusterFileMaterial`, `encode_alpha_word`, `alpha_word_mode`, `alpha_word_double_sided`, `alpha_word_cutoff`, `encode_optional_image`, `decode_optional_image`, `ClusterFileImage`, `ClusterFileTexture`, `k_motion_no_parent`, `ClusterFileMotionPart`, `ClusterFileMotionVertex`, `k_structural_load_bearing`, `k_structural_straight`, `ClusterFileStructuralPart`, `ClusterImage`, `ClusterFileData` (with `textures`, `material_sampling`, the generator section's `generator`, `generator_kind`, `generator_params`, the motion contract's `motion_parts` and `motion_vertices`, the structural table's `structural_parts`, the chain's `impostors` and section 39's `lod_coverage`, section 40's `cover_mask` (a cover companion's per-vertex mask, written only by the cover generator: [cover](cover.md))), `cluster_material_sampling`, `write_cluster_file`, `read_cluster_file`, `read_cluster_file_memory`, `read_cluster_file_identity`, `cluster_file_hash`, `ClusterImageSummary`, `summarize_cluster_images`, `k_cluster_section_kinds`, `ClusterFileReader` (`open`, `close`, `valid`, `file`, `path`, `header_hash`, `element_count`, `range`). `domain/geometry/material_sampling.h` ("How a material samples its images" below): `k_slot_base_color`, `k_slot_metallic_roughness`, `k_slot_normal`, `k_slot_occlusion`, `k_slot_emissive`, `k_material_slots`, `TextureWrap`, `TextureFilter`, `TextureSampler`, `TextureTransform`, `TextureSlotSampling`, `pack_texture_sampler`, `unpack_texture_sampler`, `texture_wrap_name`, `ClusterFileSlotSampling`, `ClusterFileMaterialSampling`, `encode_material_sampling`, `decode_material_sampling`.
+**Public API.** `domain/geometry/cluster.h`: `ClusterDesc`, `k_cone_none`, `k_cone_margin`, `k_cone_margin_cos`, `k_cone_margin_sin`, `NormalCone`, `encode_cone`, `decode_cone`, `cluster_backfacing`, `VertexAttributes`, `SkinBinding`, `k_max_skin_joints`, `make_skin_binding`, `MorphChannel`, `MorphSlice`, `MorphChannelSource`, `VertexIdSource`, `k_no_vertex_id`, `vertex_id_source_name`, `position_weld_ids`, `AttributeSource` (with `vertex_ids`, `vertex_id_source` and `locked`), `ClusterBuildOptions`, `ClusterMesh`, `weld_vertices`, `morph_vertex_keys`, `build_clusters`, `fill_cluster_attributes`, `fill_cluster_morph`, `pad_morph_streams`, `append_cluster_morph`, `morph_delta_at`, `validate_morph_stream`, `morph_bounds_padding`, `compute_vertex_normals`, `encode_normal_oct`, `decode_normal_oct`, `encode_half2`, `decode_half2`, `f32_to_f16`, `f16_to_f32`, `quantize_positions`, `dequantize_position`, `validate_clusters`. `domain/geometry/limit_surface.h`: `CsrMatrix` (`rows`, `nonzeros`, `max_row_width`, `bytes`), `apply`, `k_loop_max_level`, `LoopParentKind`, `LoopParent`, `LoopSurfaceOptions`, `LoopLimitSurface`, `build_loop_limit_surface`, `limit_normals`. `domain/geometry/surface_binding.h`: `SurfaceBinding` (10 bytes, pinned by the size table), `k_surface_binding_max_triangles`, `surface_binding_can_represent`, `binding_weight`, `binding_barycentrics`, `binding_normal_offset`, `SurfaceBindOptions`, `SurfaceBindReport`, `bind_to_surface`, `validate_surface_bindings`, `surface_displacement`, `apply_binding`. `domain/geometry/cluster_lod.h`: `ClusterLodDesc`, `SeamRule`, `ClusterLodOptions` (including `id_seams`, `up`, `refuse_folds`, `loose_islands`, `part_borders` and `bound_closed_parts`), `imported_lod_options`, `FoldGuardStats`, `AggregateStats`, `ClusterLodMesh` (including `fold_guard` and `aggregate`), `k_lod_cover_bitmap`, `LodCutCover`, `measure_lod_cover`, `build_cluster_lod`, `ClusterLodLevel`, `build_cluster_lod_levels`, `authored_lod_sphere`, `widen_lod_spheres`, `ClusterLodHierarchyLevel`, `build_cluster_lod_hierarchy`, `k_lod_no_coverage`, `k_default_foliage_px`, `pack_lod_coverage`, `lod_coverage_own`, `lod_coverage_parent`, `lod_fade_split`, `merge_cluster_lod`, `ClusterMeshPart` (including `vertex_id_source`), `merge_cluster_meshes`, `LodView` (with `foliage_px` and `fade`), `projected_error`, `lod_selects` (with or without a coverage word), `select_lod` (likewise), `select_lod_raw`, `validate_cluster_lod`, `k_fold_facing`, `LodFoldLevel`, `count_lod_folds`, `AttributeErrorOptions`, `AttributeError`, `measure_lod_attribute_error`. `domain/geometry/stress_mesh.h`: `ShreddedAtlasOptions`, `ShreddedAtlasMesh`, `build_shredded_atlas_torus`, `build_atlas_probe_texture`, `MorphFixtureOptions`, `MorphFixtureMesh`, `build_morph_sphere`, `morph_fixture_position`, `morph_fixture_normal`. `domain/geometry/uv_repair.h`: `k_uv_degenerate_texels`, `UvRepairRange`, `UvRepairOptions`, `UvRepairReport`, `repair_uv_degenerate_triangles`, `uv_area_texels`, `stored_uv_area_texels`. `domain/geometry/zero_area_repair.h`: `ZeroAreaRepairRange`, `ZeroAreaRepairReport`, `spans_zero_area`, `repair_zero_area_triangles`. `domain/geometry/part_borders.h`: `PartBorderRange`, `PartBorderStats`, `lock_part_borders`, `OpenBorderStats`, `lock_open_borders`. `domain/geometry/cluster_file.h`: `k_cluster_file_version`, `k_cluster_file_alignment`, `ClusterSection`, `cluster_section_name`, `ClusterFileHeader`, `ClusterFileSection`, `ClusterFileScalars`, `ClusterFileMaterial`, `encode_alpha_word`, `alpha_word_mode`, `alpha_word_double_sided`, `alpha_word_cutoff`, `encode_optional_image`, `decode_optional_image`, `ClusterFileImage`, `ClusterFileTexture`, `k_motion_no_parent`, `ClusterFileMotionPart`, `ClusterFileMotionVertex`, `k_structural_load_bearing`, `k_structural_straight`, `ClusterFileStructuralPart`, `ClusterImage`, `ClusterFileData` (with `textures`, `material_sampling`, the generator section's `generator`, `generator_kind`, `generator_params`, the motion contract's `motion_parts` and `motion_vertices`, the structural table's `structural_parts`, the chain's `impostors` and section 39's `lod_coverage`, section 40's `cover_mask` (a cover companion's per-vertex mask, written only by the cover generator: [cover](cover.md))), `cluster_material_sampling`, `write_cluster_file`, `read_cluster_file`, `read_cluster_file_memory`, `read_cluster_file_identity`, `cluster_file_hash`, `ClusterImageSummary`, `summarize_cluster_images`, `k_cluster_section_kinds`, `ClusterFileReader` (`open`, `close`, `valid`, `file`, `path`, `header_hash`, `element_count`, `range`). `domain/geometry/material_sampling.h` ("How a material samples its images" below): `k_slot_base_color`, `k_slot_metallic_roughness`, `k_slot_normal`, `k_slot_occlusion`, `k_slot_emissive`, `k_material_slots`, `TextureWrap`, `TextureFilter`, `TextureSampler`, `TextureTransform`, `TextureSlotSampling`, `pack_texture_sampler`, `unpack_texture_sampler`, `texture_wrap_name`, `ClusterFileSlotSampling`, `ClusterFileMaterialSampling`, `encode_material_sampling`, `decode_material_sampling`.
 
 **Depends on.** `base`, `containers`, `math`, `hash` (the container's content hash), `io` (atomic writes and reads); meshoptimizer v1.2 (MIT, third_party/LICENSES.md).
 
@@ -343,19 +371,24 @@ position with it and no caller pinned it. For every group that is not a heightfi
    card), the group is **coarsened by islands** instead. The free islands are ordered along a
    Morton curve of their centres and paired; of each pair the smaller in area is **removed whole**
    and the other **grown** until it has the area of both ("A long island is thickened", below,
-   has how), so the pair's covered area is exactly what it was and the group's triangles halve.
-   The level's error is the **covered size of the largest island removed** ("What the eye loses
-   when an island goes", below; until the second leg it was the island's extent) or, if larger,
-   the farthest a grown corner moved; islands that are not free pass through untouched. If that
-   removes too little to count as a level (upstream's stuck threshold, 0.85) nothing is changed
-   and the build goes on as upstream does.
+   has how), so the group's triangles halve and the pair's covered area is what it was, where the
+   survivor has the room: one that would leave the source's box is moved, or grown along the axes
+   that are free, and where that is not enough it is cut short and counted, or the pair is left
+   ("A grown island stays inside its source", below). The level's error is the **covered size of the
+   largest island removed** ("What the eye loses when an island goes", below; until the second leg
+   it was the island's extent) or, if larger,
+   the farthest a grown corner moved; islands that are not free pass through untouched. A survivor
+   that is a closed part can be held to a box ("A closed part stays inside its group's box",
+   below). If that removes too little to count as a level (upstream's stuck threshold, 0.85)
+   nothing is changed and the build goes on as upstream does.
 3. Otherwise the regular result stands, or the sloppy one where upstream takes it, and **its
    error is raised to the covered size of every island it removed whole**, free or not.
 4. **A regular result gives every shrunk leaf its area back** (`restore_island_area`; Nanite's
-   Preserve Area, above). Collapsing an island with an open border can only cut its outline's
-   corners, so each level leaves a leaf a little smaller, and over a DAG's levels a crown thins by
-   a third without any one level losing a quarter: the first build of this rule, without this
-   step, kept the island tree 88 % of its area at 10 m and 74 % at 100 m. So every free island
+   Preserve Area, above), as far as the source's box has room for it (below, again). Collapsing an
+   island with an open border can only cut its outline's corners, so each level leaves a leaf a
+   little smaller, and over a DAG's levels a crown thins by a third without any one level losing a
+   quarter: the first build of this rule, without this step, kept the island tree 88 % of its area
+   at 10 m and 74 % at 100 m. So every free island
    with an open border (an edge of one triangle) that is small against its group (a quarter of
    the group's radius at most, `k_island_part_of_group`: a ground plane or a banner is an open
    island too, and scaling one about its centre would move everything on it) is grown about its
@@ -462,6 +495,345 @@ element in one dimension or in two (its figures show a leaf widened and a leaf s
 ways). The island's length is the line from its area-weighted centre to its farthest corner,
 so the rule reads a quad's diagonal for its length, which is within the quad's own width of it.
 
+### A closed part stays inside its group's box
+
+**The fault** (G351, found on a streamed town, 2026-12-26). A house of separate walls, beams and
+boards is loose islands, and nothing bounded their growth: its coarsest levels reached metres
+outside the house. A cut chosen by distance never shows it, the level's error being metres too; a
+far forest tile, which takes the coarsest form, draws it. And the error was too small: a level's is
+the larger of the last one's and its own step, while an island's steps go one way and add up (by
+arithmetic, equal boards four times as long as wide pass the stored error at the fourth doubling,
+and by a fifth at the sixth).
+
+**The rule is off by default and asked for** (`ClusterLodOptions::bound_closed_parts`):
+`engine-content build --bound-closed-parts`, `MeshOptions` for a host that builds through the
+library, `SceneDesc::lod` for the renderer's own import, and one constant for all three,
+`k_import_bound_closed_parts`. It is off because it changes what a mesh with closed parts draws, and
+would build every import again to do it; it comes on by default only on the owner's word, after
+pictures. Not asked for, this rule changes no byte of a build, and the source is never asked which
+of its parts are closed. Beyond a branch it pays one thing, by reading: the record of how an island
+grows (`Growth`), one an island of a group while the group is coarsened or
+given its area back, was 192 bytes with the box in it where it had been 64, and is 256 with what
+the next section adds (G355). It bounds the loose-island rule and does nothing without it. The part
+borders (below) are asked for apart from it, and the two may be asked for together.
+
+**What it does, by the kind of part**, read from the triangles alone:
+
+- **A part of the source is closed when every edge of it joins at least two triangles whose third
+  corners are not all one point** (`find_closed_parts`: triangles joined where their positions are
+  exactly equal, over one primitive, before the first level; the edges counting-sorted by their
+  smaller position, so it is linear and reads no hash). A box is closed whether or not hard edges
+  split its vertices. One open edge anywhere makes the whole part open: a box with a face missing or
+  in another material, a side that meets its neighbour in a T-junction, a tube without caps, a wall
+  that is one sheet, and a sheet with both faces modelled, whose edges join a triangle to itself
+  turned over. The source is asked because a level can flatten a box into a sheet; every vertex names
+  its source's.
+- **A closed island grows inside the box of its group's own triangles** (`hold_in_box`), as far as
+  that lies in the source's: a crown's cards may have left it (G355, below). `grow_least`
+  says how; then along each axis it is moved back in by the least that will do, or, where it is
+  longer than the box, squeezed onto it. The squeeze is what a clad wall needs: its group's box is
+  as thick as one board, so a board can grow along the wall and no thicker. A survivor left with
+  under three quarters of the pair's area is not grown and its pair stays, both drawn. A group whose
+  pairs are all left goes on to the sloppy simplifier where the regular one is stuck, and that one
+  can return nothing for parts already at their fewest triangles (G353), an ending the bound makes
+  likelier than it is by default. A level's group lies in the box of the level below it, so **a mesh
+  whose parts are all closed never leaves its own box, at any level**.
+- **Its moves are added up** (`VertexPool::moved`), each measured between the two float positions,
+  the move back into the box included, and a level that grew it admits to at least the largest
+  sum. A later level's error is never under an earlier one's, so every level's error is at least
+  the distance of each such vertex from the corner it stands for. A regular level never gives a
+  closed part its area back (step 4 above), though a level may have opened it: the sloppy simplifier
+  keeps one of two triangles that name the same three corners the same way round, so a flat part
+  whose two faces are wound alike comes out a sheet with one. A part wound one way all over keeps
+  two triangles on every edge, so this is for parts whose pieces are wound differently.
+- **An open island is as it was**: the same growth and the same error, no group's box and no sum (the
+  source's box bounds it, asked or not, but for a crown's cards: G355, below), and a mesh
+  with no closed part is the same bytes (the test holds a crown's and the needles'). In a group that
+  holds both kinds the open ones feel their neighbours: a pair left alone leaves its open part drawn
+  where it was removed before, the group's one error counts the closed parts' sums, and a group that
+  leaves too many pairs goes on as step 2 says, open parts and all.
+
+**For a mesh whose parts are open it does nothing**, and the five real buildings measured
+(2026-12-27) are open by this test, which is not to say that each is an open shell: a T-junction or
+a face in another material is enough. Four have 125, 198, 386 and 115 parts and not one closed. Three
+of those are town houses of 5,458 to 21,631 triangles and 10 to 13 materials: none closed in its own
+primitive, none when the primitives are joined by position, none with positions merged to a
+millimetre, and every level with the rule has the triangles, errors and reach it has without it. The
+fifth, a church's roofs, 55,353 triangles, has 6 closed parts of 1,662, and as many clusters and the
+same coarsest cut with the rule as without. What keeps these four inside themselves is not this rule
+but G355's (the table in the next section). `--no-loose-islands` does too, and its coarsest cuts are
+363, 473, 406 and 373 triangles. Finding out that a part is open costs little where it is asked for:
+19 to 119 ms summed over the parts of three of these files, 2.5 to 6 % of their builds (a debug build
+beside other work, three runs each, so an upper bound).
+
+What it does not do. **The sum covers moves and not area**: a squeezed survivor may cover up to a
+quarter less than its pair did, again at every level that squeezes it, so down to 0.75 to the power
+of those levels, and no error counts that. At the cut that draws the least area, the clad wall of the
+tests keeps 0.719 of its source's with its boards bounded and 0.788 without, so the box costs it
+0.07; the house of boxes keeps 0.263 with and 0.264 without, a loss that is the regular
+simplifier's, which makes 10 of its 11 groups, and not the box's. The sum covers the vertices' own
+moves and not a simplifier's: a level that collapses edges after one that grew keeps the larger
+of the two errors, as every mesh's levels do. A building of single sheets is open and
+still grows, bounded by its source's box alone (G355), and so does an unlocked piece of a box cut
+between two materials, each primitive being read alone; a sheet whose two faces are cut along
+different diagonals reads as closed. One mesh holding several buildings is held to each group's box,
+which may span the gap between two. A closed part beside grown open ones is held to a box those have
+widened, inside the source's. A removed part is still scored by what it covered and not by how far
+away the rest is. A far forest tile still stores an error of 0 for the form it takes. **Left for a
+later stage of the row: a tighter bound on the growth of open parts** than the source's box, which
+keeps a wall inside its house and not inside its own side of it, and the sum for open islands, whose
+errors have the same fault and would move every bought tree; `open_short`, below, counts the groups
+it would touch. With it go the measured cost in triangles of a real building and a pile, and
+pictures of both.
+
+A build's summary always has `loose_islands`, `part_borders`, `held_borders` and
+`coarsest_triangles`, whatever was asked. Five counts inside `loose_islands` come only with
+`--bound-closed-parts`: `closed_parts` and `open_parts` of the source, `closed_grown` of
+`islands_grown`, `closed_left`, the pairs left for want of room in every group the rule was tried
+on, and `open_short`, the groups whose error is under the sum of the moves of an open part's corner.
+A build that was not asked adds up no moves. `emptied`, `outside`, `outside_farthest_m`,
+`pairs_left`, `cut_short` and `area_lost_m2` are there whatever was asked: the next two sections.
+
+### A grown island stays inside its source
+
+**The fault** (G355, reported of an imported ground tile, 2026-12-27). A grown island's corners are
+the only positions a build makes that its source does not have, and nothing held them to the source.
+The corners move with the part's *extent* while what it has to gain is *area*, so a thin outline
+hundreds of metres across moved by hundreds of metres to gain a little, and by more at each level
+that grew it again. A cut chosen by distance hardly shows it, since the level's error is as large.
+Two things read every level at once and do show it: the mesh's one 16-bit position grid is fitted to
+every vertex of every level, so the far corners widen the grid's step for the source's own vertices
+too; and the instance pass's sphere covers every cluster, so the instance is culled less often.
+
+**The rule** (`fit_in_source`), for every island a level grows, by a pairing or to give it back what
+a regular level trimmed. The box is that of the vertices the source's triangles name, read once
+before the first level; a primitive of an import is a source of its own. `grow_least` says how the
+island grows, as before, and where every corner lands inside the box nothing more is done.
+Otherwise:
+
+1. **Where it would be longer than the box along an axis it is stretched instead**, about the same
+   centre, by a scale of its own on each axis of the mesh. No axis takes more than fits it, 1 where
+   the part spans the box already, and all take one common factor up to that: the one at which the
+   part's triangles, measured, have the area it was to have. **That factor is never more than the
+   ratio of the area it was to have to its own** ("No more than the area asks", below). The area
+   rises with the factor, so it is found by halving the range from 1 to the widest stretch allowed,
+   40 times whatever the part (`k_stretch_steps`), to a 2^40th of that range. An axis the part is
+   thinner on than one step of the 16-bit grid is left alone (`k_stretch_flat`). No part is shrunk.
+2. **It is moved back inside**, whole, by the least that will do on each axis; the last rounding
+   alone is held to the box's sides. A part that had the room keeps its shape.
+3. **The level's error takes the farthest that a corner of it moved**, measured, the move back
+   included, where an island that fits counts for what `grow_least` says.
+4. **A pair whose survivor could have under three quarters of the area of both is not made**
+   (`k_island_area_kept`, the closed part's measure, above): both stay drawn, and the group goes on
+   as it does there. The growth is fitted before the other part is removed, so nothing is undone.
+   Where so few pairs are left that the level would keep over 0.85 of the group's triangles, the
+   rule makes no level at all and the whole group goes to the regular simplifier, or the sloppy one,
+   which thins every part of it, those of the refused pairs too. A regular level's giving back has
+   no pair to leave: the area is gone, and the part takes what fits.
+
+**Why each axis for itself.** The axis with no room is most often the thin one: boards all as thick
+as their wall, pavers on a flat tile, pickets of one height. With one scale for the whole part, as
+this was first written, none of those could grow at all, and a level of them drew half the area. A
+board now grows along its wall and a picket along its fence.
+
+**No more than the area asks.** A part widened along one free axis of its own plane gains area in
+proportion to the factor, so the ratio of the two areas is all such a part needs (a billionth is
+allowed over it, `k_stretch_slack`, for the rounding). Along an axis of slight relief the area
+hardly answers the factor: a sheet that spans the box on two axes and is a little uneven on the
+third would have had its unevenness raised to the box's own height for a sliver of area. With the
+bound relief grows by at most that ratio a level, which in a pairing is 2 or less, the survivor being
+the larger, and the part is short of the rest: rule 4 refuses the pair of such a sheet wherever the
+other part is more than about a third of it. The same goes for a part whose one free axis is askew to
+its plane.
+
+**Loose cards are left alone** (`scattered_cards`): a group of nothing but loose cards that face
+every way, a crown's leaves, is not fitted to any box, in a pairing or in a giving back, and builds
+the bytes it built before the rule. Three reasons. A crown's coarse cut is what a far forest looks
+like, and that look is not changed by a rule about buildings: the tests' crown, fitted, kept 0.83 of
+its silhouette at its coarsest cut, where unfitted the count reads 1.07 (its least at any cut is
+0.96). The silhouette test counts what is covered outside the source's outline in a cut's favour,
+which is how it passes 1, so it flatters and is no measure to tune a fit by. And a crown's cards
+stand for a volume of leaves, whose area and silhouette are what is to hold, and not each card's
+place. What marks such a group is read from its triangles alone: at least eight islands
+(`k_aggregate_islands`), every one free, with an open edge, no closed part's and near enough flat
+(`k_card_flat`: two equal halves folded by up to 45 degrees), and facings that fill a volume. That
+last is 27 times the determinant of the area-weighted mean of *n n*ᵀ over the group, 1 where the
+cards face every way alike and 0 where all the facings lie in one plane, and has to be 0.25
+(`k_cards_scatter`). Having many free open islands does not mark one: a building's boards and
+panels have them too, and with that alone 443 to 2,545 vertices of the four buildings below were
+outside again. Nor does it do to ask it of each part: on the church's roofs flat pieces that face
+every way stand among others in 13 groups, up to 88 % of a group, and with those let go 189 vertices
+were outside.
+
+**Its limits.** One island that is not a card, a twig, a closed card, a leaf bent further or a card
+cut between two groups, and the whole group is fitted; so are sprays that lie within some 45 degrees
+of level and upright cards that lean less than 20. The other way, thin single-sided panels on a
+hipped roof of 28 degrees or more, where eight or more fill a group with nothing among them, are
+taken for cards and may leave the box, as every part could before this rule; `loose_islands.outside`
+counts them. Whether they should is decided with an honest measure of a crown's outline and a fit of
+a whole set of cards at once, which are owed (G361).
+
+So no vertex a build makes is outside the source, exactly, but for such cards, and without them the
+grid of a mesh is the one its source alone would have. **The price is area, and it is counted**: a
+part given less than the whole is one of `cut_short`, and what it is short of goes to `area_lost_m2`.
+A pairing gives it three quarters or more; a regular level's giving back has no such floor. A part
+that spans the box on every axis keeps its own vertices, and what it was to have is all short. No
+error says any of it. And **shape**: a stretched part is not the part scaled, and where one axis
+alone is free it takes the whole of the growth, up to the ratio of the areas; the error admits to the
+move. A closed part held to its group's box (above) is inside this one already, and is never fitted.
+For a part that is open, or closed in a build that did not ask for that rule, this is the one bound
+there is: a house's walls still grow past each other, and no longer past the house. The figures the
+section above gives for builds that did not ask are from before this rule.
+
+**Its normals turn with it** (`turn_normals`): a flat part oblique to the axes is turned by a
+stretch, the leaning board of the tests by 10.2 degrees in one pairing, and by more at each level
+that stretches it again. A vertex keeps the product of its stretches, and the normal it takes from
+its source vertex is divided by them, axis by axis. Three kinds are left as they were: an asset's own
+tangents, which turn only a normal map's detail; the normals the simplifier weighs a later collapse
+by, which are never drawn; and those of a closed part squeezed onto its group's box (above), a rule
+that is off unless asked for.
+
+**What moves.** An island that fits takes the same operations in the same order, so a mesh with no
+corner outside has the bytes it had. Which meshes those are is known only by building them, so the
+rule's own constant in the cache key moved ("loose02" to "loose03") and `k_cluster_cache_version` did
+not: every import is rebuilt once. A generated mesh never runs the rule and keeps its key, unless a
+build asks for it with `--generator-loose-islands`.
+
+**The statistic.** `measure_lod_reach` counts the vertices of every level that lie outside the box
+of the finest one, by an exact compare, and the farthest such distance in metres.
+`engine-content build` prints them as `loose_islands.outside` and
+`loose_islands.outside_farthest_m`: each primitive against its own box, the count summed and the
+distance the largest, in primitive order, so the thread count has no part in them. They are kept in
+no container and need none: a container's level 0 is its source, so `engine-content stats` prints
+the same two keys for any container already built, against the box of the whole mesh, which is what
+the grid ought to span. A mesh of several primitives can so count fewer in `stats` than in `build`.
+A vertex is counted once for each cluster that names it. In `build` a generated mesh reads 0, its
+generator building its own levels; in `stats` it reads what its authored levels do, impostor cards
+among them, which no island rule made. An import built with the rule reads 0 in `build` unless it has
+a crown's loose cards; one built before it reads in `stats` how far it had gone.
+
+Beside them `build` prints what the box cost: `pairs_left`, the pairs not made for want of room, in
+every group the rule was tried on; `cut_short`, the parts given less than their area; and
+`area_lost_m2`, what those are short of. They are summed over the groups of every level and the
+primitives in their order, a group whose result was then refused among them, so they say how often
+and how much and are not the area a cut lacks. A part that spans the box on every axis gets no new
+corner and is in `cut_short` alone. No container keeps them, so `stats` has none.
+
+**What it did to four real buildings** (2026-12-28, MSVC, a debug build): three town houses and a
+church's roofs, 5,458 to 55,353 triangles, built with the rule on and no other option, before and
+after. *Grid* is the step of the mesh's one position grid; *coarsest* the triangles no cut goes under.
+
+| | outside before | farthest | after | grid, mm | coarsest | pairs left | cut short | area lost |
+|---|---|---|---|---|---|---|---|---|
+| house of 5,458 | 1,154 | 4.14 m | 0 | 0.294 to 0.175 | 297 to 281 | 5 | 3 | 1.4 m² |
+| house of 10,127 | 2,115 | 1.71 m | 0 | 0.299 to 0.290 | 405 to 429 | 1 | 3 | 0.9 m² |
+| house of 21,631 | 4,294 | 9.85 m | 0 | 0.374 to 0.298 | 387 to 483 | 1 | 2 | 0.8 m² |
+| church roofs | 1,927 | 5.69 m | 0 | 0.974 to 0.884 | 377 to 356 | 0 | 4 | 2.8 m² |
+
+Their cuts at 3 to 1,000 m draw the area they drew to within a quarter of a hundredth of the source's,
+and the root pages stay at one. The builds took 2 to 6 % more time and one 3 % less, beside other work.
+
+**Why two coarsest forms grew.** Mostly where a level happened to end: a part's levels stop where one
+cluster is left, whatever is in it, and another pairing moves where that falls. Of the third house's
+96 triangles 24 are of the one pair the box refused, and of the second's 24, 10; with rule 4 out the
+two are 459 and 419.
+
+**What it costs a pile.** The tests' 1,200 loose stones are closed, so they are fitted, and at their
+worst cut keep 89 % of their silhouette where they kept 99, with all of their area: the last few,
+moved back inside the box, overlap, and part of the 99 was covered outside the pile's own outline.
+
+**What is not established** (2026-12-28): whether a real imported tree's groups are the loose cards
+that are left alone, or hold enough else to be fitted; what any of it looks like.
+
+### A group simplified to nothing
+
+A simplification can come back with no triangle at all (G353). The sloppy simplifier does it to equal
+parts already at their fewest triangles: it merges what shares a cell of a grid, every part survives
+a given grid or none does, and where each grid that keeps them keeps more than the target it returns
+nothing.
+
+**The group is kept, terminal, as one whose simplification is refused for being too large is**: its
+clusters take the parent error `k_lod_terminal_error` and are drawn at every cut (below a mesh's
+authored levels, up to the first of them), its coverage error is terminal, no level is made from it,
+and in an import's part that holds its borders its vertices are locked for the levels its neighbours
+go on to. An empty result is under any size limit, so until
+2026-12-27 it was accepted: the group's clusters took a finite parent error and nothing stood above
+them. The group was drawn up to that error and by nothing past it, and in a mesh streamed by pages,
+alone on its page, not at any distance: a page is held where a group on it is terminal and asked for
+by a group's coarser version, and such a group was neither ("Pages and streaming"). Keeping it costs
+its own triangles at every distance, as it does for any group that cannot be simplified, and in a mesh
+with no authored levels two things follow. In a mesh streamed by pages its page is a root, held in
+memory from the start: a full group is about 21 clusters of at most 1,488 bytes, 31 KB, so four or
+more share a page of 128 KiB, and *E* kept groups hold about *E*/4 pages more (a skinned mesh's, three
+to a page). And its triangles, up to about 2,600, are in the mesh's coarsest cut, which the far forest
+holds to `renderer.far_forest.max_triangles` (512 by default): a mesh they take over it is left out of
+the far tiles whole, and its instances are counted in `skipped_heavy`. Neither is measured on real
+content yet (2026-12-27). The other ending weighed, a stand-in of stated error, would make a shape
+nothing has asked for. A mesh in which no group comes back empty takes the path it took and builds
+the bytes it built.
+`emptied_groups_tests.cpp` holds it with no device, on a row of studs the sloppy simplifier can only
+empty: the cuts of a ladder of thresholds, and the page of a streamed mesh.
+
+**The count.** `AggregateStats::emptied` is the groups that came back empty, whichever simplifier ran,
+in every build: with the loose-island rule or without it, and of a heightfield too, whose other
+counts there are zero. `engine-content build` prints it as `loose_islands.emptied`, summed over the
+primitives in their order and 0 for a generated mesh, whose generator builds its own levels, and logs
+one line naming the mesh where it is over 0, which counts these groups and not those refused for
+being too large (`content_build`'s `emptied_groups_tests.cpp`). A container does not hold it, so
+`info` and `stats`, which read one, cannot say it.
+
+**The cache.** An entry built at 16 from a mesh with such a group has the hole, so
+`k_cluster_cache_version` went to **17**. Which meshes have one is known only by building them, so
+every mesh's key moves, a generated one's among them, and each is built again once; one with no such
+group comes back with its bytes but for section 15, the key. A test that pins a whole container pins
+that section with it.
+
+### What a cluster holds
+
+**Why it is measured** (R546, 2026-12-27). A ray tests the triangles of every cluster whose box it
+enters, so a cluster whose box is mostly empty costs a frame that traces its primaries and shadows
+time that no count of clusters or triangles shows. An import makes such clusters in two ways, and
+both are only visible in the clusters themselves:
+
+- **One cluster holds parts that do not touch.** The clusterizer grows a cluster over adjacent
+  triangles, and where they run out it takes the nearest ones there are, joined or not. Several small
+  pieces written as one primitive can so share clusters, with the gaps between them inside the boxes.
+- **A flat part lies oblique to its mesh's axes.** The boxes are along the axes of the mesh, so a wall
+  whose turn was baked into its positions has a deeper box than the same wall turned by its instance.
+
+**The two figures**, by `measure_cluster_shapes`, each cluster by itself:
+
+- **`spread`**: the surface area of the axis-aligned box of the cluster's triangles over the
+  triangles' summed area. A flat patch that fills a rectangle in an axis plane reads 2, whatever its
+  size. A flat patch reads more where it does not fill that rectangle, lies off the axes or has a
+  gap in it: a lone right triangle in an axis plane reads 4, a wall twice as wide as tall reads 3.54
+  turned 16.11 degrees about the vertical, and two squares of 1 m with 3 m between them read 5. So
+  an ordinary flat cluster, whose edge is ragged, reads over 2 with nothing wrong with it. A folded
+  or a closed shape can read under 2: a closed box along the axes reads 1. It is a shape's figure
+  and not a cost: how much a given spread costs a ray is not established. A cluster whose triangles
+  have no area is counted in `degenerate` and has no spread. So is a cluster with a position that is
+  not a finite number, which no import makes but a container handed to `stats` can hold; it is left
+  out of the pieces' figures too, since its corners cannot be put in order.
+- **`pieces`**: the connected parts among the cluster's triangles, two triangles being connected when
+  they share a corner's **exact position**. Not its source vertex: a hard edge or a seam splits
+  vertices that stand at one point, and a merged file's pieces share none, so by vertex a cube would
+  be six pieces. Two parts that touch at a corner read as one. A cluster can hold two pieces of one
+  sound part, its triangles having been divided so; the figure is read against another form of the
+  same mesh, not alone.
+
+`engine-content build` and `engine-content stats` print both as `cluster_shape`, the same figures
+from one function: `level_0` for the finest level and `all_levels` for every level, each with
+`clusters`, `degenerate`, `many_pieces` (the clusters of more than one piece), and `spread` and
+`pieces` as `median` (the upper middle), `p95` and `worst`. A cluster's level is its own record's and
+not its place in the file; a caster rung is in neither set, no picture drawing it. The object is not
+under `clusters`, which is a count in both summaries. Nothing of it is kept in a container: it is
+found from the clusters, in a fixed order and in doubles, so any container already built can be asked,
+no byte of one moves and no key does. `cluster_spread_tests.cpp` holds the figures to clusters written
+out by hand.
+
+**What is not established**: the figures of any real import, and whether either of the two ways costs
+a frame anything (roadmap R546).
+
 ### Coverage errors for an imported alpha-tested part
 
 The forest's own cards go by a **coverage error** held to the foliage threshold ("Two errors",
@@ -511,7 +883,9 @@ alone the one number the importer measured from the part's mask: no generator, a
 in any decision about a triangle. A group that is one connected surface has at most one island
 and is built exactly as before, error included. A heightfield (`up`) is never read for islands.
 An opaque pile gets what a crown gets: the test's 1,200 separate octahedra lose no stone whose
-covered size is over the cut's error and keep 99 % of their silhouette at every cut.
+covered size is over the cut's error and keep all of their area and 89 % of their silhouette at every
+cut, held to their source's box as they are ("A grown island stays inside its source", above; the
+test asks for 85).
 
 **What moved.** Every imported mesh's cache key, and no version: `cluster_cache_key` mixes the
 rule in when it is on, as it mixes a heightfield's `up`, so an entry an import made before the
@@ -521,7 +895,9 @@ leg's errors moved it again (the first leg's entries were never on `main`). An i
 whose every group holds one connected surface builds the same sections under its new key:
 `determinism_tests.cpp`'s table did not move in either leg, and the test builds the
 shredded-atlas torus (288 UV islands, one surface by position) with the rule and without to the
-same bytes.
+same bytes. The word for the closed parts' boxes (above) and the one for the borders
+([below](#part-borders-locked-where-two-parts-meet)) are each mixed in only for a build that asks,
+so neither moves a key of its own accord.
 
 **Generators: what each would gain.** `build_cluster_lod` is one function for an import and for
 every generator that calls it, and the first build of this rule had it on for all of them. It is
@@ -605,8 +981,190 @@ quarter (the same clusters, vertices and geometric errors as without; a coverage
 whose own never exceeds its parent's and whose parent's never exceeds the geometric error; half
 the geometric error where a card was removed; a tenth of the triangles at 100 m under the foliage
 threshold with 95 % of the area; and the words carried through `merge_cluster_lod` beside a part
-that has none); and `measure_mask_cover` on a quad over a half-opaque mask, through a transform,
-with no UVs, with no image, and with a mask that keeps nothing.
+that has none); the crown and the needles held to one hash of their bytes each, whether or not the
+build was asked to bound closed parts, of which they have none; the crown over a floor of closed
+tiles, whose cards pass the mesh's box and whose tiles do not; the crown with its cards folded by 29
+degrees, a crown still, and by 90, which is not; and
+`measure_mask_cover` on a quad over a half-opaque mask, through a transform, with no UVs, with no
+image, and with a mask that keeps nothing. `loose_cards_tests.cpp` holds what counts as a crown's
+loose cards from both sides, on one group each: eight cards and seven, one with a corner locked,
+facings at 0.254 and 0.246, folds of 43.6 and 46.4 degrees, what a regular level gives back, and
+closed plates a level has opened, no cards where closed parts are bounded; and closed parts beside
+cards that left the box stay in it. `closed_parts_tests.cpp`, which asks for
+the bound but where it says otherwise: which parts are closed (a box welded, split and one triangle
+short, a card with one face and with two, boxes that touch and that do not); the house and the wall
+below held to a hash of their bytes each way, where the build that is not asked counts no part; a
+house of 402 boxes and a clad wall of 1,536 boards, no vertex of any level outside the source's box,
+exactly, and none farther from the corner it stands for than its level's error, the wall's boards
+having moved over two metres; 64 slabs whose pairs keep a hair under three quarters of their area,
+every one left alone and counted, and a hair over, grown; 32 thin plates with no room to grow, each
+with its two faces wound alike, which the sloppy simplifier opens into sheets and a regular level
+then trims, none of them grown back; such plates beside open sheets, a level losing the narrow
+plates and giving the sheets none of their area; and cards and tetrahedra in one group, whose first
+level keeps both in the source's box. The key takes the word only when it is asked for and there is
+a loose-island rule (`cluster_file_tests.cpp`, `content_build_tests.cpp`), `determinism_tests.cpp`
+builds its fixture a third time asked for, where only the key's row is its own, and a wall in parts
+with a part of closed boards is built and loaded each way with and without the held borders
+(`part_borders_tests.cpp` in `content_build`, `part_borders_load_tests.cpp`): each option does what
+it does alone.
+
+## Part borders: locked where two parts meet
+
+**The fault** (G346, 2026-12-25). An import is one DAG a glTF primitive, so that a cluster has one
+material. Each side of a border between two materials was then simplified on its own, and each takes
+its own level, so a wall cut into several materials showed slots along the cuts from the distance at
+which its first level changed.
+
+**The rule is off by default and asked for** (`ClusterLodOptions::part_borders`): `engine-content
+build --part-borders` sets it for a mesh, whose container a scene then names, and a host that loads a
+glTF itself sets it in `SceneDesc::lod`. Nothing sets it today, no manifest and no scene can say it,
+and its default is one constant, `k_import_part_borders`. It is off for what it does to the far
+forest (below), and is to come on by default with R537's later stage, which draws such a mesh past
+the last ring, on the owner's word.
+
+**What it does.** Before the first part is built, `lock_part_borders` reads the whole mesh and locks
+every position at which **two or more parts end an open edge**, an edge one triangle of its part uses.
+Every vertex at the position is marked, whichever part's. A locked vertex never collapses, so on a
+closed surface each part draws all of a shared border at every level, and any level of one part meets
+any level of the next (the limit below says where a piece can still go). What takes part:
+
+- A part is a primitive. Two primitives of one material that share a border are held as well.
+- An alpha-tested (`MASK`) primitive neither gives a border nor takes a lock: its cards are coarsened
+  as loose islands, and a held card would stay whole at every distance.
+- Positions are compared exactly. Borders a rounding apart are two borders and are not held, and
+  where one part has a vertex along the other's longer edge only the ends both have are held.
+- Two closed solids that touch have no open edge and lock nothing.
+- A sheet modelled with both its faces in one part uses every edge of its border twice, so it has no
+  open edge either and nothing on it is locked.
+
+**A known limit: an open border no other part shares is not held.** The rim of an open-backed box
+standing on a wall is one. Its border costs the simplifier more to move but may move, and the
+loose-island rule may remove the box or grow it, exactly as before; `part_borders_tests.cpp` states
+what is left of such boxes at every level. A border another *mesh* meets is the same case, and is
+held when its file asks ([below](#a-modules-open-borders-held-when-its-file-asks)).
+**So a piece that hangs on one shared edge**, the rest of its border open and shared with nothing (a
+flap, a single triangle), can still vanish and take its side of that edge with it: the two ends are
+held, the corners beyond them are not. On a wall that is closed all round it cannot happen, because
+the triangle beyond a border edge takes the edge over when its own collapses.
+
+**Inside a part: what a finished group draws is held too** (2026-12-26). A group the simplifier
+cannot thin is output terminal and drawn at every coarser level. The builder locks what two groups
+of one depth share, and a finished group is in none of the later depths, so its neighbours were free
+to move the border they share with it: a crack inside one part. It is upstream's behaviour and rare
+while everything thins; with its border held, a narrow strip or a reveal is the group that does not,
+and a closed slab in three materials was open at some of its cuts. So a part that takes an import's
+lock (`AttributeSource::locked_by_import`) and has a locked vertex keeps every point its terminal
+groups draw locked at every later depth. Everything else is built as upstream builds it and keeps the
+weakness and its bytes until it asks (G350): the generators that hand over locks of their own, the
+world's terrain tiles, the rim of a terrain hole, an import built with the rule off and one no two of
+whose parts share a border, a mesh of a single part among them, where no node of the file asks for
+its open borders either (below).
+
+**The key and the bytes.** The option enters `cluster_cache_key` only when it is set, so with it off
+it moves no key or bytes, no cached import is built again for it, and `k_cluster_cache_version`
+stayed 16; a terrain's key and a generated mesh's never take it. An import built with it has a key of
+its own: one with a shared border has other coarse levels, and one with none is the container it was
+but for section 15, the key. `engine-content build` and the renderer's glTF path both call
+`assets::part_border_locks` and `part_attribute_source` at the same point, because they share cache
+entries.
+
+**The price** is that a coarsest cut keeps every shared border's finest edges, so an import with many
+materials, or with finely divided borders, stops thinning sooner. `build`'s summary gives the
+positions held (`part_borders`) and the triangles no cut goes under (`coarsest_triangles`), and G347
+is the row that would let a border thin. Measured on one made-up house (`content_tests.cpp`,
+2026-12-26): 44,128 triangles on an eighth-of-a-unit lattice in thirteen materials, plaster, corner
+stones, a course and three rings round every opening, 5,416 positions held. Its coarsest cut is
+11,250 triangles, where the same house with its borders free goes down to 492; what is held for
+the finished groups (above) adds nothing to it. **So up to about two triangles stay for every held
+position, at every distance**, and the cost follows the count of positions the parts share: 1.98 a
+position on that house. A coarser lattice holds fewer positions and keeps a larger share of its mesh.
+Three real town houses of 5,458 to 21,631 triangles and 10 to 13 materials (2026-12-27) hold 85, 289
+and 342 positions and end at 308, 797 and 934 triangles where they end at 297, 405 and 387 with their
+borders free: 0.13, 1.36 and 1.60 a position. (Taken before grown parts were held to the source's
+box, which moved the last three to 281, 429 and 483.)
+
+**The far forest takes no mesh over its limit, and this is why the rule is off.** It draws a streamed
+instance past the last ring by its coarsest cut, and a mesh whose coarsest cut is over
+`renderer.far_forest.max_triangles` (512 by default) draws nothing there and is counted in
+`skipped_heavy` ([renderer](renderer.md#the-far-forest)). At two triangles a position about 256 held
+positions reach that limit by themselves. All three real houses above fit it with their borders free,
+and two of the three do not with them held.
+
+**Testing.** `part_borders_tests.cpp`, over `tests/support/part_border_wall.h`: a wall in two and
+three materials, its borders straight and stepped, its vertices shared and doubled. Every border edge
+of the finest level is in every cut of its part, and in both of any group and its coarser version, on
+the 16-bit grid; the same walls unlocked fail that, as does a lock on the last copy of each vertex. A
+closed slab in three materials with narrow strips has, at every own error of the merged mesh, the
+reverse of every edge it draws, which is what finds a crack inside a part, and has not where the
+finished groups are not held. The content build's file of the same name has the thread counts, the
+one-part identity, the masked part and the slab's bytes; the renderer's `part_borders_load_tests.cpp`
+that a load's container is the build's, with the rule off and on; and `determinism_tests.cpp` both
+containers of one fixture, the one with the rule off being the bytes from before it.
+
+### A module's open borders, held when its file asks
+
+**The fault** (G348, 2026-12-25). Two placed copies of one mesh, laid end to end, met at the finest
+level and no longer met at a coarser one: the surface below showed through the joint. The joint is an
+open border of the mesh, so each level moved it, and each copy is drawn at a level of its own. The
+build never sees the neighbour, so nothing above holds it.
+
+**The rule.** A node of the glTF says `"extras": {"hold_borders": true}`
+([how it is read](content_build.md#held-borders)), and `lock_open_borders` then locks, for every
+primitive the node places, both ends of every **open edge of the file**: an edge between two distinct
+positions that exactly one triangle uses, counted over all the primitives. The marks join the shared
+borders' in the one lock the build has (`AttributeSource::locked`), every vertex at a held position
+marked. So:
+
+- Every level draws the module's outline as the finest does, and two copies whose ends hold the same
+  points meet at any pair of levels.
+- A border between two of the file's own primitives is not open, whatever their materials, and
+  neither is a UV or normal seam: edges are compared by position. The first is held only where
+  `--part-borders` asks (above); **this word needs no option**, and holds the outline either way.
+- An alpha-tested primitive takes no lock and closes no edge, so a wall's end with a card standing on
+  it is still held. One whose own node asks is a part like any other, and its cards then stay whole.
+- An edge three triangles use is not open. A closed mesh, and a sheet with its back face under it,
+  have no open edge: the word holds nothing there, and the log line says `edges` 0.
+
+**Why the author asks.** A mesh cannot say whether something meets its outline, and holding one that
+nothing meets costs triangles for no picture. The engine keys nothing on what the mesh is.
+
+**What the author owes.** Both ends hold the same points, vertex for vertex, and the copies stand
+apart by a length their floats carry exactly (whole metres, or 1/1024 m).
+
+**The limit: a joint is drawn to a step of the grid, but along one axis.** Copies of one mesh share
+its 16-bit grid, whose 65,535 steps span the mesh's largest extent. So copies laid end to end along
+**that** axis meet in the same points. Laid across a shorter one, the far border stands between two
+steps and is drawn up to half a step off the next copy's: 0.23 mm for a mesh 30 m long laid side by
+side. The rasterizers and the resolve draw the grid; the traced structures hold the floats and meet
+exactly. Two different meshes keep the same
+authored points and draw each to its own grid, whose step is the mesh's largest extent over 65,535:
+0.15 mm for 10 m, 0.46 mm for 30 m, 0.61 mm for 40 m. On each axis the two are apart by up to half a
+step of each, 0.53 mm between a 30 m module and a 40 m one. `open_borders_tests.cpp` pins a pair at
+the profile's second point: 16/65,535 of a unit apart. A grid two meshes share is a later row (G349).
+
+**The key and the bytes.** A file that asks takes a tag in its source hash; every other file keeps its
+key and its bytes, and `k_cluster_cache_version` stayed 16. A file that asks and has nothing open
+builds the bytes it built. `--no-hold-borders` builds as if no node asked, under a key of its own.
+
+**The price.** No cut goes under what the held outline needs: a piece whose triangles are joined edge
+to edge, with `n` vertices on its outline, keeps at least `n - 2` triangles. The edges are read after
+the [zero-area repair](#zero-area-triangles-the-repair), so an edge beside a sliver it took away can
+count as open: that is triangles held for nothing, never a gap. The worst case is a file of many
+small open pieces, cards or shingles of one or two triangles, which then never thins at all; the word
+belongs on modules whose edges are met. The test module, 9,216 triangles in two materials with 290
+vertices held, ends at 287 triangles where it ended at 141. `build`'s summary has `held_borders`
+(`parts` that asked, `edges`, `vertices`, and `ignored`, the nodes whose value was not one) beside
+`coarsest_triangles`. Not measured on a real module (2026-12-27). A [far form](#the-far-form) holds
+what the roots hold, so it keeps the outline too.
+
+**Testing.** `open_borders_tests.cpp`, over `tests/support/open_border_module.h`, a strip whose two
+ends are one profile: what is open, on hand-made sheets; the outline whole at every cut, in one
+material and two, and the same strip unasked failing that; two copies end to end under one view that
+draws them at different cuts; the closed strip's identical bytes; and the two grids. The same file name
+in the content build has the counts, the threads, the flag and a value of the wrong kind, `gltf G348`
+in assets the reading and the key, and `part_borders_load_tests.cpp` the renderer's load. The joints
+themselves, end to end and side by side over a floor, are the renderer's `open_borders_gpu_tests.cpp`,
+which needs a card.
 
 ## A mesh built at one level
 
@@ -712,10 +1270,11 @@ read, or a capture at another size, that sees it.
 
 Roadmap G198 (2026-11-13; `far_form.h`, the container's sections 44 to 48). The owner, after a
 walk: "rocks need impostors at distance". A distance form keeps the top of a mesh's DAG, and a DAG
-**coarsens what is connected and never removes a piece**: a talus patch is a bed and a hundred
-loose stones and blocks, each a closed piece that the simplifier can shrink to a few triangles and
-no further, so a far ring of the forest's talus kept most of every patch's clusters (the measurement
-is on [rocks](rocks.md#a-deposit-past-the-first-ring)), and every kept cluster is a pair and a share
+built without the loose-island rule, as every generated mesh's is, **coarsens what is connected and
+seldom removes a piece**: a talus patch is a bed and a hundred loose stones and blocks, each a
+closed piece that the simplifier can shrink to a few triangles and no further, so a far ring of the
+forest's talus kept most of every patch's clusters (the measurement is on
+[rocks](rocks.md#a-deposit-past-the-first-ring)), and every kept cluster is a pair and a share
 of the mesh room whether or not it draws. The far form is the mesh as it can be drawn from far
 enough that a piece of it is under a pixel: **made from the mesh alone**, for any rigid mesh — an
 imported boulder and a generated talus alike — and carried in its container, so no generator is
@@ -763,10 +1322,15 @@ no longer vertices** of the level; with the rule below, none.
 every vertex the build locked is still a vertex of the DAG's **roots**, the clusters with no coarser
 version (`parent_error` is `k_lod_terminal_error`). The container does not record the locks, but the
 roots do, so the bake locks every finest vertex at a point a root holds. It is measured from the mesh
-alone, as the rest of the far form is: an imported mesh's builder locked nothing and its roots are
-only its coarsest form. It locks more than the builder did — each part's coarsest vertices — which
-alone cost the forest tile 15 % more triangles at level 0 (61,738 to 70,842). A neighbour's point is
-never moved, so two far forms meet wherever their near forms did.
+alone, as the rest of the far form is: an import built with `--part-borders` has roots that hold the
+borders its parts share ([part borders](#part-borders-locked-where-two-parts-meet)), and any other
+locked nothing and its roots are only its coarsest form. One in many materials pays for it: no
+far form of it draws less than its held borders ask, and the roots of a made-up house in thirteen
+materials are 11,250 of its 44,128 triangles where they are 492 with the borders free (2026-12-28;
+its cuts were measured, not its far form, and no real import was). It locks more than the builder
+did — each
+part's coarsest vertices — which alone cost the forest tile 15 % more triangles at level 0 (61,738 to
+70,842). A neighbour's point is never moved, so two far forms meet wherever their near forms did.
 
 **Welded by its bytes, in an order of the surface alone.** The finest level is welded by source
 vertex, and the first bake then took its vertices and triangles in cluster order. A DAG built in a
@@ -921,7 +1485,7 @@ Both are deterministic functions of their options — no hashing order, no threa
 
 **The layout rule.** `build_cluster_pages(mesh, options, out, error, source_of_cluster)` **renumbers** the mesh so that a page is a contiguous range of clusters, and it orders the pages so that a viewer holding the first *n* has a complete, if coarse, picture of the whole mesh rather than a detailed picture of a sixth of it. The order is:
 
-1. every group with **no coarser version** — the root, and every group the simplifier got stuck on (`parent_error == k_lod_terminal_error`) — coarsest level first;
+1. every group with **no coarser version** — the root, and every group the simplifier got stuck on or simplified to nothing (`parent_error == k_lod_terminal_error`) — coarsest level first;
 2. everything else, coarsest level first;
 3. by group index within a level, which is there only to make the result a function of the input.
 

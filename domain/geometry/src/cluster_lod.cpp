@@ -30,12 +30,28 @@ namespace engine::geometry {
 
 namespace {
 
+// What a vertex's normal is scaled by, axis by axis, before it is made a unit again: a part
+// stretched by a scale of its own on each axis (`Growth::stretch`) turns where it is oblique to
+// them, and its normals take the inverse scale.
+struct NormalScale {
+  f64 axis[3] = {1.0, 1.0, 1.0};
+};
+
+// One of the output's vertices whose normal is turned so (`turn_normals`).
+struct TurnedVertex {
+  u32 vertex = 0;
+  NormalScale by;
+};
+
 struct BuildContext {
   // The builder's vertices as they stand: the source's, and behind them the corners of every
   // island a level grew (geometry.md, "Loose islands"). `origin` names the source vertex each
-  // stands for and is empty while nothing has grown, when a vertex is its own.
+  // stands for and is empty while nothing has grown, when a vertex is its own; `normal_scale` is
+  // empty while nothing has been stretched.
   const clodMesh* mesh = nullptr;
   const std::vector<unsigned int>* origin = nullptr;
+  const std::vector<NormalScale>* normal_scale = nullptr;
+  std::vector<TurnedVertex> turned;
   ClusterLodMesh* out;
   bool normal_cones = true;
   Vector<clodBounds> group_bounds;  // simplified bounds per group, in output order
@@ -144,6 +160,11 @@ int emit_group(void* context, clodGroup group, const clodCluster* clusters, size
     }
     for (u32 v = 0; v < desc.vertex_count; ++v) {
       const u32 source = ctx->local_vertices[v];
+      if (!ctx->normal_scale->empty()) {
+        const NormalScale& by = (*ctx->normal_scale)[source];
+        if (by.axis[0] != 1.0 || by.axis[1] != 1.0 || by.axis[2] != 1.0)
+          ctx->turned.push_back(TurnedVertex{out.mesh.vertices.size(), by});
+      }
       out.mesh.vertices.push_back(position_of(pool, source));
       out.mesh.vertex_source.push_back(ctx->origin->empty() ? source : (*ctx->origin)[source]);
     }
@@ -355,6 +376,11 @@ struct Island {
   bool free = true;
   bool alive = false;  // scratch: a result still draws a triangle of it
   bool open = false;   // an edge of it belongs to one triangle only: a card, a tube without caps
+  // A corner of it stands for a vertex of a closed part of the **source** (`find_closed_parts`);
+  // false for every island of a build that was not asked to bound them.
+  // `open` is what the island is at this level and `closed` what it was modelled as: a level can
+  // flatten a box into a sheet, and it is held as the box it stands for all the same.
+  bool closed = false;
   f64 area = 0.0;
   f64 centre[3] = {0.0, 0.0, 0.0};  // area-weighted; the mean of its corners when it has no area
   f64 radius = 0.0;                 // the farthest corner from `centre`
@@ -380,20 +406,27 @@ struct IslandSet {
   }
 };
 
+f64 triangle_area(const f64 a[3], const f64 b[3], const f64 c[3]) noexcept {
+  const f64 e[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+  const f64 f[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+  const f64 n[3] = {e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2],
+                    e[0] * f[1] - e[1] * f[0]};
+  return 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+}
+
+// The position of a vertex, in double, where every decision about an island is made.
+void corner_of(const clodMesh& mesh, unsigned int v, f64 out[3]) noexcept {
+  const Vec3 p = position_of(mesh, v);
+  out[0] = static_cast<f64>(p.x);
+  out[1] = static_cast<f64>(p.y);
+  out[2] = static_cast<f64>(p.z);
+}
+
 f64 triangle_area(const clodMesh& mesh, const unsigned int* tri) noexcept {
-  const Vec3 a = position_of(mesh, tri[0]);
-  const Vec3 b = position_of(mesh, tri[1]);
-  const Vec3 c = position_of(mesh, tri[2]);
-  const f64 ex = static_cast<f64>(b.x) - static_cast<f64>(a.x);
-  const f64 ey = static_cast<f64>(b.y) - static_cast<f64>(a.y);
-  const f64 ez = static_cast<f64>(b.z) - static_cast<f64>(a.z);
-  const f64 fx = static_cast<f64>(c.x) - static_cast<f64>(a.x);
-  const f64 fy = static_cast<f64>(c.y) - static_cast<f64>(a.y);
-  const f64 fz = static_cast<f64>(c.z) - static_cast<f64>(a.z);
-  const f64 nx = ey * fz - ez * fy;
-  const f64 ny = ez * fx - ex * fz;
-  const f64 nz = ex * fy - ey * fx;
-  return 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+  f64 p[3][3];
+  for (size_t k = 0; k < 3; ++k)
+    corner_of(mesh, tri[k], p[k]);
+  return triangle_area(p[0], p[1], p[2]);
 }
 
 void find_islands(const clodMesh& mesh, const std::vector<unsigned int>& indices,
@@ -590,19 +623,185 @@ f64 mark_alive(const clodMesh& mesh, const std::vector<unsigned int>& remap,
   return free_area;
 }
 
+// The box of the vertices the source's triangles name, which are level 0's: what every corner a
+// build makes is kept inside (`fit_in_source`). Its sides are floats, held in double.
+struct SourceBox {
+  f64 lo[3] = {1e300, 1e300, 1e300};
+  f64 hi[3] = {-1e300, -1e300, -1e300};
+};
+
+SourceBox source_box(const clodMesh& mesh) noexcept {
+  SourceBox box;
+  for (size_t i = 0; i < mesh.index_count; ++i) {
+    const Vec3 p = position_of(mesh, mesh.indices[i]);
+    const f64 q[3] = {static_cast<f64>(p.x), static_cast<f64>(p.y), static_cast<f64>(p.z)};
+    for (size_t axis = 0; axis < 3; ++axis) {
+      box.lo[axis] = std::min(box.lo[axis], q[axis]);
+      box.hi[axis] = std::max(box.hi[axis], q[axis]);
+    }
+  }
+  return box;
+}
+
 // The vertices a build adds to its source's: the corners of the islands a level grew. Empty until
 // the first island grows, so a mesh that never grows one is built from the caller's own arrays.
 struct VertexPool {
+  SourceBox source;                        // read once a build, before the first level
   std::vector<float> positions;            // three a vertex
   std::vector<float> attributes;           // the simplifier's record, when it has one
   std::vector<unsigned char> vertex_lock;  // the caller's tags, when it has any
   std::vector<unsigned int> origin;        // the source vertex each vertex stands for
+  // One a vertex, the product over the levels that stretched it; empty until one does.
+  std::vector<NormalScale> normal_scale;
+  // Whether `moved` and the two maxima below are kept: only where the build bounds its closed parts
+  // (`LooseBuild::bound_closed`), the one thing that reads them. Every other build leaves them
+  // empty and pays for none of it.
+  bool sums = false;
+  // How far each vertex has been moved from the one it stands for: the sum of its moves, one a
+  // level that grew it, so never less than the distance between the two. 0 for a source vertex.
+  std::vector<f64> moved;
+  // The largest such sum among the corners the current group's growth made, by the kind of island
+  // (`Growth::held`). `simplify_loose` clears both for every group.
+  f64 closed_moved = 0.0;
+  f64 open_moved = 0.0;
 };
+
+// **Which parts of the source are closed** (G351; geometry.md, "A closed part stays inside its
+// group's box"), asked once a build, of the source's own triangles. A part is a run of triangles
+// joined through shared positions, as an island is, over the whole mesh and not one group. It is
+// **closed** when every edge of it joins at least two triangles whose third corners are not all one
+// point: a box, a stone, a capped twig, whether or not a seam splits its vertices. One edge of one
+// triangle anywhere makes the whole part open, and so does a sheet modelled with both its faces,
+// whose edges each join a triangle to the same triangle turned over.
+//
+// It is the source that is asked, and never a level: a level flattens a box into a sheet of two
+// faces, each edge of which joins a triangle to itself turned over, and the sloppy simplifier keeps
+// one of two triangles that name the same three corners the same way round, which leaves one face
+// of a part whose two are wound alike; so a box would turn open on the way up and grow without a
+// bound from there. A vertex names its source's at every level (`VertexPool::origin`), so the
+// answer is carried by the vertex.
+struct ClosedParts {
+  std::vector<unsigned char> of_vertex;  // one a source vertex: it is a closed part's
+  u32 closed = 0;                        // parts of the source
+  u32 open = 0;
+};
+
+// The edges are sorted into buckets by their smaller position, a counting sort, and each bucket on
+// its own, so the pass is linear in the triangles and in the vertices of the arrays it is handed,
+// which for an import are the whole file's and not the primitive's, but for a vertex's own
+// valence; and nothing in it depends on a hash. `remap` is by position, the smallest vertex index
+// at it.
+ClosedParts find_closed_parts(const unsigned int* indices, size_t index_count,
+                              const std::vector<unsigned int>& remap) {
+  struct Edge {
+    unsigned int other;  // its larger position
+    unsigned int third;  // the third corner of the triangle it was read from
+  };
+  const size_t count = remap.size();
+  const size_t triangles = index_count / 3;
+  std::vector<unsigned int> parent(count);
+  for (size_t v = 0; v < count; ++v)
+    parent[v] = static_cast<unsigned int>(v);
+  const auto find = [&](unsigned int x) {
+    while (parent[x] != x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const auto join = [&](unsigned int x, unsigned int y) {
+    const unsigned int a = find(x), b = find(y);
+    if (a != b) parent[std::max(a, b)] = std::min(a, b);
+  };
+  // Calls `visit(smaller, larger, third)` for each edge of each triangle of three positions. A
+  // triangle with two corners at one position has no surface to close anything with.
+  const auto each_edge = [&](const auto& visit) {
+    for (size_t t = 0; t < triangles; ++t) {
+      const unsigned int p[3] = {remap[indices[t * 3]], remap[indices[t * 3 + 1]],
+                                 remap[indices[t * 3 + 2]]};
+      if (p[0] == p[1] || p[1] == p[2] || p[2] == p[0]) continue;
+      for (size_t k = 0; k < 3; ++k) {
+        const unsigned int a = p[k], b = p[(k + 1) % 3];
+        visit(std::min(a, b), std::max(a, b), p[(k + 2) % 3]);
+      }
+    }
+  };
+  std::vector<size_t> start(count + 1, 0);
+  for (size_t t = 0; t < triangles; ++t) {
+    join(remap[indices[t * 3]], remap[indices[t * 3 + 1]]);
+    join(remap[indices[t * 3]], remap[indices[t * 3 + 2]]);
+  }
+  each_edge([&](unsigned int a, unsigned int, unsigned int) { ++start[size_t{a} + 1]; });
+  for (size_t v = 0; v < count; ++v)
+    start[v + 1] += start[v];
+  std::vector<Edge> edges(start[count]);
+  std::vector<size_t> next(start.begin(), start.end() - 1);
+  each_edge([&](unsigned int a, unsigned int b, unsigned int third) {
+    edges[next[a]++] = Edge{b, third};
+  });
+
+  // Per part, by its root: no edge seen, every edge so far joins two triangles, or one does not.
+  enum : unsigned char { unseen = 0, shut = 1, gaping = 2 };
+  std::vector<unsigned char> state(count, unseen);
+  for (size_t v = 0; v < count; ++v) {
+    const size_t first = start[v], last = start[v + 1];
+    if (first == last) continue;
+    std::sort(edges.data() + first, edges.data() + last, [](const Edge& a, const Edge& b) {
+      return a.other != b.other ? a.other < b.other : a.third < b.third;
+    });
+    unsigned char& part = state[find(static_cast<unsigned int>(v))];
+    if (part == unseen) part = shut;
+    for (size_t i = first; i < last;) {
+      size_t j = i + 1;
+      while (j < last && edges[j].other == edges[i].other)
+        ++j;
+      if (edges[j - 1].third == edges[i].third) part = gaping;
+      i = j;
+    }
+  }
+
+  ClosedParts parts;
+  parts.of_vertex.assign(count, 0);
+  for (size_t v = 0; v < count; ++v) {
+    if (state[find(remap[v])] == shut) parts.of_vertex[v] = 1;
+  }
+  std::vector<unsigned char> counted(count, 0);
+  for (size_t t = 0; t < triangles; ++t) {
+    const unsigned int root = find(remap[indices[t * 3]]);
+    if (counted[root] != 0) continue;
+    counted[root] = 1;
+    // A part of nothing but triangles with no surface has no edge to ask: it is open.
+    ++(state[root] == shut ? parts.closed : parts.open);
+  }
+  return parts;
+}
+
+// Marks the islands of a group that stand for a closed part of the source. An island the sloppy
+// simplifier made of several parts is closed when any of them was.
+void mark_closed(const ClosedParts& parts, const VertexPool& pool,
+                 const std::vector<unsigned int>& indices, IslandSet& set) {
+  for (size_t i = 0; i < indices.size(); ++i) {
+    const unsigned int source = pool.origin.empty() ? indices[i] : pool.origin[indices[i]];
+    if (parts.of_vertex[source] != 0) set.islands[set.of_triangle[i / 3]].closed = true;
+  }
+}
 
 // A free island's share of the group's covered area that a regular result may lose before the
 // group is coarsened by islands instead: collapsing a connected surface keeps its area to a few
-// per cent, and halving a card's triangles halves the card.
+// per cent, and halving a card's triangles halves the card. It decides a second thing: the share of
+// its pair's area under which an island short of room, a closed one squeezed into its group's box
+// or any other in its source's, is not grown and its pair is left (`coarsen_by_islands`).
 constexpr f64 k_island_area_kept = 0.75;
+// The halvings of the search for the stretch that gives an island its area (`fit_in_source`), all
+// of them made every time, so that every toolchain does the same work: it is found to a 2^40th of
+// the range searched, which ends at the ratio of the areas or sooner.
+constexpr u32 k_stretch_steps = 40;
+// What that ratio is let past itself by: a flat part widened along one axis needs all of it, and
+// the rounding of a sum of areas must not read as an area it fell short of.
+constexpr f64 k_stretch_slack = 1e-9;
+// An island thinner on an axis than this part of its source's longest side is flat there: that is
+// one step of the 16-bit grid the mesh will be drawn on, and a stretch would grow the rounding.
+constexpr f64 k_stretch_flat = 1.0 / 65535.0;
 // The largest an island may be, against its group's radius, to count as a part of an aggregate
 // whose lost area is given back to it (`restore_island_area`).
 constexpr f64 k_island_part_of_group = 0.25;
@@ -639,7 +838,55 @@ struct Growth {
   f64 across = 1.0;
   f64 centre[3] = {0.0, 0.0, 0.0};
   f64 axis[3] = {0.0, 0.0, 0.0};
+  // A closed island is held to its group's box (`hold_in_box`), axis by axis: a grown coordinate x
+  // becomes `to + squeeze * (x - from)`, and no more than the box's own `lo` and `hi`. An island
+  // that is not held reads none of these.
+  bool held = false;
+  f64 from[3] = {0.0, 0.0, 0.0};
+  f64 to[3] = {0.0, 0.0, 0.0};
+  f64 squeeze[3] = {1.0, 1.0, 1.0};
+  f64 lo[3] = {0.0, 0.0, 0.0};
+  f64 hi[3] = {0.0, 0.0, 0.0};
+  // An island whose growth would leave the source's box is moved by `shift` (`fit_in_source`). One
+  // that stays inside is not fitted, and reads no shift.
+  bool fitted = false;
+  // And one whose growth is longer than that box is stretched instead, by a scale of its own along
+  // each of the mesh's axes, about the same centre; `scale` and `across` are then 1 and not read.
+  bool stretched = false;
+  f64 stretch[3] = {1.0, 1.0, 1.0};
+  f64 shift[3] = {0.0, 0.0, 0.0};
+  // How far a corner may have moved, for the level's error: `grow_least`'s bound, or what
+  // `fit_in_source` measured. A held island's is 0: its moves are added up (`VertexPool::moved`).
+  f64 moved = 0.0;
+
+  bool grows() const noexcept { return scale > 1.0 || across > 1.0 || stretched; }
 };
+
+// Where a growth puts the point `p`, before any shift.
+void grown_point(const Growth& g, const f64 p[3], f64 out[3]) noexcept {
+  if (g.stretched) {
+    for (size_t axis = 0; axis < 3; ++axis)
+      out[axis] = g.centre[axis] + g.stretch[axis] * (p[axis] - g.centre[axis]);
+  } else if (g.across == g.scale) {
+    for (size_t axis = 0; axis < 3; ++axis)
+      out[axis] = g.centre[axis] + g.scale * (p[axis] - g.centre[axis]);
+  } else {
+    f64 d[3];
+    for (size_t axis = 0; axis < 3; ++axis)
+      d[axis] = p[axis] - g.centre[axis];
+    const f64 along = d[0] * g.axis[0] + d[1] * g.axis[1] + d[2] * g.axis[2];
+    for (size_t axis = 0; axis < 3; ++axis) {
+      const f64 on_axis = along * g.axis[axis];
+      out[axis] = g.centre[axis] + g.scale * on_axis + g.across * (d[axis] - on_axis);
+    }
+  }
+  if (!g.held) return;
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const f64 q = g.to[axis] + g.squeeze[axis] * (out[axis] - g.from[axis]);
+    // The box's sides are floats, so what lies between them still does once it is rounded to one.
+    out[axis] = q < g.lo[axis] ? g.lo[axis] : (q > g.hi[axis] ? g.hi[axis] : q);
+  }
+}
 
 // **The growth that gives an island `ratio` times its area and moves its corners least**
 // (geometry.md, "A long island is thickened"). Grown about its centre in every direction, by the
@@ -664,13 +911,273 @@ f64 grow_least(f64 ratio, f64 radius, f64 half_width, const f64 axis[3], Growth&
   return moved_every;
 }
 
-// Grows the islands of `triangles` whose scale is over 1: each of their corners becomes a **new
-// vertex** behind the mesh's, at its position scaled about its island's centre, and `triangles`
-// names the copies. A copy stands for the corner it was made from (`pool.origin` names the source
-// vertex at the root of the chain), whose attribute record and tags it keeps, and two corners of
-// one island at one position are one position still (`remap`). The pool takes the source's arrays
-// over the first time anything grows. Returns the vertices added. `island_of` is per triangle,
-// ~0u for one that belongs to no island.
+// The vertex a growth makes of the corner at `p`. A fitted island's is moved by its shift as well.
+// The shift brings the whole island inside, so the last line there takes back what the arithmetic
+// rounded past a side, a unit or two of the float's last place, and bends no part but a loose card
+// that had outgrown the box.
+void grown_corner(const Growth& g, const SourceBox& box, const f64 p[3], float out[3]) noexcept {
+  f64 q[3];
+  grown_point(g, p, q);
+  if (g.fitted) {
+    for (size_t axis = 0; axis < 3; ++axis)
+      q[axis] = std::min(std::max(q[axis] + g.shift[axis], box.lo[axis]), box.hi[axis]);
+  }
+  for (size_t axis = 0; axis < 3; ++axis)
+    out[axis] = static_cast<float>(q[axis]);
+}
+
+// Each island's own triangles, by island, in the group's order. Empty until something reads it.
+struct IslandTriangles {
+  std::vector<u32> start;  // one an island and one past the last
+  std::vector<u32> triangles;
+};
+
+// `island_of` is per triangle, ~0u for one that belongs to no island.
+IslandTriangles triangles_by_island(const std::vector<u32>& island_of, size_t islands) {
+  IslandTriangles of;
+  of.start.assign(islands + 1, 0);
+  for (const u32 id : island_of) {
+    if (id != ~0u) ++of.start[size_t{id} + 1];
+  }
+  for (size_t id = 0; id < islands; ++id)
+    of.start[id + 1] += of.start[id];
+  std::vector<u32> next(of.start.begin(), of.start.end() - 1);
+  of.triangles.resize(of.start[islands]);
+  for (size_t t = 0; t < island_of.size(); ++t) {
+    if (island_of[t] != ~0u) of.triangles[next[island_of[t]]++] = static_cast<u32>(t);
+  }
+  return of;
+}
+
+// Calls `visit` with the position of each corner of each triangle of one island.
+template <typename Visit>
+void each_corner(const clodMesh& mesh, const std::vector<unsigned int>& indices,
+                 const IslandTriangles& of, u32 id, const Visit& visit) {
+  for (u32 i = of.start[id]; i < of.start[size_t{id} + 1]; ++i) {
+    for (size_t k = 0; k < 3; ++k) {
+      f64 p[3];
+      corner_of(mesh, indices[size_t{of.triangles[i]} * 3 + k], p);
+      visit(p);
+    }
+  }
+}
+
+// The area of an island as `growth` would make it.
+f64 grown_area(const clodMesh& mesh, const std::vector<unsigned int>& indices,
+               const IslandTriangles& of, u32 id, const Growth& growth) noexcept {
+  f64 area = 0.0;
+  for (u32 i = of.start[id]; i < of.start[size_t{id} + 1]; ++i) {
+    f64 q[3][3];
+    for (size_t k = 0; k < 3; ++k) {
+      f64 p[3];
+      corner_of(mesh, indices[size_t{of.triangles[i]} * 3 + k], p);
+      grown_point(growth, p, q[k]);
+    }
+    area += triangle_area(q[0], q[1], q[2]);
+  }
+  return area;
+}
+
+// **Keeps a growing island inside the source's box** (G355; geometry.md, "A grown island stays
+// inside its source"). The island's corners as they are lie in it: the source's do by definition,
+// and every corner a level makes was held to it here or to its group's box, which is inside, or is
+// a loose card's (`scattered_cards`), which is held to none: one of those that has outgrown the box
+// is clamped onto it here, or left where it stands. `growth` comes from `grow_least`, which means
+// to give the island the area `wanted`.
+//
+//  - Where no vertex it would make is outside, nothing is changed.
+//  - **Where it would be longer than the box along an axis it is stretched instead**, by a scale of
+//    its own on each axis. No axis takes more than fits it, which is 1 where the island spans the
+//    box already, and all of them take one common factor up to that: the one that gives the island
+//    its area, measured over its triangles, and never more than the ratio of the two areas. The
+//    area rises with the factor, so it is found by halving the range from 1 to the widest stretch
+//    allowed, `k_stretch_steps` times. An axis the island is flat on (`k_stretch_flat`) is left
+//    alone. No part is shrunk.
+//  - **It is moved back inside** by the least that will do on each axis, whole.
+//  - `moved` is measured, corner by corner, the move back included.
+//
+// Returns the area the island then has: `wanted`, or less where the box or that ratio stops it.
+// What is short is the caller's to refuse or to count.
+f64 fit_in_source(const clodMesh& mesh, const SourceBox& box,
+                  const std::vector<unsigned int>& indices, const IslandTriangles& of, u32 id,
+                  f64 wanted, Growth& growth) noexcept {
+  // The island's box, as the vertices it would have.
+  const auto grown_box = [&](f64 low[3], f64 high[3]) {
+    for (size_t axis = 0; axis < 3; ++axis) {
+      low[axis] = 1e300;
+      high[axis] = -1e300;
+    }
+    each_corner(mesh, indices, of, id, [&](const f64* p) {
+      float q[3];
+      grown_corner(growth, box, p, q);
+      for (size_t axis = 0; axis < 3; ++axis) {
+        low[axis] = std::min(low[axis], static_cast<f64>(q[axis]));
+        high[axis] = std::max(high[axis], static_cast<f64>(q[axis]));
+      }
+    });
+  };
+  f64 lo[3], hi[3];
+  grown_box(lo, hi);
+  bool inside = true, room_for_all = true;
+  for (size_t axis = 0; axis < 3; ++axis) {
+    inside = inside && lo[axis] >= box.lo[axis] && hi[axis] <= box.hi[axis];
+    room_for_all = room_for_all && hi[axis] - lo[axis] <= box.hi[axis] - box.lo[axis];
+  }
+  if (inside) return wanted;
+
+  f64 reached = wanted;
+  if (!room_for_all) {
+    f64 least[3] = {1e300, 1e300, 1e300}, most[3] = {-1e300, -1e300, -1e300};
+    each_corner(mesh, indices, of, id, [&](const f64* p) {
+      for (size_t axis = 0; axis < 3; ++axis) {
+        least[axis] = std::min(least[axis], p[axis]);
+        most[axis] = std::max(most[axis], p[axis]);
+      }
+    });
+    f64 longest = 0.0;
+    for (size_t axis = 0; axis < 3; ++axis)
+      longest = std::max(longest, box.hi[axis] - box.lo[axis]);
+    f64 fits[3] = {1.0, 1.0, 1.0}, widest = 1.0;
+    for (size_t axis = 0; axis < 3; ++axis) {
+      const f64 was = most[axis] - least[axis];
+      const bool flat = !(was > longest * k_stretch_flat);
+      fits[axis] = flat ? 1.0 : std::max(1.0, (box.hi[axis] - box.lo[axis]) / was);
+      widest = std::max(widest, fits[axis]);
+    }
+    growth.scale = 1.0;
+    growth.across = 1.0;
+    growth.stretched = true;
+    const auto stretch_by = [&](f64 factor) {
+      for (size_t axis = 0; axis < 3; ++axis)
+        growth.stretch[axis] = std::min(factor, fits[axis]);
+    };
+    // **No axis is stretched by more than the area asks for.** A part that grows in its own plane
+    // along one free axis gains area in proportion to the factor, so the ratio of the areas is all
+    // it needs. Along an axis of slight relief the area gains far more slowly than the factor, and
+    // without this bound the search would raise a sheet's relief to the box's height for a sliver
+    // of area. What the bound leaves short is short like the rest.
+    stretch_by(1.0);
+    const f64 own = grown_area(mesh, indices, of, id, growth);
+    if (own > 0.0) widest = std::min(widest, wanted / own * (1.0 + k_stretch_slack));
+    stretch_by(widest);
+    const f64 at_widest = grown_area(mesh, indices, of, id, growth);
+    if (at_widest < wanted) {
+      reached = at_widest;
+    } else {
+      f64 under = 1.0, over = widest;
+      for (u32 step = 0; step < k_stretch_steps; ++step) {
+        const f64 middle = 0.5 * (under + over);
+        stretch_by(middle);
+        if (grown_area(mesh, indices, of, id, growth) < wanted) {
+          under = middle;
+        } else {
+          over = middle;
+        }
+      }
+      stretch_by(over);
+    }
+    if (!(widest > 1.0)) {  // it spans the box wherever it has any length: it keeps its vertices
+      growth.stretched = false;
+      growth.moved = 0.0;
+      return reached;
+    }
+    grown_box(lo, hi);
+  }
+  for (size_t axis = 0; axis < 3; ++axis) {
+    if (lo[axis] < box.lo[axis]) {
+      growth.shift[axis] = box.lo[axis] - lo[axis];
+    } else if (hi[axis] > box.hi[axis]) {
+      growth.shift[axis] = box.hi[axis] - hi[axis];
+    }
+  }
+  growth.fitted = true;
+  growth.moved = 0.0;
+  each_corner(mesh, indices, of, id, [&](const f64* p) {
+    float q[3];
+    grown_corner(growth, box, p, q);
+    f64 squared = 0.0;
+    for (size_t axis = 0; axis < 3; ++axis) {
+      const f64 d = static_cast<f64>(q[axis]) - p[axis];
+      squared += d * d;
+    }
+    growth.moved = std::max(growth.moved, std::sqrt(squared));
+  });
+  return reached;
+}
+
+// How flat an open island has to be to be a card, and how evenly a group's cards have to face every
+// way. See `scattered_cards`. The first is a share of a square of areas and no kin of
+// `k_island_area_kept`, the share of a pair's area under which it is not made, which is 0.75 too.
+constexpr f64 k_card_flat = 0.75;
+constexpr f64 k_cards_scatter = 0.25;
+
+// Whether the group is **loose cards that face every way** and nothing else (G355; geometry.md,
+// "Loose cards are left alone"): a crown's leaves, which stand for a volume and are not held to
+// the source's box. That takes `k_aggregate_islands` islands at least, every one of them free, with
+// an edge of its own, not a closed part's and near enough flat, and facings that fill a volume: of
+// the area-weighted mean of n n^T, whose trace is 1, 27 times the determinant is 1 where they face
+// every way alike and 0 where the facings lie in one plane, as those of a building's four walls do
+// and a wall's boards. The sign of a facing is not read, so how a card is wound does not matter,
+// and neither does how the mesh is turned.
+bool scattered_cards(const clodMesh& mesh, const std::vector<unsigned int>& indices,
+                     const IslandSet& set) {
+  if (set.islands.size() < k_aggregate_islands) return false;
+  for (const Island& island : set.islands)
+    if (!island.free || !island.open || island.closed) return false;
+  // Per island, the sum of area * n n^T: xx, yy, zz, xy, xz, yz. Its trace is the island's area.
+  struct FacingSum {
+    f64 m[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  };
+  std::vector<FacingSum> facing(set.islands.size());
+  for (size_t t = 0; t < set.of_triangle.size(); ++t) {
+    f64 p[3][3];
+    for (size_t k = 0; k < 3; ++k)
+      corner_of(mesh, indices[t * 3 + k], p[k]);
+    const f64 e[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+    const f64 f[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+    const f64 n[3] = {e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2],
+                      e[0] * f[1] - e[1] * f[0]};
+    const f64 twice = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(twice > 0.0)) continue;
+    const f64 w = 0.5 / twice;
+    f64* m = facing[set.of_triangle[t]].m;
+    m[0] += w * n[0] * n[0];
+    m[1] += w * n[1] * n[1];
+    m[2] += w * n[2] * n[2];
+    m[3] += w * n[0] * n[1];
+    m[4] += w * n[0] * n[2];
+    m[5] += w * n[1] * n[2];
+  }
+  f64 sum[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  for (const FacingSum& of : facing) {
+    const f64* m = of.m;
+    const f64 trace = m[0] + m[1] + m[2];
+    // Over the trace squared, 1 for a flat island and (1 + cos^2) / 2 for two equal halves folded
+    // by that angle. One of no area is none of either.
+    const f64 squares =
+        m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + 2.0 * (m[3] * m[3] + m[4] * m[4] + m[5] * m[5]);
+    if (squares < k_card_flat * trace * trace) return false;
+    for (size_t k = 0; k < 6; ++k)
+      sum[k] += m[k];
+  }
+  const f64 area = sum[0] + sum[1] + sum[2];
+  const f64 det = sum[0] * (sum[1] * sum[2] - sum[5] * sum[5]) -
+                  sum[3] * (sum[3] * sum[2] - sum[5] * sum[4]) +
+                  sum[4] * (sum[3] * sum[5] - sum[1] * sum[4]);
+  return area > 0.0 && 27.0 * det >= k_cards_scatter * area * area * area;
+}
+
+// Grows the islands of `triangles` whose entry of `growth` says so: each of their corners becomes
+// a **new vertex** behind the mesh's, at its position scaled about its island's centre, and
+// `triangles` names the copies. Both callers have fitted them into a box, the source's
+// (`fit_in_source`) or a closed one's group's (`hold_in_box`), but for the islands of a group of
+// loose cards (`scattered_cards`). A copy stands for the corner it was made from
+// (`pool.origin` names the source vertex at the root of the chain), whose attribute record and tags
+// it keeps, and two corners of one island at one position are one position still (`remap`). The
+// pool takes the source's arrays over the first time anything grows. Returns the vertices added,
+// and, where the pool keeps the sums (`VertexPool::sums`), leaves in it how far the farthest of
+// them now stands from its source vertex by the sum of its moves. `island_of` is per triangle, ~0u
+// for one that belongs to no island.
 u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& triangles,
                  const std::vector<u32>& island_of, const std::vector<Growth>& growth,
                  std::vector<unsigned char>& locks, std::vector<unsigned int>& remap) {
@@ -682,9 +1189,7 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
   const auto corner_less = [](const Corner& a, const Corner& b) {
     return a.island != b.island ? a.island < b.island : a.vertex < b.vertex;
   };
-  const auto grows = [&](u32 id) {
-    return id != ~0u && (growth[id].scale > 1.0 || growth[id].across > 1.0);
-  };
+  const auto grows = [&](u32 id) { return id != ~0u && growth[id].grows(); };
   std::vector<Corner> corners;
   for (size_t t = 0; t < island_of.size(); ++t) {
     if (!grows(island_of[t])) continue;
@@ -712,26 +1217,26 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
     pool.origin.resize(base);
     for (size_t v = 0; v < base; ++v)
       pool.origin[v] = static_cast<unsigned int>(v);
+    if (pool.sums) pool.moved.assign(base, 0.0);
   }
   for (size_t i = 0; i < corners.size(); ++i) {
     const Corner& corner = corners[i];
     const Growth& g = growth[corner.island];
+    f64 p[3];
+    for (size_t axis = 0; axis < 3; ++axis)
+      p[axis] = static_cast<f64>(pool.positions[corner.vertex * stride + axis]);
     float grown[3];
-    if (g.across == g.scale) {
+    grown_corner(g, pool.source, p, grown);
+    if (pool.sums) {
+      f64 step_sq = 0.0;
       for (size_t axis = 0; axis < 3; ++axis) {
-        const f64 p = static_cast<f64>(pool.positions[corner.vertex * stride + axis]);
-        grown[axis] = static_cast<float>(g.centre[axis] + g.scale * (p - g.centre[axis]));
+        const f64 d = static_cast<f64>(grown[axis]) - p[axis];
+        step_sq += d * d;
       }
-    } else {
-      f64 d[3];
-      for (size_t axis = 0; axis < 3; ++axis)
-        d[axis] = static_cast<f64>(pool.positions[corner.vertex * stride + axis]) - g.centre[axis];
-      const f64 along = d[0] * g.axis[0] + d[1] * g.axis[1] + d[2] * g.axis[2];
-      for (size_t axis = 0; axis < 3; ++axis) {
-        const f64 on_axis = along * g.axis[axis];
-        grown[axis] =
-            static_cast<float>(g.centre[axis] + g.scale * on_axis + g.across * (d[axis] - on_axis));
-      }
+      const f64 moved = pool.moved[corner.vertex] + std::sqrt(step_sq);
+      f64& farthest = g.held ? pool.closed_moved : pool.open_moved;
+      farthest = std::max(farthest, moved);
+      pool.moved.push_back(moved);
     }
     // The position's class among the copies: the island's first corner at the same position.
     unsigned int canonical = static_cast<unsigned int>(base + i);
@@ -746,6 +1251,13 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
       pool.attributes.push_back(pool.attributes[corner.vertex * attribute_stride + k]);
     if (mesh.vertex_lock != nullptr) pool.vertex_lock.push_back(pool.vertex_lock[corner.vertex]);
     pool.origin.push_back(pool.origin[corner.vertex]);
+    if (g.stretched && pool.normal_scale.empty()) pool.normal_scale.resize(base + i);
+    if (!pool.normal_scale.empty()) {
+      NormalScale by = pool.normal_scale[corner.vertex];
+      for (size_t axis = 0; g.stretched && axis < 3; ++axis)
+        by.axis[axis] /= g.stretch[axis];
+      pool.normal_scale.push_back(by);
+    }
     remap.push_back(canonical);
     locks.push_back(
         static_cast<unsigned char>(locks[corner.vertex] & meshopt_SimplifyVertex_Protect));
@@ -767,6 +1279,73 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
   return static_cast<u32>(corners.size());
 }
 
+// What a group's closed islands are held to: the box of everything the group draws, as far as it
+// lies in the source's. The two differ only where the group draws a loose card that an earlier
+// level let out of the source's box (`scattered_cards`), and a closed island is not to follow it.
+struct GroupHold {
+  bool read = false;
+  f64 lo[3] = {1e300, 1e300, 1e300};
+  f64 hi[3] = {-1e300, -1e300, -1e300};
+};
+
+GroupHold group_hold(const clodMesh& mesh, const SourceBox& box,
+                     const std::vector<unsigned int>& indices) noexcept {
+  GroupHold hold;
+  hold.read = true;
+  for (const unsigned int v : indices) {
+    f64 q[3];
+    corner_of(mesh, v, q);
+    for (size_t axis = 0; axis < 3; ++axis) {
+      hold.lo[axis] = std::min(hold.lo[axis], q[axis]);
+      hold.hi[axis] = std::max(hold.hi[axis], q[axis]);
+    }
+  }
+  for (size_t axis = 0; axis < 3; ++axis) {
+    hold.lo[axis] = std::max(hold.lo[axis], box.lo[axis]);
+    hold.hi[axis] = std::min(hold.hi[axis], box.hi[axis]);
+  }
+  return hold;
+}
+
+// **Holds a grown closed island inside its group's box** (G351; geometry.md, "A closed part stays
+// inside its group's box"): along each axis it is moved back in by the least that will do, or,
+// where it has grown longer than the box, squeezed onto it. The island as it was lies in that box,
+// but for one the sloppy simplifier joined to a card that had left it, which is brought in; so any
+// other grown in every direction is then no shorter on any axis than it was. Returns the area the
+// island then has, which is its grown area unless it was squeezed.
+f64 hold_in_box(const clodMesh& mesh, const std::vector<unsigned int>& indices,
+                const GroupHold& hold, const IslandTriangles& of, u32 id, Growth& growth) noexcept {
+  growth.held = false;
+  f64 lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  each_corner(mesh, indices, of, id, [&](const f64* p) {
+    f64 q[3];
+    grown_point(growth, p, q);
+    for (size_t axis = 0; axis < 3; ++axis) {
+      lo[axis] = std::min(lo[axis], q[axis]);
+      hi[axis] = std::max(hi[axis], q[axis]);
+    }
+  });
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const f64 length = hi[axis] - lo[axis];
+    const f64 room = hold.hi[axis] - hold.lo[axis];
+    growth.from[axis] = lo[axis];
+    growth.to[axis] = lo[axis];
+    growth.squeeze[axis] = 1.0;
+    growth.lo[axis] = hold.lo[axis];
+    growth.hi[axis] = hold.hi[axis];
+    if (length > room) {
+      growth.to[axis] = hold.lo[axis];
+      growth.squeeze[axis] = room / length;
+    } else if (lo[axis] < hold.lo[axis]) {
+      growth.to[axis] = hold.lo[axis];
+    } else if (hi[axis] > hold.hi[axis]) {
+      growth.to[axis] = hold.hi[axis] - length;
+    }
+  }
+  growth.held = true;
+  return grown_area(mesh, indices, of, id, growth);
+}
+
 // **Stochastic simplification of an aggregate** (Cook et al. 2007; geometry.md has the sources):
 // the group's free islands are paired along a space-filling curve, the smaller of each pair is
 // removed whole and the other grown until it covers the area of both (`grow_least`), so the
@@ -778,6 +1357,14 @@ u32 grow_islands(clodMesh& mesh, VertexPool& pool, std::vector<unsigned int>& tr
 // counted for the part of its covered size the part's mask keeps (`mask_root`). Returns the
 // group's triangles with the removed islands' dropped and the grown islands' renamed; islands
 // that are not free pass through as they are.
+//
+// **A kept island that is closed** grows only inside the box of the group (`hold_in_box`), and the
+// error counts it for the sum of every move its corners have made since the source and not for
+// this one alone. A pair whose closed survivor would be left with under `k_island_area_kept` of
+// the area of both is left as it was, both drawn. Any other kept island grows inside the source's
+// box alone (`fit_in_source`), and counts for this level's move; its pair is left by the same
+// measure, and what it is given short of the pair's area is counted. In a group of nothing but
+// loose cards that face every way, a crown's leaves (`scattered_cards`), no box holds it.
 std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
                                              const std::vector<unsigned int>& indices,
                                              std::vector<unsigned char>& locks,
@@ -823,29 +1410,65 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
   // `worst` is the level's geometric error and `worst_cover` its coverage error: the same, with
   // each removed island counted for the part of its covered size the part's mask keeps.
   f64 worst = 0.0, worst_cover = 0.0;
-  u32 removed_count = 0, grown_count = 0;
+  u32 removed_count = 0, grown_count = 0, closed_count = 0, closed_left = 0, pairs_left = 0;
+  u32 cut_short = 0;
+  f64 area_lost = 0.0;
+  IslandTriangles of;  // read only for an island that grows, and made for the first
+  GroupHold hold;      // the same, of a closed one
+  const bool cards = scattered_cards(mesh, indices, set);
   for (size_t i = 0; i + 1 < order.size(); i += 2) {
     const u32 a = order[i].island, b = order[i + 1].island;
     const u32 kept = set.islands[a].area >= set.islands[b].area ? a : b;
     const u32 gone = kept == a ? b : a;
+    const f64 area = set.islands[kept].area;
+    const bool grows = area > 0.0 && set.islands[gone].area > 0.0;
+    // The growth is fitted into its box before the other island is removed, since a pair whose
+    // survivor would keep too little of the area of both is not made.
+    if (grows) {
+      if (of.start.empty()) of = triangles_by_island(set.of_triangle, set.islands.size());
+      const Island& island = set.islands[kept];
+      const f64 both = area + set.islands[gone].area;
+      Growth fitted = growth[kept];
+      const f64 moved =
+          grow_least(both / area, island.radius, island.half_width, island.axis, fitted);
+      if (island.closed) {
+        if (!hold.read) hold = group_hold(mesh, pool.source, indices);
+        if (hold_in_box(mesh, indices, hold, of, kept, fitted) < k_island_area_kept * both) {
+          ++closed_left;
+          continue;
+        }
+        ++closed_count;
+      } else {
+        fitted.moved = moved;
+        const f64 reached =
+            cards ? both : fit_in_source(mesh, pool.source, indices, of, kept, both, fitted);
+        if (reached < k_island_area_kept * both) {
+          ++pairs_left;
+          continue;
+        }
+        if (reached < both) {
+          ++cut_short;
+          area_lost += both - reached;
+        }
+      }
+      growth[kept] = fitted;
+    }
     action[gone] = removed;
     ++removed_count;
     const f64 lost = std::sqrt(island_covered_area(set.islands[gone]));
     worst = std::max(worst, lost);
     worst_cover = std::max(worst_cover, mask_root * lost);
-    const f64 area = set.islands[kept].area;
-    if (area > 0.0 && set.islands[gone].area > 0.0) {
-      const Island& island = set.islands[kept];
-      action[kept] = grown;
-      ++grown_count;
-      const f64 moved = grow_least((area + set.islands[gone].area) / area, island.radius,
-                                   island.half_width, island.axis, growth[kept]);
-      worst = std::max(worst, moved);
-      worst_cover = std::max(worst_cover, moved);
-    }
+    if (!grows) continue;
+    action[kept] = grown;
+    // One that spans the source's box takes its pair's place as it is.
+    if (growth[kept].grows()) ++grown_count;
   }
+  // Counted here and not with the rest: a group that leaves every pair returns below.
+  stats.closed_left += closed_left;
+  stats.pairs_left += pairs_left;
   // Too little removed to count as a level (a few large islands beside many triangles that are
-  // not free): nothing is changed, and the caller goes on as upstream does.
+  // not free, or pairs left for want of room): nothing is changed, and the caller goes on as
+  // upstream does.
   size_t kept_triangles = 0;
   for (size_t t = 0; t < set.of_triangle.size(); ++t)
     kept_triangles += action[set.of_triangle[t]] != removed ? 1u : 0u;
@@ -864,7 +1487,20 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
   }
   stats.islands_removed += removed_count;
   stats.islands_grown += grown_count;
+  stats.closed_grown += closed_count;
+  stats.cut_short += cut_short;
+  stats.area_lost += area_lost;
   stats.vertices_added += grow_islands(mesh, pool, result, island_of, growth, locks, remap);
+  // How far an open island's corners moved. A closed one's says 0: that is read off the vertices.
+  for (const Growth& g : growth) {
+    worst = std::max(worst, g.moved);
+    worst_cover = std::max(worst_cover, g.moved);
+  }
+  // 0 unless a closed island grew. A corner's sum is written into the error of the level that made
+  // the move, and a level's error is never under the ones below it, so at every level the error is
+  // at least every sum the level's vertices carry.
+  worst = std::max(worst, pool.closed_moved);
+  worst_cover = std::max(worst_cover, pool.closed_moved);
   *error = rounded_up(worst);
   *cover = rounded_up(worst_cover);
   return result;
@@ -878,6 +1514,10 @@ std::vector<unsigned int> coarsen_by_islands(clodMesh& mesh, VertexPool& pool,
 // quarter. So after a regular result is kept, every free island with an open border is grown
 // about its own centre back to the area it had, plus its share (by area) of what the group's
 // islands of that kind lost whole. The result's error takes the farthest a corner moved.
+// An island that stands for a closed part of the source (`Island::closed`) is left out of all of
+// it, though a level may have flattened it into a sheet with an edge of its own: this growth is
+// bounded by the source's box alone (`fit_in_source`), and for a crown's cards by nothing
+// (`scattered_cards`), and a closed part's by its group's.
 // Returns the covered size of the largest island it removed for being gutted (0: none), which the
 // caller's error admits to.
 f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsigned int>& indices,
@@ -948,7 +1588,7 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
   const bool aggregate = set.free_count >= k_aggregate_islands;
   const auto part = [&](size_t id) {
     const Island& island = set.islands[id];
-    return island.free && open[id] != 0 &&
+    return island.free && !island.closed && open[id] != 0 &&
            (aggregate || island.radius <= k_island_part_of_group * group_radius);
   };
   // **An island the result gutted is removed whole** (`k_island_gutted`): what is left of it is a
@@ -961,7 +1601,7 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
   bool any_gutted = false;
   for (size_t id = 0; id < count; ++id) {
     const Island& island = set.islands[id];
-    if (!island.free || open[id] == 0) continue;
+    if (!island.free || island.closed || open[id] == 0) continue;
     if (area[id] > 0.0 && part(id) && area[id] < k_island_gutted * island.area) {
       gutted[id] = 1;
       any_gutted = true;
@@ -1004,21 +1644,36 @@ f64 restore_island_area(clodMesh& mesh, VertexPool& pool, const std::vector<unsi
       if (across_sq > across[id] * across[id]) across[id] = std::sqrt(across_sq);
     }
   }
-  f64 worst = 0.0;
   u32 restored = 0;
+  IslandTriangles of;  // of the result, and made for the first island that grows
+  const bool cards = scattered_cards(mesh, indices, set);
   for (size_t id = 0; id < count; ++id) {
     const Island& island = set.islands[id];
     if (!part(id) || !(area[id] > 0.0)) continue;
     const f64 share = kept_before > 0.0 ? lost * island.area / kept_before : 0.0;
-    const f64 ratio = (island.area + share) / area[id];
+    const f64 wanted = island.area + share;
+    const f64 ratio = wanted / area[id];
     // Under a part in a thousand (of its width) is the simplifier's own rounding, not a loss.
     if (!(ratio > 1.002)) continue;
-    ++restored;
-    worst = std::max(worst, grow_least(ratio, radius[id], across[id], island.axis, growth[id]));
+    growth[id].moved = grow_least(ratio, radius[id], across[id], island.axis, growth[id]);
+    // There is no pair here to leave as it was: the simplifier has taken the area already, and an
+    // island short of room is given back what fits.
+    if (of.start.empty()) of = triangles_by_island(island_of, count);
+    const f64 reached = cards ? wanted
+                              : fit_in_source(mesh, pool.source, result, of, static_cast<u32>(id),
+                                              wanted, growth[id]);
+    if (reached < wanted) {
+      ++stats.cut_short;
+      stats.area_lost += wanted - reached;
+    }
+    if (growth[id].grows()) ++restored;
   }
   if (restored != 0) {
     stats.islands_restored += restored;
     stats.vertices_added += grow_islands(mesh, pool, result, island_of, growth, locks, remap);
+    f64 worst = 0.0;
+    for (const Growth& g : growth)
+      worst = std::max(worst, g.moved);
     const float moved = rounded_up(worst);
     if (moved > *error) *error = moved;
   }
@@ -1163,6 +1818,10 @@ struct LooseBuild {
   // The square root of the share of the part its mask keeps (`ClusterLodOptions::mask_cover`); 1
   // for a part that is not alpha-tested, whose coverage errors nobody reads.
   f64 mask_root = 1.0;
+  // The closed parts are bounded (`ClusterLodOptions::bound_closed_parts`, with the rule on).
+  // False: the source is not asked, `parts` stays empty and every island is built as an open one.
+  bool bound_closed = false;
+  ClosedParts parts;  // of the source, read before the first level
   VertexPool pool;
   AggregateStats stats;
 };
@@ -1181,6 +1840,10 @@ struct LooseBuild {
 //    quadric error, which for a lone triangle is a fraction of its edge. Neither says that the
 //    island is no longer drawn.
 //
+// With `LooseBuild::bound_closed` an island that stands for a closed part of the source is held to
+// the group's box and its moves are added up (`coarsen_by_islands`); a mesh with no such part is
+// built as if the source had not been asked.
+//
 // `cover` is the level's **coverage error** for an alpha-tested part: the same error, with each
 // island removed whole counted for the part of its covered size the mask keeps
 // (`LooseBuild::mask_root`). The caller reads it only for such a part.
@@ -1197,6 +1860,8 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
                                          std::vector<unsigned int>& remap, size_t target_count,
                                          float* error, float* cover, LooseBuild& build) {
   *cover = 0.0f;
+  build.pool.closed_moved = 0.0;
+  build.pool.open_moved = 0.0;
   if (target_count > indices.size()) return indices;
 
   std::vector<unsigned int> lod;
@@ -1206,6 +1871,7 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
   IslandSet set;
   if (build.enabled) {
     find_islands(mesh, indices, locks, remap, set);
+    if (build.parts.closed != 0) mark_closed(build.parts, build.pool, indices, set);
     if (set.free_count >= 2) {
       const bool stuck = lod.size() > target_count;
       const bool thinned = mark_alive(mesh, remap, lod, set) < k_island_area_kept * set.free_area;
@@ -1278,13 +1944,25 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // pass as a group whose simplification was refused is output, terminal and unsimplified, so the
 // loop ends after one pass with the source's clusters alone.
 //
+// `hold_terminal` (G346; geometry.md, "Part borders: locked where two parts meet") is another
+// thing upstream does not do. A group that could not be simplified is drawn at every cut from its
+// own error on and leaves `pending`, and `lockBoundary` reads the pending groups alone, so from the
+// next depth on its neighbours may move the border they share with it: a crack inside the part.
+// With this set the vertices of such a group stay locked at every later depth, by position. It is
+// set for an import's part that takes locks, where a group that is mostly held border is terminal
+// often; every other mesh builds upstream's bytes.
+//
+// So is the refusal of an empty result (G353; geometry.md, "A group simplified to nothing"):
+// upstream takes it, and past the group's error draws nothing where the group was.
+//
 // The source is meshoptimizer v1.2's demo/clusterlod.h: MIT License, Copyright (c) 2016-2026 Arseny
 // Kapoulkine; the licence was read at raw.githubusercontent.com on 2026-12-24. Its notice is kept
 // in third_party/LICENSES.md, "Routines that follow a source".
 // engine-credit: meshoptimizer
 size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuard* guard,
                         FoldGuardStats& stats, LooseBuild& loose, f32* group_cover,
-                        void* output_context, clodOutput output_callback, bool finest_only) {
+                        void* output_context, clodOutput output_callback, bool finest_only,
+                        bool hold_terminal) {
   using namespace clod;
 
   std::vector<unsigned char> locks(mesh.vertex_count);
@@ -1305,6 +1983,13 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
     }
   }
 
+  if (guard == nullptr && loose.enabled && !finest_only) loose.pool.source = source_box(mesh);
+  if (guard == nullptr && loose.bound_closed && !finest_only) {
+    loose.parts = find_closed_parts(mesh.indices, mesh.index_count, remap);
+    loose.stats.closed_parts = loose.parts.closed;
+    loose.stats.open_parts = loose.parts.open;
+  }
+
   std::vector<Cluster> clusters = clusterize(config, mesh, mesh.indices, mesh.index_count);
   for (Cluster& cluster : clusters)
     cluster.bounds = boundsCompute(mesh, cluster.indices, 0.f);
@@ -1314,12 +1999,18 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
     pending[i] = int(i);
   // Each cluster's coverage error, as `Cluster::bounds.error` is its geometric one.
   std::vector<float> cluster_cover(clusters.size(), 0.0f);
+  // One entry a position (a `remap` id): whether a terminal group draws it. Empty until one does.
+  std::vector<unsigned char> terminal;
 
   int depth = 0;
   while (pending.size() > 1) {
     std::vector<std::vector<int>> groups = partition(config, mesh, clusters, pending, remap);
     pending.clear();
     lockBoundary(locks, groups, clusters, remap, mesh.vertex_lock);
+    for (size_t v = 0; !terminal.empty() && v < locks.size(); ++v) {
+      if (remap[v] < terminal.size() && terminal[remap[v]] != 0)
+        locks[v] |= static_cast<unsigned char>(meshopt_SimplifyVertex_Lock);
+    }
 
     for (size_t i = 0; i < groups.size(); ++i) {
       std::vector<unsigned int> merged;
@@ -1348,9 +2039,18 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
                                                   *guard, stats)
                            : simplify_loose(config, mesh, merged, locks, remap, target_size, &error,
                                             &cover, loose);
-      if (simplified.size() > merged.size() * config.simplify_threshold) {
+      if (simplified.empty()) ++loose.stats.emptied;
+      // An empty result is refused as one that is too large is (G353), which upstream does not do:
+      // there is no coarser version of the group to stop its clusters for.
+      if (simplified.empty() || simplified.size() > merged.size() * config.simplify_threshold) {
         bounds.error = FLT_MAX;
         *group_cover = k_lod_terminal_error;
+        if (hold_terminal) {
+          // The mesh can have grown vertices since the last such group (`simplify_loose`).
+          terminal.resize(mesh.vertex_count, 0);
+          for (const unsigned int v : merged)
+            terminal[remap[v]] = 1;
+        }
         outputGroup(config, mesh, clusters, groups[i], bounds, depth, output_context,
                     output_callback);
         continue;
@@ -1358,6 +2058,10 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
 
       bounds.error = std::max(bounds.error * config.simplify_error_merge_previous, error) +
                      error * config.simplify_error_merge_additive;
+      // Counted and not mended (G351): the moves of an open island add up as a closed one's do,
+      // and the error keeps the largest of them. A part in a thousand is not a finding. Never true
+      // in a build that keeps no sums (`VertexPool::sums`).
+      if (loose.pool.open_moved > static_cast<f64>(bounds.error) * 1.001) ++loose.stats.open_short;
       *group_cover = std::max(below * config.simplify_error_merge_previous, cover) +
                      cover * config.simplify_error_merge_additive;
       int refined = outputGroup(config, mesh, clusters, groups[i], bounds, depth, output_context,
@@ -1895,6 +2599,22 @@ bool build_cluster_lod_hierarchy(std::span<const Vec3> positions, std::span<cons
 
 namespace {
 
+// **A stretched part's normals turn with it** (G355; geometry.md, "A grown island stays inside its
+// source"). The attributes come from the source vertex each vertex stands for, which is the part as
+// it was. A length on an axis that is scaled by s scales the normal's component there by 1 / s,
+// against the others; the octahedral record is of a direction, so it needs no unit normal. The
+// tangent an asset brought, if any, is left as it was. No library call but a correctly rounded
+// square root, so the same bytes everywhere.
+void turn_normals(ClusterMesh& mesh, const std::vector<TurnedVertex>& turned) noexcept {
+  for (const TurnedVertex& t : turned) {
+    u32& packed = mesh.attributes[t.vertex].normal_oct;
+    const Vec3 n = decode_normal_oct(packed);
+    packed = encode_normal_oct(Vec3{static_cast<f32>(static_cast<f64>(n.x) * t.by.axis[0]),
+                                    static_cast<f32>(static_cast<f64>(n.y) * t.by.axis[1]),
+                                    static_cast<f32>(static_cast<f64>(n.z) * t.by.axis[2])});
+  }
+}
+
 bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
                std::span<const ClusterLodLevel> levels, const ClusterLodOptions& options,
                ClusterLodMesh& out, std::string* error, const AttributeSource& attributes) {
@@ -2039,21 +2759,31 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
     mesh.vertex_lock = vertex_lock.data();
   }
 
-  // Vertices the caller locks (a part's border, when parts are built apart and merged): clusterlod
-  // spreads a lock to every vertex at the same position, so one wedge is enough.
+  // Vertices the caller locks (a part's border, when parts are built apart and merged). The caller
+  // marks every vertex at a position it means to hold: clusterlod's `lockBoundary` carries a lock
+  // to the others only from the first vertex at the position, whichever part's that is, and a lock
+  // on any later one is that vertex's alone.
+  bool hold_terminal = false;
   if (attributes.locked.size() == positions.size()) {
     vertex_lock.resize(vertex_count, 0u);
     for (u32 v = 0; v < vertex_count; ++v) {
       if (attributes.locked[v] != 0) vertex_lock[v] |= seam_bit(SeamRule::lock);
     }
     mesh.vertex_lock = vertex_lock.data();
+    // An import's part with a vertex of its own locked: a part beside others that share borders,
+    // and shares none itself, is the build it was.
+    for (u32 i = 0; attributes.locked_by_import && !hold_terminal && i < indices.size(); ++i)
+      hold_terminal = attributes.locked[indices[i]] != 0;
   }
 
   LooseBuild loose;
   loose.enabled = options.loose_islands;
+  loose.bound_closed = options.loose_islands && options.bound_closed_parts;
+  loose.pool.sums = loose.bound_closed;
   BuildContext ctx;
   ctx.mesh = &mesh;
   ctx.origin = &loose.pool.origin;
+  ctx.normal_scale = &loose.pool.normal_scale;
   ctx.out = &out;
   ctx.normal_cones = options.normal_cones;
   // Coverage errors for an alpha-tested part built with the loose-island rule and no authored
@@ -2075,7 +2805,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   const FoldGuard guard = heightfield ? fold_guard_of(options, positions, indices) : FoldGuard{};
   const size_t produced =
       build_lod_groups(config, mesh, heightfield ? &guard : nullptr, fold_guard, loose,
-                       &ctx.pending_cover, &ctx, &emit_group, options.finest_only);
+                       &ctx.pending_cover, &ctx, &emit_group, options.finest_only, hold_terminal);
   if (ctx.failed) {
     if (error != nullptr) *error = "build_cluster_lod: a cluster exceeded the format limits";
     out = ClusterLodMesh{};
@@ -2089,6 +2819,12 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   out.group_count = ctx.group_bounds.size();
   out.fold_guard = fold_guard;
   out.aggregate = loose.stats;
+  if (options.loose_islands) {
+    // Before the authored levels go on: they are the caller's own shapes, and no rule's doing.
+    const LodReach reach = measure_lod_reach(out);
+    out.aggregate.vertices_outside = reach.vertices;
+    out.aggregate.farthest_outside = reach.farthest;
+  }
   if (!levels.empty() && !append_authored_levels(positions, levels, options, out, error)) {
     out = ClusterLodMesh{};
     return false;
@@ -2104,6 +2840,7 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
       all.append(level.indices);
     fill_cluster_attributes(out.mesh, positions, all, attributes);
   }
+  turn_normals(out.mesh, ctx.turned);
   quantize_positions(out.mesh);  // one grid over every level
   return true;
 }
@@ -2230,6 +2967,186 @@ void fill_cover(Vector<u8>& bitmap, const f64 a[2], const f64 b[2], const f64 c[
 }
 
 }  // namespace
+
+LodReach measure_lod_reach(const ClusterLodMesh& mesh) noexcept {
+  LodReach out;
+  const u32 count = std::min(mesh.mesh.clusters.size(), mesh.lod.size());
+  // Calls `visit` with each vertex of the finest level's clusters, or of every other level's.
+  const auto each_vertex = [&](bool finest, const auto& visit) {
+    for (u32 c = 0; c < count; ++c) {
+      if (lod_caster_only(mesh.lod[c]) || (mesh.lod[c].level == 0) != finest) continue;
+      const ClusterDesc& desc = mesh.mesh.clusters[c];
+      for (u32 v = 0; v < desc.vertex_count; ++v) {
+        const Vec3 p = mesh.mesh.vertices[desc.vertex_offset + v];
+        const f64 q[3] = {static_cast<f64>(p.x), static_cast<f64>(p.y), static_cast<f64>(p.z)};
+        visit(q);
+      }
+    }
+  };
+  f64 lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  each_vertex(true, [&](const f64* q) {
+    for (u32 k = 0; k < 3; ++k) {
+      lo[k] = std::min(lo[k], q[k]);
+      hi[k] = std::max(hi[k], q[k]);
+    }
+  });
+  if (lo[0] > hi[0]) return out;  // no finest level to measure against
+  each_vertex(false, [&](const f64* q) {
+    f64 squared = 0.0;
+    bool outside = false;
+    for (u32 k = 0; k < 3; ++k) {
+      const f64 past = std::max(lo[k] - q[k], q[k] - hi[k]);
+      if (!(past > 0.0)) continue;
+      outside = true;
+      squared += past * past;
+    }
+    if (!outside) return;
+    ++out.vertices;
+    out.farthest = std::max(out.farthest, std::sqrt(squared));
+  });
+  return out;
+}
+
+namespace {
+
+// One cluster's figures (`ClusterShape`): `spread` is negative where the triangles have no area,
+// and nothing but `finite` is read where a position is not a finite number.
+struct ShapeOfCluster {
+  bool finite = true;
+  f64 spread = -1.0;
+  u32 pieces = 0;
+};
+
+// `order` and `parent` are scratch, one entry a vertex of the cluster.
+ShapeOfCluster shape_of_cluster(const ClusterMesh& mesh, const ClusterDesc& desc,
+                                Vector<u32>& order, Vector<u32>& parent) {
+  ShapeOfCluster out;
+  const Vec3* corner = mesh.vertices.data() + desc.vertex_offset;
+  // An import refuses such a position, but a container is read as it is given. A NaN stands before
+  // nothing and after nothing, so neither sort may meet one: the corners' here, or the figures'.
+  for (u32 v = 0; v < desc.vertex_count; ++v) {
+    const Vec3 p = corner[v];
+    if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) continue;
+    out.finite = false;
+    return out;
+  }
+  // Whether local vertex a stands before b on x, then y, then z.
+  const auto before = [&](u32 a, u32 b) {
+    if (corner[a].x != corner[b].x) return corner[a].x < corner[b].x;
+    if (corner[a].y != corner[b].y) return corner[a].y < corner[b].y;
+    return corner[a].z < corner[b].z;
+  };
+  const auto root = [&](u32 v) {
+    while (parent[v] != v) {
+      parent[v] = parent[parent[v]];
+      v = parent[v];
+    }
+    return v;
+  };
+  // The lower root stays one, so the parts found do not depend on the order of the joins.
+  const auto join = [&](u32 a, u32 b) {
+    const u32 ra = root(a), rb = root(b);
+    parent[std::max(ra, rb)] = std::min(ra, rb);
+  };
+  order.resize(desc.vertex_count);
+  parent.resize(desc.vertex_count);
+  for (u32 v = 0; v < desc.vertex_count; ++v) {
+    order[v] = v;
+    parent[v] = v;
+  }
+  std::sort(order.begin(), order.end(),
+            [&](u32 a, u32 b) { return before(a, b) || (!before(b, a) && a < b); });
+  for (u32 i = 1; i < desc.vertex_count; ++i) {
+    if (!before(order[i - 1], order[i])) join(order[i - 1], order[i]);  // one position
+  }
+
+  f64 lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  f64 area = 0.0;
+  for (u32 t = 0; t < desc.triangle_count; ++t) {
+    const u32 packed = mesh.triangles[desc.triangle_offset + t];
+    f64 p[3][3];
+    for (u32 k = 0; k < 3; ++k) {
+      const Vec3 q = corner[ClusterMesh::unpack(packed, k)];
+      p[k][0] = static_cast<f64>(q.x);
+      p[k][1] = static_cast<f64>(q.y);
+      p[k][2] = static_cast<f64>(q.z);
+      for (u32 a = 0; a < 3; ++a) {
+        lo[a] = std::min(lo[a], p[k][a]);
+        hi[a] = std::max(hi[a], p[k][a]);
+      }
+    }
+    join(ClusterMesh::unpack(packed, 0), ClusterMesh::unpack(packed, 1));
+    join(ClusterMesh::unpack(packed, 0), ClusterMesh::unpack(packed, 2));
+    f64 u[3], v[3];
+    for (u32 a = 0; a < 3; ++a) {
+      u[a] = p[1][a] - p[0][a];
+      v[a] = p[2][a] - p[0][a];
+    }
+    const f64 nx = u[1] * v[2] - u[2] * v[1];
+    const f64 ny = u[2] * v[0] - u[0] * v[2];
+    const f64 nz = u[0] * v[1] - u[1] * v[0];
+    area += 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+  }
+  if (area > 0.0) {
+    const f64 dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
+    out.spread = 2.0 * (dx * dy + dy * dz + dz * dx) / area;
+  }
+  // The parts that hold a triangle: every triangle's root, each counted at its first sight, which
+  // is marked by sending the root out of the range of the vertices.
+  for (u32 v = 0; v < desc.vertex_count; ++v)
+    order[v] = root(v);
+  for (u32 t = 0; t < desc.triangle_count; ++t) {
+    const u32 r = order[ClusterMesh::unpack(mesh.triangles[desc.triangle_offset + t], 0)];
+    if (parent[r] == ~u32{0}) continue;
+    parent[r] = ~u32{0};
+    ++out.pieces;
+  }
+  return out;
+}
+
+// The three figures of a set of values, ordered here.
+template <typename T>
+void order_figures(Vector<T>& values, T& median, T& p95, T& worst) {
+  if (values.empty()) return;
+  std::sort(values.begin(), values.end());
+  const u64 n = values.size();
+  median = values[static_cast<u32>(n / 2)];
+  p95 = values[static_cast<u32>(n * 95 / 100)];
+  worst = values[static_cast<u32>(n - 1)];
+}
+
+}  // namespace
+
+ClusterShapes measure_cluster_shapes(const ClusterLodMesh& mesh) {
+  ClusterShapes out;
+  Vector<u32> order, parent;
+  Vector<f64> spreads[2];  // 0: the finest level's, 1: every level's
+  Vector<u32> pieces[2];
+  ClusterShape* sets[2] = {&out.finest, &out.all};
+  const u32 count = std::min(mesh.mesh.clusters.size(), mesh.lod.size());
+  for (u32 c = 0; c < count; ++c) {
+    if (lod_caster_only(mesh.lod[c])) continue;
+    const ShapeOfCluster shape = shape_of_cluster(mesh.mesh, mesh.mesh.clusters[c], order, parent);
+    for (u32 s = mesh.lod[c].level == 0 ? 0u : 1u; s < 2; ++s) {
+      ++sets[s]->clusters;
+      if (!shape.finite) {
+        ++sets[s]->degenerate;
+        continue;
+      }
+      if (shape.pieces > 1) ++sets[s]->many_pieces;
+      pieces[s].push_back(shape.pieces);
+      if (shape.spread < 0.0)
+        ++sets[s]->degenerate;
+      else
+        spreads[s].push_back(shape.spread);
+    }
+  }
+  for (u32 s = 0; s < 2; ++s) {
+    order_figures(spreads[s], sets[s]->spread_median, sets[s]->spread_p95, sets[s]->spread_worst);
+    order_figures(pieces[s], sets[s]->pieces_median, sets[s]->pieces_p95, sets[s]->pieces_worst);
+  }
+  return out;
+}
 
 bool measure_lod_cover(const ClusterLodMesh& mesh, std::span<const u32> cut, LodCutCover& out,
                        std::string* error) {

@@ -88,9 +88,11 @@ TEST_CASE("engine-content matgen builds a pack every host reads, and builds a se
   // The bed's recipe tile (2 m since G153, matgen.md "Repetition") reaches the pack's role.
   CHECK(bed->tile_m == doctest::Approx(2.0f));
   CHECK_FALSE(bed->stochastic);
-  CHECK(io::exists(bed->base_color));
-  CHECK(io::exists(bed->normal));
-  CHECK(io::exists(bed->roughness));
+  for (const std::string* map : {&bed->base_color, &bed->normal, &bed->roughness}) {
+    CAPTURE(*map);
+    CHECK(materials::is_pack_image(*map));  // named from the pack's root, never its place (G360)
+    CHECK(io::exists(materials::image_file(*map, "", read->root)));
+  }
   const materials::MaterialSet* granite = materials::find_role(read, "rock/granite");
   REQUIRE(granite != nullptr);
   CHECK(granite->stochastic);  // a rock set is laid over faces many times its repeat (R131)

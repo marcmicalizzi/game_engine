@@ -70,6 +70,30 @@ JsonValue page_summary(const geometry::ClusterPages& pages) {
   return out;
 }
 
+JsonValue cluster_shape_json(const geometry::ClusterShapes& shapes) {
+  const auto set_json = [](const geometry::ClusterShape& shape) {
+    JsonValue spread = JsonValue::object();
+    spread.set("median", JsonValue(shape.spread_median));
+    spread.set("p95", JsonValue(shape.spread_p95));
+    spread.set("worst", JsonValue(shape.spread_worst));
+    JsonValue pieces = JsonValue::object();
+    pieces.set("median", JsonValue(shape.pieces_median));
+    pieces.set("p95", JsonValue(shape.pieces_p95));
+    pieces.set("worst", JsonValue(shape.pieces_worst));
+    JsonValue set = JsonValue::object();
+    set.set("clusters", JsonValue(shape.clusters));
+    set.set("degenerate", JsonValue(shape.degenerate));
+    set.set("many_pieces", JsonValue(shape.many_pieces));
+    set.set("spread", std::move(spread));
+    set.set("pieces", std::move(pieces));
+    return set;
+  };
+  JsonValue out = JsonValue::object();
+  out.set("level_0", set_json(shapes.finest));
+  out.set("all_levels", set_json(shapes.all));
+  return out;
+}
+
 namespace {
 
 // printf into a string: the tables below are report output, formatted exactly as engine-content
@@ -645,6 +669,15 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
   quantization.set("step", JsonValue(mesh.quant_scale));
   quantization.set("origin", std::move(origin));
 
+  // The coarser levels' vertices outside the finest level's box, which stretch that grid (G355;
+  // geometry.md, "A grown island stays inside its source"). `build` prints the same two keys, each
+  // primitive against its own box; here the box is the whole mesh's. What `build` says beside them,
+  // the area that box cost, no container records.
+  const geometry::LodReach reach = geometry::measure_lod_reach(data.mesh);
+  JsonValue loose_islands = JsonValue::object();
+  loose_islands.set("outside", JsonValue(reach.vertices));
+  loose_islands.set("outside_farthest_m", JsonValue(reach.farthest));
+
   // Vertex duplication: the cluster-ordered vertices against the source vertices they came from.
   // The denominator is the number of distinct `vertex_source` entries, not the container's
   // `source_vertex_count`, because for a mesh merged from several primitives the latter counts the
@@ -740,6 +773,8 @@ bool container_stats(const std::string& path, JsonValue& out_summary, std::strin
   summary.set("vertex_duplication", JsonValue(duplication));
   summary.set("bytes", std::move(bytes));
   summary.set("quantization", std::move(quantization));
+  summary.set("loose_islands", std::move(loose_islands));
+  summary.set("cluster_shape", cluster_shape_json(geometry::measure_cluster_shapes(data.mesh)));
   summary.set("materials", JsonValue(data.materials.size()));
   // The images, slot by slot: a container is only drawable on its own when every image either
   // names a file or carries its bytes, so the per-image line says which it is and what it costs.

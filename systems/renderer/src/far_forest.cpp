@@ -656,10 +656,9 @@ void make_source(const TileJob& job, std::span<const SourceMesh> sources, Source
       assets::ImageRef carried;
       carried.name = ref.name;
       carried.mime_type = ref.mime_type;
-      // A path is relative to its own mesh's directory, which the composite does not have.
-      carried.uri = ref.uri.empty() || source.image_dir.empty() || io::is_absolute_path(ref.uri)
-                        ? ref.uri
-                        : io::join_path(source.image_dir, ref.uri);
+      // A path is relative to its own mesh's directory or its pack's root, which the composite, a
+      // mesh of this load alone and never written, does not have.
+      carried.uri = source_image_file(source, ref);
       if (!records || source.texture_ddc.empty()) carried.bytes = ref.bytes;
       *image = static_cast<i32>(out.data.images.size());
       out.data.images.push_back(std::move(carried));

@@ -97,6 +97,15 @@ const char* k_usage =
     "      --no-morph            drop the source's morph targets (what does the stream cost?)\n"
     "      --no-loose-islands    build the levels as before the loose-island rule (the 'before'\n"
     "                            of a pair; the summary's loose_islands says what the rule did)\n"
+    "      --part-borders        hold the borders a material shares with another at every level,\n"
+    "                            so a mesh of several materials stays closed (off by default: it\n"
+    "                            can raise coarsest_triangles; part_borders says what is held)\n"
+    "      --bound-closed-parts  hold each closed loose part (a box, a stone) inside its group's\n"
+    "                            box where the loose-island rule grows it (off by default; no\n"
+    "                            effect on open parts; loose_islands then counts closed_parts)\n"
+    "      --no-hold-borders     ignore the nodes whose extras.hold_borders asks that their open\n"
+    "                            borders be held (the 'before' of a pair; the summary's\n"
+    "                            held_borders says what is held)\n"
     "      --generator-loose-islands  a measurement: build a generated mesh's decimated levels\n"
     "                            with the rule, which no generator takes yet\n"
     "      --uv-seams <rule>     what a LOD collapse may do at a UV atlas island edge:\n"
@@ -181,6 +190,8 @@ const char* k_usage =
     "                                          parts, or a town's 150 placed 5,010 times, their\n"
     "                                          build-all manifest and a scene placing them\n"
     "                                          (tools/static-town.ps1 measures it)\n"
+    "  piece-kit <directory>                   a building of 672 small pieces as scenes over\n"
+    "                                          the same triangles, placed and merged\n"
     "  alpha-merge <color> <alpha> <out.png>   a base colour and a separate opacity map as\n"
     "                                          one RGBA PNG (bought foliage's mask)\n"
     "  terrain <scene.json> --tile <x,z> [--time <s>]   one tile of the scene's dune field at a\n"
@@ -564,8 +575,51 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
+    // Counted in every import, the rule on or off (geometry.md, "A group simplified to nothing").
+    loose.set("emptied", JsonValue(a.emptied));
+    // The levels' vertices outside their primitive's own box, and the farthest of them
+    // (geometry.md, "A grown island stays inside its source"); `stats` prints the two for a whole
+    // container.
+    loose.set("outside", JsonValue(a.vertices_outside));
+    loose.set("outside_farthest_m", JsonValue(a.farthest_outside));
+    // And what that box left no room for, which only the build knows: the pairs it did not make,
+    // the parts given less than their area, and the area those are short of.
+    loose.set("pairs_left", JsonValue(a.pairs_left));
+    loose.set("cut_short", JsonValue(a.cut_short));
+    loose.set("area_lost_m2", JsonValue(a.area_lost));
+    // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
+    // or the other, and a build that was not asked has not looked, nor added up any moves.
+    if (a.closed_parts + a.open_parts != 0) {
+      loose.set("closed_parts", JsonValue(a.closed_parts));
+      loose.set("open_parts", JsonValue(a.open_parts));
+      loose.set("closed_grown", JsonValue(a.closed_grown));
+      loose.set("closed_left", JsonValue(a.closed_left));
+      loose.set("open_short", JsonValue(a.open_short));
+    }
     summary.set("loose_islands", std::move(loose));
   }
+  // How tightly the clusters hold their triangles, as `stats` says it of the container
+  // (geometry.md, "What a cluster holds").
+  summary.set("cluster_shape", content_build::cluster_shape_json(result.cluster_shapes));
+  // The borders its parts share, where they are held, and the triangles no cut goes under, which
+  // holding them can raise (geometry.md, "Part borders: locked where two parts meet").
+  {
+    JsonValue borders = JsonValue::object();
+    borders.set("positions", JsonValue(result.part_borders.positions));
+    borders.set("vertices", JsonValue(result.part_borders.vertices));
+    summary.set("part_borders", std::move(borders));
+  }
+  // The open borders a node of the file asked to have held, and the nodes whose word was neither
+  // true nor false (geometry.md, "A module's open borders, held when its file asks").
+  {
+    JsonValue held = JsonValue::object();
+    held.set("parts", JsonValue(result.held_borders.parts));
+    held.set("edges", JsonValue(result.held_borders.edges));
+    held.set("vertices", JsonValue(result.held_borders.vertices));
+    held.set("ignored", JsonValue(result.hold_borders_ignored));
+    summary.set("held_borders", std::move(held));
+  }
+  summary.set("coarsest_triangles", JsonValue(result.coarsest_triangles));
   summary.set("vertices", JsonValue(result.vertices));
   summary.set("pages", JsonValue(result.pages));
   summary.set("page_bytes", JsonValue(result.page_bytes));
@@ -675,6 +729,12 @@ int build_command(int argc, char** argv) {
       options.mesh.morph = false;
     } else if (a == "--no-loose-islands") {
       options.mesh.loose_islands = false;
+    } else if (a == "--part-borders") {
+      options.mesh.part_borders = true;
+    } else if (a == "--bound-closed-parts") {
+      options.mesh.bound_closed_parts = true;
+    } else if (a == "--no-hold-borders") {
+      options.mesh.hold_borders = false;
     } else if (a == "--generator-loose-islands") {
       options.mesh.generator_loose_islands = true;
     } else if (a == "--cache") {
@@ -826,7 +886,8 @@ int build_all(const BuildAllCommandOptions& options) {
       const MeshTask& task = tasks[m];
       const Vector<TextureSource>* list = &task.result.texture_sources;
       if (task.state == TaskState::Skipped) {
-        texture_sources_of_container(task.result.path, task.entry->source, from_containers[m]);
+        texture_sources_of_container(task.result.path, task.entry->source,
+                                     task.entry->options.materials, from_containers[m]);
         list = &from_containers[m];
       } else if (task.state != TaskState::Built) {
         continue;
@@ -1313,10 +1374,12 @@ JsonValue texture_records_json(const geometry::ClusterFileData& data) {
 // counted), and the density its level 0 puts on the mesh: `texels_per_m` along the least stretched
 // direction with all but 1% of the surface at least that dense (`texture::ImageDensity`), times
 // the image's shorter side, at scale 1. An image whose file cannot be read reports no size, nor
-// does any but a carried one with `image_files` false, which opens none. Beside them the least
-// density over every triangle of every level (`texture::least_cluster_density`, what the texture
-// bound holds a texture by; W445), and how many images it is 0 for: whole at every distance under
-// that bound.
+// does any but a carried one with `image_files` false, which opens none. A material pack's that is
+// not in the pack this program looks in, the repository's, is said to be `unresolved` by the name
+// it was looked for under, and `unresolved_pack_images` counts them, so a `texture_bytes` short of
+// them says so (G360). Beside them the least density over every triangle of every level
+// (`texture::least_cluster_density`, what the texture bound holds a texture by; W445), and how many
+// images it is 0 for: whole at every distance under that bound.
 JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes,
                     bool image_files) {
   JsonValue cost = JsonValue::object();
@@ -1333,7 +1396,10 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
                                  {data.materials.data(), data.materials.size()},
                                  {data.material_sampling.data(), data.material_sampling.size()},
                                  static_cast<u32>(data.image_paths.size()), least);
-  const std::string_view dir = io::parent_path(data.source_path);
+  const materials::Pack* pack = pack_of_container(data, platform::executable_directory());
+  u32 unresolved = 0;
+  for (u32 i = 0; i < data.image_paths.size(); ++i)
+    unresolved += unresolved_pack_image(data, i, pack) ? 1u : 0u;
   JsonValue rows = JsonValue::array();
   u64 texture_bytes = 0;
   u32 at_zero = 0;
@@ -1350,15 +1416,14 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
     row.set("uv_per_m_mean", JsonValue(density[i].uv_per_m_mean));
     row.set("uv_per_m_least", JsonValue(least[i]));
     at_zero += least[i] > 0.0 ? 0u : 1u;
-    // The bytes: carried in the container, or the file beside the source.
+    // The bytes: carried in the container, or the file beside the source or in the pack.
     std::string file;
     std::span<const u8> bytes;
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       bytes = {data.images[i].bytes.data(), data.images[i].bytes.size()};
-    } else if (image_files && i < data.image_paths.size() && !data.image_paths[i].empty()) {
-      const std::string path = io::is_absolute_path(data.image_paths[i]) || dir.empty()
-                                   ? data.image_paths[i]
-                                   : io::join_path(dir, data.image_paths[i]);
+    } else if (const std::string path =
+                   image_files ? container_image_file(data, i, pack) : std::string();
+               !path.empty()) {
       if (io::read_file(path, file) == io::Status::Ok)
         bytes = {reinterpret_cast<const u8*>(file.data()), file.size()};
     }
@@ -1380,10 +1445,13 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
       row.set("built_bytes", JsonValue(chain));
       row.set("texels_per_m", JsonValue(density[i].uv_per_m * static_cast<f64>(shorter)));
       row.set("texels_per_m_mean", JsonValue(density[i].uv_per_m_mean * static_cast<f64>(shorter)));
+    } else if (unresolved_pack_image(data, i, pack)) {
+      row.set("unresolved", JsonValue(data.image_paths[i]));
     }
     rows.push_back(std::move(row));
   }
   cost.set("texture_bytes", JsonValue(texture_bytes));
+  cost.set("unresolved_pack_images", JsonValue(unresolved));
   cost.set("images", std::move(rows));
   cost.set("images_at_zero_density", JsonValue(at_zero));
   return cost;
@@ -1815,11 +1883,11 @@ bool take_tunable_flags(int& argc, char** argv, std::string& overrides) {
 namespace engine::content {
 
 JsonValue generated_textures(const geometry::ClusterFileData& data, const std::string& source,
-                             const std::string& ddc, u32& failures) {
+                             const materials::Pack* pack, const std::string& ddc, u32& failures) {
   failures = 0;
   if (ddc.empty()) return textures_json(Vector<TextureResult>{}, ~u32{0}, false, true);
   Vector<TextureSource> sources;
-  collect_texture_sources(data, io::parent_path(source), sources);
+  collect_texture_sources(data, io::parent_path(source), pack, sources);
   Vector<const TextureSource*> pointers;
   for (const TextureSource& s : sources)
     pointers.push_back(&s);
@@ -1867,6 +1935,7 @@ int main(int argc, char** argv) {
   if (command == "ruins-block-kit") return content::ruins_block_kit_command(argc, argv);
   if (command == "static-kit") return content::static_kit_command(argc, argv);
   if (command == "town-kit") return content::town_kit_command(argc, argv);
+  if (command == "piece-kit") return content::piece_kit_command(argc, argv);
   if (command == "alpha-merge") return content::alpha_merge_command(argc, argv);
   if (command == "terrain") return content::terrain_command(argc, argv);
   if (command == "terrain-synth" || command == "terrain-tiles" || command == "terrain-masks" ||

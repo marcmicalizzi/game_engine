@@ -24,7 +24,10 @@ std::string_view mesh_generator_of(std::string_view path) noexcept {
 
 u64 generated_mesh_build_key(u64 source_hash, const MeshGeneratorInputs& inputs,
                              const geometry::ClusterLodOptions& lod, u32 page_bytes) noexcept {
-  const u64 key = geometry::cluster_cache_key(source_hash, lod, false, page_bytes);
+  // An import's question, which no generator reads: the same bytes, so the same key (G346).
+  geometry::ClusterLodOptions read = lod;
+  read.part_borders = false;
+  const u64 key = geometry::cluster_cache_key(source_hash, read, false, page_bytes);
   const u64 pack = materials::pack_key(inputs.materials);
   return pack == 0 ? key : hash_combine(key, pack);
 }

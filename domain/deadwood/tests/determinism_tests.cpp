@@ -27,8 +27,10 @@ TEST_CASE("deadwood: complete container bytes agree across toolchains") {
   // source key carries, move both by that alone; they were 0x2bc69b39495bdb36 and
   // 0xa11d29e8e8356046. R202's second step: the bakes' convention left the tree's shape key the
   // remain's source key carries (`k_deadwood_version` 4 had already moved both); they were
-  // 0xe2e1fe4a15ec05b8 and 0x6befabef27a83dd0.
-  const u64 goldens[] = {0x7db4189afc5a1164ull, 0x69a1f4ddfbc0a24eull};
+  // 0xe2e1fe4a15ec05b8 and 0x6befabef27a83dd0. G353 (2026-12-28, MSVC first):
+  // `k_cluster_cache_version` 17 moves both by the build key alone; they were 0x7db4189afc5a1164
+  // and 0x69a1f4ddfbc0a24e.
+  const u64 goldens[] = {0xecb8b7bd094360a0ull, 0x721b53bcb8dac4feull};
   for (u32 i = 0; i < 2; ++i) {
     deadwood::DeadwoodFile p;
     p.tree.species = i == 0 ? "oak" : "spruce";

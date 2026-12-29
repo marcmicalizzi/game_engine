@@ -43,6 +43,10 @@
 #include <string>
 #include <string_view>
 
+namespace engine::materials {
+struct Pack;
+}
+
 namespace engine::content {
 
 // `--help` or `-h`: a command that takes it prints its usage on stdout and exits 0.
@@ -79,6 +83,9 @@ int static_kit_command(int argc, char** argv);
 // them, for the import path's cost (town_kit_commands.cpp; docs/experiments/static-town.md; W433).
 // Present in every configuration.
 int town_kit_command(int argc, char** argv);
+// One building of small pieces as five scenes over the same triangles, placed and merged
+// (static_kit_commands.cpp; roadmap R546). Present in every configuration.
+int piece_kit_command(int argc, char** argv);
 
 // engine-content alpha-merge: a base colour and a separate opacity map made one RGBA PNG, for
 // bought foliage whose glTF ships its mask outside the material (alpha_merge_commands.cpp;
@@ -150,9 +157,10 @@ int morphs_command(int argc, char** argv);
 
 // The texture step `build --cache` runs, for a generated mesh's container (flora, rocks): every
 // image its records name built into `<ddc>/textures/<key>.tex`, or found there, with the paths
-// resolved beside `source` (the recipe). The step's object for the command's summary; `ddc` empty
-// is the object that says it did not run. `failures` counts the images that failed to build.
+// resolved beside `source` (the recipe), or in `pack`, the one the mesh was built with. The step's
+// object for the command's summary; `ddc` empty is the object that says it did not run. `failures`
+// counts the images that failed to build.
 JsonValue generated_textures(const geometry::ClusterFileData& data, const std::string& source,
-                             const std::string& ddc, u32& failures);
+                             const materials::Pack* pack, const std::string& ddc, u32& failures);
 
 }  // namespace engine::content

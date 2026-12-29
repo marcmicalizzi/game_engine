@@ -1092,6 +1092,7 @@ struct SourceMesh {
   // container named outright, or a generated one, owns all of its. `~0u`: all of them.
   u32 file_materials = ~0u;
   std::string image_dir;  // what the relative image paths are relative to
+  std::string pack_root;  // where its pack's images stand on this host (G360); empty for none
   std::string path;       // the mesh as the scene named it (a form: its source's); for sentences
   // R263: whether its recipe was handed (`MeshRecipe`, by its path or its end), and `hash_bytes`
   // over the bytes of one handed by its exact path under a derived-data root, or 0.
@@ -1195,6 +1196,11 @@ struct SourceMesh {
 // is a file's resident sections.
 std::span<const u8> source_image_bytes(const SourceMesh& mesh, u32 image, Vector<u8>& storage,
                                        std::string* error = nullptr);
+
+// **The file an image of the mesh named by path is** (G360; materials.md, "A pack's image is named
+// from its root"): a pack's under the material root this load reads, any other beside its source.
+// Every reader of `data.images[i].uri` that wants the file asks here. Empty for an image with none.
+std::string source_image_file(const SourceMesh& mesh, const assets::ImageRef& image);
 
 // What `load_scene` read and did to have the scene's meshes and their textures (renderer.md, "What
 // the load reads"; roadmap W75): the numbers a test holds a cooked load to — no source image read —

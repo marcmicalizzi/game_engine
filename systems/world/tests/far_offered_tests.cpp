@@ -3,8 +3,11 @@
 // costs fewer pairs than the DAG's cut. An imported boulder field with no generator behind it: a
 // 16 m sheet strewn with 300 four-centimetre stones, which a DAG cannot remove and a far form
 // leaves out. Uses `ring_forms_tests.cpp`'s placement generator "ring-forms-field".
+#include <core/hash/hash.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/geometry/far_form.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/far_tile.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/scene.h>
 
@@ -170,4 +173,66 @@ TEST_CASE("far offered: a resident mesh's offered levels are kept in the derived
   REQUIRE(second.size() == first.size());
   for (u32 k = 0; k < first.size(); ++k)
     CHECK(second[k] == first[k]);
+}
+
+TEST_CASE("far offered: a load that bounds closed parts has entries of its own") {
+  // G351: the second of the two caches `far_lod_key` keys (`far_tile_tests.cpp` holds the far
+  // tile's and the function). The offered levels of a load that does not ask for the bound keep the
+  // names they had, computed here as they were made before the word, and a load that asks writes
+  // others beside them, of the same function.
+  const test::TempDir tmp("world_far_offered_bound");
+  REQUIRE(tmp.ok());
+  std::string error;
+  const std::string field = tmp.file("field.clusters");
+  geometry::ClusterFileData data = strewn_sheet();
+  data.source_hash = 0x5eed0351u;
+  data.build_key = 0xb0170351u;
+  REQUIRE_MESSAGE(geometry::write_cluster_file(field, data, &error), error);
+  // What `offer_far_forms` calls the identity of a container named outright.
+  const u64 identity = hash_combine(data.source_hash, data.build_key);
+  const std::string text = std::string(R"({"format":"engine.scene.v1","name":"far-offered",)") +
+                           R"("placements":[{"generator":"ring-forms-field","params":{"path":")" +
+                           slashes(field) +
+                           R"("}}],"world":{"tile_size":8,"rings":[{"radius":1.5},)"
+                           R"({"radius":15},{"radius":30}]},)" +
+                           R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0}})";
+  REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
+  const std::string ddc = tmp.file("ddc");
+  // Its levels' entries from the key they start with, and `far_offered.cpp`'s own tag.
+  const auto entries = [&](u64 lod_key) {
+    constexpr u64 k_tag = 0x6f66666572656431ull;
+    const u64 base = hash_combine(
+        lod_key, hash_combine(hash_combine(geometry::k_far_form_version,
+                                           renderer::k_far_tile_build_version),
+                              k_tag));
+    u32 found = 0;
+    for (u32 l = 0; l < geometry::k_far_form_levels; ++l)
+      found += io::exists(geometry::cluster_cache_path(ddc, hash_combine(base, l))) ? 1u : 0u;
+    return found;
+  };
+  const auto load = [&](bool bound) {
+    renderer::SceneDesc desc;
+    REQUIRE_MESSAGE(renderer::read_scene_file(tmp.file("scene.json"), desc, error), error);
+    desc.cache = true;
+    desc.ddc = ddc;
+    desc.lod.bound_closed_parts = bound;
+    renderer::SceneData scene;
+    REQUIRE_MESSAGE(renderer::load_scene(desc, scene, error), error);
+    u32 offered = 0;
+    for (const renderer::SceneMeshInfo& info : scene.mesh_info)
+      offered += info.name.find("(far form") != std::string::npos ? 1u : 0u;
+    return offered;
+  };
+  const geometry::ClusterLodOptions plain = renderer::SceneDesc{}.lod;
+  geometry::ClusterLodOptions bounded = plain;
+  bounded.bound_closed_parts = true;
+  const u64 plain_key = geometry::cluster_cache_key(identity, plain, false, 0);
+  const u64 bounded_key = renderer::far_lod_key(identity, bounded);
+  const u32 offered = load(false);
+  REQUIRE(offered >= 1u);
+  CHECK(entries(plain_key) == offered);  // the names they had
+  CHECK(entries(bounded_key) == 0u);
+  CHECK(load(true) == offered);
+  CHECK(entries(bounded_key) == offered);
+  CHECK(entries(plain_key) == offered);
 }

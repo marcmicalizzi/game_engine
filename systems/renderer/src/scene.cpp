@@ -323,8 +323,7 @@ void prepare_scene_textures(const SceneDesc& desc, Vector<SourceMesh>& sources,
       } else if (!image.uri.empty()) {
         if (image_hash != nullptr && m < image_hash->size() && i < (*image_hash)[m].size())
           ref.class_hash = (*image_hash)[m][i];
-        std::string path = io::normalize_path(
-            mesh.image_dir.empty() ? image.uri : io::join_path(mesh.image_dir, image.uri));
+        std::string path = io::normalize_path(source_image_file(mesh, image));
         const u64 path_hash = hash_bytes(path.data(), path.size());
         const u32* found = file_of.find_value(path_hash);
         if (found != nullptr && files[*found].path == path) {
@@ -730,6 +729,10 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
   for (u32 i = 0; i < container_data.image_paths.size(); ++i) {
     assets::ImageRef image;
     image.uri = container_data.image_paths[i];
+    // A pack's image is looked for in the pack this load reads, wherever the container was built
+    // (G360): the pack is looked up only for a container that names one.
+    if (out.pack_root.empty() && materials::is_pack_image(image.uri))
+      out.pack_root = std::string(materials::root_of(materials::pack_at(desc.materials)));
     if (i < container_data.images.size()) {
       image.mime_type = std::move(container_data.images[i].mime_type);
       image.bytes = std::move(container_data.images[i].bytes);
@@ -851,9 +854,12 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
   out.source_hash = hash;
   // The grid is a heightfield over the ground plane, so its levels are built never to fold over it
   // (geometry.md, "Heightfield levels never fold"); `up` is part of the cache key, so an entry
-  // built before the guard is never read for it.
+  // built before the guard is never read for it. `part_borders` is an import's question, which no
+  // builder of a grid reads: the same bytes, so the same key (G346), as
+  // `assets::generated_mesh_build_key` leaves it out of a generated mesh's.
   geometry::ClusterLodOptions lod_options = desc.lod;
   lod_options.up = Vec3{0.0f, 1.0f, 0.0f};
+  lod_options.part_borders = false;
   std::string cache_path;
   u64 key = 0;
   if (desc.cache) {
@@ -1118,7 +1124,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   std::string cache_path;
   u64 source_hash = 0;  // what a cache entry written below records it was built from (T78)
   u64 cache_key = 0;
-  // An import's levels: the loose-island rule always, one level where the placement asks (W226).
+  // An import's levels: the loose-island rule always, the borders its parts share held (G346) and
+  // its closed parts bounded (G351) where `desc.lod` asks, one level where the placement asks
+  // (W226).
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
@@ -1143,8 +1151,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     if (desc.cache) {
       // The page target is part of the key, so this has to be the one the build below uses —
       // and the one engine-content uses by default, or the two apps would stop sharing entries.
-      // An import's levels are built with the loose-island rule, here and in engine-content alike
-      // (`geometry::imported_lod_options`), and the key says so.
+      // An import's levels are built with the same rules here and in engine-content
+      // (`geometry::imported_lod_options`), and the key says which.
       cache_key = geometry::cluster_cache_key(source_hash, import_options, true,
                                               geometry::ClusterPagesOptions{}.page_bytes);
       // A classified source's entry is its own (C62's rule, C64 at the load): the class by name,
@@ -1256,6 +1264,26 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   // errors for an imported alpha-tested part").
   Vector<f32> mask_covers;
   content_build::measure_mask_covers(out.data, out.image_dir, mask_covers);
+  // The borders two primitives share, held at every level where that is asked: the same two calls
+  // `engine-content build` makes, for the same reason (geometry.md, "Part borders: locked where two
+  // parts meet").
+  Vector<u8> locked;
+  geometry::PartBorderStats part_borders;
+  if (import_options.part_borders) assets::part_border_locks(out.data, locked, part_borders);
+  if (part_borders.positions != 0) {
+    ENGINE_LOG_INFO(log_renderer, "part borders locked", log::field("path", path),
+                    log::field("positions", part_borders.positions),
+                    log::field("vertices", part_borders.vertices));
+  }
+  // And the open borders the file asked to have held (G348), as the content build does.
+  geometry::OpenBorderStats held_borders;
+  assets::open_border_locks(out.data, locked, held_borders);
+  if (held_borders.parts != 0) {
+    ENGINE_LOG_INFO(log_renderer, "open borders held", log::field("path", path),
+                    log::field("parts", held_borders.parts),
+                    log::field("edges", held_borders.edges),
+                    log::field("vertices", held_borders.vertices));
+  }
   Vector<geometry::ClusterLodMesh> parts;
   Vector<u32> part_primitive;  // the primitive each built part is, for the named parts (G225)
   for (const assets::Primitive& primitive : out.data.primitives) {
@@ -1267,8 +1295,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     part_options.mask_cover =
         mask_covers[static_cast<u32>(&primitive - out.data.primitives.data())];
     geometry::ClusterLodMesh part;
-    if (!geometry::build_cluster_lod(out.data.positions, range, part_options, part, &error,
-                                     attribute_source)) {
+    if (!geometry::build_cluster_lod(
+            out.data.positions, range, part_options, part, &error,
+            assets::part_attribute_source(out.data, primitive, attribute_source, locked))) {
       return false;
     }
     parts.push_back(std::move(part));

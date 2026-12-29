@@ -98,14 +98,15 @@ bool offer_far_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
     }
     // **Kept in the derived-data cache** (renderer.md, "What path 1 costs a load"): each offered
     // level's DAG and part map, with the far form it came from, under a key over the mesh's source
-    // identity, the load's LOD options and the versions of what makes them. A mesh with no source
-    // identity (a generator's container named outright) is baked every load.
+    // identity, the load's LOD options, the bound the mesh was built with among them
+    // (`far_lod_key`), and the versions of what makes them. A mesh with no source identity (a
+    // generator's container named outright) is baked every load.
     const u64 identity = cache ? source_identity(sources[m]) : 0;
     const bool keyed = identity != 0;
     const u64 base =
         keyed
             ? hash_combine(
-                  geometry::cluster_cache_key(identity, resolved.lod, false, 0),
+                  far_lod_key(identity, resolved.lod),
                   hash_combine(hash_combine(geometry::k_far_form_version, k_far_tile_build_version),
                                k_offered_cache_tag))
             : 0;

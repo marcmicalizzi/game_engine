@@ -177,12 +177,12 @@ TEST_CASE("shared atlases: two trees of a class embed the same images") {
     // And so do their containers, whose texture records are the keys a load uploads by.
     geometry::ClusterFileData file_a, file_b;
     flora::TreeReport report_a, report_b;
-    REQUIRE_MESSAGE(flora::build_flora_container(first, {}, 0, file_a, nullptr, error, nullptr,
-                                                 &report_a),
-                    error);
-    REQUIRE_MESSAGE(flora::build_flora_container(second, {}, 0, file_b, nullptr, error, nullptr,
-                                                 &report_b),
-                    error);
+    REQUIRE_MESSAGE(
+        flora::build_flora_container(first, {}, 0, file_a, nullptr, error, nullptr, &report_a),
+        error);
+    REQUIRE_MESSAGE(
+        flora::build_flora_container(second, {}, 0, file_b, nullptr, error, nullptr, &report_b),
+        error);
     CHECK(report_a.shared_levels > 0);
     CHECK(report_a.crown_length_class == report_b.crown_length_class);
     REQUIRE(file_a.textures.size() == file_a.images.size());
@@ -278,8 +278,7 @@ TEST_CASE("shared atlases: a crown the class does not stand for keeps its own") 
   // Nineteen leaves in twenty gone: the class's cards would draw the crown it had.
   u32 leaf = 0;
   for (u32 i = t.levels.leaf_first_index; i + 2 < t.levels.leaf_index_end; i += 3)
-    if (leaf++ % 20u != 0u)
-      t.mesh.indices[i + 1] = t.mesh.indices[i + 2] = t.mesh.indices[i];
+    if (leaf++ % 20u != 0u) t.mesh.indices[i + 1] = t.mesh.indices[i + 2] = t.mesh.indices[i];
   const Vector<Vec3> positions = t.mesh.positions;
   const f32 error_before = t.levels.levels.back().error;
   Vector<flora::SharedLevel> shared;
@@ -339,7 +338,9 @@ TEST_CASE("shared atlases: a recipe that does not ask builds and keys as it did"
   // The whole container, key and bytes, as it was before sharing existed: `cluster_file_hash` of
   // this recipe's container and its source hash, both read from a build of the tree G230 joined,
   // without G230 (MSVC, 2026-12-23). A change that means to move a tree's bytes takes them again.
-  constexpr u64 k_container_before = 738705759500730258ull;
+  // G353 (2026-12-28): `k_cluster_cache_version` 17 moved the container by its build key alone; it
+  // was 738705759500730258 at 16.
+  constexpr u64 k_container_before = 11441523732126947109ull;
   constexpr u64 k_source_before = 2325071618233816474ull;
   CHECK(geometry::cluster_file_hash(data) == k_container_before);
   CHECK(data.source_hash == k_source_before);

@@ -7,6 +7,7 @@
 #include <core/hash/hash.h>
 #include <core/log/log.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/materials/materials.h>
 #include <domain/texture/texture_build.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/scene.h>
@@ -71,6 +72,11 @@ ImageBytesReleased release_built_image_bytes(Vector<SourceMesh>& sources) {
                   log::field("images", out.images), log::field("bytes", out.bytes),
                   log::field("textures_probed", static_cast<u32>(exists.size())));
   return out;
+}
+
+std::string source_image_file(const SourceMesh& mesh, const assets::ImageRef& image) {
+  if (image.uri.empty()) return std::string();
+  return materials::image_file(image.uri, mesh.image_dir, mesh.pack_root);
 }
 
 std::span<const u8> source_image_bytes(const SourceMesh& mesh, u32 image, Vector<u8>& storage,

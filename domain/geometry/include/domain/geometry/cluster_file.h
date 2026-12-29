@@ -756,7 +756,9 @@ struct ClusterImage {
 
 // Everything one file holds. `cluster_material` is empty or one entry per cluster; the image
 // paths are as the source named them (relative to the source file), and an image the source
-// embedded has an empty path and its bytes in `images` instead.
+// embedded has an empty path and its bytes in `images` instead. One of a material pack is
+// `pack:<path>`, under whatever folder the reading host's pack is in and never beside the source
+// (`materials::image_file`).
 //
 // `images` is empty or parallel to `image_paths`: entry *i* carries image *i*'s encoded bytes
 // when the source embedded them, and is empty when the image is the file `image_paths[i]` names.
@@ -1084,7 +1086,27 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 //    stating KHR_materials_ior or KHR_materials_specular takes a tag in its source hash
 //    (`assets::source_mesh_hash`, "KHRSPEC1"), so its entry from before, which has no records and
 //    would draw every dielectric at 4 %, is rebuilt; every other file keeps its key.)
-inline constexpr u32 k_cluster_cache_version = 16;
+// (2026-12-25, G346: holding the borders an import's parts share moved no version, as T147 moved
+//    none. `ClusterLodOptions::part_borders` is in the key when it is on, and it is off unless it
+//    is asked for, so an import that does not ask keeps its key, its entry and its bytes.)
+// (2026-12-25, G348: nor did holding the open borders a file asks for. Such a file takes a tag in
+//    `assets::source_mesh_hash`, "G348HOLD", so its entry from before is rebuilt; every other
+//    file keeps its key and its bytes.)
+// (2026-12-27, G351: a closed part held to its group's box moved no version either.
+//    `ClusterLodOptions::bound_closed_parts` is in the key when it is on, beside the loose-island
+//    rule it bounds, and it is off unless it is asked for, so an import that does not ask keeps its
+//    key, its entry and its bytes.)
+// (2026-12-27, G355: a grown island kept inside its source's box moved no version. The rule's own
+//    constant in the key moved, from "loose02" to "loose03", so every mesh built with the rule,
+//    which is every import, is rebuilt once, to the same bytes where no part had left the box; a
+//    mesh built without it keeps its key.)
+// 17: a group whose simplification came back empty is kept, terminal (2026-12-27, G353; geometry.md
+//    "A group simplified to nothing"). An entry built at 16 from a mesh with such a group gives it a
+//    parent error and nothing above it, so past that error it is drawn by nothing, and never where
+//    it is alone on a page of a streamed mesh. Which meshes have one is known only by building
+//    them, so no tag in a source hash can name them. A mesh with none builds the same bytes as
+//    before and merely moves to a new cache path.
+inline constexpr u32 k_cluster_cache_version = 17;
 
 // The cache key: the source's content hash (`assets::source_mesh_hash`) mixed with the build
 // options and the version above. `page_bytes` is the streaming page target the container was

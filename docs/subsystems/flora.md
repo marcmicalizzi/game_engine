@@ -2642,9 +2642,10 @@ parameters** (the schema's JSON of the file, defaults filled in, compact and in 
 files that say the same thing are one key whatever their spacing, order or spelled-out defaults),
 mixed with the species and `k_flora_version` — under the LOD options, no weld, and the page target,
 and combined with the **material pack's key** when the build was given a pack with roles
-(`assets::generated_mesh_build_key`): a palm drawn with a pack's defaults and one drawn flat are two
-entries, and a build with no pack keys exactly as before packs existed. The source hash stays the
-file's alone, so a scene that names a palm by its hash still finds it.
+(`assets::generated_mesh_build_key`; the pack's manifest and never its place, G360): a palm drawn
+with a pack's defaults and one drawn flat are two entries, and a build with no pack keys exactly as
+before packs existed. The source hash stays the file's alone, so a scene that names a palm by its
+hash still finds it.
 
 `engine-content flora <params.flora.json> <out.clusters> | --cache [--ddc <dir>] [--force]
 [--materials <dir> | --no-materials]` is the command line over it ([apps](apps.md)): a named output,

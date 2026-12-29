@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G354",
+  "reason": "geometry.md takes the derivation of what the grid check allows past half a step, one rounding at a time, with what it comes to at three extents and what it was",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/geometry.md": 1961
+  }
+}

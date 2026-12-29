@@ -270,11 +270,19 @@ struct AttributeSource {
   std::span<const u32> vertex_ids;
   VertexIdSource vertex_id_source = VertexIdSource::none;
   // Optional per-vertex locks over the same source vertices: a non-zero entry is a vertex the LOD
-  // simplifier never moves (`meshopt_SimplifyVertex_Lock`, and every vertex at its position with
-  // it). For a mesh built in parts whose DAGs are merged (`merge_cluster_lod`): lock the vertices
-  // two parts share and the parts meet exactly at every level. Empty locks nothing, and costs
-  // nothing. Only `build_cluster_lod` reads it.
+  // simplifier never moves (`meshopt_SimplifyVertex_Lock`). **A caller marks every vertex at a
+  // position it means to hold**: a lock reaches the others there only from the first of them, by
+  // index, and on any other it is that vertex's alone. For a mesh built in parts whose DAGs are
+  // merged (`merge_cluster_lod`): lock every vertex at the positions two parts share and the parts
+  // meet exactly at every level (`lock_part_borders`, part_borders.h, finds them for an import).
+  // Empty locks nothing, and costs nothing. Only `build_cluster_lod` reads it.
   std::span<const u8> locked;
+  // The locks are an import's (`assets::part_attribute_source` sets it with them). A part that has
+  // a locked vertex then also keeps what its finished groups draw: a group the simplifier could not
+  // thin is drawn at every coarser level, and its neighbours may not move the border they share
+  // with it (geometry.md, "Part borders: locked where two parts meet"). A word of its own, because
+  // a generator that locks its borders keeps its bytes until it asks (G350).
+  bool locked_by_import = false;
   // Optional imported streams over the same source vertices (G2; `VertexExtra`): the author's
   // tangents (xyz, w the handedness; w = 0 for a vertex with none), a second UV set and a linear
   // RGBA colour. A stream is used only when it is parallel to the positions; when none of the
@@ -499,15 +507,17 @@ Vec3 dequantize_position(const ClusterMesh& mesh, u32 vertex) noexcept;
 // behind the triangle's plane, both with at least half of k_cone_margin to spare (when the cone is
 // not k_cone_none; a triangle thinner than one grid step has no normal and is skipped), a
 // quantized position stream that is present, padded to an even count, and within half a grid
-// step of every float position, — when the mesh is skinned — a binding stream parallel to
-// the vertices whose weights sum to 255 and whose joints are inside `skin_joint_count`, and —
-// when the mesh has morph channels — a per-cluster directory that covers every cluster exactly
-// once in ascending order, slices naming channels that exist in ascending order with no repeats,
-// delta runs that are contiguous and in slice order, local vertex indices inside their cluster,
-// and channel scales that are finite and not negative (a delta is an i16 and cannot itself be
-// infinite, so the scale is where a non-finite displacement would have to come from), and — when
-// the mesh carries ids — an id stream parallel to the vertices, a source that says where it came
-// from, and **one id per source vertex**: every copy of a `vertex_source` entry carries the same.
+// step of every float position but for the floats' own rounding on the way to the grid and back
+// (geometry.md, "What the grid check allows"), — when the mesh is skinned — a binding stream
+// parallel to the vertices whose weights sum to 255 and whose joints are inside
+// `skin_joint_count`, and — when the mesh has morph channels — a per-cluster directory that
+// covers every cluster exactly once in ascending order, slices naming channels that exist in
+// ascending order with no repeats, delta runs that are contiguous and in slice order, local vertex
+// indices inside their cluster, and channel scales that are finite and not negative (a delta is an
+// i16 and cannot itself be infinite, so the scale is where a non-finite displacement would have to
+// come from), and — when the mesh carries ids — an id stream parallel to the vertices, a source
+// that says where it came from, and **one id per source vertex**: every copy of a `vertex_source`
+// entry carries the same.
 bool validate_clusters(const ClusterMesh& mesh, std::span<const u32> source_indices,
                        const ClusterBuildOptions& options, std::string* error = nullptr);
 

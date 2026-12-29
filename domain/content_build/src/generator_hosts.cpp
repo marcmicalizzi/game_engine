@@ -4,6 +4,7 @@
 #include <domain/content_build/generator_hosts.h>
 #include <domain/content_build/image_identities.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
 
 #include <span>
@@ -24,7 +25,7 @@ bool load_hook(void* context, std::string_view path, assets::GeneratorHostMesh& 
 
 bool image_hook(void* context, std::string_view path, Vector<u8>& out, std::string& error) {
   const auto* hosts = static_cast<const GeneratorHosts*>(context);
-  const std::string native = hosts->resolve(path);
+  const std::string native = hosts->resolve_image(path);
   std::string bytes;
   if (ImageIdentities* identities = hosts->identities(); identities != nullptr) {
     u64 hash = 0;
@@ -47,7 +48,7 @@ bool image_hook(void* context, std::string_view path, Vector<u8>& out, std::stri
 // number either way, which is what keeps a baked tree's source hash the same whichever host asked.
 bool hash_hook(void* context, std::string_view path, u64& out, std::string& error) {
   const auto* hosts = static_cast<const GeneratorHosts*>(context);
-  const std::string native = hosts->resolve(path);
+  const std::string native = hosts->resolve_image(path);
   if (ImageIdentities* identities = hosts->identities(); identities != nullptr) {
     u64 size = 0;
     std::string why;
@@ -88,6 +89,10 @@ std::string GeneratorHosts::resolve(std::string_view path) const {
   if (io::is_absolute_path(path)) return std::string(path);
   const std::string_view dir = io::parent_path(dependant_);
   return dir.empty() ? std::string(path) : io::join_path(dir, path);
+}
+
+std::string GeneratorHosts::resolve_image(std::string_view path) const {
+  return materials::image_file(path, io::parent_path(dependant_), materials::root_of(pack_));
 }
 
 bool GeneratorHosts::identify(std::string_view path, u64& out, std::string& error) const {

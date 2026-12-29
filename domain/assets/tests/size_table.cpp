@@ -10,7 +10,10 @@ using namespace engine;
 
 // 16, not 12: a primitive now records which skin its node had, which is also what says whether
 // its vertices were left in bind space or flattened to world space.
-ENGINE_EXPECT_SIZE(16, 4, assets::Primitive);
+// 20, not 16: whether its node asked for its open borders to be held (G348). The four words before
+// it have no spare bit, -1 being an answer of the last two, and there is one record a draw range,
+// read at import alone.
+ENGINE_EXPECT_SIZE(20, 4, assets::Primitive);
 
 // 216 around the name, not 72: the occlusion strength and how each of the five slots samples its
 // image (a 5-byte sampler and a 20-byte transform, 28 bytes a slot with alignment) came with the

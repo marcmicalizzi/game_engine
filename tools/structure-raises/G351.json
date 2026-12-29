@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G351",
+  "reason": "geometry.md takes the rule for a closed part in the loose-island section: that an import asks for it, how a part is found closed, the box, the sum of its moves, what the box costs in area with and without it, what a mixed group changes and the counts; apps.md names the flag and the summary's counts; content_build.md's option is under its ceiling",
+  "date": "2026-12-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -5,
+    "page:docs/subsystems/apps.md": 334,
+    "page:docs/subsystems/geometry.md": 9007
+  }
+}

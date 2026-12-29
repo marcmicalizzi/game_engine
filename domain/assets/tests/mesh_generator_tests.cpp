@@ -92,3 +92,17 @@ TEST_CASE("assets: a generated mesh's key is the cache key, and a pack with role
   CHECK(assets::generated_mesh_build_key(0x1234u, assets::MeshGeneratorInputs{&pack}, lod,
                                          65536u) != with_pack);
 }
+
+TEST_CASE("assets: a generated mesh's key does not move for the borders an import holds") {
+  // A renderer hands a generator the scene's own LOD options, and the content build an import's
+  // apart; a generated mesh reads neither's `part_borders`, so both find one container (G346).
+  const geometry::ClusterLodOptions off;
+  geometry::ClusterLodOptions on;
+  on.part_borders = true;
+  REQUIRE(!off.part_borders);
+  REQUIRE(geometry::cluster_cache_key(0x1234u, on, false, 65536u) !=
+          geometry::cluster_cache_key(0x1234u, off, false, 65536u));
+  const assets::MeshGeneratorInputs none;
+  CHECK(assets::generated_mesh_build_key(0x1234u, none, on, 65536u) ==
+        assets::generated_mesh_build_key(0x1234u, none, off, 65536u));
+}

@@ -19,10 +19,12 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <part_border_wall.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -814,8 +816,8 @@ TEST_CASE("engine-content: --atlas repack re-charts the textured material and re
   CHECK(number(detail_row, "pieces") == 0);
   CHECK(number(detail_row, "largest_piece") == 0);
   CHECK(number(detail_row, "shared_vertices") == 0);
-  for (const char* key : {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms",
-                          "conformal_longest_ms"}) {
+  for (const char* key :
+       {"proxy_ms", "transfer_ms", "conformal_ms", "conformal_work_ms", "conformal_longest_ms"}) {
     CAPTURE(std::string(key));
     f64 ms = -1.0;
     const JsonValue* value = detail_row.find(key);
@@ -1346,6 +1348,31 @@ TEST_CASE("engine-content: stats reports the metrics of a container") {
   REQUIRE(grid_step->get_f64(step));
   CHECK(step == doctest::Approx(static_cast<f64>(data.mesh.mesh.quant_scale)));
 
+  // The levels' vertices outside the finest one's box (G355): read back from the container, they
+  // are what the build of this one primitive counted.
+  const JsonValue* stats_loose = stats.result.find("loose_islands");
+  const JsonValue* built_loose = built.result.find("loose_islands");
+  REQUIRE(stats_loose != nullptr);
+  REQUIRE(built_loose != nullptr);
+  CHECK(number(*stats_loose, "outside") == number(*built_loose, "outside"));
+  f64 stats_farthest = -1.0, built_farthest = -2.0;
+  REQUIRE(stats_loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(stats_loose->find("outside_farthest_m")->get_f64(stats_farthest));
+  REQUIRE(built_loose->find("outside_farthest_m") != nullptr);
+  REQUIRE(built_loose->find("outside_farthest_m")->get_f64(built_farthest));
+  CHECK(stats_farthest == built_farthest);
+
+  // How tightly the clusters hold their triangles (R546): the build measured the mesh it wrote, so
+  // the container read back says the same, figure for figure.
+  const JsonValue* stats_shape = stats.result.find("cluster_shape");
+  const JsonValue* built_shape = built.result.find("cluster_shape");
+  REQUIRE(stats_shape != nullptr);
+  REQUIRE(built_shape != nullptr);
+  CHECK(write_json(*stats_shape) == write_json(*built_shape));
+  const JsonValue* every_level = stats_shape->find("all_levels");
+  REQUIRE(every_level != nullptr);
+  CHECK(number(*every_level, "clusters") == clusters);
+
   // The bytes add up to the file, section by section, with the header and the alignment named.
   const JsonValue* bytes = stats.result.find("bytes");
   REQUIRE(bytes != nullptr);
@@ -1745,4 +1772,199 @@ TEST_CASE("engine-content: an image's sidecar classes its texture and never move
   const Run refused = content({"build", mesh, "--cache", "--ddc", ddc}, true);
   CHECK(refused.exit_code != 0);
   CHECK(refused.output.find("content.class") != std::string::npos);
+}
+
+// ---- what holding the borders costs a house's coarsest form (G346) ------------------------------
+
+namespace {
+
+// A house in thirteen materials, one part each: the four walls' plaster, the corner stones in
+// steps, a plinth, a course between the storeys, and round every opening a dressing on the wall's
+// face, the reveal, the frame and the pane, each sharing a border with the next; the roof; and
+// brackets, open-backed boxes that stand on the walls and share no corner with them. One cell is an
+// eighth of a unit, and every point is moved by a few 512ths, so that nothing is quite flat.
+constexpr u32 k_house_parts = 13;
+constexpr i32 k_house_wide = 88;
+constexpr i32 k_house_deep = 64;
+constexpr i32 k_house_high = 48;
+
+struct HousePoint {
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+
+struct House {
+  std::vector<std::vector<std::array<HousePoint, 4>>> quads{k_house_parts};
+  std::vector<std::array<Vec3, 4>> bracket_quads;
+
+  // A point of wall `side`, `u` along it, `v` up it and `d` behind its face. `u` runs to the right
+  // for one who looks at the wall from outside.
+  static HousePoint on_wall(u32 side, i32 u, i32 v, i32 d) {
+    switch (side) {
+      case 0: return {u, v, k_house_deep - d};
+      case 1: return {k_house_wide - u, v, d};
+      case 2: return {d, v, u};
+      default: return {k_house_wide - d, v, k_house_deep - u};
+    }
+  }
+  void quad(u32 part, HousePoint a, HousePoint b, HousePoint c, HousePoint d) {
+    quads[part].push_back({a, b, c, d});
+  }
+};
+
+// The opening a cell is in or beside: how many cells outside its edge (0 in it), over every
+// opening of the wall.
+i32 cells_from_opening(i32 length, i32 u, i32 v) {
+  i32 nearest = 1000;
+  for (i32 left = 11; left + 10 <= length - 11; left += 22) {
+    for (const i32 low : {10, 32}) {
+      const i32 du = u < left ? left - u : (u >= left + 10 ? u - left - 9 : 0);
+      const i32 dv = v < low ? low - v : (v >= low + 12 ? v - low - 11 : 0);
+      nearest = std::min(nearest, std::max(du, dv));
+    }
+  }
+  return nearest;
+}
+
+void add_house_wall(House& house, u32 side) {
+  const i32 length = side < 2 ? k_house_wide : k_house_deep;
+  const auto at = [side](i32 u, i32 v, i32 d) { return House::on_wall(side, u, v, d); };
+  for (i32 v = 0; v < k_house_high; ++v) {
+    for (i32 u = 0; u < length; ++u) {
+      const i32 from = cells_from_opening(length, u, v);
+      const i32 corner = 4 + ((v / 4) % 2) * 3;
+      u32 part = side;                                   // plaster
+      if (u < corner || u >= length - corner) part = 4;  // the corner stones
+      if (v < 6) part = 5;                               // the plinth
+      if (v >= 26 && v < 28) part = 6;                   // the course
+      if (from == 1 || from == 2) part = 7;              // the dressing
+      if (from != 0) {
+        house.quad(part, at(u, v, 0), at(u + 1, v, 0), at(u + 1, v + 1, 0), at(u, v + 1, 0));
+        continue;
+      }
+      // Inside an opening: the frame's outer cells, the pane, and a reveal two cells deep where
+      // the next cell is wall.
+      const bool left = cells_from_opening(length, u - 1, v) != 0;
+      const bool right = cells_from_opening(length, u + 1, v) != 0;
+      const bool below = cells_from_opening(length, u, v - 1) != 0;
+      const bool above = cells_from_opening(length, u, v + 1) != 0;
+      house.quad(left || right || below || above ? 9u : 10u, at(u, v, 2), at(u + 1, v, 2),
+                 at(u + 1, v + 1, 2), at(u, v + 1, 2));
+      for (i32 d = 0; d < 2; ++d) {
+        if (left) house.quad(8, at(u, v, d + 1), at(u, v + 1, d + 1), at(u, v + 1, d), at(u, v, d));
+        if (right) {
+          house.quad(8, at(u + 1, v, d), at(u + 1, v + 1, d), at(u + 1, v + 1, d + 1),
+                     at(u + 1, v, d + 1));
+        }
+        if (below)
+          house.quad(8, at(u, v, d), at(u + 1, v, d), at(u + 1, v, d + 1), at(u, v, d + 1));
+        if (above) {
+          house.quad(8, at(u, v + 1, d + 1), at(u + 1, v + 1, d + 1), at(u + 1, v + 1, d),
+                     at(u, v + 1, d));
+        }
+      }
+    }
+  }
+  // Four brackets a wall, between the openings: a face and four sides, the back open and a little
+  // off the wall, at quarter cells so that no corner is one of the wall's.
+  for (i32 b = 0; b < 4; ++b) {
+    const f32 u0 = static_cast<f32>(8 + b * (length - 18) / 3) + 0.25f;
+    const f32 corners[4][2] = {
+        {u0, 28.75f}, {u0 + 1.5f, 28.75f}, {u0 + 1.5f, 30.25f}, {u0, 30.25f}};
+    const auto point = [&](u32 k, f32 out) {
+      const f32 u = corners[k][0];
+      const f32 y = corners[k][1] / 8.0f;
+      const f32 wide = static_cast<f32>(k_house_wide);
+      const f32 deep = static_cast<f32>(k_house_deep);
+      if (side == 0) return Vec3{u / 8.0f, y, (deep + out) / 8.0f};
+      if (side == 1) return Vec3{(wide - u) / 8.0f, y, -out / 8.0f};
+      if (side == 2) return Vec3{-out / 8.0f, y, u / 8.0f};
+      return Vec3{(wide + out) / 8.0f, y, (deep - u) / 8.0f};
+    };
+    house.bracket_quads.push_back({point(0, 2.0f), point(1, 2.0f), point(2, 2.0f), point(3, 2.0f)});
+    for (u32 k = 0; k < 4; ++k) {
+      const u32 next = (k + 1) % 4;
+      house.bracket_quads.push_back(
+          {point(k, 0.25f), point(next, 0.25f), point(next, 2.0f), point(k, 2.0f)});
+    }
+  }
+}
+
+test::PartBorderWall make_house() {
+  House house;
+  for (u32 side = 0; side < 4; ++side)
+    add_house_wall(house, side);
+  for (i32 z = 0; z < k_house_deep; ++z) {
+    for (i32 x = 0; x < k_house_wide; ++x) {
+      house.quad(11, {x, k_house_high, z}, {x, k_house_high, z + 1}, {x + 1, k_house_high, z + 1},
+                 {x + 1, k_house_high, z});
+    }
+  }
+
+  // Four vertices a quad: the import's weld makes one of those that agree.
+  test::PartBorderWall out;
+  const auto add = [&out](const std::array<Vec3, 4>& corners) {
+    const u32 first = out.positions.size();
+    for (const Vec3& p : corners) {
+      out.positions.push_back(p);
+      out.uvs.push_back(Vec2{(p.x + p.z) / 16.0f, (p.y + p.z) / 16.0f});
+    }
+    test::add_wall_quad(out, first, first + 1, first + 2, first + 3);
+  };
+  const auto place = [](HousePoint p) {
+    const auto grain = [&p](i32 a, i32 b, i32 c) {
+      return static_cast<f32>(((p.x * a + p.y * b + p.z * c) % 7 + 7) % 7 - 3) / 512.0f;
+    };
+    return Vec3{static_cast<f32>(p.x) / 8.0f + grain(3, 5, 2),
+                static_cast<f32>(p.y) / 8.0f + grain(2, 3, 5),
+                static_cast<f32>(p.z) / 8.0f + grain(5, 2, 3)};
+  };
+  for (u32 part = 0; part < k_house_parts; ++part) {
+    const u32 first = out.indices.size();
+    if (part + 1 == k_house_parts) {
+      for (const std::array<Vec3, 4>& q : house.bracket_quads)
+        add(q);
+    } else {
+      for (const std::array<HousePoint, 4>& q : house.quads[part])
+        add({place(q[0]), place(q[1]), place(q[2]), place(q[3])});
+    }
+    out.parts.push_back(test::PartBorderWallPart{first, out.indices.size() - first});
+  }
+  return out;
+}
+
+}  // namespace
+
+// The figures geometry.md's "Part borders" gives for the coarsest form, pinned: what one made-up
+// house costs is a fact about the builder, and a change that moves it moves the page too.
+TEST_CASE("engine-content: what holding its borders costs a house of thirteen materials") {
+  const test::TempDir tmp("engine_content_house");
+  REQUIRE(tmp.ok());
+  const test::PartBorderWall house = make_house();
+  REQUIRE(house.parts.size() == k_house_parts);
+  for (const test::PartBorderWallPart& part : house.parts)
+    REQUIRE(part.index_count > 0);
+  const std::string mesh = test::write_part_border_gltf(house, tmp.path(), "house");
+  REQUIRE(!mesh.empty());
+  const Run held = content({"build", mesh, tmp.file("held.clusters"), "--part-borders"});
+  REQUIRE_MESSAGE(held.exit_code == 0, held.output);
+  const Run loose = content({"build", mesh, tmp.file("loose.clusters")});
+  REQUIRE_MESSAGE(loose.exit_code == 0, loose.output);
+  REQUIRE(held.result.find("part_borders") != nullptr);
+  REQUIRE(loose.result.find("part_borders") != nullptr);
+  // Taken on MSVC, 2026-12-27.
+  CHECK(number(*held.result.find("part_borders"), "positions") == 5416);
+  CHECK(number(*loose.result.find("part_borders"), "positions") == 0);
+  CHECK(number(held.result, "triangles") == 44128);
+  CHECK(number(loose.result, "triangles") == 44128);
+  CHECK(number(held.result, "coarsest_triangles") == 11250);
+  // 517 until G355 held a grown part to its source's box, which makes other pairs (2026-12-28).
+  CHECK(number(loose.result, "coarsest_triangles") == 492);
+  MESSAGE("a house of thirteen materials: "
+          << number(held.result, "triangles") << " triangles, "
+          << number(*held.result.find("part_borders"), "positions")
+          << " positions held; the coarsest cut " << number(held.result, "coarsest_triangles")
+          << " triangles with the borders held and " << number(loose.result, "coarsest_triangles")
+          << " without");
 }

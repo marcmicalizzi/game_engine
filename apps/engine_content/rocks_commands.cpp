@@ -349,8 +349,9 @@ int rocks_build(int argc, char** argv) {
   summary.set("pages", JsonValue(data.pages.pages.size()));
   // The texture step beside the container, when there is a derived-data root to put textures in.
   u32 texture_failures = 0;
-  summary.set("textures", generated_textures(data, input, cache || ddc_named ? ddc : std::string(),
-                                             texture_failures));
+  summary.set("textures",
+              generated_textures(data, input, pack, cache || ddc_named ? ddc : std::string(),
+                                 texture_failures));
   // What the budget bought (rocks.md, "The budget ladder"); a cache hit did not run the solver.
   if (have_report) summary.set("budget", report_json(report, budget_of(file)));
   summary.set("build_ms", JsonValue(static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e6));
