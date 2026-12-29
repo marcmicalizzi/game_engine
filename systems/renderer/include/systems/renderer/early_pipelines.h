@@ -297,6 +297,9 @@ struct ResolveKey {
   // `renderer.material.clear_coat` makes its resolve at creation.
   bool coat = false;
   bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
+  // R576's mask (`gfx::k_spec_dark_room_terms`), a diagnosis's: 0 for every picture meant to be
+  // looked at. Here so that a pipeline with a term out is never handed to a renderer without one.
+  u32 dark_room = 0;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

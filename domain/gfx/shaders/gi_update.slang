@@ -328,6 +328,8 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
   const bool foliage = crown > 0.0;
   if (foliage) harmonics *= crown;
   float3 ambient = fallback ? harmonics * gi_openness(query.CommittedRayT()) : float3(0.0);
+  // R576's diagnosis (material.slang): the sky's share out, `fallback` and so the ladder kept.
+  if (dark_room_out(k_dark_room_fallback)) ambient = float3(0.0);
   const uint hit_level =
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
   float taken = 0.0;

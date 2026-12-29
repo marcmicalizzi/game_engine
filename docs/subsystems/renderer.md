@@ -3721,21 +3721,40 @@ normals the face key splits. `renderer.gi.mode` stays `off` until the read is ch
 are gone; `bounce` is the mode to turn on.
 
 **A sealed room, reported term by term** (R576, 2026-12-28; written, not yet built or run). A
-closed room with no light source should be black, and nothing here holds it. `gi_dark_room_tests.cpp`
-draws a hollow box with no opening and no lamp, the noon sun and sky outside and the eye inside,
-at the mode off (its 8th frame), `sky`, `bounce`, and `bounce` with the guide and the memory (their
-60th and 300th), and prints the picture's mean and its brightest pixel as set and with one setting
-changed at a time: the bounce off, the hit fallback off, the frame before the air, and two of
-R316's sweep terms (the bounce's read, the sky's terms), with the count of pixels the sun's ray
-reaches. The guide alone, the memory alone, the guide under `sky` and `renderer.gi.spread` are not
-flown. **Two terms are not separated**: `renderer.gi.hit_fallback` off also cuts a hit's ladder from
-four levels to two, so its line is both; and a pixel's lean on the open sky where its cells hold few
-samples has no switch. The air has none either, so its line is the frame stopped before it with the
-exposure put back by arithmetic. **The case reports and decides nothing**: it requires that the room
-is closed (measured from its triangles in a case with no device), that the scene loaded and that
-each switch was read back as set, and holds no number to black. Turning the bounce off takes no
-light away: without the cache the resolve reads the open sky's harmonics whole, so that line is the
-bounce's light less theirs.
+closed room with no light source should be black. Today's is not, and what lights it is taken apart
+by a mask, `renderer.debug.dark_room_terms` (0; 0 to 15), **a diagnosis's tool and not a look**: each
+bit takes one term out, and any value but 0 is a wrong picture by design that logs one warning. No
+scene field, flag or protocol field of its own sets it; the cases do, through the tunable.
+
+| bit | the term out | where it is asked |
+|---:|---|---|
+| 1 | the air's in-scatter over a surface; what the air takes out stays | the air at the end of `fs_resolve` (`visibility_resolve.slang`) |
+| 2 | a pixel's lean on the open sky where its cells hold few samples, or none | `scene_ambient` (`material.slang`) |
+| 4 | the hit fallback's share of the sky, the hit's ladder kept at four levels, where `renderer.gi.hit_fallback` off cuts it to two as well | `gi_bounce` (`gi_update.slang`) |
+| 8 | the open sky's ambient, which the resolve takes whole where no cache is read: with the bounce off | `scene_ambient` |
+
+The mask is one specialization constant (`gfx::k_spec_dark_room_terms`, 576, declared in
+`material.slang`, its C++ side `domain/gfx/dark_room.h` and `systems/renderer/dark_room.h`), given
+to the resolve's family, its classes and the bounce's sample, and to no pipeline at 0. It is read
+when a pipeline is chosen and never by a frame, so it is set before the renderer is made: changed
+under a live one it reaches only the pipelines made after. The early compile's key holds it
+(`ResolveKey::dark_room`), so a pipeline with a term out is never handed to a renderer without one.
+The bits reach the surfaces the resolve shades itself. Water, what a reflection's ray meets and what
+a pane shows keep their terms: `scene_ambient` is written out at each of their calls, and its tests
+are asked at the picture's own call alone (`own`), where slangc writes them once.
+
+`gi_dark_room_tests.cpp` draws a hollow box with no opening and no lamp, the noon sun and sky
+outside and the eye inside, with the bounce off (its 8th frame), at `sky` and at `bounce` (their 60th
+and 300th), and prints the picture's mean and its brightest pixel as set, with each bit out alone and
+with all four out; beside them the picture with `renderer.gi.hit_fallback` off, the air by arithmetic
+on a frame stopped before it, a check on bit 1, and the count of pixels the sun's ray reaches. The
+guide, the memory and `renderer.gi.spread` are not flown: they bring no light of their own. **It
+asserts one thing**: with the bounce off and all four bits out no channel of any pixel is over 1 of
+255. Bits 2 and 4 gate nothing with the bounce off, so that proves the open sky's ambient and the
+air's in-scatter are all the light of that picture, and says nothing of the cache. With the bounce on
+what all four leave is the light the cells hold, which is reported and not asserted. A case with no
+device measures the room closed from its triangles, and two more hold the mask's default, its range,
+the pipelines it reaches and the shaders' bits.
 
 ### Stage 4: the light round the eye
 
@@ -5627,6 +5646,8 @@ R469's `gfx::k_spec_scene_coat` (469) is one more on the pipelines 270 goes on, 
 
 R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced resolve's family, the bounce's sample and the reference's pipeline, in a scene that lights [a lamp that casts no shadow](#a-lamp-that-casts-no-shadow), and on none otherwise; `wet_reach_tests.cpp` counts it in the fullest word.
 
+R576's `gfx::k_spec_dark_room_terms` (576) is one more on the resolve's family, its classes and the bounce's sample while a diagnosis sets `renderer.debug.dark_room_terms`, and on none at 0, the default ("Indirect light", "A sealed room, reported term by term"). The fullest word above is counted without it: with it, twenty-seven of the 64.
+
 | id | constant | read in | set where |
 |---:|---|---|---|
 | 71 | `gfx::k_spec_scene_reflect` | `surface_reflect.slang` | a smooth material (R71) |
@@ -5658,6 +5679,7 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 464 | `gfx::k_spec_scene_unshadowed_lamps` | `material.slang` | a lamp that casts no shadow, where the scene lights one and the pipeline traces (R464, 2026-12-25, compiled, not yet drawn on a card; [above](#a-lamp-that-casts-no-shadow)) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
+| 576 | `gfx::k_spec_dark_room_terms` | `material.slang`, `visibility_resolve.slang`, `gi_update.slang` | a diagnosis's mask of what lights a sealed room, `renderer.debug.dark_room_terms` (0, when no pipeline is given it), its value the terms out, on every resolve pipeline and class and the bounce's sample (R576, 2026-12-28, not yet built or run) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

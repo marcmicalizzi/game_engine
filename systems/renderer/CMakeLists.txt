@@ -68,6 +68,8 @@ engine_module(NAME renderer LAYER systems
           src/water_live_detail.cpp
           # R458: the indirect highlight's own occlusion, its switch and its constant.
           src/highlight_occlusion.cpp
+          # R576: what lights a dark room, a term out at a time: a diagnosis's mask, its constant.
+          src/dark_room.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
@@ -378,7 +380,8 @@ if(TARGET engine::sky)
        tests/sky_glow_scene_tests.cpp
        # W350: a scene with no glow draws the bytes the commit before the glow drew.
        tests/sky_no_glow_bytes_tests.cpp
-       # R576: what lights a sealed room at noon, reported term by term; it decides nothing.
+       # R576: what lights a sealed room at noon, reported term by term, and black with the bounce
+       # and every term out.
        tests/gi_dark_room_tests.cpp)
 endif()
 # Ten CTest tests over the one executable (renderer.1 to renderer.10, the files dealt by
