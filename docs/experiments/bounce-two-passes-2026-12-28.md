@@ -10,6 +10,9 @@ card](#the-windows-in-blocks-at-3840x2160): an RTX 4070 Laptop GPU (8 GB), drive
 other GPU work, `msvc-release`, offscreen at 1920x1080, `--raster rt --shadows rt --rt-budget-mib 1024`,
 accumulation on. No test suite and no window was run for these figures.
 
+**Which form**: these are figures of 2026-12-28 from the trial the two settings were built from. The split
+and the one probe as they stand in this tree have been timed on no card.
+
 ## What the pass costs
 
 `gi sample` plus `gi hits`, in ms: the median of 200 frames after 200 of warm-up, two flights a variant,
