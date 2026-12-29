@@ -2719,13 +2719,9 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
 
 // Whether `desc.tints` names the scene's instances in their order, each once, and none with a
 // hand-off, whose bits it would take (R261): what the walks of `stream_authored` and the instance
-// table rest on.
+// table rest on. Asked after `check_instance_grid`, which refuses a grid over any tint at all.
 bool check_scene_tints(const SceneDesc& desc, std::string& error) {
   if (desc.tints.empty()) return true;
-  if (desc.grid_instances > 1) {
-    error = "a grid's instances are the load's own and take no tint (SceneDesc::tints)";
-    return false;
-  }
   for (u32 k = 0; k < desc.tints.size(); ++k) {
     const u32 i = desc.tints[k].instance;
     if (i >= desc.instances.size() || (k > 0 && i <= desc.tints[k - 1].instance)) {
@@ -2748,7 +2744,16 @@ bool check_scene_tints(const SceneDesc& desc, std::string& error) {
 // Asked before any mesh is read, and whatever the settings stream, so a scene is not refused or
 // taken by a setting that has nothing to do with a grid.
 bool check_instance_grid(const SceneDesc& desc, std::string& error) {
-  if (desc.grid_instances <= 1 || !desc.world.enabled || desc.authored_count == 0) return true;
+  if (desc.grid_instances <= 1) return true;
+  // A tint names an instance by its place (R261), and the copies are not the instances named, with
+  // a world or without one (W457).
+  if (!desc.tints.empty()) {
+    error =
+        "a grid's copies replace a scene's instances, and this scene tints its own: load it "
+        "without a grid (SceneDesc::grid_instances)";
+    return false;
+  }
+  if (!desc.world.enabled || desc.authored_count == 0) return true;
   error =
       "a grid's copies replace a scene's instances, and this scene streams its own: load it "
       "without a grid (SceneDesc::grid_instances)";
@@ -3895,8 +3900,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     error = "SceneDesc::mesh_info must be empty or parallel to meshes";
     return false;
   }
-  if (!check_scene_tints(resolved, error)) return false;
   if (!check_instance_grid(resolved, error)) return false;
+  if (!check_scene_tints(resolved, error)) return false;
   out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
   out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at

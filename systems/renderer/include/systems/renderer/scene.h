@@ -788,7 +788,7 @@ struct SceneDesc {
   Vector<SceneLeaf> leaves;
   // n: n x n copies of mesh 0, varied in rotation and scale, in place of `instances`. Above 1 it is
   // refused over a streamed world's own instances (`authored_count`), which other records name
-  // (R544).
+  // (R544), and over any `tints`, which name them too (W457).
   u32 grid_instances = 0;
   Procedural procedural = Procedural::heightfield;  // which mesh an empty path builds
   // A still authored terrain drawn from tile levels needs only a small material/UV carrier,
@@ -1538,8 +1538,10 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error);
 
 // False, and why in `error`, where a grid is asked for over instances a streamed world may take
 // (R544): its copies of mesh 0 replace every placed instance, while the tail, the far forest and
-// the map of the whole read name the file's own by their places. `load_scene` asks it of every
-// caller; a host asks it first, to tell the caller's own mistake from a file that does not load.
+// the map of the whole read name the file's own by their places. False too over a scene that tints
+// an instance, streamed or not, for its tints name them the same way (W457). `load_scene` asks it
+// of every caller; a host asks it first, to tell the caller's own mistake from a file that does not
+// load.
 bool check_instance_grid(const SceneDesc& desc, std::string& error);
 
 // `SceneData::dynamic` from the description alone: a streamed world's instances come and go,
