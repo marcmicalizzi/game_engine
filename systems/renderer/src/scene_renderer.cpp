@@ -8203,28 +8203,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               if (last_step) timer.end(cb);
             });
         if (resolved_.gi_split) {
-          graph.add_pass(
-              last_step ? "gi hits" : "gi preroll hits", gfx::PassKind::Compute,
-              [&](gfx::PassBuilder& b) {
-                gi_reads(b);
-                b.read(rg_gi, gfx::Access::IndirectRead);
-                b.read(rg_gi, gfx::Access::ComputeRead);  // the list, behind the trace's writes
-                b.write(rg_gi, gfx::Access::ComputeReadWrite);  // last: the fold's barrier
-              },
-              [&, step, last_step](gfx::CommandList cb, gfx::RenderGraph&) {
-                cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.gi_shade.pipeline);
-                bindless.bind(cb, gfx::BindPoint::Compute);
-                if (last_step) timer.begin(cb, "gi hits");
-                for (u32 v = 0; v < views; ++v) {
-                  const gfx::GiStepPush push{
-                      view_frames[v].resolve_address, step,
-                      sward_gi_step_flags(tlas_references) | (v << gfx::k_gi_step_view_shift)};
-                  cb.push_constants(pipelines.gi_shade.layout, gfx::ShaderStage::Compute, 0,
-                                    sizeof(push), &push);
-                  cb.dispatch_indirect(gi_cache_.buffer, gi_hit_block_at(v));
-                }
-                if (last_step) timer.end(cb);
-              });
+          GiHitsInputs in{rg_gi, views, step, sward_gi_step_flags(tlas_references), last_step};
+          for (u32 v = 0; v < views; ++v)
+            in.params[v] = view_frames[v].resolve_address;
+          in.read_as(gi_reads);
+          add_gi_hits_pass(graph, in);
         }
         fold_pass(last_step ? "gi fold" : "gi preroll fold", step,
                   (last_step ? gfx::k_gi_step_count : 0u) | (gi_hold ? gfx::k_gi_step_hold : 0u),

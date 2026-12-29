@@ -1866,10 +1866,28 @@ class SceneRenderer {
   };
   void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
   // R564, `renderer.gi.split` (scene_renderer_gi_split.cpp): where a view's list of hits lies in
-  // the cache's buffer, the lists' headers emptied before a step, and the frame's counts copied
-  // with the hits in their word.
+  // the cache's buffer, the lists' headers emptied before a step, the pass that lights a step's
+  // hits, and the frame's counts copied with the hits in their word.
+  struct GiHitsInputs {
+    gfx::RgBuffer cache;
+    u32 views = 0;
+    u32 step = 0;
+    u32 flags = 0;                 // the step's `gfx::GiStepPush` flags but for the view's number
+    bool last = false;             // the frame's own step, which is timed; the pre-roll's are not
+    u64 params[k_max_views] = {};  // each view's resolve block
+    // What the sample pass declares it reads: called while the pass is added, as
+    // `WaterReflectInputs::receiver` is.
+    void (*reads)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& own_reads) noexcept {
+      reads = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &own_reads;
+    }
+  };
   u64 gi_hit_block_at(u32 view) const noexcept;
   void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
+  void add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs& in);
   void copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first

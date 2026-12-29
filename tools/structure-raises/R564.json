@@ -1,12 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R564",
-  "reason": "R564, the bounce in two passes: the frame records the pass over the listed hits beside the sample pass it completes, and renderer.md says where it pays, where it is a loss, when its bytes are the one-pass form's, its memory and its refusals",
+  "reason": "R564, the bounce in two passes: record_frame hands the pass over the listed hits what the sample pass it completes reads, and renderer.md says where it pays, where it is a loss, what its equal bytes rest on, its memory and its refusals",
   "date": "2026-12-28",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 34,
-    "renderer.record_frame.add_pass": 1,
+    "renderer.record_frame.lines": 17,
     "page:docs/subsystems/renderer.md": 2534,
     "page:docs/experiments/README.md": 438
   }
