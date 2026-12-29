@@ -1124,10 +1124,10 @@ bool scattered_cards(const clodMesh& mesh, const std::vector<unsigned int>& indi
   for (const Island& island : set.islands)
     if (!island.free || !island.open || island.closed) return false;
   // Per island, the sum of area * n n^T: xx, yy, zz, xy, xz, yz. Its trace is the island's area.
-  struct Facing {
+  struct FacingSum {
     f64 m[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
   };
-  std::vector<Facing> facing(set.islands.size());
+  std::vector<FacingSum> facing(set.islands.size());
   for (size_t t = 0; t < set.of_triangle.size(); ++t) {
     f64 p[3][3];
     for (size_t k = 0; k < 3; ++k)
@@ -1148,7 +1148,7 @@ bool scattered_cards(const clodMesh& mesh, const std::vector<unsigned int>& indi
     m[5] += w * n[1] * n[2];
   }
   f64 sum[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-  for (const Facing& of : facing) {
+  for (const FacingSum& of : facing) {
     const f64* m = of.m;
     const f64 trace = m[0] + m[1] + m[2];
     // Over the trace squared, 1 for a flat island and (1 + cos^2) / 2 for two equal halves folded
