@@ -163,6 +163,12 @@ TEST_CASE(
   const Run built = run({at_a, "build-all", manifest_a, "--ddc", ddc_a});
   REQUIRE_MESSAGE(built.exit_code == 0, built.out);
   REQUIRE_MESSAGE(count(built, "built") == 2, built.out);
+  // What the first host wrote, kept: the second writes over it if the key holds the place.
+  for (const char* mesh : names) {
+    const std::string name = mesh;
+    std::filesystem::copy_file(tmp.native_file("work/" + name + "_a.clusters"),
+                               tmp.native_file("work/" + name + "_first.clusters"));
+  }
 
   // The first place goes, so nothing below can be answered from it.
   std::filesystem::rename(tmp.native_file("first_place/content"), tmp.native_file("gone"));
@@ -184,7 +190,7 @@ TEST_CASE(
   for (const char* mesh : names) {
     const std::string name = mesh;
     CAPTURE(name);
-    const std::string path_a = tmp.file("work/" + name + "_a.clusters");
+    const std::string path_a = tmp.file("work/" + name + "_first.clusters");
     const std::string path_b = tmp.file("work/" + name + "_b.clusters");
     geometry::ClusterFileData a, b;
     std::string error;
