@@ -969,9 +969,10 @@ TEST_CASE("clas records: past the capacity the cut keeps what rt_keep keeps") {
           std::string label;
           bool over = false;
           const u32 here = run_ranges(device, module, c, label, over);
-          CHECK_MESSAGE(here == 0, n << " instances" << (with_cache ? ", the cache" : "")
-                                     << (drawn_first ? ", drawn first" : "") << ", capacity "
-                                     << capacity[0] << "/" << capacity[1] << ": " << label);
+          CHECK_MESSAGE(here == 0, n << " instances" << std::string(with_cache ? ", the cache" : "")
+                                     << std::string(drawn_first ? ", drawn first" : "")
+                                     << ", capacity " << capacity[0] << "/" << capacity[1] << ": "
+                                     << label);
           CHECK(over == (capacity[0] < built || (with_cache && capacity[1] < refs)));
           if (n == 70001u && capacity[0] == built / 2) MESSAGE(n << " instances: " << label);
           differing += here;
@@ -1743,7 +1744,7 @@ TEST_CASE(
           in_radius && (caster_mask & gfx::k_ray_mask_bounce) != 0 ? 1u : 0u;
       casters_met_by_camera += (caster_mask & gfx::k_ray_mask_camera) != 0 ? 1u : 0u;
     }
-    MESSAGE((sun_only ? "with" : "without")
+    MESSAGE(std::string(sun_only ? "with" : "without")
             << " the sun's cut: field drawn records met by lights " << field_drawn_met_by_lights
             << "; field caster records " << field_casters << ", met by lights "
             << field_casters_met_by_lights << ", by bit 2 " << field_casters_met_by_bounce
