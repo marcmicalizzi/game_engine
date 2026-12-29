@@ -1308,9 +1308,9 @@ TEST_CASE("material resolve: ray-traced shadows against the geometry the rasteri
         if (here > 2 && !reported) {
           reported = true;
           CHECK_MESSAGE(here <= 2, caster << " shadow at " << x << "," << y
-                                          << (margin > 0.0 ? " (shadowed)" : " (lit)") << ": gpu "
-                                          << int{got[0]} << "," << int{got[1]} << "," << int{got[2]}
-                                          << " reference " << int{expect[0]} << ","
+                                          << std::string(margin > 0.0 ? " (shadowed)" : " (lit)")
+                                          << ": gpu " << int{got[0]} << "," << int{got[1]} << ","
+                                          << int{got[2]} << " reference " << int{expect[0]} << ","
                                           << int{expect[1]} << "," << int{expect[2]});
         }
         // A pixel the shadow ray misses must be the unshadowed picture, byte for byte.
@@ -1758,10 +1758,10 @@ TEST_CASE("material resolve: cascaded shadow maps against the geometry the raste
           reported = true;
           CHECK_MESSAGE(here <= 2, std::string(gfx_test::raster_path_name(path))
                                        << " map, sun shadow at " << x << "," << y
-                                       << (sun_shadowed ? " (shadowed)" : " (lit)") << ": gpu "
-                                       << int{got[0]} << "," << int{got[1]} << "," << int{got[2]}
-                                       << " reference " << int{expect[0]} << "," << int{expect[1]}
-                                       << "," << int{expect[2]});
+                                       << std::string(sun_shadowed ? " (shadowed)" : " (lit)")
+                                       << ": gpu " << int{got[0]} << "," << int{got[1]} << ","
+                                       << int{got[2]} << " reference " << int{expect[0]} << ","
+                                       << int{expect[1]} << "," << int{expect[2]});
         }
         // A pixel the map leaves lit must be the unshadowed picture, byte for byte.
         if (!sun_shadowed && !as_lit) ++lit_differs;
@@ -2306,7 +2306,7 @@ TEST_CASE("material resolve: hybrid shadows are the rays near the eye and the ma
       worst = std::max(worst, here);
       if (here > 2 && !reported) {
         reported = true;
-        CHECK_MESSAGE(here <= 2, (is_near ? "near" : "far")
+        CHECK_MESSAGE(here <= 2, std::string(is_near ? "near" : "far")
                                      << " pixel " << x << "," << y << ": gpu " << int{got[0]} << ","
                                      << int{got[1]} << "," << int{got[2]} << " reference "
                                      << int{expect[0]} << "," << int{expect[1]} << ","
