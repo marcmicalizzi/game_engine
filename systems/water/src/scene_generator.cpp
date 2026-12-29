@@ -6,8 +6,9 @@
 // files written once, each under the hash of its bytes, into the repository's derived-data root
 // (`<repo>/ddc/water`, found from the scene's directory as the renderer's cache is), or `water`
 // beside a scene outside any checkout; the renderer's derived-data cache clusters each like any
-// mesh. Nothing else of the renderer is named here, and the renderer names nothing of this
-// capability but the generator's name.
+// mesh. A host that keeps nothing (`Context::keep`) is handed the same bytes in memory and no file
+// is looked for or written (W458). Nothing else of the renderer is named here, and the renderer
+// names nothing of this capability but the generator's name.
 #include <core/schema/json_reflect.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/scene_gen/scene_gen.h>
@@ -44,6 +45,43 @@ std::string schema_errors(const schema::ReadContext& ctx) {
 
 std::string resolve(std::string_view dir, const std::string& path) {
   return io::is_absolute_path(path) || dir.empty() ? path : io::join_path(dir, path);
+}
+
+// One body's or channel's two files, handed over: `placed.path` named, and the GLB and its depth
+// map written there, or carried as their bytes for a host that keeps nothing (`Context::keep`;
+// scene_gen.md, "The derived-data root"; W458). The name is the same either way, since it is what
+// a sentence and a summary call the mesh by. False, with a sentence, when a file cannot be written.
+bool hand_over(const Vector<u8>& glb, const Vector<u8>& map, const std::string& mesh_dir,
+               const scene_gen::Context& context, const std::string& where,
+               scene_gen::PlacementMesh& placed, std::string* error) {
+  const std::span<const u8> glb_bytes(glb.data(), glb.size());
+  const std::span<const u8> map_bytes(map.data(), map.size());
+  const std::string stem = io::join_path(mesh_dir, body_file_stem(glb_bytes, map_bytes));
+  placed.path = stem + ".glb";
+  if (!context.keep) {
+    placed.recipe.assign(reinterpret_cast<const char*>(glb.data()), glb.size());
+    placed.beside.assign(reinterpret_cast<const char*>(map.data()), map.size());
+    return true;
+  }
+  // The map first and the mesh last: a mesh under its name means both are there.
+  const std::string map_path = stem + ".depth";
+  for (const auto& [path, file] :
+       {std::pair<const std::string*, std::span<const u8>>{&map_path, map_bytes},
+        std::pair<const std::string*, std::span<const u8>>{&placed.path, glb_bytes}}) {
+    if (io::exists(*path)) continue;
+    if (io::make_directories(mesh_dir) != io::Status::Ok) {
+      if (error != nullptr) *error = where + ": cannot create " + mesh_dir;
+      return false;
+    }
+    const io::Status status = io::write_file_atomic(
+        *path, std::string_view(reinterpret_cast<const char*>(file.data()), file.size()));
+    if (status != io::Status::Ok) {
+      if (error != nullptr)
+        *error = where + ": cannot write " + *path + ": " + io::status_name(status);
+      return false;
+    }
+  }
+  return true;
 }
 
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
@@ -146,35 +184,14 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     // mesh's spacing, under one name with the mesh, so the reader finds it from the mesh's path.
     DepthMap map;
     build_depth_map(body, mesh, ground, map);
-    const Vector<u8> map_file = depth_map_bytes(map);
-    const std::span<const u8> bytes(glb.data(), glb.size());
-    const std::span<const u8> map_bytes(map_file.data(), map_file.size());
-    const std::string stem = io::join_path(mesh_dir, body_file_stem(bytes, map_bytes));
     scene_gen::PlacementMesh placed;
-    placed.path = stem + ".glb";
     placed.name = "water/" + (body.name.empty() ? std::to_string(k) : body.name);
     // **A grid body draws at its finest level** (W226; water.md, "A body drawn from the live
     // state"): its rest pose is parked flat, so a simplifier sees no error in any collapse and
     // its coarse levels would carry none while the pool lifts their few vertices to the surface.
     placed.finest_only = body.grid;
-    // The map first and the mesh last: a mesh under its name means both are there.
-    const std::string map_path = stem + ".depth";
-    for (const auto& [path, file] :
-         {std::pair<const std::string*, std::span<const u8>>{&map_path, map_bytes},
-          std::pair<const std::string*, std::span<const u8>>{&placed.path, bytes}}) {
-      if (io::exists(*path)) continue;
-      if (io::make_directories(mesh_dir) != io::Status::Ok) {
-        if (error != nullptr) *error = entry.where + ": cannot create " + mesh_dir;
-        return false;
-      }
-      const io::Status status = io::write_file_atomic(
-          *path, std::string_view(reinterpret_cast<const char*>(file.data()), file.size()));
-      if (status != io::Status::Ok) {
-        if (error != nullptr)
-          *error = entry.where + ": cannot write " + *path + ": " + io::status_name(status);
-        return false;
-      }
-    }
+    if (!hand_over(glb, depth_map_bytes(map), mesh_dir, context, entry.where, placed, error))
+      return false;
     out.meshes.push_back(std::move(placed));
     scene_gen::Placement placement;
     placement.position = body.center;
@@ -287,30 +304,10 @@ bool expand_channels(void* state, const scene_gen::Context& context, scene_gen::
     const Vector<u8> glb = mesh_glb(mesh.mesh, Vec3{0.30f, 0.55f, 0.50f}, 0.08f);
     DepthMap map;
     build_channel_depth_map(channel, mesh, ground, map, &joins);
-    const Vector<u8> map_file = depth_map_bytes(map);
-    const std::span<const u8> bytes(glb.data(), glb.size());
-    const std::span<const u8> map_bytes(map_file.data(), map_file.size());
-    const std::string stem = io::join_path(mesh_dir, body_file_stem(bytes, map_bytes));
     scene_gen::PlacementMesh placed;
-    placed.path = stem + ".glb";
     placed.name = "water/" + (channel.name.empty() ? "channel" + std::to_string(k) : channel.name);
-    const std::string map_path = stem + ".depth";
-    for (const auto& [path, file] :
-         {std::pair<const std::string*, std::span<const u8>>{&map_path, map_bytes},
-          std::pair<const std::string*, std::span<const u8>>{&placed.path, bytes}}) {
-      if (io::exists(*path)) continue;
-      if (io::make_directories(mesh_dir) != io::Status::Ok) {
-        if (error != nullptr) *error = entry.where + ": cannot create " + mesh_dir;
-        return false;
-      }
-      const io::Status status = io::write_file_atomic(
-          *path, std::string_view(reinterpret_cast<const char*>(file.data()), file.size()));
-      if (status != io::Status::Ok) {
-        if (error != nullptr)
-          *error = entry.where + ": cannot write " + *path + ": " + io::status_name(status);
-        return false;
-      }
-    }
+    if (!hand_over(glb, depth_map_bytes(map), mesh_dir, context, entry.where, placed, error))
+      return false;
     out.meshes.push_back(std::move(placed));
     scene_gen::Placement placement;
     placement.position = channel.origin;

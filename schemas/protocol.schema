@@ -891,7 +891,9 @@ struct RenderLoadParams @version(7) {
   grid: u32 = 257
   /// Derived-data root; empty walks up from the executable to the directory holding AGENTS.md.
   ddc: string
-  /// Read and write <ddc>/clusters/<key>.clusters.
+  /// Whether the load keeps derived data. False: it reads none and leaves no file under any root,
+  /// the scene's own `ddc/` included (docs/subsystems/scene_gen.md, "The derived-data root", which
+  /// names the generators that still write).
   cache: bool = true
   /// Index into the sorted `gpu.adapters` list; used by the first render call of the process.
   adapter: u32 = 0
