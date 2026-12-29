@@ -119,6 +119,15 @@ TEST_CASE("aborts") {
   std::abort();
 }
 
+// The note is read inside the engine's handler, so this faults there a second time.
+TEST_CASE("faults again inside the engine's own line") {
+  leave_no_core();
+  end_this_run_in_a_minute();
+  platform::set_fault_note(reinterpret_cast<const char*>(static_cast<uintptr_t>(g_bad_address)));
+  fault_write();
+  g_after = 1;
+}
+
 // The first fault is handed on to a handler that never ends the process, and a second thread fails
 // after it.
 TEST_CASE("fails on a second thread while the first stands still") {

@@ -998,8 +998,9 @@ const char* code_name(int sig, int code) noexcept {
 }
 
 // The default action for `sig`, delivered as the handler returns: the signal is blocked while
-// its handler runs, so `raise` leaves it pending, and an instruction that is re-executed after
-// the return meets the default too. Either way the parent's wait says the process died of it.
+// `on_signal` runs, so `raise` leaves it pending, and an instruction that is re-executed after
+// the return meets the default too. `on_signal_first` leaves it unblocked, and there the raise
+// itself is the end. Either way the parent's wait says the process died of it.
 void default_action(int sig) noexcept {
   struct sigaction dfl{};
   dfl.sa_handler = SIG_DFL;
@@ -1200,9 +1201,12 @@ void on_signal(int sig, siginfo_t* info, void* context) {
 
 constexpr u32 k_signal_count = sizeof(k_signals) / sizeof(k_signals[0]);
 struct sigaction g_next[k_signal_count];  // what stood there before `on_signal_first`, by k_signals
+std::atomic<bool> g_handed_on{false};     // the line's owner has gone on to one of them
 
 // The same claim for a fault that is handed on: whether this thread writes the line. Not twice, so
-// a second fault on it goes straight on.
+// a second fault on it, a walk over a smashed stack among them, goes straight on: the signals stay
+// unblocked in the handler for that (`install_first`), since the kernel ends a process whose fault
+// is blocked without asking anybody.
 bool claim_to_pass_on(pid_t self) noexcept {
   pid_t expected = 0;
   if (!g_owner.compare_exchange_strong(expected, self)) return false;
@@ -1229,6 +1233,12 @@ void on_signal_first(int sig, siginfo_t* info, void* context) {
     describe_signal(sig, info, context, self);
     g_told.store(true, std::memory_order_release);
   } else if (g_owner.load(std::memory_order_acquire) != self && !wait_until_told()) {
+    default_action(sig);
+    return;
+  }
+  // Handed on once. A handler that faults before it has put back what stood before it comes here
+  // again, and would for ever: that fault ends the process.
+  if (g_owner.load(std::memory_order_acquire) == self && g_handed_on.exchange(true)) {
     default_action(sig);
     return;
   }
@@ -1261,7 +1271,7 @@ bool install_first() noexcept {
     g_next[i] = now;
     struct sigaction first{};
     first.sa_sigaction = on_signal_first;
-    first.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    first.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;  // see `claim_to_pass_on`
     first.sa_mask = now.sa_mask;
     if (::sigaction(k_signals[i], &first, nullptr) == 0) any = true;
   }
