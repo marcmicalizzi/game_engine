@@ -104,7 +104,7 @@ The test step is the script's **last line and an `exec`**, so the container's ex
 run's, is CTest's own. Beside the argument pin the script pins
 `$PSNativeCommandUseErrorActionPreference = $false`: a caller's session with it on would turn a red
 CTest into a PowerShell error, exit 1, and skip the rest of `all`. `-Repeat <n>` adds `--repeat until-fail:<n>` to that line, for the use that
-found the hole. With `-Case` alone the test step is longer, since something is read after CTest has
+found the hole. Only with `-Case` is the test step longer, since something is read after CTest has
 ended: [one case alone](one-case.md#in-a-linux-container).
 
 The other values the script puts into the container's line are held to what they document, before

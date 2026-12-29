@@ -129,7 +129,6 @@ param(
   [string]$Preset = 'all',
   [switch]$Test,
   [string]$Filter,
-  [string]$Case,
   # Both counts are taken as text and held to digits below, so that 2.5 or 8x is refused in one line
   # rather than rounded or bound as a PowerShell error.
   [string]$Repeat = '',
@@ -145,7 +144,9 @@ param(
   [switch]$NoWait,
   [switch]$Offline,
   [double]$LockOnly = 0,
-  [string]$LockOnlyUntil
+  [string]$LockOnlyUntil,
+  # Last, since these bind by their order too: beside -Filter it would take the place -Repeat had.
+  [string]$Case
 )
 
 $ErrorActionPreference = 'Stop'
