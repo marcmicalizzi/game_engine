@@ -824,8 +824,8 @@ TEST_CASE("renderer: glTF wrap modes and texture transforms tile, mirror and cla
           }
         }
       }
-      CHECK_MESSAGE(wrong == 0, c.name << (built ? " (built)" : " (decoded)") << ": " << wrong
-                                       << " of 36 cells wrong; " << first_wrong);
+      CHECK_MESSAGE(wrong == 0, c.name << std::string(built ? " (built)" : " (decoded)") << ": "
+                                       << wrong << " of 36 cells wrong; " << first_wrong);
     }
   }
 }
