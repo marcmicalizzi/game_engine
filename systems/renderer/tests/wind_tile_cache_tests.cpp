@@ -4,6 +4,7 @@
 // again, and nothing of it can fail a load. Everything is counted, never timed. No device. The
 // builder's own key is wind_field's to hold (tile_builder_tests.cpp).
 #include <core/hash/hash.h>
+#include <core/log/log.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/wind_places.h>
@@ -29,12 +30,14 @@ namespace {
 // **The stand-in**: a tile that is a function of its desc alone (a pattern of the cell and the
 // corner), whose builds are counted, which asks the desc's stop once a build as a solve would, and
 // whose key is a hash of the same desc and of a version the cases move. `solved` 0 makes it a build
-// that solved nothing, `gives_up` one that fails.
+// that solved nothing, `gives_up` one that fails, `off_mm` one whose tile's corner is that far from
+// the one its desc asked for.
 struct Kept {
   std::atomic<u32> builds{0};
   std::atomic<u32> version{1};
   std::atomic<u64> solved{1000};
   std::atomic<bool> gives_up{false};
+  std::atomic<i64> off_mm{0};
 };
 Kept& kept() {
   static Kept k;
@@ -45,6 +48,7 @@ void kept_reset() {
   kept().version.store(1);
   kept().solved.store(1000);
   kept().gives_up.store(false);
+  kept().off_mm.store(0);
 }
 bool kept_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
                 gfx::WindFieldBuildReport* report, std::string* error) {
@@ -55,7 +59,7 @@ bool kept_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     if (error != nullptr) *error = "the stand-in gave up";
     return false;
   }
-  out.corner_x_mm = d.corner_x_mm;
+  out.corner_x_mm = d.corner_x_mm + k.off_mm.load();
   out.corner_z_mm = d.corner_z_mm;
   out.nx = d.nx;
   out.nz = d.nz;
@@ -244,6 +248,53 @@ void seal(std::string& bytes) {
 constexpr usize record_at(u32 s) {
   return usize{k_wind_tile_header_bytes} + usize{s} * k_wind_tile_section_bytes;
 }
+// The hand file with `n` records more in its table, each of a kind this reader has never heard of
+// and of no elements, every section moved on by the records' bytes, and sealed.
+std::string with_unknown(u32 n) {
+  const std::string whole = hand_file();
+  const usize table_end = record_at(k_hand_sections);
+  const usize moved = usize{n} * k_wind_tile_section_bytes;
+  std::string more = whole.substr(0, table_end);
+  for (u32 s = 0; s < k_hand_sections; ++s)
+    set_number(more, record_at(s) + 8, number_at(whole, record_at(s) + 8, 8) + moved, 8);
+  more.append(moved, '\0');
+  for (u32 s = k_hand_sections; s < k_hand_sections + n; ++s) {
+    set_number(more, record_at(s), 900u + s, 4);                  // the kind
+    set_number(more, record_at(s) + 4, 1, 4);                     // its element
+    set_number(more, record_at(s) + 8, whole.size() + moved, 8);  // at the file's end
+  }
+  more += whole.substr(table_end);
+  set_number(more, 36, k_hand_sections + n, 4);
+  seal(more);
+  return more;
+}
+
+// The process's log while it stands: a runner's lines are in it before its tile is counted built.
+struct CaptureLog {
+  log::RingSink sink{256};
+  CaptureLog() { log::add_sink(&sink); }
+  ~CaptureLog() { log::remove_sink(&sink); }
+};
+// How many records of one message there were, and the last one's level and text field of a name.
+struct Said {
+  u32 times = 0;
+  log::Level level = log::Level::Off;
+  std::string text;
+};
+Said said(const CaptureLog& capture, std::string_view message, std::string_view key) {
+  Said out;
+  capture.sink.for_each(0, [&](const log::RingSink::Entry& entry) {
+    if (entry.message != message) return;
+    ++out.times;
+    out.level = entry.level;
+    for (const log::Field& field : entry.fields)
+      if (field.key == key && field.kind == log::Field::Kind::String) out.text = field.string();
+  });
+  return out;
+}
+constexpr std::string_view k_unkept_line =
+    "a built wind tile could not be kept, the next load builds it";
+constexpr std::string_view k_refused_line = "a kept wind tile is not its key's, and is built again";
 
 }  // namespace
 
@@ -711,4 +762,272 @@ TEST_CASE("wind tiles kept: a stale temporary is swept and a fresh one left") {
   CHECK(ran.written == 1u);
   CHECK_FALSE(io::exists(stale));
   CHECK(io::exists(fresh));
+}
+
+// **A write is a temporary renamed over the entry** (W456): a second name of the first entry's file
+// (a hard link) still holds the first bytes once the entry holds the second's, since the rename
+// gave the entry's name to another file. A write into the entry would have changed both, and a
+// reader beside it could have seen half of one. The scratch directory's file system has to make
+// hard links, as NTFS and the Linux ones do; where one does not, this says so and fails.
+TEST_CASE("wind tiles kept: a write is a temporary renamed over the entry and never into it") {
+  const test::TempDir tmp("engine_renderer_wind_tiles");
+  const std::string root = tmp.file("ddc");
+  const std::string path = wind_tile_path(root, k_hand_key.key);
+  const std::string link = tmp.file("the first entry");
+  REQUIRE(write_wind_tile(root, k_hand_key, hand_tile(), WindTileAccount{3, 1}) == io::Status::Ok);
+  std::error_code error;
+  std::filesystem::create_hard_link(std::filesystem::path(path), std::filesystem::path(link),
+                                    error);
+  REQUIRE_MESSAGE(!error, "no hard link in the scratch directory: ", error.message());
+  REQUIRE(write_wind_tile(root, k_hand_key, hand_tile(), WindTileAccount{4, 2}) == io::Status::Ok);
+  std::string second;
+  encode_wind_tile(hand_tile(), WindTileAccount{4, 2}, k_hand_key, second);
+  REQUIRE(second != hand_file());
+  std::string at_entry, at_link;
+  REQUIRE(io::read_file(path, at_entry) == io::Status::Ok);
+  REQUIRE(io::read_file(link, at_link) == io::Status::Ok);
+  CHECK(at_entry == second);
+  CHECK(at_link == hand_file());
+  CHECK(kept_files(root).size() == 1u);
+}
+
+// **A rename that is refused is one warning and a count, never a failed load** (W456). A directory
+// with a file in it stands at one tile's name, so the temporary is written beside it and the rename
+// of a file onto a directory is what fails. Both systems refuse that by the call's own rule: POSIX
+// `rename` answers EISDIR, and Windows' `MoveFileExW`, asked to replace, refuses a directory as
+// access denied, which `io::publish_file` takes for a held file and tries to its bound (160 ms of
+// waits a refusal) before it fails. The status therefore differs, and is held to the one a publish
+// onto the same name gets here. The names are taken from a root that keeps all four tiles, since a
+// key does not depend on its root.
+TEST_CASE("wind tiles kept: a refused rename is one warning and a count and never a failed load") {
+  REQUIRE(k_kept_registered);
+  kept_reset();
+  const test::TempDir tmp("engine_renderer_wind_tiles");
+  const SceneData data = one_box();
+  const std::string clear_root = tmp.file("clear");
+  const Ran plain = run_field(data, four_tiles("kept"), clear_root);
+  REQUIRE(plain.written == 4u);
+  const Vector<std::string> names = kept_files(clear_root);
+  REQUIRE(names.size() == 4u);
+  const auto block = [&names](const std::string& root, u32 n) {
+    const std::string path = io::join_path(wind_tile_dir(root), names[n]);
+    REQUIRE(io::make_directories(path) == io::Status::Ok);
+    REQUIRE(io::write_file(io::join_path(path, "inside"), "untouched") == io::Status::Ok);
+    return path;
+  };
+  const auto same_tiles = [&plain](const Ran& ran) {
+    u32 same = 0;
+    for (u32 t = 0; t < ran.tiles.size() && t < plain.tiles.size(); ++t)
+      same += same_bytes(ran.tiles[t], plain.tiles[t]) ? 1u : 0u;
+    return same;
+  };
+
+  const std::string root = tmp.file("ddc");
+  const std::string blocked = block(root, 0);
+  // The premise: a publish there writes its temporary and is refused at the rename.
+  io::PublishReport report;
+  const io::Status refusal = io::publish_file(blocked, "a tile", &report);
+  REQUIRE(refusal != io::Status::Ok);
+  REQUIRE(report.renames >= 1u);
+  // The first load builds four and keeps three. The next reads the three, builds the fourth again
+  // and says so once more.
+  for (const u32 load : {1u, 2u}) {
+    INFO("load ", load);
+    const u32 builds = kept().builds.load();
+    const CaptureLog capture;
+    const Ran ran = run_field(data, four_tiles("kept"), root);
+    REQUIRE(ran.started);
+    CHECK_FALSE(ran.failed);
+    CHECK(ran.warnings == 0u);  // the field's own, which say that it is not there
+    CHECK(ran.finished == 4u);
+    CHECK(same_tiles(ran) == 4u);
+    CHECK(ran.unwritten == 1u);
+    CHECK(ran.written == (load == 1u ? 3u : 0u));
+    CHECK(ran.read == (load == 1u ? 0u : 3u));
+    CHECK(kept().builds.load() - builds == (load == 1u ? 4u : 1u));
+    const Said where = said(capture, k_unkept_line, "path");
+    CHECK(where.times == 1u);
+    CHECK(where.level == log::Level::Warn);
+    CHECK(where.text == blocked);
+    CHECK(said(capture, k_unkept_line, "status").text == io::status_name(refusal));
+    // No temporary is left beside the entries, and what stood in the way still stands.
+    CHECK(kept_files(root) == names);
+    std::string inside;
+    CHECK(io::read_file(io::join_path(blocked, "inside"), inside) == io::Status::Ok);
+    CHECK(inside == "untouched");
+  }
+
+  // Two refusals in one load are a count of two and still one warning.
+  const std::string twice = tmp.file("twice");
+  (void)block(twice, 1);
+  (void)block(twice, 2);
+  const CaptureLog capture;
+  const Ran ran = run_field(data, four_tiles("kept"), twice);
+  CHECK_FALSE(ran.failed);
+  CHECK(ran.finished == 4u);
+  CHECK(same_tiles(ran) == 4u);
+  CHECK(ran.written == 2u);
+  CHECK(ran.unwritten == 2u);
+  CHECK(said(capture, k_unkept_line, "path").times == 1u);
+}
+
+// **A file longer than any tile is refused by its length** (W456), before a byte of it is asked
+// for: the largest tile a scene may ask for, 512 by 512 cells of four slices, its heights and a
+// mebibyte are 68,419,584 bytes. Each file here is a good tile's, lengthened by the file system
+// (`resize_file`, which writes none of the zeros it adds), so its length alone is wrong: at the
+// bound it is read and refused by the length its header says, a byte past it by the bound.
+TEST_CASE("wind tiles kept: a file longer than any tile is refused by its length and built again") {
+  REQUIRE(k_kept_registered);
+  kept_reset();
+  constexpr u64 k_bound = u64{k_wind_place_max_cells} * k_wind_place_max_cells *
+                              (u64{k_wind_place_max_layers} * gfx::k_wind_place_sectors *
+                                   sizeof(gfx::WindCell) +
+                               1u) +
+                          (u64{1} << 20);
+  CHECK(k_bound == 68419584u);
+  const test::TempDir tmp("engine_renderer_wind_tiles");
+  const auto lengthen = [](const std::string& path, u64 bytes) {
+    std::error_code error;
+    std::filesystem::resize_file(std::filesystem::path(path), bytes, error);
+    REQUIRE_MESSAGE(!error, "the file cannot be lengthened: ", error.message());
+    io::FileInfo info;
+    REQUIRE(io::stat_file(path, info) == io::Status::Ok);
+    REQUIRE(info.size == bytes);
+  };
+  const std::string by_hand = tmp.file("by hand");
+  REQUIRE(write_wind_tile(by_hand, k_hand_key, hand_tile(), WindTileAccount{3, 1}) ==
+          io::Status::Ok);
+  const auto why_at = [&](u64 bytes) {
+    lengthen(wind_tile_path(by_hand, k_hand_key.key), bytes);
+    gfx::WindFieldTile out;
+    WindTileAccount account;
+    std::string why;
+    CHECK(read_wind_tile(by_hand, k_hand_key, hand_desc(), out, account, why) ==
+          WindTileRead::refused);
+    CHECK(out.cells.empty());
+    return why;
+  };
+  CHECK(why_at(k_bound) == "it is not the length it says");
+  CHECK(why_at(k_bound + 1u) == "it is larger than any wind tile");
+
+  // Through a field: counted refused, solved and not loaded, and the file replaced.
+  const std::string root = tmp.file("ddc");
+  const SceneData data = one_box();
+  const Ran first = run_field(data, one_tile("kept"), root);
+  REQUIRE(first.written == 1u);
+  const Vector<std::string> names = kept_files(root);
+  REQUIRE(names.size() == 1u);
+  const std::string path = io::join_path(wind_tile_dir(root), names[0]);
+  std::string whole;
+  REQUIRE(io::read_file(path, whole) == io::Status::Ok);
+  lengthen(path, k_bound + 1u);
+  const u32 builds = kept().builds.load();
+  const CaptureLog capture;
+  const Ran again = run_field(data, one_tile("kept"), root);
+  CHECK_FALSE(again.failed);
+  CHECK(again.warnings == 0u);
+  CHECK(again.refused == 1u);
+  CHECK(again.read == 0u);
+  CHECK(again.written == 1u);
+  CHECK(kept().builds.load() == builds + 1u);
+  const Said why = said(capture, k_refused_line, "why");
+  CHECK(why.times == 1u);
+  CHECK(why.level == log::Level::Info);
+  CHECK(why.text == "it is larger than any wind tile");
+  REQUIRE(again.tiles.size() == 1u);
+  REQUIRE(first.tiles.size() == 1u);
+  CHECK(same_bytes(again.tiles[0], first.tiles[0]));
+  std::string now;
+  REQUIRE(io::read_file(path, now) == io::Status::Ok);
+  CHECK(now == whole);
+}
+
+// **Whether a tile is its desc's is asked before it is kept** (W456). Each part of the question is
+// answered on its own by a tile wrong in that part alone. Then a builder whose tile lies a
+// millimetre off: its tile is handed over as built and no file is written, so the next load finds
+// none and builds; kept, it would be a file every load refused, built again and wrote again. The
+// same builder put right is kept and read.
+TEST_CASE("wind tiles kept: a tile its desc did not ask for is handed over and not kept") {
+  REQUIRE(k_kept_registered);
+  kept_reset();
+  {
+    const gfx::WindFieldTile tile = hand_tile();
+    gfx::WindFieldBuildDesc desc = hand_desc();
+    const auto is_with = [&](auto change) {
+      gfx::WindFieldTile changed = tile;
+      change(changed);
+      return wind_tile_is(changed, desc);
+    };
+    CHECK(is_with([](gfx::WindFieldTile&) {}));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.corner_x_mm += 1; }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.corner_z_mm += 1; }));
+    // As many cells the other way round, so no array's size tells.
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) {
+      t.nx = 2;
+      t.nz = 3;
+    }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.cell_m = 5.0f; }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.ground_y = 2.5f; }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.layers_m[1] = 7.0f; }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.blend_m.pop_back(); }));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) { t.cells.pop_back(); }));
+    // A third slice with its cells, whole but for the desc's asking for two.
+    const auto third_slice = [](gfx::WindFieldTile& t) {
+      t.layers_m.push_back(9.0f);
+      t.cells.resize(3u * 2u * 3u * gfx::k_wind_place_sectors, gfx::WindCell{});
+    };
+    CHECK_FALSE(is_with(third_slice));
+    // A desc that names no slices takes the builder's own, but not none.
+    desc.layers_m = std::span<const f64>();
+    CHECK(is_with(third_slice));
+    CHECK_FALSE(is_with([](gfx::WindFieldTile& t) {
+      t.layers_m.clear();
+      t.cells.clear();
+    }));
+  }
+
+  const test::TempDir tmp("engine_renderer_wind_tiles");
+  const std::string root = tmp.file("ddc");
+  const SceneData data = one_box();
+  kept_reset();
+  kept().off_mm.store(1);
+  for (const u32 load : {1u, 2u}) {
+    INFO("load ", load);
+    const CaptureLog capture;
+    const Ran ran = run_field(data, one_tile("kept"), root);
+    CHECK_FALSE(ran.failed);
+    CHECK(ran.finished == 1u);
+    CHECK(ran.written == 0u);
+    CHECK(ran.unwritten == 0u);
+    CHECK(ran.refused == 0u);
+    CHECK(ran.read == 0u);
+    CHECK(kept().builds.load() == load);
+    CHECK(said(capture, k_unkept_line, "path").times == 0u);
+    CHECK(kept_files(root).empty());
+  }
+  kept().off_mm.store(0);
+  const Ran right = run_field(data, one_tile("kept"), root);
+  CHECK(right.written == 1u);
+  CHECK(kept().builds.load() == 3u);
+  const Ran last = run_field(data, one_tile("kept"), root);
+  CHECK(last.read == 1u);
+  CHECK(kept().builds.load() == 3u);
+}
+
+// **A table has a most** (W456): `k_wind_tile_max_sections` records are walked and those of unknown
+// kinds passed over; one more is refused before the walk, though the file is long enough to hold
+// it.
+TEST_CASE("wind tiles kept: a table past the most sections is refused though it fits its file") {
+  gfx::WindFieldTile out;
+  WindTileAccount account;
+  std::string why;
+  const u32 room = k_wind_tile_max_sections - k_hand_sections;
+  CHECK_MESSAGE(decode_wind_tile(with_unknown(room), k_hand_key, hand_desc(), out, account, why),
+                why);
+  CHECK(same_bytes(out, hand_tile()));
+  const std::string past = with_unknown(room + 1u);
+  REQUIRE(number_at(past, 36, 4) == u64{k_wind_tile_max_sections} + 1u);
+  REQUIRE(past.size() > record_at(k_wind_tile_max_sections + 1u));
+  CHECK_FALSE(decode_wind_tile(past, k_hand_key, hand_desc(), out, account, why));
+  CHECK(why == "its section table does not fit it");
 }
