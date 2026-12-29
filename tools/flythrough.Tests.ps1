@@ -71,6 +71,7 @@ $codes = @(Get-Content -LiteralPath $env:FLIGHT_TEST_CODES)
 if ($codes.Count -gt 1) { $codes[1..($codes.Count - 1)] | Set-Content -LiteralPath $env:FLIGHT_TEST_CODES }
 $purpose = if ($state -eq 'free') { '' } else { (Get-Content -LiteralPath $env:ENGINE_GPU_LOCK -Raw | ConvertFrom-Json).purpose }
 "fly $state [$purpose] $($args -join ' ')" | Add-Content -LiteralPath $env:FLIGHT_TEST_LOG
+if ($codes[0] -eq 'throw') { throw 'the stand-in does not start' }
 if ($codes[0] -ne '0') { exit [int]$codes[0] }
 $line = [ordered]@{ format = 'engine.flythrough.v1'; views = 'single'; frames = 10; repeats = 1; quiet = $true; device = 'Test GPU 9000'
   gpu_ms = @{ total = @{ median = 2.0; p95 = 2.1; p99 = 2.2 }; cull = @{ median = 0.1 }; hw = @{ median = 0.5 }; sw = @{ median = 0.0 }; hiz = @{ median = 0.0 }; resolve = @{ median = 1.0 }; rt = @{ median = 0.0 } }
@@ -105,11 +106,11 @@ function New-Turn([double]$WaitQuiet, [switch]$RequireQuiet, [double]$LockTimeou
 }
 function Test-LockFile { return (Test-Path -LiteralPath $env:ENGINE_GPU_LOCK) }
 # Somebody else's live lock.
-function Write-OtherLock {
+function Write-OtherLock([double]$Minutes = 30) {
   $now = [DateTime]::UtcNow
   $body = [ordered]@{
     owner = 'somebody-else'; purpose = 'a bake'; pid = 4321
-    started = (ConvertTo-MachineLockTime $now); expires = (ConvertTo-MachineLockTime $now.AddMinutes(30)); host = 'TESTHOST'
+    started = (ConvertTo-MachineLockTime $now); expires = (ConvertTo-MachineLockTime $now.AddMinutes($Minutes)); host = 'TESTHOST'
   } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText($env:ENGINE_GPU_LOCK, $body)
 }
@@ -150,6 +151,19 @@ try {
   try { $entered = Enter-FlightTurn $turn } finally { Exit-FlightTurn $turn }
   Test-That 'a card busy with work that is over is read again, and the second reading counts' {
     $entered -and (Get-Steps) -eq 'look free; look free; look held' -and $turn.Looks -eq 2 -and $turn.HandedBack -eq 0
+  }
+
+  Start-Case @('1.5, 97', '1.5, -', $quiet)
+  $turn = New-Turn 30
+  try { $entered = Enter-FlightTurn $turn } finally { Exit-FlightTurn $turn }
+  Test-That 'a second reading that failed leaves the first: the card is still busy' {
+    $entered -and (Get-Steps) -eq 'look free; look free; look free; look held' -and $turn.Looks -eq 3 -and $turn.HandedBack -eq 0
+  }
+  Start-Case @('64.0, 97', '-, 2', $quiet)
+  $turn = New-Turn 30
+  try { $entered = Enter-FlightTurn $turn } finally { Exit-FlightTurn $turn }
+  Test-That 'and the CPU is the first look''s whatever the second says of it' {
+    $entered -and (Get-Steps) -eq 'look free; look free; look free; look held' -and $turn.Looks -eq 3
   }
 
   Start-Case @('-, -')
@@ -195,6 +209,15 @@ try {
     -not $entered -and (Get-Steps) -eq '' -and $turn.LockRefused -and $turn.Why -match 'gave up' -and $turn.LockSeconds -gt 0.3
   }
   Test-That 'and is left as it was' { [IO.File]::ReadAllText($env:ENGINE_GPU_LOCK) -eq $before }
+  # The first look of all is then the one with the lock in hand. The hold ends by its own lease here,
+  # two to three seconds away (the lock counts in whole seconds).
+  Start-Case @($busy, $quiet)
+  Write-OtherLock 0.05
+  $turn = New-Turn 30
+  try { $entered = Enter-FlightTurn $turn } finally { Exit-FlightTurn $turn }
+  Test-That 'and when it ends on a busy machine the lock goes back before anything flies' {
+    $entered -and (Get-Steps) -eq 'look held; look free; look held' -and $turn.HandedBack -eq 1 -and -not (Test-LockFile)
+  }
 
   Start-Case @($quiet)
   Test-That 'nothing is in the way of a caller that holds nothing' { (Get-FlightTurnRefusal) -eq '' }
@@ -219,6 +242,35 @@ try {
   Start-Case @('quiet')
   Test-That 'nor is one that says nothing readable' {
     try { $null = Get-MachineLook; $false } catch { $_.Exception.Message -match "said 'quiet'" }
+  }
+
+  Write-Host 'the arithmetic of the real look, over counters of the test''s own'
+  # The module's readers are replaced inside the module, so neither the machine nor this process is
+  # read: a machine of 36 threads, half of it busy with others through the 250 ms window, and a type
+  # whose compile costs this process one second of processor time. The module is loaded afresh after.
+  $module = Get-Module FlightTurn
+  $others = & $module {
+    $script:fake = [pscustomobject]@{ Own = 5.0; Idle = 100.0; Total = 200.0; Compiled = $false }
+    function script:Initialize-SystemTimesApi {
+      if ($script:fake.Compiled) { return }
+      $script:fake.Compiled = $true
+      $script:fake.Own += 1.0; $script:fake.Total += 36.0; $script:fake.Idle += 35.0
+    }
+    function script:Read-OwnCpuTime { return $script:fake.Own }
+    function script:Read-MachineCpuTime { return [pscustomobject]@{ Idle = $script:fake.Idle; Total = $script:fake.Total } }
+    function script:Start-Sleep([int]$Milliseconds) { $script:fake.Total += 9.0; $script:fake.Idle += 4.5 }
+    Get-OthersCpuPct
+    Get-OthersCpuPct
+  }
+  Test-That 'the first look counts the others'' CPU as the second does: no compile lies inside it' {
+    @($others).Count -eq 2 -and [Math]::Abs($others[0] - 50.0) -lt 0.001 -and [Math]::Abs($others[1] - 50.0) -lt 0.001
+  }
+  Import-Module (Join-Path $PSScriptRoot 'lib/FlightTurn.psm1') -Force
+  $header = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../foundation/bench/include/foundation/bench/machine_state.h') -Raw
+  $limits = & (Get-Module FlightTurn) { $script:QuietOthersCpuPct; $script:QuietGpuUtilPct }
+  Test-That 'quiet is the harness''s two figures' {
+    $header -match 'struct QuietThresholds \{\s*f64 others_cpu_pct = ([\d.]+);\s*f64 gpu_util_pct = ([\d.]+);' -and
+    [double]$Matches[1] -eq $limits[0] -and [double]$Matches[2] -eq $limits[1]
   }
 
   Write-Host 'tools/flythrough.ps1'
@@ -276,6 +328,17 @@ try {
   $null = Invoke-TestScript $tool @common -Occlusion on -WaitQuiet 5 -RequireQuiet -Out (Join-Path $scratch 'spent')
   $code = $LASTEXITCODE
   Test-That 'and once the limit is spent it is a failed run' { $code -eq 1 -and (Get-Steps) -eq 'look free; look held; fly held' -and -not (Test-LockFile) }
+
+  Start-Case @($quiet) @('3', '0')
+  $null = Invoke-TestScript $tool @common -Occlusion 'on,off' -WaitQuiet 120 -RequireQuiet -Out (Join-Path $scratch 'failed')
+  $code = $LASTEXITCODE
+  Test-That 'a flight that failed otherwise is not flown again: the lock goes back and the matrix goes on' {
+    $code -eq 1 -and (Get-Steps) -eq 'look free; look held; fly held; look free; look held; fly held' -and -not (Test-LockFile)
+  }
+  Start-Case @($quiet) @('throw')
+  $null = Invoke-TestScript $tool @common -Occlusion on -WaitQuiet 120 -Out (Join-Path $scratch 'thrown')
+  $code = $LASTEXITCODE
+  Test-That 'an error in the middle of a flight gives the lock back too' { $code -eq 1 -and (Get-Steps) -eq 'look free; look held; fly held' -and -not (Test-LockFile) }
 
   Start-Case @($quiet)
   Write-OtherLock

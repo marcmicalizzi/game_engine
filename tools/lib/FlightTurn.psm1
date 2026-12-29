@@ -35,8 +35,8 @@
 
   Quiet is the harness's rule (foundation/bench/machine_state.h, `QuietThresholds`): other processes at
   10 % of the CPU or less and the card at 20 % or less, and a figure nobody can read makes nothing
-  loud. A card that reads busy is looked at again a second later and the second look counts, since the
-  counter covers up to a second that is over (`k_gpu_utilization_period_ms`): the last holder's final
+  loud. A card that reads busy is read again a second later and that reading counts if there is one (a
+  second reading that failed leaves the first), since the counter covers up to a second that is over (`k_gpu_utilization_period_ms`): the last holder's final
   frames, or this script's own last flight, are not somebody's load.
 
   ENGINE_MACHINE_LOOK names a script that stands in for the machine, for the tests: its last line is
@@ -55,7 +55,7 @@ $script:CpuWindowMs = 250   # the harness's own sample window
 # GetSystemTimes, in 100 ns units like a process's TotalProcessorTime. The kernel time includes the
 # idle time, so kernel + user is the machine's total.
 function Initialize-SystemTimesApi {
-  if ('EngineFlightTurn.Cpu' -as [type]) { return }
+  if (-not $IsWindows -or ('EngineFlightTurn.Cpu' -as [type])) { return }
   Add-Type -TypeDefinition @'
 namespace EngineFlightTurn {
   public static class Cpu {
@@ -70,16 +70,21 @@ namespace EngineFlightTurn {
 '@
 }
 
-# The machine's idle and total time and this process's own, in one unit, or $null where they cannot
-# be read.
-function Read-CpuCounters {
+# This process's processor time, in the unit Read-MachineCpuTime counts in: 100 ns on Windows, a
+# hundredth of a second elsewhere.
+function Read-OwnCpuTime {
   $me = [Diagnostics.Process]::GetCurrentProcess()
-  try { $own = [double]$me.TotalProcessorTime.Ticks } finally { $me.Dispose() }
+  try { $ticks = [double]$me.TotalProcessorTime.Ticks } finally { $me.Dispose() }
+  if ($IsWindows) { return $ticks }
+  return $ticks / 100000.0
+}
+
+# The machine's idle and total processor time, or $null where they cannot be read.
+function Read-MachineCpuTime {
   if ($IsWindows) {
-    Initialize-SystemTimesApi
     $t = [EngineFlightTurn.Cpu]::Read()
     if ($null -eq $t) { return $null }
-    return [pscustomobject]@{ Idle = [double]$t[0]; Total = [double]$t[1]; Own = $own }
+    return [pscustomobject]@{ Idle = [double]$t[0]; Total = [double]$t[1] }
   }
   if (-not (Test-Path -LiteralPath '/proc/stat')) { return $null }
   # "cpu user nice system idle iowait irq softirq steal ...", in hundredths of a second; the guest
@@ -87,7 +92,18 @@ function Read-CpuCounters {
   $f = @(([IO.File]::ReadAllText('/proc/stat') -split "`n")[0] -split '\s+' | Select-Object -Skip 1 -First 8)
   if ($f.Count -lt 8) { return $null }
   $total = ($f | ForEach-Object { [double]$_ } | Measure-Object -Sum).Sum
-  return [pscustomobject]@{ Idle = [double]$f[3] + [double]$f[4]; Total = $total; Own = $own / 100000.0 }
+  return [pscustomobject]@{ Idle = [double]$f[3] + [double]$f[4]; Total = $total }
+}
+
+# Both at one moment. The type is compiled before either is read: compiled between them, at a
+# process's first look, its processor time would lie between the two readings of this process and
+# not between the two of the machine, and be taken off what the others used.
+function Read-CpuCounters {
+  Initialize-SystemTimesApi
+  $own = Read-OwnCpuTime
+  $machine = Read-MachineCpuTime
+  if ($null -eq $machine) { return $null }
+  return [pscustomobject]@{ Idle = $machine.Idle; Total = $machine.Total; Own = $own }
 }
 
 # Other processes' share of the machine's CPU over a quarter of a second, or $null.
@@ -178,12 +194,16 @@ function New-FlightTurn {
 
 function Get-TurnSecondsLeft($Turn) { return ($Turn.WaitQuiet - $Turn.QuietSeconds - $Turn.RefusedSeconds) }
 
-# One look for a turn, and whether it was quiet. A busy card is read again a second later (above).
+# One look for a turn, and whether it was quiet. A busy card is read again a second later (above), and
+# as in the harness (`sample_after_own_gpu_work`) only the card's figure is the second look's: the
+# first look's CPU stands, and so does its card where the second reading failed, since a reading
+# that failed says nothing about who was using the card.
 function Read-TurnLook($Turn) {
   $look = Get-MachineLook
   if (-not (Test-QuietGpu $look)) {
     Start-Sleep -Milliseconds ([int]($Turn.SettleSeconds * 1000))
-    $look = Get-MachineLook
+    $again = Get-MachineLook
+    if ($null -ne $again.GpuUtilPct) { $look.GpuUtilPct = $again.GpuUtilPct }
   }
   $Turn.Looks++
   $Turn.LastLook = $look
