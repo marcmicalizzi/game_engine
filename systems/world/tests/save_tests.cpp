@@ -273,7 +273,7 @@ TEST_CASE("world save: a ring restored from the tiles it held goes on as the rin
   const char* why = nullptr;
   REQUIRE_MESSAGE(restored.restore({tiles.data(), tiles.size()}, {rings.data(), rings.size()},
                                    observers_at(49), 49, &why),
-                  (why != nullptr ? why : ""));
+                  std::string(why != nullptr ? why : ""));
   CHECK(restored.last().activated == tiles.size());
   CHECK(restored.last_events().size() == tiles.size());
   for (u32 step = 50; step < 90; ++step) {
@@ -391,7 +391,7 @@ TEST_CASE("world save: a streamed world's own instances go on after a restore as
   const char* why = nullptr;
   REQUIRE_MESSAGE(restored.restore({tiles.data(), tiles.size()}, {rings.data(), rings.size()},
                                    observers_at(39), 39, &why),
-                  (why != nullptr ? why : ""));
+                  std::string(why != nullptr ? why : ""));
   u32 compared = 0;
   for (u32 step = 39; step < 80; ++step) {
     if (step > 39) {
