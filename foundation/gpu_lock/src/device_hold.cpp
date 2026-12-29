@@ -452,14 +452,20 @@ HoldMode establish(ProcessHold& h, const HoldConfig& config) {
       h.mark.release();  // made for the tries; this ask ends without the lock
       h.waited_ms = wall_ms() - began_ms;
       log_event(h.config, h.path, "gave_up", 0, h.waited_ms, "", &seen);
+      // 75, unless this process has already seen something fail (process.h; roadmap T423).
+      const i32 code = h.config.exit_on_give_up ? platform::gave_up_exit_code() : k_exit_gave_up;
+      // While everything this process has open is still open (process.h; ADR-0093).
+      if (h.config.exit_on_give_up && code == k_exit_gave_up) platform::say_it_gave_up();
       say(h.config, "gave up waiting for the GPU lock after " + std::to_string(h.waited_ms / 1000) +
                         " s; it is held by " + holder_text(seen) +
                         (where.empty() ? std::string() : ", and this process was " + where) +
-                        ". Exit " + std::to_string(k_exit_gave_up) +
-                        ": nothing ran on the GPU; run this again when the lock is free");
+                        ". Exit " + std::to_string(code) +
+                        (code == k_exit_gave_up
+                             ? ": nothing ran on the GPU; run this again when the lock is free"
+                             : ": something had failed in this process before the wait ran out"));
       if (h.config.exit_on_give_up) {
         std::fflush(nullptr);
-        std::_Exit(k_exit_gave_up);
+        std::_Exit(code);
       }
       return HoldMode::GaveUp;
     }

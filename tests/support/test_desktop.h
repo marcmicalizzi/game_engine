@@ -25,6 +25,9 @@
 
 #if defined(_WIN32)
 
+// Every test target links engine::platform through engine_test_main.
+#include <core/platform/process.h>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -33,7 +36,6 @@
 #endif
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
@@ -136,7 +138,8 @@ inline void append_quoted(std::wstring& cmd, std::wstring_view arg) {
 // Runs `argv` on `desktop` with stdin at its end and stdout and stderr merged into `output`, waits
 // for it and returns its exit code in `code`; false, with `error`, when it could not be started.
 // A child that gave up waiting for the GPU lock (75, with the lock's switch on) ends this process
-// the same way, as platform::Process::wait does, so CTest reports the test as skipped.
+// as platform::Process::wait does, by the same function: CTest reports the test as skipped, or as
+// failed when a case had failed before it (roadmap T423).
 inline bool run_on_desktop(const PrivateDesktop& desktop, std::span<const std::string_view> argv,
                            std::string& output, int& code, std::string& error) {
   output.clear();
@@ -200,21 +203,7 @@ inline bool run_on_desktop(const PrivateDesktop& desktop, std::span<const std::s
   (void)::GetExitCodeProcess(pi.hProcess, &exit_code);
   ::CloseHandle(pi.hProcess);
   code = static_cast<int>(exit_code);
-  if (code == 75) {
-    char* on = nullptr;
-    size_t size = 0;
-    const bool lock_on = _dupenv_s(&on, &size, "ENGINE_GPU_LOCK_ON_DEVICE") == 0 && on != nullptr &&
-                         std::strcmp(on, "1") == 0;
-    std::free(on);
-    if (lock_on) {
-      std::fputs(
-          "gpu-lock: a process this one started gave up waiting for the GPU lock (exit 75); this "
-          "one ends the same way\n",
-          stderr);
-      std::fflush(nullptr);
-      std::_Exit(75);
-    }
-  }
+  platform::end_with_a_child_that_gave_up(static_cast<i32>(code));
   return true;
 }
 
