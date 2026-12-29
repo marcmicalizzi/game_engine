@@ -920,7 +920,7 @@ TEST_CASE("flora: the second batch's ranges, ends and refusals") {
 TEST_CASE("flora: a file names each new species, and its key carries that species alone") {
   for (const char* species : {flora::k_species_birch, flora::k_species_willow,
                               flora::k_species_orchard, flora::k_species_ancient}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     flora::FloraFile file;
     std::string error;
     const std::string text = std::string("{\"species\":\"") + species + "\"}";

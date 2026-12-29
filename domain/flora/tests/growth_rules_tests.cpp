@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 
 using namespace engine;
 
@@ -535,7 +536,7 @@ TEST_CASE("flora: named broadleaf blades retain small trees and reach botanical 
 TEST_CASE("flora: added temperate profiles retain maturity and deterministic LOD skeletons") {
   Vector<u64> hashes;
   for (const char* species : {"basswood", "black_cherry", "sycamore"}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     flora::FloraFile f;
     f.species = species;
     f.tree.seed = 73;

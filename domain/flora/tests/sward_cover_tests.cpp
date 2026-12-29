@@ -935,8 +935,8 @@ TEST_CASE("sward floor: the engine's floor is 8 mm, 5 mm where the drawn sward i
     p.growth_min = n.growth_min;
     p.growth = n.growth;
     INFO(std::string(n.name));
-    MESSAGE(n.name << ": height " << flora::sward_drawn_height_m(p) * 100 << " cm, floor "
-                   << flora::sward_leaf_floor_m(p) * 1000 << " mm");
+    MESSAGE(std::string(n.name) << ": height " << flora::sward_drawn_height_m(p) * 100
+                                << " cm, floor " << flora::sward_leaf_floor_m(p) * 1000 << " mm");
     CHECK(flora::sward_leaf_floor_m(p) == n.floor_m);
     // A named floor is kept whatever the height.
     p.leaf_floor_mm = n.floor_m == .008 ? 5.0f : 8.0f;

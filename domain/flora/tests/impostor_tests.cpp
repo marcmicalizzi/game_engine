@@ -1032,7 +1032,7 @@ TEST_CASE("impostor chain: the conifer profiles and the matured conifer build it
         R"({"species":"conifer","tree":{"age_years":40},"conifer":{"height_m":8,)"
         R"("trunk_radius_m":0.15,"crown_radius_m":1.8,"whorls":12,"triangle_budget":20000,)"
         R"("card_bake_px":32,"impostor_px":64}})"}) {
-    CAPTURE(recipe);
+    CAPTURE(std::string(recipe));
     flora::FloraFile file;
     REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
     geometry::ClusterFileData data;

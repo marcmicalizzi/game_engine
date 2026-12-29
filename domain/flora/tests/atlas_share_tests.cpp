@@ -118,7 +118,7 @@ TEST_CASE("shared atlases: a crown's class is its rung on the recipe's ladder") 
 TEST_CASE("shared atlases: the stand-in is the class's and no one tree's") {
   const flora::CrownClass of{2, 5, 5};
   for (const char* species : {"maple", "oak", "ash", "spruce", "pine"}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     flora::FloraFile a = small_tree(species, 7, 9.0f);
     flora::FloraFile b = small_tree(species, 41, 14.0f);
     b.tree.crown_scale = 0.8f;
@@ -146,7 +146,7 @@ TEST_CASE("shared atlases: the stand-in is the class's and no one tree's") {
 
 TEST_CASE("shared atlases: two trees of a class embed the same images") {
   for (const char* species : {"maple", "spruce"}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     const flora::FloraFile first = small_tree(species, 1, 7.0f);
     Solved a, b;
     solve(first, a);
@@ -365,7 +365,7 @@ TEST_CASE("shared atlases: the classes' step is in the key when a recipe shares,
   // sharing would refuse.
   const flora::FloraFile plain = read("");
   for (const char* step : {"1.26", "1.587", "0.5"}) {
-    CAPTURE(step);
+    CAPTURE(std::string(step));
     const flora::FloraFile file = read(std::string(R"(,"atlas_class_step":)") + step);
     CHECK(file.atlas_class_step != plain.atlas_class_step);
     CHECK(flora::canonical_flora_json(file) == flora::canonical_flora_json(plain));
@@ -404,11 +404,11 @@ TEST_CASE("shared atlases: a step that makes a class empty or endless is refused
         file, error);
   };
   for (const char* step : {"1.25", "1.26", "1.587", "2", "4"}) {
-    CAPTURE(step);
+    CAPTURE(std::string(step));
     CHECK_MESSAGE(reads(step), error);
   }
   for (const char* step : {"1", "1.0", "0.63", "0", "-1.587", "1.2499", "4.001", "1e300", "null"}) {
-    CAPTURE(step);
+    CAPTURE(std::string(step));
     CHECK_FALSE(reads(step));
     CHECK(error.find("atlas_class_step") != std::string::npos);
   }
