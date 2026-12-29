@@ -992,7 +992,7 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
     // One leaf in floor/mean, a triangle each (uncut slivers), by G265's rule.
     const f64 scale = flora::sward_drawn_width_scale(p);
     CHECK(x.near == static_cast<u32>(std::floor(16383 / scale)) + 1);
-    MESSAGE((x.mm == 0.0f ? "the engine's " : "")
+    MESSAGE(std::string(x.mm == 0.0f ? "the engine's " : "")
             << flora::sward_leaf_floor_m(p) * 1000 << " mm: drawn " << scale
             << " times the species' width, near leaves " << x.near << ", coarse blades " << x.coarse
             << ", triangles all rungs " << x.triangles << ", drawn LAI " << x.cover.lai

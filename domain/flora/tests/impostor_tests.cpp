@@ -1195,7 +1195,7 @@ TEST_CASE("impostor bake: a conifer's levels draw its needle mass, no less and n
     const f32 d_with = flora::bake_matched(mesh, levels, kept, look, with, &m_with);
     const f32 d_without = flora::bake_matched(mesh, levels, plain, look, without, &m_without);
     CHECK(plain.coverage_scale == 256u);  // a plain level is one bake, unfitted
-    MESSAGE((k == 0 ? "branch cards" : "star")
+    MESSAGE(std::string(k == 0 ? "branch cards" : "star")
             << ": a plain bake draws " << m_without.kept << " of the needles' coverage (D "
             << d_without << "), the coverage-kept bake " << m_with.kept << " at scale "
             << kept.coverage_scale << "/256 (D " << d_with << ")");
