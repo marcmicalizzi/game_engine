@@ -875,7 +875,7 @@ TEST_CASE("gfx: a card whose extension list fails is not reported usable") {
     CHECK(report.verdict.tier == "none");
     CHECK(report.verdict.blocking.size() == 1);
     CHECK(unlisted_reasons(report.verdict) == 1);
-    // Nobody read what it lacks, so no sentence says that it lacks an extension.
+    // Nobody read what it lacks, so no sentence says "no" of an extension by its name.
     for (const std::string& line : report.verdict.degraded) {
       CHECK_MESSAGE(!line.starts_with("no VK_"), line);
     }
@@ -992,8 +992,8 @@ TEST_CASE("gfx: a creation lists its device's extensions once") {
     MadeUpDriver driver;
     driver.device_extension = "VK_KHR_swapchain";
     const Outcome outcome = create_found(driver, quiet_options());
-    CHECK_MESSAGE(reached_the_requirements(outcome), outcome.error);
     REQUIRE(driver.device_lists == 2);
+    CHECK_MESSAGE(reached_the_requirements(outcome), outcome.error);
     CHECK(outcome.in_table);
     CHECK(outcome.errors_logged == 0);
     CHECK(outcome.unread.lines == 0);

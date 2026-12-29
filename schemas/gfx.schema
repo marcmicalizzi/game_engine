@@ -99,7 +99,8 @@ struct AdapterInfo @version(2) {
   queue_families: QueueFamilyInfo[]
   /// Capability tier the *hardware* advertises: "raster", "rt", or "rt-cluster". It says nothing
   /// about whether the renderer would accept the device; `verdict.tier` says that, and is "none"
-  /// when a required feature or limit is missing.
+  /// when a required feature or limit is missing, or when the device's extensions could not be
+  /// listed.
   tier: string
   /// Every row of the renderer's requirements table, checked against this device.
   requirements: DeviceRequirement[] @since(2)

@@ -713,7 +713,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.adapter = a.name;
   g_report.driver = a.driver_name + (a.driver_info.empty() ? "" : " " + a.driver_info);
   g_report.vulkan = a.api_version;
-  g_report.tier = a.verdict.tier;
+  g_report.tier = device.verdict().tier;
   g_report.raster = renderer::raster_name(resolved.settings.raster);
   g_report.shadows = renderer::resolved_shadow_name(resolved);
   g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
@@ -983,7 +983,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   copy(s.shadows, renderer::resolved_shadow_name(resolved));
   copy(s.present, g_game_present);
   copy(s.display, "sdr");
-  copy(s.tier, device.adapter().verdict.tier);
+  copy(s.tier, device.verdict().tier);
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;

@@ -168,8 +168,9 @@ class Device {
   // no loader, no driver, no suitable adapter, or a Required row of the requirements table
   // fails — in which case `error` names the rows and `verdict()` holds all of them in full,
   // because "a required Vulkan 1.2/1.3 feature is missing" is not an answer anyone can act on.
-  // False too when the device's extensions could not be listed (roadmap T533): `error` names the
-  // call and its result, and `verdict()` holds it as the reason.
+  // False too when its rows pass and its extensions could not be listed (roadmap T533): `error`
+  // names the call and its result, and `verdict()` holds it as the reason. With a row failed too,
+  // both name the rows alone, and the list's failure is in the log.
   bool create(const DeviceOptions& options, std::string* error = nullptr);
   void destroy() noexcept;
   bool valid() const noexcept { return impl_ != nullptr; }
