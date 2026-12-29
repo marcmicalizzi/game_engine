@@ -591,8 +591,11 @@ bool Swapchain::resize(u32 width, u32 height, std::string* error) {
 }
 
 PresentStatus Swapchain::acquire(SemaphoreHandle signal, u32& image_index, u64 timeout_ns) {
-  ENGINE_VERIFY(swapchain_ != VK_NULL_HANDLE, "Swapchain::acquire: not created");
-  if (desc_.width == 0 || desc_.height == 0) return PresentStatus::OutOfDate;
+  ENGINE_VERIFY(device_ != nullptr, "Swapchain::acquire: not created");
+  // No chain is a resize refused after the old one was gone (roadmap T532). It is out of date like
+  // any other, so a host that went on resizes again, which makes a chain or says why not.
+  if (swapchain_ == VK_NULL_HANDLE || desc_.width == 0 || desc_.height == 0)
+    return PresentStatus::OutOfDate;
   const VkResult r = vkAcquireNextImageKHR(device_->handles().device, swapchain_, timeout_ns,
                                            vk::native(signal), VK_NULL_HANDLE, &image_index);
   if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) return PresentStatus::Ok;

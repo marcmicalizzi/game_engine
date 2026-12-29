@@ -113,6 +113,7 @@ class Swapchain {
   // reports true; acquire() keeps returning OutOfDate until a real size arrives). Waits for the
   // device to go idle first. After a false there may be no chain (valid()): the old one is gone by
   // the time the new one's images are listed, and a new one that fails after it is destroyed too.
+  // acquire() is OutOfDate then, and resize() may be called again.
   bool resize(u32 width, u32 height, std::string* error = nullptr);
 
   // Acquires the next image, signaling `signal` when it may be written.
