@@ -1239,6 +1239,39 @@ TEST_CASE("render: the dunes three years on, as engine-view draws them, byte for
              moved);
 }
 
+// R544: a grid over a scene file whose world streams its own instances is the caller's mistake and
+// not the file's, so it answers as `grid_instances`' other refusals do. The file is read after the
+// device is open, so with none there is nothing to ask. The same file without a grid loads.
+TEST_CASE("render: a grid over a streamed scene's instances is refused as an argument") {
+  const test::TempDir tmp("engine_render_streamed_grid");
+  std::string post;
+  if (!read_bytes(
+          test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/turned-boxes/turned-block.gltf",
+                          "content/test-scenes/turned-boxes/turned-block.gltf"),
+          post)) {
+    MESSAGE("the post is not in this bundle");
+    return;
+  }
+  REQUIRE(write_text(tmp.file("post.gltf"), post));
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(write_text(scene, R"({"format":"engine.scene.v1","name":"streamed-grid",)"
+                            R"("terrain":{"size":17,"extent":64,"seed":3,"dune_height":0.0},)"
+                            R"("meshes":[{"name":"post","path":"post.gltf"}],)"
+                            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+                            R"({"mesh":0,"translation":[-10,0,10]}],)"
+                            R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":3}]}})"));
+  const std::string named =
+      "{\"scene\":" + json_path(scene) + ",\"ddc\":" + json_path(tmp.file("ddc"));
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue refused = host.call("render.load", named + ",\"grid_instances\":2}");
+  if (skipped(refused)) return;
+  CHECK(error_code(refused) == k_invalid_argument);
+  CHECK(error_message(refused).find("without a grid") != std::string::npos);
+  const JsonValue loaded = host.call("render.load", named + "}");
+  CHECK_MESSAGE(error_code(loaded) == 0, error_message(loaded));
+}
+
 // ---- the translation suite from a file (ADR-0053 decision 6) ----------------------------------
 //
 // A scene file and its camera path written by the origin, and again 10,000 km out by their own

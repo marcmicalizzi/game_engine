@@ -306,6 +306,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The far forest (R111): the load's per-tile meshes, their cache entries and
                     # their bytes at any job count, the hand-off, and on a GPU the trees past the ring.
                     tests/far_forest_tests.cpp
+                    # R537: a coarsest form held to the hand-off's distance, counted, and the ring
+                    # form that stands in for one that fails; no device.
+                    tests/far_forest_fit_tests.cpp
                     # The far tile (G198): an imported mesh's far forms as one rigid mesh, CPU only.
                     tests/far_tile_tests.cpp
                     # A tree's impostor chain drawn, against the full tree from a baked view (R89).

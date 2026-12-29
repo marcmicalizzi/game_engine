@@ -1,0 +1,61 @@
+{
+  "format": "engine.scene.v1",
+  "name": "streamed-bridges",
+  "camera_path": "camera-path.json",
+  "description": "Twelve small clapper bridges in a row, one to a 32 m tile, each a mesh its tile hands over, and beside each a post of the scene's own mesh (roadmap T497; README.md): the smallest committed scene whose streamed tiles hand meshes. Each bridge stands over a gully 3 m wide and 2 m deep that the ground does not have, with its deck a riser and a bit over the ground, so it needs one step an end and no earthwork.",
+  "terrain": {
+    "size": 65,
+    "extent": 1024,
+    "seed": 7,
+    "dune_height": 0.1,
+    "dune_wavelength": 260,
+    "generator": "Waves"
+  },
+  "world": {
+    "tile_size": 32,
+    "rings": [
+      { "radius": 1.5 },
+      { "radius": 3 }
+    ]
+  },
+  "meshes": [
+    { "name": "post", "path": "../turned-boxes/turned-block.gltf" }
+  ],
+  "instances": [
+    { "mesh": 0, "name": "post 0", "translation": [16, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 1", "translation": [48, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 2", "translation": [80, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 3", "translation": [112, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 4", "translation": [144, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 5", "translation": [176, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 6", "translation": [208, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 7", "translation": [240, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 8", "translation": [272, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 9", "translation": [304, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 10", "translation": [336, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] },
+    { "mesh": 0, "name": "post 11", "translation": [368, 0, 16], "ground": true, "scale": [0.25, 0.25, 0.25] }
+  ],
+  "placements": [
+    {
+      "generator": "bridges",
+      "params": {
+        "name": "gullies",
+        "seed": 497,
+        "crossings": [
+          { "route": 0, "line": 1, "station": 0, "x_mm": 16000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 1, "x_mm": 48000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 2, "x_mm": 80000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 3, "x_mm": 112000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 4, "x_mm": 144000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 5, "x_mm": 176000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 6, "x_mm": 208000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 7, "x_mm": 240000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 8, "x_mm": 272000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 9, "x_mm": 304000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 10, "x_mm": 336000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] },
+          { "route": 0, "line": 1, "station": 11, "x_mm": 368000, "z_mm": 26000, "dir_x": 10000, "dir_z": 0, "width_mm": 3000, "bed_mm": -2000, "water_mm": -1500, "d84_mm": 300, "tread_mm": 600, "profile_step_mm": 1500, "profile_mm": [0, 0, 0, 0, -2000, 0, 0, 0, 0] }
+        ]
+      }
+    }
+  ]
+}

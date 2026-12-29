@@ -883,7 +883,9 @@ struct RenderLoadParams @version(7) {
   /// "rotation":[x,y,z,w],"scale":[x,y,z]}]}, with paths relative to the file.
   scene: string
   settings: RenderSettings
-  /// n: place the one mesh n x n times with varied rotation and scale.
+  /// n: place the one mesh n x n times with varied rotation and scale; over a `scene` file, its first
+  /// mesh in place of the file's instances. Above 1 it is refused for a `scene` file whose `world`
+  /// streams instances of its own, which the copies would replace: load such a scene without a grid.
   grid_instances: u32 = 0
   /// Heightfield resolution, n x n vertices, when no mesh is named.
   grid: u32 = 257

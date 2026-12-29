@@ -1,4 +1,5 @@
 #include <core/log/log.h>
+#include <core/platform/thread.h>
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <foundation/tunables/tunables.h>
@@ -69,6 +70,14 @@ bool holds_nothing(const Block& block) noexcept {
   return block.instances.empty() && block.forms.unseen.empty();
 }
 
+// Whether two instances of the consumer's own making draw the same (W449): every member `generate`
+// and `reform` set. The rest are the scene file's and the callers', and at their defaults here.
+bool same_drawn(const renderer::SceneInstance& a, const renderer::SceneInstance& b) noexcept {
+  return a.mesh == b.mesh && a.origin == b.origin && a.transform == b.transform &&
+         a.lift == b.lift && a.slope == b.slope && a.motion_key == b.motion_key &&
+         a.handoff == b.handoff && a.grounded == b.grounded;
+}
+
 }  // namespace
 
 void admission_tunables(PlacementTilesConfig& config) noexcept {
@@ -111,7 +120,7 @@ struct PlacementTiles::Job {
 
 void PlacementTiles::Generated::reset() noexcept {
   ok = true;
-  buildings = 0;
+  buildings = resident_buildings = 0;
   stood = 0.0;
   meshes.clear();
   copied = 0;
@@ -338,6 +347,13 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   tail_.reserve(total);
   tail_tags_.reserve(total);
   earlier_.reserve(largest);
+  if (scene.tile_meshes) {
+    // W449: the part of a build a tile draws while its meshes are not in is some of that build's
+    // placements, so the most the finite entries put on one tile hold theirs. An entry that
+    // declares no count still grows these, as it does the split's lists (F43).
+    resident_instances_.reserve(largest);
+    resident_tags_.reserve(largest);
+  }
   if (cells_on()) reserve_split(largest);  // F43
   return true;
 }
@@ -431,6 +447,19 @@ void PlacementTiles::set_build_jobs(jobs::JobSystem* jobs) noexcept {
 
 void PlacementTiles::settle() { collect(true); }
 
+bool PlacementTiles::settle_within(u32 at_most_ms) {
+  if (job_ == nullptr || !job_->in_flight) return true;
+  const i64 until = time::monotonic_ns() + static_cast<i64>(at_most_ms) * 1'000'000;
+  // A sleep and not a spin: the worker runs below normal priority, and this thread off its core is
+  // what lets it on. `JobSystem::wait` has no bound.
+  while (!job_->counter.done()) {
+    if (time::monotonic_ns() >= until) return false;
+    platform::sleep_ms(1);
+  }
+  collect(false);
+  return true;
+}
+
 void PlacementTiles::release_tickets(Vector<u32>& tickets) noexcept {
   for (const u32 slot : tickets)
     meshes_.release(slot);
@@ -438,8 +467,10 @@ void PlacementTiles::release_tickets(Vector<u32>& tickets) noexcept {
 }
 
 // Before a build: what the tile draws now becomes what it draws while the build waits for its
-// meshes. A tile already waiting keeps what it holds and lets the build it never drew go.
+// meshes. A tile already waiting keeps what it holds and lets the build it never drew go. A part of
+// a build (W449) is held like anything else, and is stale: the part of the new one replaces it.
 void PlacementTiles::stage(TileBlock& block) {
+  block.partial_stale = block.partial;
   if (block.waiting) {
     release_tickets(block.tickets);
     return;
@@ -453,14 +484,14 @@ void PlacementTiles::stage(TileBlock& block) {
   block.handoff.clear();
 }
 
-// The pairs of the tile's own run: its last build's instances but the near placements its cells
-// hold (G205), which are counted cell by cell and only while a cell is handed on.
+// The pairs of the tile's own run: what it draws — its last build once that is drawn, the part of
+// one a refused tile holds until then (W449) — but the near placements its cells hold (G205), which
+// are counted cell by cell and only while a cell is handed on.
 u32 PlacementTiles::count_pairs(const TileBlock& block) const noexcept {
   u64 pairs = 0;
-  // The build's own run, not what it draws (T215: `own_run`).
-  const std::span<const renderer::SceneInstance> own = own_run(
-      std::span<const renderer::SceneInstance>(block.instances.data(), block.instances.size()),
-      block.handoff.count, false, false);
+  // Whether or not it is fresh or withheld now (T215: `own_run`).
+  const std::span<const renderer::SceneInstance> own =
+      own_run(block.drawn(), block.drawn_handoff().count, false, false);
   for (const renderer::SceneInstance& instance : own) {
     if (instance.mesh < scene_->parts.size()) {
       pairs += scene_->parts[instance.mesh].cluster_count;
@@ -489,15 +520,59 @@ void PlacementTiles::finalize(TileBlock& block) {
   block.held_buildings = 0;
   block.waiting = false;
   block.starved = false;
+  block.partial = block.partial_stale = false;
   // Its near placements set apart by cell (G205), so the tile's own run and its pairs are the rest.
   block.held_handoff.clear();
-  split_near(block);
+  split_near(block.instances, block.tags, &block.forms, block.handoff);
   block.pairs = count_pairs(block);
+  drawn_anew(block);
+}
+
+void PlacementTiles::drawn_anew(TileBlock& block) noexcept {
   block.version = changes_.next_version(block.key);
-  // A build is a new block, not the one a form change was counted against (G202).
+  // It is a new block, not the one a form change was counted against (G202).
   block.reformed_from = 0;
   block.changed.clear();
   block.reform_handed = false;
+}
+
+// **What a tile can draw without its own meshes** (W449; world.md, "A tile the room refuses draws
+// what it can"): the placements of its last build whose meshes the load made, which are resident
+// for the run whatever the room does. The test is `count_pairs`': a mesh under the scene's parts is
+// the load's and any other is the table's, drawn only once it is admitted. In the build's own
+// order, its near placements by cell as the whole build's are, so the part of a build drawn before
+// (`yield_farthest`, split already) and of one made again (not split yet) are the same instances in
+// the same places, and a tile that gives its meshes up and is refused again hands nothing new.
+bool PlacementTiles::resident_of(const TileBlock& block) {
+  resident_instances_.clear();
+  resident_tags_.clear();
+  for (u32 i = 0; i < block.instances.size(); ++i) {
+    if (block.instances[i].mesh >= scene_->parts.size()) continue;
+    resident_instances_.push_back(block.instances[i]);
+    resident_tags_.push_back(block.tags[i]);
+  }
+  split_near(resident_instances_, resident_tags_, nullptr, resident_handoff_);
+  const std::span<const renderer::SceneInstance> drawn = block.drawn();
+  if (drawn.size() != resident_instances_.size()) return true;
+  for (u32 i = 0; i < resident_instances_.size(); ++i)
+    if (!same_drawn(drawn[i], resident_instances_[i])) return true;
+  return false;
+}
+
+// The tile waits, and draws that part of its build from here, in place of what it held. Where the
+// part is what it drew already — the build was made again and is the same — nothing is handed on
+// anew: the version stands, and so do the cells and the keys they are handed under (G205).
+void PlacementTiles::draw_resident(TileBlock& block) {
+  block.partial = true;
+  block.partial_stale = false;
+  if (!resident_of(block)) return;
+  release_tickets(block.held_tickets);  // none of the part's meshes is the table's
+  block.held_instances.assign(resident_instances_.begin(), resident_instances_.end());
+  block.held_tags.assign(resident_tags_.begin(), resident_tags_.end());
+  std::swap(block.held_handoff, resident_handoff_);
+  block.held_buildings = block.held_instances.empty() ? 0u : block.resident_buildings;
+  block.pairs = count_pairs(block);
+  drawn_anew(block);
 }
 
 u64 PlacementTiles::room_bytes() const noexcept {
@@ -792,6 +867,7 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
     out.build_ns[kind] += time::monotonic_ns() - start;
     ++out.built[kind];
     out.buildings += placed.things;
+    if (placed.meshes.empty()) out.resident_buildings += placed.things;  // W449
   }
   out.ok = ok;
   out.ns = time::monotonic_ns() - build_started;
@@ -852,6 +928,7 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
     forms.sources.resize(kept);
   }
   block.buildings = built.buildings;
+  block.resident_buildings = built.resident_buildings;
   block.stood = built.stood;
   for (u32 k = 0; k < k_placement_kinds; ++k) {
     stats_.built[k] += built.built[k];
@@ -871,7 +948,13 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
     wait = wait || !meshes_.resident(slot);
   wait = wait || !textures_ready(block);  // W170: resident meshes whose textures lack a level
   if (wait) {
-    if (!block.waiting) block.waiting_since = mesh_commits_;  // R223: from its first wait
+    if (!block.waiting) {
+      block.waiting_since = mesh_commits_;  // R223: from its first wait
+      // W449: and whether that began inside the outermost ring, as after a jump or at a start. A
+      // tile an observer comes to begins at the outermost, where its far form is what to draw,
+      // unless its build came late or first names a mesh nearer.
+      block.waits_inside = ring_ != nullptr && u32{block.ring} + 1u < ring_->params().ring_count;
+    }
     block.waiting = true;
     if (block.held_instances.empty()) block.pairs = 0;  // it draws nothing meanwhile
   } else {
@@ -1102,6 +1185,8 @@ void PlacementTiles::recycle(u64 key, TileBlock&& block) {
   block.held_buildings = 0;
   block.waiting = false;
   block.starved = false;
+  block.partial = block.partial_stale = block.waits_inside = false;
+  block.resident_buildings = 0;
   block.admitted = false;
   block.released = false;
   block.due = false;
@@ -1154,7 +1239,8 @@ bool PlacementTiles::change_ring(void* context, const TileEvent& event) {
 // draws changed, the tile takes a new version and records which instances the renderer holds
 // otherwise: the indices whose mesh moved, or every index from the first placement that was drawn
 // and is not (or the reverse), counted against the version the renderer was last handed. A tile
-// whose build waits for its meshes rewrites the build and draws what it held meanwhile.
+// whose build waits for its meshes rewrites the build and draws what it held meanwhile; what it
+// held being a part of that build (W449), the commit takes the part again in the new ring's forms.
 void PlacementTiles::reform(TileBlock& block, u8 ring) {
   const i64 start = time::monotonic_ns();
   Forms& next = reform_forms_;
@@ -1213,7 +1299,10 @@ void PlacementTiles::reform(TileBlock& block, u8 ring) {
   if (changes == 0 && !shift) return;  // the same instances: the block it was, its version kept
   ++stats_.reformed;
   stats_.reformed_instances += changes;
-  if (block.waiting) return;  // drawn when its meshes are in, as a new block (`finalize`)
+  if (block.waiting) {  // drawn when its meshes are in, as a new block (`finalize`)
+    block.partial_stale = block.partial;
+    return;
+  }
   block.pairs = count_pairs(block);
   // Counted against what the renderer holds: the version it was handed, with this change and any
   // made since that hand-over; a tile built since it was handed is new to it in every instance.
@@ -1411,8 +1500,9 @@ void PlacementTiles::admit() {
 
 // The farthest tile past `wanting` that names a mesh — drawn, or **waiting** with meshes of its
 // build in or what it drew before — gives every mesh it names up (so what only it named can be let
-// go for room) and is due again: built at a later commit, when it will wait in its turn, and drawn
-// as nothing until then. The order is the pair budget's, so a tile is only ever displaced by one
+// go for room) and is due again: built at a later commit, when it will wait in its turn, and until
+// then it draws its placements of the load's meshes (W449), which take nothing of the room, or
+// nothing where it has none. The order is the pair budget's, so a tile is only displaced by one
 // that outranks it, and nothing swings back. **W118** (T131): until 2026-11-13 only a drawn tile
 // that was not waiting gave its meshes up, and a ring step makes every tile it moves wait — its new
 // form's meshes partly in, its old form's held for what it draws — so after the first step of a
@@ -1457,32 +1547,44 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
   }
   if (farthest == ~0u) return false;
   TileBlock& block = tiles_.value_at(farthest);
+  // What is left of its last build without the room (W449), before that build goes; a tile that
+  // waited drew this already, or something else it now gives up.
+  const bool moved = resident_of(block);
   release_tickets(block.tickets);
   release_tickets(block.held_tickets);
-  block.instances.clear();
-  block.tags.clear();
+  // Its near placements' cells are those of what it draws from here (T214): cells kept past what
+  // they were made from went on reserving and counting pairs in `admit` for instances it no longer
+  // held, were staged as what it draws while its next build waited, and made every reader's
+  // `drawn - count` wrap. The part it drew already keeps its cells, with the keys they are handed
+  // under.
+  if (moved) {
+    std::swap(block.handoff, resident_handoff_);
+  } else if (block.waiting) {
+    std::swap(block.handoff, block.held_handoff);
+  }
+  block.held_handoff.clear();
+  block.instances.assign(resident_instances_.begin(), resident_instances_.end());
+  block.tags.assign(resident_tags_.begin(), resident_tags_.end());
   block.held_instances.clear();
   block.held_tags.clear();
-  block.buildings = 0;
+  const bool draws = !block.instances.empty();
+  block.buildings = draws ? block.resident_buildings : 0u;
   block.held_buildings = 0;
-  // Its near placements' cells go with them, as `recycle` lets them go (T214): a tile that draws
-  // nothing hands no cell (`make_runs` skips it either way), and cells kept past the yield went on
-  // reserving and counting pairs in `admit` for instances it no longer held, were staged as what
-  // it draws while its next build waited, and made every reader's `drawn - count` wrap.
-  block.handoff.clear();
-  block.held_handoff.clear();
   // And what its instances were picked from (T215), as `recycle` lets it go: no reader takes it
-  // after a yield today — the tile is due, so a ring change leaves `reform` to its next build, and
-  // every build replaces it — but `sources` is parallel to the instances just cleared, and a forms
-  // walk over a yielded tile would have read the last build's placements as this one's.
+  // after a yield — the tile is due, so a ring change leaves `reform` to its next build, and every
+  // build replaces it — but `sources` is parallel to the instances just replaced, and a forms walk
+  // over a yielded tile would have read the last build's placements as this one's.
   block.forms.clear();
   block.waiting = false;
   block.starved = false;
-  block.admitted = false;
-  block.pairs = 0;
-  block.version = changes_.next_version(block.key);
+  block.partial = true;  // until its build is what it draws, so what is left stays on through that
+  block.partial_stale = false;
+  block.pairs = count_pairs(block);
+  if (moved || !draws) drawn_anew(block);
   mark_due(block);
-  block.fresh = true;  // it draws nothing until it is built again and its meshes are in
+  // One that has nothing left draws nothing until it is built again and its meshes are in.
+  block.fresh = !draws;
+  if (!draws) block.admitted = false;
   ++stats_.mesh_yielded;
   return true;
 }
@@ -1493,10 +1595,18 @@ bool PlacementTiles::yield_farthest(const Rank& wanting) {
 // (the lingering meshes, longest unnamed first) and then by the farthest drawn tile past this one;
 // when neither is left the tile is the room's first withheld, and every tile after it in the order
 // is withheld with it, so the room goes to the nearest tiles whatever order they arrived in. A
-// tile whose meshes are all in draws its build from this commit on.
+// tile whose meshes are all in draws its build from this commit on. **A refused tile that draws
+// nothing draws the part of its build that needs no room** (W449, `draw_resident`), as does one
+// whose wait began inside the outermost ring, and one that drew before the build goes on drawing
+// that, whole, as any waiting tile does.
 void PlacementTiles::admit_meshes() {
   stats_.mesh_waiting = 0;
   stats_.mesh_starved = 0;
+  stats_.mesh_starved_left_out = 0;
+  for (u32 r = 0; r < k_max_rings; ++r)
+    stats_.ring_mesh_starved[r] = stats_.ring_mesh_left_out[r] = stats_.ring_mesh_early[r] = 0;
+  stats_.mesh_starved_ring = k_inactive;
+  stats_.mesh_starved_m = -1.0f;
   if (!meshes_.enabled()) return;
   waiting_.clear();
   ++mesh_commits_;
@@ -1541,6 +1651,7 @@ void PlacementTiles::admit_meshes() {
   bool moving = false;  // R222: a nearer mesh waits for a run the room is making
   u32 starved = 0;
   u32 newly = 0;
+  u32 left_out = 0;  // the refused tiles' placements that nothing draws (W449)
   emptied_.clear();
   for (const Rank& rank : waiting_) {
     // By key: a yield above this point changed no index (nothing is erased until the end).
@@ -1620,12 +1731,39 @@ void PlacementTiles::admit_meshes() {
       continue;
     }
     ++stats_.mesh_waiting;
+    // **The part of it that needs no room** (W449): with nothing to draw, from its first refusal or
+    // from a wait that began inside the outermost ring, and again when the build that part is of
+    // has moved on. Never for a tile that only waits and began at the outermost ring: its meshes
+    // are on their way, and every tile an observer comes to would be handed over twice.
+    const bool part = refused || block.waits_inside;
+    if (block.partial ? block.partial_stale : (part && block.held_instances.empty()))
+      draw_resident(block);
+    const u32 ring = block.ring < k_max_rings ? block.ring : k_max_rings - 1;
     if (refused) {
       ++starved;
       newly += block.starved ? 0u : 1u;
       block.starved = true;
+      ++stats_.ring_mesh_starved[ring];
+      // What of it nothing draws, asked of what it holds and not of how it came to hold that: all
+      // of its build but the part it holds, so the whole build of a tile that holds nothing, which
+      // every refused tile that drew nothing before is where the call above is not made. What a
+      // tile drew before is whole, its last ring's, and leaves out none.
+      const u32 placed = static_cast<u32>(block.instances.size());
+      const u32 held = static_cast<u32>(block.held_instances.size());
+      const bool whole_before = !block.partial && held != 0;
+      const u32 out = whole_before || held >= placed ? 0u : placed - held;
+      stats_.ring_mesh_left_out[ring] += out;
+      left_out += out;
+      stats_.mesh_starved_ring = std::min(stats_.mesh_starved_ring, block.ring);
+      if (ring_ != nullptr) {  // asked again: `rank.score` may carry the band (R223)
+        const f32 metres = ring_->score_of(tile_of_key(rank.key));
+        if (stats_.mesh_starved_m < 0.0f || metres < stats_.mesh_starved_m)
+          stats_.mesh_starved_m = metres;
+      }
     } else {
       block.starved = false;
+      // Handed on early: it only waits, and what it draws meanwhile is a part of its build.
+      if (block.partial && !block.held_instances.empty()) ++stats_.ring_mesh_early[ring];
     }
   }
   for (const u64 key : emptied_) {
@@ -1635,13 +1773,18 @@ void PlacementTiles::admit_meshes() {
     tiles_.erase(key);
   }
   stats_.mesh_starved = starved;
+  stats_.mesh_starved_left_out = left_out;
   stats_.mesh_starved_peak = std::max(stats_.mesh_starved_peak, starved);
   if (newly != 0) {
-    // Which bound bound: the room's clusters (the budget), said with what it holds.
+    // Which bound bound: the room's clusters (the budget), said with what it holds; and where it is
+    // seen (W449): the innermost ring with a refused tile, the nearest one's distance, and the
+    // placements of them all that nothing draws.
     const TileMeshStats& held = meshes_.stats();
     ENGINE_LOG_WARN(
         log_world_placements, "the mesh room withholds tiles' meshes",
         log::field("withheld", starved), log::field("newly", newly),
+        log::field("nearest_ring", stats_.mesh_starved_ring),
+        log::field("nearest_m", stats_.mesh_starved_m), log::field("left_out", left_out),
         log::field("bound", "renderer.meshes.budget_mib"),
         log::field("resident_meshes", held.resident),
         log::field("resident_clusters", held.clusters),
@@ -1842,6 +1985,7 @@ void PlacementTiles::commit_tail() {
     stats.ring_tiles[r] = stats.ring_instances[r] = stats.ring_pairs[r] = 0;
     stats.ring_withheld[r] = 0;
   }
+  stats.mesh_starved_drawn = 0;
   u32 pending = 0;
   for (u32 i = 0; i < self->tiles_.size(); ++i) {
     const TileBlock& block = self->tiles_.value_at(i);
@@ -1852,11 +1996,15 @@ void PlacementTiles::commit_tail() {
       ++stats.ring_withheld[ring];
       continue;
     }
+    // Nor one that waits for its meshes and has nothing to draw meanwhile (W449): it was counted
+    // as a drawn tile of no instances, which hid it. Refused, it is in `ring_mesh_starved`.
+    if (block.waiting && block.held_instances.empty()) continue;
     // What it draws: its last build, or what it held while that build waits for its meshes.
     // (Of its near placements, the cells handed on: G205.)
     const Handoff& set = block.cells();
     const u32 drawn = static_cast<u32>(block.own().size()) + set.in_instances;
     ++stats.ring_tiles[ring];
+    if (block.waiting && block.starved) stats.mesh_starved_drawn += drawn;  // refused, and drawn
     stats.ring_instances[ring] += drawn;
     stats.ring_pairs[ring] += block.pairs + set.in_pairs;
     buildings += block.drawn_buildings();

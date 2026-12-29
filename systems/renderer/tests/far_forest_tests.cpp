@@ -7,10 +7,13 @@
 // parked far tile draws nothing.
 //
 // The load half needs the flora capability (the trees) and the authored generator, as
-// authored_scene_tests.cpp does; without them only the hand-off's cases run.
+// authored_scene_tests.cpp does; without them only the hand-off's cases run, and the blocks' of a
+// scene that leaves instances out (R538), which need the authored generator alone.
+#include "far_forest_blocks.h"
 #include "shadow_fixture.h"
 
 #include <core/json/json.h>
+#include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -20,6 +23,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/far_forest_handoff.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/scene.h>
@@ -1018,6 +1022,493 @@ TEST_CASE("far forest: under stand_light=untraced the ray path's camera rays sti
   for (u32 w = 0; w < off.view.frame.ids.size(); ++w)
     id_differences += off.view.frame.ids[w] != lit.view.frame.ids[w] ? 1u : 0u;
   CHECK(id_differences == 0);
+}
+
+#endif
+
+using namespace engine::renderer::far_blocks;
+
+namespace {
+
+// R538's pictures: far_forest_blocks.h's scene with its stand-ins on, a tile and two stand-ins past
+// one instance left out for its class and past two, from above and beside its three blocks.
+constexpr u32 k_omitted_w = 320;
+constexpr u32 k_omitted_h = 180;
+
+Camera omitted_camera() {
+  Camera camera;
+  camera.position = WorldPos{28.0, 45.0, -60.0};
+  camera.target = WorldPos{28.0, 2.0, 14.0};
+  return camera;
+}
+
+// The settings under which what is drawn of an instance in view can be counted on the CPU: every
+// stated error is acceptable, so the cut of each mesh is its roots, and nothing but the frustum
+// takes a cluster out.
+RenderSettings counted_settings() {
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;
+  settings.shadows = ShadowMode::Off;
+  settings.occlusion = false;
+  settings.cone = false;
+  settings.lod_px = 1.0e6f;
+  return settings;
+}
+
+// A far tile or a stand-in as the load recorded it. Where it stands and what it draws come from the
+// record's mesh and placement, never through the index the cases are about.
+struct FarRecord {
+  u64 key = 0;
+  u32 instance = 0;
+  u32 mesh = 0;
+  u32 roots = 0;
+  gfx::InstanceDesc placed{};
+};
+
+bool is_root(const SceneData& data, u32 cluster) {
+  return data.lod.lod[cluster].parent_error >= geometry::k_lod_terminal_error;
+}
+
+FarRecord far_record(const SceneData& data, u64 key, u32 instance, const SceneInstance& stands) {
+  FarRecord out;
+  out.key = key;
+  out.instance = instance;
+  out.mesh = stands.mesh;
+  REQUIRE(out.mesh < data.parts.size());
+  REQUIRE(out.mesh < data.mesh_fit.size());
+  const geometry::ClusterMeshPart& part = data.parts[out.mesh];
+  for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c)
+    out.roots += is_root(data, c) ? 1u : 0u;
+  place_scene_instance(out.placed, stands, data.mesh_fit[out.mesh]);
+  return out;
+}
+
+// Whether the centre of every root of `far` is inside `camera`'s frustum, so that no root of it can
+// be culled.
+bool roots_in_view(const SceneData& data, const FarRecord& far, const Camera& camera) {
+  const auto from_eye = [&camera](f64 x, f64 y, f64 z) {
+    return Vec3{static_cast<f32>(x - camera.position.x), static_cast<f32>(y - camera.position.y),
+                static_cast<f32>(z - camera.position.z)};
+  };
+  const Vec3 ahead = normalize(from_eye(camera.target.x, camera.target.y, camera.target.z));
+  const Vec3 right = normalize(cross(ahead, Vec3::unit_y()));
+  const Vec3 above = cross(right, ahead);
+  const f32 half_h = std::tan(0.5f * camera.fov_y);
+  const f32 half_w = half_h * static_cast<f32>(k_omitted_w) / static_cast<f32>(k_omitted_h);
+  const geometry::ClusterMeshPart& part = data.parts[far.mesh];
+  for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
+    if (!is_root(data, c)) continue;
+    const Vec3 m = data.lod.mesh.clusters[c].center;
+    const auto along = [&m](const Vec4& row) {
+      return static_cast<f64>(row.x * m.x + row.y * m.y + row.z * m.z + row.w);
+    };
+    const Vec3i& cell = far.placed.cell;
+    const Vec3 p = from_eye(static_cast<f64>(cell.x) * k_world_cell_m + along(far.placed.rows[0]),
+                            static_cast<f64>(cell.y) * k_world_cell_m + along(far.placed.rows[1]),
+                            static_cast<f64>(cell.z) * k_world_cell_m + along(far.placed.rows[2]));
+    const f32 depth = dot(p, ahead);
+    if (depth <= camera.znear || std::fabs(dot(p, right)) >= half_w * depth ||
+        std::fabs(dot(p, above)) >= half_h * depth) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// What the pictures rest on, each by name, and the far records: the tile's, then the stand-ins'.
+void require_omitted_scene(const SceneData& data, u32 omitted, Vector<FarRecord>& far) {
+  far.clear();
+  REQUIRE_MESSAGE(left_out_of(data) == omitted, "the classified instances were left out");
+  REQUIRE_MESSAGE(data.authored.kept_actors == omitted, "and stood in the prefix");
+  REQUIRE_MESSAGE(data.far_forest.tiles.size() == 1u, "one far tile");
+  REQUIRE_MESSAGE(data.far_forest.stand_ins.size() == 2u, "and two stand-ins");
+  REQUIRE_MESSAGE(data.far_forest.stand_in_tiles.size() == 2u, "on two world tiles");
+  const FarForestTile& tile = data.far_forest.tiles[0];
+  REQUIRE_MESSAGE(data.far_forest.stand_in_tiles[0].key == tile.key, "the first the far tile's");
+  far.push_back(far_record(data, tile.key, tile.instance, far_tile_placement(tile, true)));
+  for (const FarStandInTile& run : data.far_forest.stand_in_tiles) {
+    REQUIRE_MESSAGE(run.count == 1u, "a stand-in each");
+    const FarStandIn& stand = data.far_forest.stand_ins[run.first];
+    far.push_back(far_record(data, run.key, stand.instance, far_stand_in_placement(stand, true)));
+  }
+  for (const FarRecord& f : far) {
+    CAPTURE(f.mesh);
+    REQUIRE_MESSAGE(f.roots > 0u, "each has roots to count");
+    REQUIRE_MESSAGE(roots_in_view(data, f, omitted_camera()), "and every one of them is in view");
+  }
+}
+
+struct OmittedView {
+  CapturedFrame frame;
+  u32 drawn = 0;  // the frame's visible pairs
+};
+
+void draw_omitted(SceneRenderer& renderer, OmittedView& out) {
+  std::string error;
+  FrameDesc frame;
+  frame.camera = omitted_camera();
+  CaptureChannels channels;
+  channels.color = false;
+  channels.ids = true;
+  REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
+  REQUIRE(out.frame.ids.size() == k_omitted_w * k_omitted_h * k_id_words);
+  out.drawn = renderer.stats().visible_pairs();
+}
+
+// Hands over a tail that holds the world tiles `keys`, one block's instance on each, far behind the
+// eye: the frame draws nothing of the tail, so what its count loses is what the hand-off took out.
+void hold_tiles(SceneRenderer& renderer, std::span<const u64> keys) {
+  Vector<SceneInstance> tail;
+  Vector<DynamicBlock> blocks;
+  for (const u64 key : keys) {
+    DynamicBlock block;
+    block.key = key;
+    block.first = tail.size();
+    block.count = 1;
+    blocks.push_back(block);
+    SceneInstance behind;
+    behind.origin = WorldPos{28.0, 0.0, -400.0 - 10.0 * static_cast<f64>(block.first)};
+    tail.push_back(behind);
+  }
+  std::string error;
+  REQUIRE_MESSAGE(renderer.set_dynamic_instances(
+                      std::span<const SceneInstance>(tail.data(), tail.size()),
+                      std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error),
+                  error);
+}
+
+// The pixels of the instance `far` names, and those of them that show a cluster of another mesh.
+struct FarPixels {
+  u32 own = 0;
+  u32 foreign = 0;
+};
+FarPixels pixels_of(const SceneData& data, const FarRecord& far, const CapturedFrame& frame) {
+  const geometry::ClusterMeshPart& part = data.parts[far.mesh];
+  FarPixels out;
+  for (u32 px = 0; px < k_omitted_w * k_omitted_h; ++px) {
+    if (frame.ids[px * k_id_words] != far.instance) continue;
+    const u32 cluster = frame.ids[px * k_id_words + 1];
+    const bool mine =
+        cluster >= part.first_cluster && cluster - part.first_cluster < part.cluster_count;
+    out.own += mine ? 1u : 0u;
+    out.foreign += mine ? 0u : 1u;
+  }
+  return out;
+}
+
+}  // namespace
+
+// The device case's premises, with no device: what it counts is there and in its view.
+TEST_CASE("far forest: past an omitted instance every far root stands in the counted view") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_view");
+  REQUIRE(tmp.ok());
+  write_omitted_blocks(tmp);
+  const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    SceneData data;
+    load_omitted_scene(tmp, omitted, data);
+    Vector<FarRecord> far;
+    require_omitted_scene(data, omitted, far);
+    REQUIRE(far.size() == 3u);
+    MESSAGE("roots: " << far[0].roots << " of the far tile, " << far[1].roots << " and "
+                      << far[2].roots << " of the stand-ins");
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gfx::DeviceFeatures{}, &data, resolved);
+    CHECK(resolved.settings.lod_px == counted_settings().lod_px);
+    CHECK_FALSE(resolved.occlusion);
+    CHECK_FALSE(resolved.settings.cone);
+  }
+}
+
+// R538 on a card: with an index one off for each instance left out, `GpuScene::place_instances`
+// refuses the hand-off whole, the far tile and the stand-ins stay drawn under the ring's own
+// blocks, and the count of the frame does not fall.
+TEST_CASE("far forest: past an omitted instance a hand-off takes its far instances off the frame") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  shadow_fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_gpu");
+  REQUIRE(tmp.ok());
+  write_omitted_blocks(tmp);
+  const ScopedSetting setting("renderer.far_forest.unfit_as_ring_form", "true");
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    std::string error;
+    SceneData data;
+    load_omitted_scene(tmp, omitted, data);
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gpu.device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, gpu.device.features());
+    if (availability != RenderAvailability::Ok) {
+      const std::string why = unavailable_reason(availability, gpu.device);
+      MESSAGE("the hardware raster path is unavailable here: " << why);
+      return;
+    }
+    Vector<FarRecord> far;
+    require_omitted_scene(data, omitted, far);
+    REQUIRE(far.size() == 3u);
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rdesc;
+    rdesc.width = k_omitted_w;
+    rdesc.height = k_omitted_h;
+    REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rdesc, &error), error);
+    REQUIRE_MESSAGE(renderer.far_forest().active(), "the renderer holds the far forest");
+
+    // Nothing held: each far instance is in the picture, as clusters of its own mesh alone.
+    OmittedView open;
+    draw_omitted(renderer, open);
+    for (const FarRecord& f : far) {
+      CAPTURE(f.instance);
+      const FarPixels seen = pixels_of(data, f, open.frame);
+      CHECK(seen.own > 0u);
+      CHECK(seen.foreign == 0u);
+    }
+    const u32 on_first = far[0].roots + far[1].roots;  // the far tile and the stand-in on its tile
+    const u32 on_both = on_first + far[2].roots;
+    REQUIRE_MESSAGE(open.drawn >= on_both, "the frame counts every far root it draws");
+
+    // The ring takes the first world tile: its far tile and its stand-in go, the other stays.
+    const u64 keys[] = {far[0].key, far[2].key};
+    REQUIRE_MESSAGE(keys[0] != keys[1], "the second stand-in is on a tile of its own");
+    hold_tiles(renderer, std::span<const u64>(keys, 1));
+    REQUIRE_MESSAGE(renderer.far_forest().drawn_count() == 0u, "the scene took the hand-off");
+    REQUIRE_MESSAGE(!renderer.far_forest().stand_ins_drawn(0), "with the tile's stand-in");
+    REQUIRE_MESSAGE(renderer.far_forest().stand_ins_drawn(1), "and left the other tile's");
+    OmittedView one;
+    draw_omitted(renderer, one);
+    CHECK(one.drawn + on_first == open.drawn);
+    CHECK(pixels_of(data, far[0], one.frame).own == 0u);
+    CHECK(pixels_of(data, far[1], one.frame).own == 0u);
+    CHECK(pixels_of(data, far[2], one.frame).own > 0u);
+
+    // And the second as well.
+    hold_tiles(renderer, std::span<const u64>(keys, 2));
+    REQUIRE_MESSAGE(!renderer.far_forest().stand_ins_drawn(1), "the scene took the second too");
+    OmittedView both;
+    draw_omitted(renderer, both);
+    CHECK(both.drawn + on_both == open.drawn);
+    for (const FarRecord& f : far) {
+      CAPTURE(f.instance);
+      const FarPixels seen = pixels_of(data, f, both.frame);
+      CHECK(seen.own + seen.foreign == 0u);
+    }
+
+    // The ring leaves: the picture is the first one's, word for word.
+    hold_tiles(renderer, std::span<const u64>());
+    REQUIRE_MESSAGE(renderer.far_forest().drawn_count() == 1u, "the scene took the way back");
+    OmittedView back;
+    draw_omitted(renderer, back);
+    CHECK(back.drawn == open.drawn);
+    u32 differing = 0;
+    for (u32 w = 0; w < open.frame.ids.size(); ++w)
+      differing += back.frame.ids[w] != open.frame.ids[w] ? 1u : 0u;
+    CHECK(differing == 0u);
+    // Said last, so a log that holds it is of a case that ran whole and did not leave early.
+    MESSAGE("a hand-off past " << omitted << " left out: " << open.drawn << " pairs drawn, "
+                               << one.drawn << " with one tile held, " << both.drawn
+                               << " with both, " << back.drawn << " given back");
+    renderer.destroy();
+    scene.destroy();
+  }
+}
+
+#if ENGINE_RENDERER_TESTS_FLORA
+
+namespace {
+
+constexpr u32 k_leaning_tiles = 3;
+
+// Three spruces, each on a world tile of its own and its foot a metre higher than the one before,
+// behind `omitted` instances left out for their class.
+bool write_leaning_scene(const test::TempDir& tmp, u32 omitted) {
+  std::string text = R"({"format":"engine.scene.v1","name":"far-omitted-lean",)"
+                     R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0},)"
+                     R"("meshes":[{"name":"spruce","path":"spruce.flora.json"},)"
+                     R"({"name":"classified","path":"classified.clusters"}],"instances":[)";
+  for (u32 i = 0; i < omitted; ++i)
+    text += R"({"mesh":1,"translation":[-20,0,)" + std::to_string(20 * i) + "]},";
+  text += R"({"mesh":0,"translation":[10,1,10]},{"mesh":0,"translation":[40,2,10]},)"
+          R"({"mesh":0,"translation":[70,3,10]}],)"
+          R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":4},{"radius":9}]}})";
+  return write_text(tmp.file("scene.json"), text);
+}
+
+// Force 12, as tail_budget_tests.cpp's: 34.8 m/s.
+f32 storm_strength() { return static_cast<f32>(34.8 / k_flora_wind_mean_m_s); }
+
+// What a far tile of one tree leans by at `strength`, metres a metre: its mesh's posed curve, held.
+f32 lean_wanted(const SceneData& data, const FarForestTile& tile, f32 strength) {
+  const u32 mesh = data.far_forest.mix[tile.mix_begin].mesh;
+  const std::span<const f32> curve(data.lean_curve.data() + mesh * k_flora_lean_curve_points,
+                                   k_flora_lean_curve_points);
+  return std::min(flora_lean_on_curve(curve, strength), k_flora_lean_most);
+}
+
+// What the case rests on, each by name: `omitted` left out, and three far tiles of one swaying tree
+// whose lean in the storm is past the dead band.
+void require_leaning_scene(const SceneData& data, u32 omitted) {
+  REQUIRE_MESSAGE(left_out_of(data) == omitted, "the classified instances were left out");
+  REQUIRE_MESSAGE(data.authored.kept_actors == omitted, "and stood in the prefix");
+  const FarForestData& far = data.far_forest;
+  REQUIRE_MESSAGE(far.tiles.size() == k_leaning_tiles, "a far tile a tree");
+  for (u32 t = 0; t < k_leaning_tiles; ++t) {
+    CAPTURE(t);
+    const FarForestTile& tile = far.tiles[t];
+    REQUIRE_MESSAGE(tile.mix_count == 1u, "of one mesh");
+    REQUIRE(tile.mix_begin < far.mix.size());
+    const FarTileMix& share = far.mix[tile.mix_begin];
+    REQUIRE_MESSAGE(share.weight == 1.0f, "which has the whole of its lean");
+    REQUIRE(share.mesh < far.mesh_lean.size());
+    REQUIRE_MESSAGE(far.mesh_lean[share.mesh] > 0.0f, "the tree sways");
+    REQUIRE((share.mesh + 1) * k_flora_lean_curve_points <= data.lean_curve.size());
+    REQUIRE_MESSAGE(tile.foot_y == static_cast<f32>(t + 1), "its foot is its own");
+    REQUIRE_MESSAGE(tile.foot_spread == 0.0f, "and holds its lean by no slope");
+    REQUIRE_MESSAGE(lean_wanted(data, tile, storm_strength()) > k_flora_lean_dead,
+                    "the storm is past the dead band");
+  }
+}
+
+}  // namespace
+
+// The lean's premises, with no device.
+TEST_CASE("far forest: past an omitted instance the far tiles have a lean to take") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_lean");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  write_omitted_blocks(tmp);
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    REQUIRE(write_leaning_scene(tmp, omitted));
+    std::string error;
+    SceneDesc desc;
+    SceneData data;
+    REQUIRE_MESSAGE(load(tmp, tmp.file("ddc"), true, 2, desc, data, error), error);
+    require_leaning_scene(data, omitted);
+    MESSAGE("a far tile leans " << lean_wanted(data, data.far_forest.tiles[0], storm_strength())
+                                << " m a metre at force 12");
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gfx::DeviceFeatures{}, &data, resolved);
+    CHECK(resolved.flora_motion);
+  }
+}
+
+// R538's other reader on a card: the lean writes the record a far tile's index names and asks
+// nothing of it, so an index one off for each instance left out leans a neighbour about the wrong
+// foot, leaves the first tile standing and says nothing.
+TEST_CASE("far forest: past an omitted instance a storm leans each far tile's own record") {
+  if (!authored_generator_present()) {
+    MESSAGE("no authored generator in this build");
+    return;
+  }
+  shadow_fixture::Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_far_omitted_storm");
+  REQUIRE(tmp.ok());
+  REQUIRE(prepare(tmp));
+  write_omitted_blocks(tmp);
+  for (const u32 omitted : {1u, 2u}) {
+    CAPTURE(omitted);
+    REQUIRE(write_leaning_scene(tmp, omitted));
+    std::string error;
+    SceneDesc desc;
+    SceneData data;
+    REQUIRE_MESSAGE(load(tmp, tmp.file("ddc"), true, 2, desc, data, error), error);
+    ResolvedSettings resolved;
+    resolve_settings(counted_settings(), gpu.device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, gpu.device.features());
+    if (availability != RenderAvailability::Ok) {
+      const std::string why = unavailable_reason(availability, gpu.device);
+      MESSAGE("the hardware raster path is unavailable here: " << why);
+      return;
+    }
+    require_leaning_scene(data, omitted);
+    REQUIRE_MESSAGE(resolved.flora_motion, "the trees sway");
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    REQUIRE_MESSAGE(scene.flora_tail(), "and the scene poses a tail's");
+    Vector<gfx::InstanceDesc> rest;
+    for (u32 i = 0; i < data.instances.size(); ++i) {
+      REQUIRE(scene.instance_record(i) != nullptr);
+      rest.push_back(*scene.instance_record(i));
+    }
+    // Which far tile each record draws, by its mesh, which is the tile's own: never by the index.
+    Vector<u32> tile_of(rest.size(), k_leaning_tiles);
+    u32 drawing = 0;
+    for (u32 i = 0; i < rest.size(); ++i) {
+      for (u32 t = 0; t < k_leaning_tiles; ++t) {
+        if (rest[i].mesh != data.far_forest.tiles[t].mesh) continue;
+        tile_of[i] = t;
+        ++drawing;
+      }
+    }
+    REQUIRE_MESSAGE(drawing == k_leaning_tiles, "one record draws each far tile");
+    REQUIRE_MESSAGE(rest.size() > k_leaning_tiles, "and the ground has one");
+    u32 frame = 0;
+    const auto blow = [&](f32 strength) {
+      FrameFlora wind;
+      wind.wind_set = true;
+      wind.wind_strength = strength;
+      for (u32 f = 0; f < 4; ++f) {
+        scene.flora_padding_frame(wind, 0.0, gfx::WindLive{}, 0.0);
+        GpuScene::TableUpdate update;
+        REQUIRE_MESSAGE(scene.prepare_tables(frame++ % 2, update, &error), error);
+      }
+    };
+    blow(storm_strength());
+    CHECK(scene.flora_stats().far_tiles == k_leaning_tiles);
+    CHECK(scene.flora_stats().far_writes == k_leaning_tiles);
+    f32 most_lean = 0.0f;  // of the leans read back, for the log
+    for (u32 i = 0; i < rest.size(); ++i) {
+      CAPTURE(i);
+      const gfx::InstanceDesc& was = rest[i];
+      const gfx::InstanceDesc now = *scene.instance_record(i);
+      if (tile_of[i] == k_leaning_tiles) {
+        CHECK(std::memcmp(&now, &was, sizeof(was)) == 0);  // the ground's, at rest to the bit
+        continue;
+      }
+      const FarForestTile& tile = data.far_forest.tiles[tile_of[i]];
+      const f32 up = was.rows[1].y;
+      const f32 x = (now.rows[0].y - was.rows[0].y) / up;
+      const f32 z = (now.rows[2].y - was.rows[2].y) / up;
+      const f32 want = lean_wanted(data, tile, storm_strength());
+      most_lean = std::max(most_lean, std::sqrt(x * x + z * z));
+      CHECK(std::sqrt(x * x + z * z) == doctest::Approx(want).epsilon(1e-3));
+      // About its own foot: the origin moves back by the lean of the foot's height.
+      CHECK(now.rows[0].w - was.rows[0].w == doctest::Approx(-x * up * tile.foot_y).epsilon(1e-3));
+      CHECK(now.rows[2].w - was.rows[2].w == doctest::Approx(-z * up * tile.foot_y).epsilon(1e-3));
+    }
+    blow(0.0f);  // calm: every record's rows are its rest again
+    for (u32 i = 0; i < rest.size(); ++i) {
+      CAPTURE(i);
+      const gfx::InstanceDesc now = *scene.instance_record(i);
+      CHECK(std::memcmp(now.rows, rest[i].rows, sizeof(now.rows)) == 0);
+    }
+    CHECK_MESSAGE(scene.validate_tables(&error), error);
+    // Said last, as the hand-off's case says its counts.
+    MESSAGE("a storm past " << omitted << " left out: the most a far tile's record leaned is "
+                            << most_lean << " m a metre");
+    scene.destroy();
+  }
 }
 
 #endif

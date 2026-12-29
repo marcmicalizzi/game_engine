@@ -214,16 +214,39 @@ struct PlacementTilesStats {
   u32 withheld = 0;
   u32 instances = 0;
   u32 pairs = 0;
-  // Now: the tiles whose last build waits for its meshes (drawn as they were before it), and of
-  // those the ones the mesh room refused at the last commit — the residency budget's withheld
-  // tiles (world.md, "A tile's meshes: residency by reference"). Over the run: the tiles that gave
-  // their meshes up to a nearer one.
+  // Now: the tiles whose last build waits for its meshes (drawn as they were before it, or a part
+  // of it, W449), and of those the ones the mesh room refused at the last commit — the residency
+  // budget's withheld tiles (world.md, "A tile's meshes: residency by reference"). Over the run:
+  // the tiles that gave their meshes up to a nearer one.
   u32 mesh_waiting = 0;
   u32 mesh_starved = 0;
   u64 mesh_yielded = 0;
   u32 mesh_starved_peak = 0;  // the most tiles the room withheld at once, over the run (R223)
+  // **Where the refused tiles are, and what is not on the screen for it** (W449; world.md, "A tile
+  // the room refuses draws what it can"), of the last commit: `mesh_starved` by ring, and the
+  // placements those tiles leave out — a refused tile draws the ones whose meshes the load made, or
+  // the whole of what it drew before, which leaves out none — with the innermost ring that has one
+  // (`k_inactive`: none) and the nearest one's distance in the ring's own measure, metres over the
+  // observer's weight (below zero: none, or no ring to ask). And **the tiles handed on early**, by
+  // ring: the ones that wait with none of their meshes refused and draw those placements meanwhile,
+  // each of which is handed on once more when its meshes are in.
+  u32 ring_mesh_starved[k_max_rings] = {};
+  u32 ring_mesh_left_out[k_max_rings] = {};
+  u32 ring_mesh_early[k_max_rings] = {};
+  u8 mesh_starved_ring = k_inactive;
+  f32 mesh_starved_m = -1.0f;
+  // And over every ring, for a frame's record (`FrameWorld.refused_drawn`, `.refused_left_out`):
+  // the placements the refused tiles draw all the same — a part of their build, or what they drew
+  // before it — and the ones they leave out, which are all of its build for a tile that draws
+  // neither. The two are not always the whole of a tile's build. In neither count are the ones it
+  // could draw but for the pair budget, which withholds it as well (`withheld`), and the near ones
+  // it holds, outside their band (G205); and a tile that still draws what it drew before counts
+  // that build's, and nothing says the size of the one it waits for.
+  u32 mesh_starved_drawn = 0;
+  u32 mesh_starved_left_out = 0;
   // Now, by the ring each drawn tile is in: its tiles, instances and pairs, and the tiles withheld
-  // there — what a streamed world's accounting reports (renderer.md, "The pair accounting").
+  // there — what a streamed world's accounting reports (renderer.md, "The pair accounting"). A tile
+  // that waits for its meshes and draws nothing meanwhile is in none of them (W449).
   u32 ring_tiles[k_max_rings] = {};
   u32 ring_instances[k_max_rings] = {};
   u32 ring_pairs[k_max_rings] = {};
@@ -266,8 +289,12 @@ class PlacementTiles {
   // that is not resident **waits**: it draws what it drew before (nothing, for a new tile) until
   // every mesh it names is in, so no frame draws an instance of a mesh that is not there and no
   // ring change opens a hole. When the room has no run for a mesh, the farthest drawn tile that
-  // names one gives its meshes up first, so every tile drawn outranks every tile the room
-  // withholds (`PlacementTilesStats::mesh_starved`), as the pair budget's does.
+  // names one gives its meshes up first, so every tile drawing a mesh of its own outranks every
+  // tile the room withholds (`PlacementTilesStats::mesh_starved`), as the pair budget's does.
+  // **A tile the room refuses, or takes the meshes of, draws what it can** (W449): its placements
+  // whose meshes the load made, and no other, until its own are in; so its far tile parks
+  // (`renderer::FarForestHandOff`) and only what the room has no place for is missing. So does a
+  // tile that begins its wait inside the outermost ring, after a jump or at a start.
   void set_meshes(const TileMeshConfig& config, TileMeshSink sink, jobs::JobSystem* jobs = nullptr);
   const TileMeshes& meshes() const noexcept { return meshes_; }
   // **Where a budgeted update's tiles are built** (T131; world.md, "Builds off the frame's
@@ -279,6 +306,10 @@ class PlacementTiles {
   // Waits for a job in flight and takes what it built. Called before anything that asks a
   // generator on this thread (a whole commit, a query's tile, `restand` without a job system).
   void settle();
+  // The same, giving up after `at_most_ms` (T530): true when no job is left in flight, false when
+  // the worker has still not finished it, and nothing was taken. Called between `begin_update` and
+  // the world's update, before an event can ask again for a tile the job built.
+  bool settle_within(u32 at_most_ms);
 
   // The tail as it was last handed on, in tile order. With a run sink (`set_run_sink`) a commit
   // writes no tail, and this writes it out of the drawn tiles when first asked after a commit.
@@ -360,10 +391,10 @@ class PlacementTiles {
   TileOwn tile_own_of(u64 key) const noexcept;
   // **A tile's own run** (T215): what it draws (`drawn`, its build or what it held while that
   // waits) less the near placements its hand-off cells hold (`cell_instances`, G205), which follow
-  // the run. Empty when the tile is fresh (never built since it activated, or yielded its meshes),
-  // withheld, or holds only cells — and never a subtraction past zero, which is how a yielded tile
-  // that kept its cells listed four billion instances (T214). The one place `drawn - count` is
-  // taken: every reader of a tile's own run asks it.
+  // the run. Empty when the tile is fresh (never built since it activated, or yielded its meshes
+  // with nothing else to draw, W449), withheld, or holds only cells — and never a subtraction past
+  // zero, which is how a yielded tile that kept its cells listed four billion instances (T214). The
+  // one place `drawn - count` is taken: every reader of a tile's own run asks it.
   static std::span<const renderer::SceneInstance> own_run(
       std::span<const renderer::SceneInstance> drawn, u32 cell_instances, bool fresh,
       bool withheld) noexcept {
@@ -435,7 +466,8 @@ class PlacementTiles {
   // draws what it held (a ring change's old representation) or nothing (a new tile) until its
   // build. Zero, the default, builds every tile in its event, as before. Which tiles a commit
   // builds is a function of the tiles held, their rings, the observers and the budget, never of
-  // timing, so the tail is too. A host brackets each update of the world with `begin_update`, the
+  // timing, so the tail is too (not on a job, `set_build_jobs`: a tile then arrives when the
+  // worker is done with it). A host brackets each update of the world with `begin_update`, the
   // budget for it — zero for an update that must be whole (a restart, a capture's complete fill),
   // the tunable's otherwise — and `end_update`, which commits the next due tiles when the world
   // committed nothing (it commits only a consumer an event touched, and a camera that stopped
@@ -539,6 +571,16 @@ class PlacementTiles {
     // mesh, which draws its build at once as it always did.
     bool waiting = false;
     bool starved = false;  // waiting, and the mesh room refused it at the last commit
+    // **What it draws is a part of a build** (W449): only the placements whose meshes the load made
+    // (`resident_of`), because the room refused the rest or took them for a nearer tile, or they
+    // are on their way and the wait began inside the outermost ring (`waits_inside`). Set by any
+    // of the three, kept while the tile waits — through the build after a yield and a wait the room
+    // has since ended, so nothing it draws goes out in between — and ended by `finalize`.
+    // `partial_stale`: the build it is a part of has been replaced or taken another ring's forms,
+    // so the next commit takes the part again.
+    bool partial = false;
+    bool partial_stale = false;
+    bool waits_inside = false;  // its ring when the wait began was not the ring's outermost
     u64 waiting_since = 0;  // R223: `admit_meshes`' count when it began to wait (the band's bound)
     // The pair budget's memory of it (T131): drawn at the last commit; let go by the budget once
     // since it was held, and the commit it was let go at.
@@ -549,6 +591,8 @@ class PlacementTiles {
     u64 serial = 0;
     u32 pairs = 0;      // of what it draws, but the near placements its cells hold (G205)
     u32 buildings = 0;  // of its last build
+    // Of those, the ones of entries that handed the tile no mesh: what a part of it counts (W449).
+    u32 resident_buildings = 0;
     // Its last build: the tile's placements in its order and then, once the build is what it
     // draws, the near ones `handoff` holds by cell (G205).
     Vector<renderer::SceneInstance> instances;
@@ -598,7 +642,20 @@ class PlacementTiles {
   Vector<u32> handed_;  // build's scratch: the slot of each mesh the entry's tile call handed
   void stage(TileBlock& block);     // before a build: what it draws now is kept as `held_*`
   void finalize(TileBlock& block);  // its build is what it draws from here
-  u32 count_pairs(const TileBlock& block) const noexcept;
+  // **The part of a tile's build the load's meshes draw** (W449; world.md, "A tile the room refuses
+  // draws what it can"): `block.instances` that name one, with their tags, into the scratch below,
+  // their near placements by cell. True when that is not what the tile draws now, instance for
+  // instance.
+  bool resident_of(const TileBlock& block);
+  void draw_resident(TileBlock& block);  // a waiting tile draws that part from here
+  // Reserved by `create` to the most the finite entries put on one tile, when tiles hand meshes.
+  Vector<renderer::SceneInstance> resident_instances_;
+  Vector<u8> resident_tags_;
+  Handoff resident_handoff_;
+  // What the tile draws is no longer what it was: a new version, and no form change counted
+  // against the last one (G202).
+  void drawn_anew(TileBlock& block) noexcept;
+  u32 count_pairs(const TileBlock& block) const noexcept;  // of what it draws
   bool textures_ready(const TileBlock& block) const;  // W170: the sink's answer, for its build
   void admit_meshes();
   void release_tickets(Vector<u32>& tickets) noexcept;
@@ -627,6 +684,7 @@ class PlacementTiles {
   struct Generated {
     bool ok = true;
     u32 buildings = 0;
+    u32 resident_buildings = 0;  // of entries that handed the tile no mesh (W449)
     f64 stood = 0.0;
     // The meshes the tile's entries handed, in the order they handed them: an instance of one names
     // `k_handed | k` until `install` gives it the mesh's slot. A job copies them (`copies`), since
@@ -690,8 +748,11 @@ class PlacementTiles {
   bool cells_on() const noexcept {
     return config_.handoff_cell_m > 0.0f && config_.handoff_to_m > 0.0f;
   }
-  f32 cull_reach(u32 mesh);           // how far from its origin the cull can find the mesh, scale 1
-  void split_near(TileBlock& block);  // a build's near placements, apart and by cell
+  f32 cull_reach(u32 mesh);  // how far from its origin the cull can find the mesh, scale 1
+  // A list's near placements, apart and by cell, into `set`. `forms`: what the list was picked
+  // from, moved with it, or null for a part of a build (W449), which keeps none.
+  void split_near(Vector<renderer::SceneInstance>& instances, Vector<u8>& tags, Forms* forms,
+                  Handoff& set);
   // `split_near`'s scratch reserved from what the scene declares (F43): the cells' counts to
   // `k_max_block_cells`, and the five lists by the instance to `most_instances`, the most one tile
   // of the finite entries holds (`StreamedPlacements::tile_instances`; zero for none).
@@ -766,7 +827,8 @@ class PlacementTiles {
   Vector<Rank> ranks_;    // commit's scratch
   Vector<Rank> waiting_;  // admit_meshes' scratch: the tiles that wait, nearest first
   // The farthest drawn tile past `wanting` that names a mesh gives its meshes up (it is built
-  // again, and waits). False: there is none, and `wanting` is the one withheld.
+  // again, and waits), and goes on drawing the part of it the load's meshes draw (W449). False:
+  // there is none, and `wanting` is the one withheld.
   bool yield_farthest(const Rank& wanting);
   // The metres a tile holding room counts as nearer in the mesh room's order (R223,
   // `TileMeshConfig::take_band_m`): none in a whole commit, which settles the scene by place alone.

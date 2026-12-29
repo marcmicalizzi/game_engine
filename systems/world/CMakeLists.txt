@@ -71,7 +71,10 @@ set(_world_tests tests/world_tests.cpp tests/tile_store_tests.cpp tests/consumer
                  tests/far_offered_tests.cpp
                  # G205: a tile's near hand-off placements handed by the cells their band
                  # reaches, over a generator of the test's own.
-                 tests/handoff_cells_tests.cpp)
+                 tests/handoff_cells_tests.cpp
+                 # W449: what a tile draws while the mesh room refuses its meshes, over a
+                 # generator of the test's own.
+                 tests/refused_tiles_tests.cpp)
 if(TARGET engine::ruins)
   # The placements consumer over a streamed ruins entry: the ruins reach it through the registry,
   # so the test links the capability as a host does.

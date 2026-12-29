@@ -94,6 +94,7 @@ bool ViewWorld::create(const renderer::SceneData& data, renderer::SceneRenderer&
     placements_config_.max_pairs = renderer.scene().pair_limit();
     placements_config_.fixed_pairs = renderer.scene().static_pair_count();
     world::admission_tunables(placements_config_);  // no trading at the cap (T131)
+    build_wait_ms_ = world::build_wait_ms_tunable();  // T530: once a world, not once a frame
     if (!placements_.create(data, placements_config_, error)) return false;
     placements_.set_run_sink(&ViewWorld::hand_over, this);
     // The most blocks one hand-over names (world::most_hand_over_blocks), which every list a
@@ -314,6 +315,9 @@ void ViewWorld::add_parts(const Counters& then, scene::FrameWorld& out) const no
   out.tiles_ms += ms(static_cast<f64>(p.tiles_ns - p0.tiles_ns));
   out.admit_ms += ms(static_cast<f64>(p.admit_ns - p0.admit_ns));
   out.withheld = p.withheld;
+  out.refused_tiles = p.mesh_starved;  // version 4 (W449): what the mesh room refused
+  out.refused_drawn = p.mesh_starved_drawn;
+  out.refused_left_out = p.mesh_starved_left_out;
   out.pending = p.pending;
   out.commit_ms += ms(static_cast<f64>(p.tail_ns - p0.tail_ns));
   out.handover_ms += ms(t.change_ns - t0.change_ns);
@@ -366,6 +370,8 @@ bool ViewWorld::update(const renderer::Camera& camera, u64 tick, Mode mode, u32 
     placements_before_ = placements_.stats();
     tiles_before_ = renderer_->stats().tiles;
   }
+  // T530: off (0) an update never waits for a build; a test's flight may, for a while.
+  if (build_wait_ms_ != 0 && budgeted) (void)placements_.settle_within(build_wait_ms_);
   world_.update(observers_, tick, mode != Mode::Budgeted);
   ring_ns_ += world_.last().ring_ns;  // the frame record's `world.ring_ms` (W155)
   // The due tiles a burst left, on an update whose events did not touch the placements.

@@ -2379,10 +2379,19 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
       far.push_back(FarForestInstance{instance.mesh, instance.transform, tint, instance.origin});
     }
     Vector<FarForestFit> far_fits(meshes);
-    for (u32 m = 0; m < meshes; ++m)
-      far_fits[m] = FarForestFit{fit[m].scale, fit[m].anchor};
+    for (u32 m = 0; m < meshes; ++m) {
+      far_fits[m] = FarForestFit{fit[m].scale, fit[m].anchor, scale_max[m]};
+      if (set_of[m] != ~0u) far_fits[m].ring_form = resident[set.forms[set_of[m]].rings.back()];
+    }
     FarForestOptions options;
     if (!far_forest_tunables(options, error)) return false;  // R412: statistics, not built
+    // R537: the roots are held to the rings' own cut, at the nearest an observer comes to an origin
+    // past the outermost ring, and with no sway's padding, since a far tile is rigid.
+    options.hand_off.distance = std::max(0.0f, ring_floor_m(resolved.world, rings));
+    options.hand_off.proj_scale = proj;
+    options.hand_off.threshold_px = rules.threshold_px;
+    options.hand_off.foliage_px = rules.foliage_px;
+    options.hand_off.fade = rules.fade;
     options.tile_size = tile;
     options.ddc = resolved.ddc;
     options.cache = resolved.cache;
@@ -2396,6 +2405,10 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
       return false;
     }
     out.far_forest.mesh_lean = std::move(lean_k);  // W158: the far tiles lean by their trees'
+    // R537: a stand-in carries its instance's own tint. They follow the prefix, so the list stays
+    // in its instances' order.
+    for (const FarStandIn& stand : out.far_forest.stand_ins)
+      if (stand.tint != 0) kept_tints.push_back(InstanceTint{stand.instance, stand.tint});
   }
   resolved.instances = std::move(kept_instances);
   resolved.tints = std::move(kept_tints);
@@ -2738,6 +2751,16 @@ bool check_scene_tints(const SceneDesc& desc, std::string& error) {
 }
 
 }  // namespace
+
+// Asked before any mesh is read, and whatever the settings stream, so a scene is not refused or
+// taken by a setting that has nothing to do with a grid.
+bool check_instance_grid(const SceneDesc& desc, std::string& error) {
+  if (desc.grid_instances <= 1 || !desc.world.enabled || desc.authored_count == 0) return true;
+  error =
+      "a grid's copies replace a scene's instances, and this scene streams its own: load it "
+      "without a grid (SceneDesc::grid_instances)";
+  return false;
+}
 
 u32 instance_tint_of(std::span<const InstanceTint> tints, u32 instance) noexcept {
   const auto at =
@@ -3891,6 +3914,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     return false;
   }
   if (!check_scene_tints(resolved, error)) return false;
+  if (!check_instance_grid(resolved, error)) return false;
   out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
   out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
@@ -4373,14 +4397,50 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // index whose instance was left out is not loaded, and every kept one's loaded index is its
   // place among the kept. A scene read whole gets the map only when something was left out.
   if (!kept_of.empty()) {
+    const auto kept_at = [&kept_of](u32 place) {
+      return place < kept_of.size() ? kept_of[place] : k_not_loaded;
+    };
+    // The far forest's instances follow the scene's own in the prefix, so every omission moves them
+    // (R538): the hand-off and the lean name them by these. Before the map is moved from, below.
+    for (FarForestTile& tile : out.far_forest.tiles)
+      tile.instance = kept_at(tile.instance);
+    for (FarStandIn& stand : out.far_forest.stand_ins)
+      stand.instance = kept_at(stand.instance);
     if (out.loaded_of_read.empty()) {
       out.loaded_of_read = std::move(kept_of);
     } else {
       for (u32& loaded : out.loaded_of_read)
-        if (loaded != k_not_loaded)
-          loaded = loaded < kept_of.size() ? kept_of[loaded] : k_not_loaded;
+        loaded = kept_at(loaded);  // `k_not_loaded` is past every place, and stays itself
     }
   }
+#if ENGINE_DEBUG
+  // Each far tile and stand-in names its own instance, whatever was left out (R538): the lean
+  // writes the record named without asking, and stand-ins of one mesh are told apart by their place
+  // alone. They end the table, the tiles and then the stand-ins, and none of them is ever left out.
+  // A grid over a streamed world's instances was refused above (`check_instance_grid`, R544), so
+  // under one there is no far forest and nothing to ask; the guard stays so that, were the refusal
+  // ever lost, the case that holds it counts what is astray and does not end here.
+  if (resolved.grid_instances <= 1) {
+    const u32 far_tiles = out.far_forest.tiles.size();
+    const u32 far_stand_ins = out.far_forest.stand_ins.size();
+    const u32 table_size = out.instances.size();
+    ENGINE_ASSERT(table_size >= far_tiles + far_stand_ins, "far instances missing from the table");
+    for (u32 t = 0; t < far_tiles; ++t) {
+      const FarForestTile& tile = out.far_forest.tiles[t];
+      ENGINE_ASSERT(tile.instance == table_size - far_stand_ins - far_tiles + t,
+                    "a far tile's place is stale");
+      ENGINE_ASSERT(out.instances[tile.instance].mesh == tile.mesh,
+                    "a far tile names another mesh's instance");
+    }
+    for (u32 k = 0; k < far_stand_ins; ++k) {
+      const FarStandIn& stand = out.far_forest.stand_ins[k];
+      ENGINE_ASSERT(stand.instance == table_size - far_stand_ins + k,
+                    "a stand-in's place is stale");
+      ENGINE_ASSERT(out.instances[stand.instance].mesh == stand.mesh,
+                    "a stand-in names another mesh's instance");
+    }
+  }
+#endif
   out.pair_count = pair_count;
   out.max_joints = resolved.max_joints;
   if (out.skinned_instances == 0) out.instance_joints.clear();

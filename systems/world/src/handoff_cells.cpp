@@ -143,15 +143,16 @@ f32 PlacementTiles::cull_reach(u32 mesh) {
 // ring draws as nothing keeps its place among the others. Only a near placement of a resident mesh
 // is moved: a tile's own mesh has no reach until it is built, and stays with the tile. A block
 // with none is untouched, so a scene with no hand-off role pays one read of each instance's role.
-void PlacementTiles::split_near(TileBlock& block) {
-  Handoff& set = block.handoff;
+// **A part of a build is split by the same rule** (W449, `resident_of`): it holds every near
+// placement the rule moves, so its cells are the whole build's, in the same order.
+void PlacementTiles::split_near(Vector<renderer::SceneInstance>& instances, Vector<u8>& tags,
+                                Forms* forms, Handoff& set) {
   set.clear();
   if (!cells_on()) return;
-  const u32 n = static_cast<u32>(block.instances.size());
+  const u32 n = static_cast<u32>(instances.size());
   u32 count = 0;
   for (u32 i = 0; i < n && count == 0; ++i)
-    count +=
-        scene_gen::handoff_role(block.instances[i].handoff) == scene_gen::k_handoff_near ? 1u : 0u;
+    count += scene_gen::handoff_role(instances[i].handoff) == scene_gen::k_handoff_near ? 1u : 0u;
   if (count == 0) return;
   const i64 start = time::monotonic_ns();
   // Which are moved, and the cells they span: at the configured size, or the first doubling of it
@@ -168,7 +169,7 @@ void PlacementTiles::split_near(TileBlock& block) {
     lo_x = lo_z = std::numeric_limits<i64>::max();
     count = 0;
     for (u32 i = 0; i < n; ++i) {
-      const renderer::SceneInstance& instance = block.instances[i];
+      const renderer::SceneInstance& instance = instances[i];
       split_cell_[i] = ~0u;
       if (scene_gen::handoff_role(instance.handoff) != scene_gen::k_handoff_near ||
           cull_reach(instance.mesh) < 0.0f)
@@ -201,7 +202,7 @@ void PlacementTiles::split_near(TileBlock& block) {
       ++base;
       continue;
     }
-    const renderer::SceneInstance& instance = block.instances[i];
+    const renderer::SceneInstance& instance = instances[i];
     const u64 cx =
         static_cast<u64>(static_cast<i64>(std::floor(instance_x(instance) / size)) - lo_x);
     const u64 cz =
@@ -227,16 +228,17 @@ void PlacementTiles::split_near(TileBlock& block) {
     offset += held;
   }
   // The new order, written beside the old and copied back; each cell's box and pairs as it fills.
-  const bool sources = block.forms.sources.size() == n;
+  Vector<u32>* const sources =
+      forms != nullptr && forms->sources.size() == n ? &forms->sources : nullptr;
   split_instances_.resize(n);
   split_tags_.resize(n);
-  if (sources) split_sources_.resize(n);
+  if (sources != nullptr) split_sources_.resize(n);
   for (u32 i = 0; i < n; ++i) {
     u32 to = split_before_[i];
     if (split_cell_[i] != ~0u) {
       NearCell& cell = set.cells[split_counts_[split_cell_[i]]];
       to = base + cell.first + cell.count++;
-      const renderer::SceneInstance& instance = block.instances[i];
+      const renderer::SceneInstance& instance = instances[i];
       const Vec3 s = instance.transform.scale;
       const f32 scale = std::max(std::fabs(s.x), std::max(std::fabs(s.y), std::fabs(s.z)));
       const f64 reach =
@@ -251,19 +253,21 @@ void PlacementTiles::split_near(TileBlock& block) {
       cell.hi_z = std::max(cell.hi_z, z + reach);
       cell.pairs += scene_->parts[instance.mesh].cluster_count;
     }
-    split_instances_[to] = block.instances[i];
-    split_tags_[to] = block.tags[i];
-    if (sources) split_sources_[to] = block.forms.sources[i];
+    split_instances_[to] = instances[i];
+    split_tags_[to] = tags[i];
+    if (sources != nullptr) split_sources_[to] = (*sources)[i];
   }
   for (u32 i = 0; i < n; ++i) {
-    block.instances[i] = split_instances_[i];
-    block.tags[i] = split_tags_[i];
-    if (sources) block.forms.sources[i] = split_sources_[i];
+    instances[i] = split_instances_[i];
+    tags[i] = split_tags_[i];
+    if (sources != nullptr) (*sources)[i] = split_sources_[i];
   }
   // A placement drawn as nothing sat before the drawn instance `at`: it sits before the same one
   // still, or at the end of the others when that one moved to a cell.
-  for (u32& at : block.forms.unseen_at)
-    at = split_before_[at < n ? at : n];
+  if (forms != nullptr) {
+    for (u32& at : forms->unseen_at)
+      at = split_before_[at < n ? at : n];
+  }
   for (NearCell& cell : set.cells)
     cell.reserved = renderer::reserved_tile_pairs(cell.pairs);
   set.count = count;

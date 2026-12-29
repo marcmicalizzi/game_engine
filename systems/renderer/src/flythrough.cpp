@@ -1036,6 +1036,7 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
   }
   summarize_slow(records, k_slow_frame_ms, out);
   summarize_ground_waits(records, k_ground_wait_frame_ms, out);
+  summarize_refused(records, out);
   summarize_transfer(records, frames, repeats, out);
   // R327: the bounce's counts over the path's frames, each frame's median across its repeats, and
   // null when no record carries them.
@@ -1134,6 +1135,30 @@ void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 thr
     waits.max_ms = std::max(waits.max_ms, ms);
   }
   if (any) out.ground_waits = std::move(waits);
+}
+
+void summarize_refused(std::span<const scene::FrameRecord> records, scene::FlythroughSummary& out) {
+  out.refused.reset();
+  scene::FlythroughRefused block;
+  // The first frame of the worst: a later equal one does not move it.
+  const auto worst = [](u32 count, u32 frame, u32& most, u32& at) {
+    if (count <= most) return;
+    most = count;
+    at = frame;
+  };
+  for (const scene::FrameRecord& r : records) {
+    if (!r.world.has_value()) continue;
+    const scene::FrameWorld& w = *r.world;
+    ++block.records;
+    block.tile_frames += w.refused_tiles > 0 ? 1u : 0u;
+    worst(w.refused_tiles, r.frame, block.worst_tiles, block.worst_tiles_frame);
+    worst(w.refused_drawn, r.frame, block.worst_drawn, block.worst_drawn_frame);
+    worst(w.refused_left_out, r.frame, block.worst_left_out, block.worst_left_out_frame);
+    if (w.refused_left_out == 0) continue;
+    ++block.left_out_frames;
+    block.last_left_out_frame = static_cast<i32>(r.frame);
+  }
+  if (block.records > 0) out.refused = std::move(block);
 }
 
 namespace {

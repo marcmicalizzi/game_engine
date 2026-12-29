@@ -129,6 +129,12 @@ if(TARGET engine::flora AND TARGET engine::authored AND TARGET engine::world)
   # picture where every tile is in the inner ring, and no pixel changed by a ring's handover.
   list(APPEND _view_tests tests/authored_view_tests.cpp)
 endif()
+if(TARGET engine::bridges AND TARGET engine::authored AND TARGET engine::world)
+  # A mesh room too small for its tiles (W449; world.md, "A tile the room refuses draws what it
+  # can"): each tile's post, the scene's own mesh, drawn beside a bridge the room refused, the
+  # records' counts and the summary's, and the posts' pixels under a held camera.
+  list(APPEND _view_tests tests/refused_tiles_view_tests.cpp)
+endif()
 if(TARGET engine::litter AND TARGET engine::world)
   # A placement's form by ring (G197; renderer.md, "A placement's form by ring"): a streamed
   # litter entry's patches drawn as their rings' cuts, fewer pairs, and no pixel changed by a
