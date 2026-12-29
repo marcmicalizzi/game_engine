@@ -207,18 +207,25 @@ unchanged manifest leaves every key where it was: the meshes are not built again
 since a container holds the image's name and not its texels. The built texture, though, is found by
 the hash the pack's index took first, and so is a far card whose generator baked the image and put
 that hash in its source hash: a load shows both as they were until something reads the file.
+
+Two folders that hold the same manifest and different images are one pack to the key too (since
+G360; until then the folder told them apart): under one derived-data root the second is answered by
+the hashes the first was read with, and draws the first's textures. A copy repainted for a
+comparison needs a manifest of its own (a changed `version` is enough) or a derived-data root of its
+own.
+
 Whether the manifest itself moves when an image does depends on who wrote it:
 
 - **a fetched pack's does.** `tools/pack-materials.ps1` writes each map's SHA-256, width and height,
   and `tools/fetch-materials.ps1` checks every file against them, so a pack whose image changed is a
   pack with another manifest and another key;
 - **a generated one's names what the image was made from, not what it is.** `engine-content matgen`
-  writes each map's file and size and, under `provenance`, the recipe's key and the generator's
-  version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an image painted
-  over by hand, or a generator changed without its version, is not seen.
+  writes each map's file, width and height and, under `provenance`, the recipe's key and the
+  generator's version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an
+  image painted over by hand, or a generator changed without its version, is not seen.
 
-What would close it is a `sha256` a map in the generated manifest too, written while the bytes are
-in hand; a host would still not read an image to make a key. It is not built.
+What closes both is a `sha256` a map in the generated manifest too, written while the bytes are in
+hand; a host would still not read an image to make a key. It is not built (roadmap G362).
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
