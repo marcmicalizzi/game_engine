@@ -7936,7 +7936,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             });
       };
       auto groups = [](u32 extent) { return (extent + 7) / 8; };
-      if (!sky_.tables_built()) {
+      if (!sky_.tables_built()) {  // a zone a table: `k_sky_load_table_zones` (timer_room.h)
         add_sky("sky transmittance", &sky_push, sky_.transmittance_pipeline,
                 groups(gfx::k_sky_transmittance_width), groups(gfx::k_sky_transmittance_height),
                 sb_sky.transmittance, {}, {}, {}, false);

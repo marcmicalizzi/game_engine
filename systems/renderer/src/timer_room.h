@@ -38,8 +38,11 @@
 
 namespace engine::renderer {
 
-// "sky transmittance", "sky multiscatter" and "sky glow transfer": once a renderer, in the first
-// frame it draws under a sky.
+// The zones of the sky's load tables, one each: "sky transmittance", "sky multiscatter" and "sky
+// glow transfer", made once a renderer, in the first frame it draws under a sky
+// (scene_renderer.cpp, where `sky_.tables_built()` is false). **Nothing ties this count to them**:
+// a fourth table there turns no test red, with a device or without, so whoever adds one raises
+// this and the sum below by hand.
 inline constexpr u32 k_sky_load_table_zones = 3;
 
 // The zones a frame of `views` views has room for; `published` is `renderer.frame.zones`.
