@@ -55,6 +55,8 @@ u64 span_shared(i64 a, i64 b, u64 side) {
   return moved >= side ? 0u : side - moved;
 }
 
+// The overlap of two squares: a product over the two axes, so what enters depends on the move's
+// part along each and not on its length alone.
 u64 window_shared(GroundTexel a, GroundTexel b, u64 side) {
   return span_shared(a.x, b.x, side) * span_shared(a.z, b.z, side);
 }
@@ -179,7 +181,7 @@ TEST_CASE("world: ground window texels shared along the recorded camera paths") 
     std::string error;
     REQUIRE_MESSAGE(renderer::read_camera_path(file, &ground, path, error), error);
     const u32 frames = path.frame_count();
-    REQUIRE_MESSAGE(frames >= 2u, recorded.file, " holds no two frames");
+    REQUIRE_MESSAGE(frames >= 2u, file, " holds no two frames");
 
     Vector<WorldPos> eyes;
     eyes.reserve(frames);
