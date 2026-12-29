@@ -131,8 +131,9 @@ struct HeapTotals {
   u64 allocated = 0;
   u32 heaps = 0;
 };
-// Fills `out` and returns `out.valid`: false where the build's allocator is a sanitizer's (above)
-// and where the C library gives no summary (no `mallinfo2`); `allocator_replaced` tells them apart.
+// Fills `out` and returns `out.valid`: false where the build's allocator is a sanitizer's (above),
+// and, with `allocator_replaced` clear, where the C library has no `mallinfo2` or, on Windows, no
+// heap answered.
 bool heap_totals(HeapTotals& out) noexcept;
 
 }  // namespace engine::platform
