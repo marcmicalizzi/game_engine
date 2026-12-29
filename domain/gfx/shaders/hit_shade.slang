@@ -308,8 +308,12 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
 // harmonics without the bounce's cache or a crown's prior.
 static const uint k_hit_lite_ambient = 1u;
 static const uint k_hit_lite_root = 2u;
-// R572, a measure: kept one function, called, where every caller's copy was written out.
+// R572, a measure: with RESOLVE_HIT_SHADE_CALL it is kept a function and called, where every
+// caller's copy was written out. Every module that shades a hit defines it but the default one,
+// visibility_resolve_rt.slang, which is the bytes it was.
+#ifdef RESOLVE_HIT_SHADE_CALL
 [noinline]
+#endif
 float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow,
                  uint lite) {
   const SceneGeometry geo = geometry_of(params);
