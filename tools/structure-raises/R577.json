@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R577",
+  "reason": "the renderer page says which case holds each of the memory sample's four routes beside the worker's, and how it knows the route was taken",
+  "date": "2026-12-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 984
+  }
+}
