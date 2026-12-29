@@ -271,3 +271,19 @@ On the RTX 5090: `gfx`'s nine resolve files (42 cases, every one passed) and `re
 | 4 tip | 16.593 / 16.710 / 16.862 | 9.132 / 9.210 | 1.306 | 16.845 / 17.077 | 215.4 |
 
 Tip less base, in the order flown: the resolve's median -0.016 and -0.013 ms, its p95 -0.020 and -0.019; the GPU frame's median -0.014 and -0.014, its p95 -0.022 and -0.012. The two differences agree to 0.003 ms, closer than the two interleaved base flights agree (0.007), but each is inside the bases' spread once the base's first warm load is counted (0.032), so **no cost of the new bytes is resolved at this noise, and any added cost is under about 0.03 ms of the 9.1 ms resolve**. No other pass moved by more than 0.05 ms between any two flights, and the largest spreads (deform 0.635 to 0.643, motion 0.796 to 0.805) do not follow the side. Device memory was 13,420 MiB in every warm flight, peak private commit 18,159 to 18,679 MiB. A third pair is owed: free physical memory stayed under the flights' 24 GB floor from 03:35 to 03:51 beside others' compiles, and the pair could not have finished before the leg's clock.
+
+## Each optional term written out once (R572, 2026-12-28)
+
+**What this settles.** With the optional terms of R455, R456, G304, R459, W408, W409, W410, R467 and R468 in one tree, `visibility_resolve_rt_water_terrain_stochastic` measured 4,334 MiB, over the ceiling of 4,096 (2,781 before them). The cause is copies again, not any term's size: slangc inlines everything, so what a traced hit does is written out at every hit, and the terms made each hit's copy of `shade_hit` half as large again. The mend is to the text alone: each term says once what it said several times. **Nothing here has been drawn yet**; that the picture is the same is by reading.
+
+**Decals** (`decal.slang`). `decals_blend` is reached at 19 places of the largest module: the pixel, 14 traced hits and 4 refractions. In each it called `decal_blend` twice, once from the walk with no grid and once from the walk with one, and each of those read the material twice, at level 0 and at a gradient. So one decal's material was read by 76 calls, and now by 19: one walk, in which a block with no grid has every box's bit set, and one read, a reader at level 0 taking the row's mipped flag off first. The reads choose their form by that flag alone, so at level 0 each is the read it was: a stochastic material at its three tiles, and no normal map's variance.
+
+| `msvc-debug`, slangc's peak MiB / SPIR-V bytes | before | decals once |
+|---|---|---|
+| rt_water_terrain_stochastic | 4,334 / 10,818,100 | 4,045 / 10,288,148 |
+| rt_water_terrain | 3,820 / 9,818,924 | 3,762 / 9,649,064 |
+| water_terrain_march | 1,766 / 7,208,000 | 1,766 / 7,126,620 |
+| rt | 767 / 1,704,296 | 734 / 1,658,308 |
+| plain | 402 / 712,236 | 403 / 701,640 |
+
+Every module that includes the text lost bytes. A peak moves in steps of about 32 MiB, so one step says nothing.

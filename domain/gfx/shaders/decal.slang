@@ -75,9 +75,9 @@ float decal_facing_fade(DecalBox box, float cosine) {
 
 // The base colour image's alpha, which is a decal's shape: 1 with no image. `sample_material` gives
 // the colour alone, so it is a read of its own, of the texel that call reads.
-float decal_alpha(ResolveMaterial material, float2 uv, float2 duv_dx, float2 duv_dy, bool level0) {
+float decal_alpha(ResolveMaterial material, float2 uv, float2 duv_dx, float2 duv_dy) {
   if (material.albedo_texture == k_no_texture) return 1.0;
-  if (level0 || (material.flags & k_material_mipped) == 0) {
+  if ((material.flags & k_material_mipped) == 0) {
     return g_textures[NonUniformResourceIndex(material.albedo_texture)]
         .SampleLevel(g_samplers[NonUniformResourceIndex(material.sampler)], uv, 0)
         .a;
@@ -97,6 +97,11 @@ float decal_alpha(ResolveMaterial material, float2 uv, float2 duv_dx, float2 duv
 // map alike, and over a rounded corner it turns as the surface does. Then the shading normal goes
 // from the surface's own to the decal's by the coverage. A decal with no normal map leaves the
 // surface's: paint over a rough stone keeps the stone's relief.
+//
+// **The material's maps are read by one call each**, because slangc writes this function out for
+// every reader (R572). A read at level 0 is the same call with the row's mipped flag taken off:
+// that flag is all the material's reads choose by, so each takes the level-0 form, a stochastic
+// material its three tiles at level 0, and none reads a normal map's variance.
 void decal_blend(DecalBox box, uint64_t materials, float3 p, float3 facing,
                  DecalFootprint footprint, bool level0, bool normals, inout DecalSurface s) {
   const float3 d = p - float3(box.rows[0].w, box.rows[1].w, box.rows[2].w);
@@ -105,7 +110,8 @@ void decal_blend(DecalBox box, uint64_t materials, float3 p, float3 facing,
   if (any(abs(q) > float3(0.5))) return;
   const float fade = decal_facing_fade(box, dot(facing, normalize(box.rows[1].xyz)));
   if (fade <= 0.0) return;
-  const ResolveMaterial material = ((ResolveMaterial*)materials)[box.material];
+  ResolveMaterial material = ((ResolveMaterial*)materials)[box.material];
+  if (level0) material.flags &= ~k_material_mipped;
   const float2 uv = material_uv(material, q.xz + 0.5);
   // A step along the surface is a step in the box: the axes over the sizes are the UV's gradient.
   const float3 u_axis = box.rows[0].xyz;
@@ -117,14 +123,9 @@ void decal_blend(DecalBox box, uint64_t materials, float3 p, float3 facing,
       material_duv(material, float2(dot(u_axis, footprint.dy),
                                     dot(v_axis, footprint.dy) + footprint.width * length(v_axis)));
   const float coverage =
-      saturate(decal_alpha(material, uv, duv_dx, duv_dy, level0) * box.opacity * fade);
+      saturate(decal_alpha(material, uv, duv_dx, duv_dy) * box.opacity * fade);
   if (coverage <= 0.0) return;
-  MaterialSample sampled;
-  if (level0) {
-    sampled = sample_material(material, uv);
-  } else {
-    sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
-  }
+  const MaterialSample sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
   s.albedo = lerp(s.albedo, sampled.albedo, coverage);
   s.roughness = lerp(s.roughness, sampled.roughness, coverage);
   s.metallic = lerp(s.metallic, sampled.metallic, coverage);
@@ -136,9 +137,8 @@ void decal_blend(DecalBox box, uint64_t materials, float3 p, float3 facing,
   if (length_sq <= 1e-6) return;  // the surface stands across the image's width: no frame there
   tangent *= rsqrt(length_sq);
   const float3 bitangent = cross(facing, tangent);
-  const float3 own = level0 ? apply_normal_map(material, uv, facing, tangent, bitangent)
-                            : apply_normal_map_grad(material, uv, duv_dx, duv_dy, facing, tangent,
-                                                    bitangent);
+  const float3 own =
+      apply_normal_map_grad(material, uv, duv_dx, duv_dy, facing, tangent, bitangent);
   const float3 mixed = lerp(s.normal, own, coverage);
   const float mixed_sq = dot(mixed, mixed);
   if (mixed_sq > 1e-12) s.normal = mixed * rsqrt(mixed_sq);
@@ -149,29 +149,36 @@ void decal_blend(DecalBox box, uint64_t materials, float3 p, float3 facing,
 // listed.
 // `lights` is the frame's light array, which the block lies behind, and `materials` the scene's
 // table. The grid is the light grid's (material.slang, `LightGrid`): the point's cell holds a bit a
-// box whose bounding sphere may reach it, and a point outside it is in none.
+// box whose bounding sphere may reach it, and a point outside it is in none. A block with no grid
+// is walked by the same loop, every box's bit set, so that `decal_blend` is written out once here.
 void decals_blend(uint64_t lights, uint64_t materials, float3 p, float3 facing,
                   DecalFootprint footprint, bool level0, bool normals, inout DecalSurface s) {
   if (k_scene_decals == 0u || lights == 0) return;
   const uint64_t block = lights + uint64_t(k_scene_decals);
   const DecalHeader header = *(DecalHeader*)block;
   DecalBox* boxes = (DecalBox*)(block + k_decal_header_bytes);
-  if (header.grid == 0u) {
-    for (uint i = 0u; i < header.count; ++i)
-      decal_blend(boxes[i], materials, p, facing, footprint, level0, normals, s);
-    return;
+  const bool gridded = header.grid != 0u;
+  uint words = (header.count + 31u) / 32u;
+  uint64_t cell = 0;
+  if (gridded) {
+    const uint64_t grid_address = block + uint64_t(header.grid);
+    const LightGrid grid = *(LightGrid*)grid_address;
+    const float3 c = (p - grid.origin_inv_cell.xyz) * grid.origin_inv_cell.w;
+    const uint3 dims = grid.dims_words.xyz;
+    if (!(all(c >= float3(0.0)) && all(c < float3(dims)))) return;
+    const uint3 at = min(uint3(c), dims - uint3(1));
+    words = grid.dims_words.w;
+    cell = grid_address + k_light_grid_header_bytes +
+           uint64_t(((at.z * dims.y + at.y) * dims.x + at.x) * words) * 4;
   }
-  const uint64_t grid_address = block + uint64_t(header.grid);
-  const LightGrid grid = *(LightGrid*)grid_address;
-  const float3 c = (p - grid.origin_inv_cell.xyz) * grid.origin_inv_cell.w;
-  const uint3 dims = grid.dims_words.xyz;
-  if (!(all(c >= float3(0.0)) && all(c < float3(dims)))) return;
-  const uint3 at = min(uint3(c), dims - uint3(1));
-  const uint words = grid.dims_words.w;
-  uint* cell = (uint*)(grid_address + k_light_grid_header_bytes +
-                       uint64_t(((at.z * dims.y + at.y) * dims.x + at.x) * words) * 4);
   for (uint w = 0u; w < words; ++w) {
-    uint bits = cell[w];
+    uint bits;
+    if (gridded) {
+      bits = ((uint*)cell)[w];
+    } else {
+      const uint left = header.count - w * 32u;  // of the boxes, from this word's first on
+      bits = left >= 32u ? 0xffffffffu : (1u << left) - 1u;
+    }
     while (bits != 0u) {
       const uint i = w * 32u + firstbitlow(bits);
       bits &= bits - 1u;
