@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 
 namespace engine::gfx {
 
@@ -113,8 +114,9 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
     }
   }
 
-  // An adapter whose extensions could not be listed is still reported, with none of them present:
-  // `info` has no place for a failure, so the log says it.
+  // The one reading of them, for this list and for the requirements table below (roadmap T533). An
+  // adapter whose extensions could not be listed is still reported, with none of them present, and
+  // hides no other: the log says it, and so does a blocking reason of the verdict.
   Vector<VkExtensionProperties> extensions;
   const VkResult extensions_read =
       detail::read_list(extensions, [&](u32* count, VkExtensionProperties* entries) {
@@ -157,9 +159,12 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
   // whole point: a report from a machine nobody here owns is the answer creation would have
   // given, and not a second implementation of it that can drift.
   DeviceCaps caps;
-  read_device_caps(device, caps);
+  read_device_caps(device, {extensions.data(), extensions.size()}, caps);
   evaluate_requirements(caps, info.requirements);
-  device_verdict(caps, {info.requirements.data(), info.requirements.size()}, info.verdict);
+  std::string_view unlisted;
+  if (extensions_read != VK_SUCCESS) unlisted = result_name(extensions_read);
+  device_verdict(caps, {info.requirements.data(), info.requirements.size()}, info.verdict,
+                 unlisted);
   info.tier = hardware_tier(caps);
 }
 

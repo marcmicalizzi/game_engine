@@ -1219,7 +1219,25 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // Read once, override, check, and then build the enabled chain from the *same* caps, so that
   // a profile which pretends a feature is absent creates a device that really lacks it and the
   // report cannot describe a device other than the one that was made.
-  read_device_caps(h.physical, caps_);
+  //
+  // The extensions come first and are listed once, for the table here and for the names enabled
+  // below (roadmap T533). Listed twice, a first answer that failed and a second that did not made a
+  // device with no presentation, no mesh shaders and no ray tracing out of a card that has them. A
+  // list that failed refuses the device whatever the table says, so the log has it here; the
+  // refusal waits for the table, so that a device short of a Required row is told its rows.
+  ExtensionSet device_extensions;
+  const VkResult device_extensions_read = detail::read_list(
+      device_extensions.available, [&](u32* room, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(h.physical, nullptr, room, entries);
+      });
+  if (device_extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_device, "device refused: its extensions could not be listed",
+                     log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(device_extensions_read)));
+  }
+  read_device_caps(h.physical,
+                   {device_extensions.available.data(), device_extensions.available.size()}, caps_);
   std::string override_error;
   if (!apply_overrides(caps_, options.overrides, &override_error)) {
     if (error != nullptr) *error = "DeviceOptions::overrides: " + override_error;
@@ -1244,15 +1262,10 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   }
 
   // ---- extensions ----
-  ExtensionSet device_extensions;
-  const VkResult device_extensions_read = detail::read_list(
-      device_extensions.available, [&](u32* room, VkExtensionProperties* entries) {
-        return vkEnumerateDeviceExtensionProperties(h.physical, nullptr, room, entries);
-      });
   if (device_extensions_read != VK_SUCCESS) {
-    ENGINE_LOG_ERROR(log_device, "device refused: its extensions could not be listed",
-                     log::field("adapter", std::string_view(impl->adapter.name)),
-                     log::field("result", result_name(device_extensions_read)));
+    // The table passed, and what it says is missing was read off no list: the verdict this leaves
+    // behind is the adapters' report's, not usable and why.
+    device_verdict(caps_, requirements(), verdict_, result_name(device_extensions_read));
     return fail("vkEnumerateDeviceExtensionProperties", device_extensions_read);
   }
   auto enable_ext = [&](const char* name, u32 wanted) {

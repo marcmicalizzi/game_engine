@@ -375,7 +375,7 @@ build/linux-server-debug/bin/engine-cli gpu.adapters                # Linux
 `"verdict": {"usable": true, "tier": "raster"}` is what a correctly set up baseline machine looks
 like. `"available": false` carries the reason in `"error"`, and a device the renderer would refuse
 carries its reasons in `verdict.blocking` — one sentence per unmet requirement, each naming what in
-the engine needs it.
+the engine needs it, or the call for the device's extensions and its result when that call failed.
 The smoke scripts print this on every run and warn when it comes back false; `-RequireAdapters` /
 `--require-adapters` turns that warning into a failure, which is worth using once the machines are
 known good, so a driver that stops working does not look like a quiet pass.

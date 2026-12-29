@@ -66,11 +66,13 @@ struct DeviceClamp @version(1) {
 /// What the renderer would do with a device, in plain words.
 struct DeviceVerdict @version(1) {
   /// The tier the renderer would run at: "raster", "rt", "rt-cluster", or "none" when a
-  /// Required row fails and `Device::create()` refuses the device.
+  /// Required row fails, or the device's extensions could not be listed, and `Device::create()`
+  /// refuses the device.
   tier: string
   /// True when `Device::create()` would succeed here.
   usable: bool = false
-  /// Why not, one plain sentence each. Empty when `usable`.
+  /// Why not, one plain sentence each: a Required row that fails, or the call for the device's
+  /// extensions with its result when it failed. Empty when `usable`.
   blocking: string[]
   /// What will not run although the device is usable, one plain sentence each.
   degraded: string[]
