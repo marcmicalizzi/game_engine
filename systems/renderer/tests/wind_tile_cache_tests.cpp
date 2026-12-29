@@ -764,12 +764,14 @@ TEST_CASE("wind tiles kept: a stale temporary is swept and a fresh one left") {
   CHECK(io::exists(fresh));
 }
 
-// **A write is a temporary renamed over the entry** (W456): a second name of the first entry's file
-// (a hard link) still holds the first bytes once the entry holds the second's, since the rename
-// gave the entry's name to another file. A write into the entry would have changed both, and a
-// reader beside it could have seen half of one. The scratch directory's file system has to make
-// hard links, as NTFS and the Linux ones do; where one does not, this says so and fails.
-TEST_CASE("wind tiles kept: a write is a temporary renamed over the entry and never into it") {
+// **A write never goes into the entry** (W456): a second name of the first entry's file (a hard
+// link) still holds the first bytes once the entry holds the second's, so the entry's name was
+// given to another file. A write into the entry would have changed both, and a reader beside it
+// could have seen half of one. (An entry removed first and written again would pass here: that the
+// new file comes by a rename is `io::publish_file`'s doing and is not seen by this case.) The
+// scratch directory's file system has to make hard links, as NTFS, ext4, overlayfs and tmpfs do.
+// Where one does not, the case fails and says so: passed over, it would be green with nothing held.
+TEST_CASE("wind tiles kept: a second write is another file at the entry's name and never into it") {
   const test::TempDir tmp("engine_renderer_wind_tiles");
   const std::string root = tmp.file("ddc");
   const std::string path = wind_tile_path(root, k_hand_key.key);
