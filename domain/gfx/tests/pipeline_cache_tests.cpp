@@ -736,7 +736,7 @@ TEST_CASE(
   CHECK_FALSE(gfx::is_pipeline_cache_part(file, file));
   CHECK_FALSE(gfx::is_pipeline_cache_part("", ".part-" + digits.substr(0, 27)));
   for (const char* name : not_parts)
-    CHECK_FALSE_MESSAGE(gfx::is_pipeline_cache_part(file, name), name);
+    CHECK_FALSE_MESSAGE(gfx::is_pipeline_cache_part(file, name), std::string(name));
 
   const Vector<std::string> parts = gfx::pipeline_cache_parts(io::join_path(dir, file));
   REQUIRE(parts.size() == 2);

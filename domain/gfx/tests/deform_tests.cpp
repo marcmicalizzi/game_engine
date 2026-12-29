@@ -1431,7 +1431,7 @@ TEST_CASE(
     CHECK(bank > 100u);
     CHECK(moved > checked / moved_share);
     CHECK(wrong == 0u);
-    MESSAGE("water stage, " << what << ": " << checked << " vertices, " << bank
+    MESSAGE("water stage, " << std::string(what) << ": " << checked << " vertices, " << bank
                             << " over the bank, " << moved << " lifted, worst " << worst
                             << " m from the double reference");
   };

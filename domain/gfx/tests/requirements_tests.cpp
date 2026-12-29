@@ -297,7 +297,7 @@ TEST_CASE("gfx: the TITAN Xp's report is the baseline tier, and says why it cann
     for (const gfx::DeviceRequirement& candidate : rows) {
       if (candidate.name == reported.name) row = &candidate;
     }
-    INFO("row ", reported.name);
+    INFO("row ", std::string(reported.name));
     REQUIRE(row != nullptr);
     CHECK(row->found == reported.found);
     CHECK(row->pass == reported.pass);
@@ -350,7 +350,7 @@ TEST_CASE("gfx: the rt tier is ray queries, not ray-tracing pipelines") {
       {"RTX with cluster structures", 1, 1, 1, 1, "rt-cluster", ""},
   };
   for (const Case& c : cases) {
-    INFO(c.what);
+    INFO(std::string(c.what));
     gfx::DeviceCaps caps = minimal_caps();
     caps.shader_buffer_int64_atomics = 1;
     caps.fragment_stores_and_atomics = 1;

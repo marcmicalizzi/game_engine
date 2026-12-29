@@ -695,7 +695,7 @@ TEST_CASE("clear coat: the resolve draws the reference's coated sphere and only 
   // branch in the program, and a compiler may round its other side another way.
   CHECK(worst_uncoated <= 1);
   for (u32 b = 0; b < k_count; ++b) {
-    CAPTURE(k_coated[b].name);
+    CAPTURE(std::string(k_coated[b].name));
     CHECK(coat_shows[b] > 500u);
   }
   MESSAGE("coated sphere, " << std::string(raster.name()) << " path on "

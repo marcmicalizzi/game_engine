@@ -450,7 +450,7 @@ struct Passes {
     const auto make = [&](const char* name, gfx::ComputePipeline& out) {
       REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, shader, name, {},
                                                    sizeof(gfx::ClusterRecordParams), out, &error),
-                      name << ": " << error);
+                      std::string(name) << ": " << error);
     };
     make("cache_scan_main", scan);
     make("cache_evict_main", evict);
