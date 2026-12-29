@@ -331,7 +331,8 @@ class PlacementTiles {
   // finite entries' exact per-tile room made at load, the active tiles' and the free list's. It is
   // about the authored instance count times (sizeof(SceneInstance) + 5: the tag and the mesh it was
   // picked from, G202), and a whole instance more for each its ring draws as nothing, resident
-  // for the whole run (world.md, "Finite placement storage"). Excludes the tail and its scratch.
+  // for the whole run (world.md, "Finite placement storage"). With a mesh room, a tile once built
+  // has the room of its instances and tags twice (T497). Excludes the tail and its scratch.
   u64 room_bytes() const noexcept;
   // The instances one active tile holds; empty for another tile.
   std::span<const renderer::SceneInstance> tile_instances(TileCoord tile) const noexcept;
@@ -422,7 +423,7 @@ class PlacementTiles {
   // **The hand-over that costs the change** (W81; world.md, "The consumers"): with a run sink set,
   // a commit hands it the drawn tiles' runs — key, place, count, ring, own instances and version —
   // and writes no tail; the instance sink above is not called. The runs of the last commit stay
-  // readable (`runs`) until the next.
+  // readable (`runs`) until the next, or until a job is collected (`settle_within`, `query_tile`).
   using RunSink = bool (*)(void* context, std::span<const TileRange> runs, std::string* error);
   // **The tail's room goes with it** (T131, the memory row's finding): `create` reserves the tail
   // for every authored instance of every entry, for a consumer that writes it each commit; with a
