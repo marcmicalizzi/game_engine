@@ -26,7 +26,8 @@
 // The terms and their bits (`renderer.debug.dark_room_terms`, a diagnosis's tool; a specialization
 // constant, so each mask is a renderer of its own):
 //   - 1, **the air's in-scatter** between the eye and the wall.
-//   - 2, **a pixel's lean on the open sky** where its cells hold few samples (`scene_ambient`).
+//   - 2, **a pixel's lean on the open sky** where its cells hold few samples (`scene_ambient`), and
+//     with it what `renderer.gi.far_lift` leans, which is 0 by default and starts past any room.
 //   - 4, **the hit fallback's share of the sky**, with the hit's ladder of four levels kept.
 //   - 8, **the open sky's ambient**, which the resolve takes whole where no cache is read.
 //
@@ -38,8 +39,16 @@
 //
 // **What the assertion proves, then**: with the bounce off, the open sky's ambient and the air's
 // in-scatter are all the light there is in the box, the sun's and any other term's being none. It
-// says nothing of the cache. Under `sky` and `bounce` what is left with all four out is the light
-// the cells themselves hold, less the weight they lack; that is reported and not asserted.
+// says nothing of the cache. **It is read at a dark room's exposure**, EV100 6.5 (`k_dark_ev100`),
+// and not at the noon sky's, which shows about 446 times less of the same light: at noon's a source
+// that a room's own exposure draws at up to about 24 codes would still read 1 and pass, and a list
+// with such a source missing is not whole. The same picture at noon's is printed beside it.
+// Nothing but light can turn it red: the dither is off, and the encode takes no light to code 0.
+//
+// **Under `sky` and `bounce`** what is left with all four out is the light the cells themselves
+// hold, less the weight they lack. In a sealed room they should hold none: every ray stops on a
+// wall, no wall shines, and nothing else is left to light one. So stored light here is itself a
+// finding, a ray that got out or a source not named. It is reported and not asserted.
 //
 // Beside the bits, two lines by other means, as checks:
 //   - `renderer.gi.hit_fallback=false` under `bounce`: the fallback out **and** the hit's ladder
@@ -107,14 +116,21 @@ constexpr u32 k_height = 180;
 // exposure of a finished frame has come back.
 //
 // The frames flown, by arithmetic. A run as set ends two frames past its last mark (the frame
-// stopped before the air, the shadow view); every other run ends on it.
-//   the bounce off: 8 + 2, and five masks of 8                        50, by 6 renderers
-//   `sky`: 300 + 2, and three masks of 300                         1,202, by 4
-//   `bounce`: 300 + 2, four masks of 300, and the setting's 300    1,802, by 6
-// 3,054 frames in all, by sixteen renderers made one after another.
+// stopped before the air, the shadow view); one with all four terms out ends one past it (the same
+// picture at the dark exposure); every other run ends on it.
+//   the bounce off: 8 + 2, five masks of 8, and 1                     51, by 6 renderers
+//   `sky`: 300 + 2, three masks of 300, and 1                      1,203, by 4
+//   `bounce`: 300 + 2, four masks of 300, 1, the setting's 300     1,803, by 6
+// 3,057 frames in all, by sixteen renderers made one after another.
 constexpr u32 k_marks = 2;
 constexpr u64 k_mark_frames[k_marks] = {60, 300};
 constexpr u64 k_off_frames = 8;
+
+// **The exposure the one assertion is read at**, fixed, EV100. It is the one at which light in a
+// closed box by day was first reported (roadmap R332: a station underground drew white at 6.5 under
+// the afternoon's sky), and the one docs/experiments/closed-room-at-noon.md finds right for such a
+// room: it is within a stop of a platform's 150 lux. The exposure of R576's own trial is not known.
+constexpr f32 k_dark_ev100 = 6.5f;
 
 // The room, metres: 6 by 3 by 8 inside, the walls, floor and roof 0.75 thick. Every number and
 // every quarter of a side is exact in a float, so shared corners are the same bits.
@@ -513,6 +529,7 @@ struct Rig {
   SceneRenderer renderer;
   std::string error;
   u64 flown = 0;  // frames drawn, and the next one's index
+  ExposureRequest exposure;  // the next frames': as made, the scene's own rule
 
   bool build(const gfx::Device& device, const SceneDesc& desc) {
     RenderSettings settings;
@@ -539,6 +556,7 @@ struct Rig {
     frame.camera = camera;
     frame.frame_index = flown;
     frame.sky_time_s = 12.0 * 3600.0;  // noon, held
+    frame.exposure = exposure;
     return frame;
   }
 
@@ -688,7 +706,8 @@ void require_as_asked(const Rig& rig, const ModeRow& row, bool hit_fallback, u32
 // specialization constant, so it is set before the renderer is made and held while it draws.
 struct Flight {
   Reading at[k_marks];
-  u32 terms = 0;  // the mask as the tunable read it back
+  Reading at_dark[k_marks];  // the frame after, at `k_dark_ev100`: only with all four terms out
+  u32 terms = 0;             // the mask as the tunable read it back
   GiMode mode = GiMode::Bounce;
 };
 
@@ -707,8 +726,16 @@ Flight fly(const gfx::Device& device, const Room& room, const ModeRow& row, u32 
     rig.hold(room.camera, mark_frame(row, i));
     REQUIRE(resolve_stop_word(rig.flown) == 0u);
     out.at[i] = read_codes(codes_of(rig.shoot(room.camera)));
+    require_lit_outside(rig);
+    if (mask != gfx::k_dark_room_all) continue;
+    // The exposure multiplies the finished light and nothing the cache keeps, so the frames after
+    // are the ones they would have been.
+    rig.exposure.fixed = true;
+    rig.exposure.ev100 = k_dark_ev100;
+    out.at_dark[i] = read_codes(codes_of(rig.shoot(room.camera)));
+    REQUIRE(rig.renderer.stats().sky.ev100 == k_dark_ev100);  // that frame's, read back
+    rig.exposure = ExposureRequest{};
   }
-  require_lit_outside(rig);
   return out;
 }
 
@@ -774,10 +801,12 @@ TEST_CASE("gi dark room: the sealed room has no opening and nothing in it shines
   CHECK(without_air(255.0, 100.0) <= 255.0);
 }
 
-// The mask reaches the pipelines whose light it takes a term from and no other, and at its default
-// no pipeline is given it. The resolve by pixel class takes it too (`dark_room_specialize`, beside
-// every other switch of the choice), which a case with no renderer cannot reach.
-TEST_CASE("gi dark room: the mask is off by default and reaches the resolve and the sample alone") {
+// The mask is given to the resolve, to the bounce's sample and to the water's reflection pass,
+// whose constants are the resolve's own choice though no bit acts there, and to no other pipeline;
+// at its default none is given it. The resolve by pixel class takes it too
+// (`dark_room_specialize`, beside every other switch of the choice), which a case with no renderer
+// cannot reach.
+TEST_CASE("gi dark room: the mask is off by default and is given where the light is shaded") {
   CHECK(dark_room_terms_tunable() == 0u);  // the default
   CHECK((gfx::k_dark_room_air | gfx::k_dark_room_lean | gfx::k_dark_room_fallback |
          gfx::k_dark_room_ambient) == gfx::k_dark_room_all);
@@ -859,38 +888,50 @@ TEST_CASE("gi dark room: the shaders' bits are the header's and each is asked wh
   REQUIRE(id_at != std::string::npos);
   CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_dark_room_terms);
 
+  // Every file of the directory, and the lines of them all that hold a text.
+  const auto lines_anywhere = [&](const std::string& text) {
+    u32 found = 0;
+    std::string last;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+      if (entry.path().extension() == ".slang")
+        found += lines_holding(entry.path().string(), text, last);
+    }
+    return found;
+  };
+
   // Where each bit is asked and how often: a test in a function written out many times costs every
-  // module its text that many times, so a move is worth a look (`own`, material.slang).
+  // module its text that many times, so the two in `scene_ambient_of` stand behind its compile-time
+  // argument (`kOwn`, material.slang), which one call gives 1. This reads lines and not meaning: a
+  // test turned round, or moved within its file, passes here and is the report's to find.
   const struct {
     const char* name;
     u32 value;
     const char* file;
+    const char* behind;
     u32 times;
-  } k_bits[] = {{"k_dark_room_air", gfx::k_dark_room_air, "visibility_resolve.slang", 1u},
-                {"k_dark_room_lean", gfx::k_dark_room_lean, "material.slang", 2u},
-                {"k_dark_room_fallback", gfx::k_dark_room_fallback, "gi_update.slang", 1u},
-                {"k_dark_room_ambient", gfx::k_dark_room_ambient, "material.slang", 1u}};
+  } k_bits[] = {
+      {"k_dark_room_air", gfx::k_dark_room_air, "visibility_resolve.slang", "", 1u},
+      {"k_dark_room_lean", gfx::k_dark_room_lean, "material.slang", "kOwn != 0 && ", 2u},
+      {"k_dark_room_fallback", gfx::k_dark_room_fallback, "gi_update.slang", "", 1u},
+      {"k_dark_room_ambient", gfx::k_dark_room_ambient, "material.slang", "kOwn != 0 && ", 1u}};
+  CHECK(lines_anywhere("scene_ambient_of<1>(") == 1u);
+  CHECK(lines_holding(dir + "/visibility_resolve.slang", "scene_ambient_of<1>(", line) == 1u);
   for (const auto& bit : k_bits) {
     INFO(std::string(bit.name));
     const std::string declared = std::string("static const uint ") + bit.name + " = ";
     REQUIRE(lines_holding(material, declared, line) == 1u);
     CHECK(std::stoul(line.substr(line.find(declared) + declared.size())) == bit.value);
     const std::string asked = std::string("dark_room_out(") + bit.name + ")";
-    CHECK(lines_holding(dir + "/" + bit.file, asked, line) == bit.times);
-    u32 anywhere = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-      if (entry.path().extension() == ".slang")
-        anywhere += lines_holding(entry.path().string(), asked, line);
-    }
-    CHECK(anywhere == bit.times);
+    CHECK(lines_holding(dir + "/" + bit.file, bit.behind + asked, line) == bit.times);
+    CHECK(lines_anywhere(asked) == bit.times);
   }
 }
 
 // **A report, and one verdict at the bounce off.** Its REQUIREs are its premises: the closed room,
-// the scene loaded, the captures' size and cover, the sun up, each switch read back as set. The one
-// number held is the box's with the bounce off and every term out; no other line is held to
-// anything, since today's picture is not black, by what R576 says. The lines are the product, so
-// whoever runs it keeps them whole.
+// the scene loaded, the captures' size and cover, the sun up, each switch and each exposure read
+// back as set. The one brightness held is the box's with the bounce off and every term out, at the
+// dark exposure; no other line is held to anything, since today's picture is not black, by what
+// R576 says. The lines are the product, so whoever runs it keeps them whole.
 TEST_CASE("gi dark room: what lights a sealed room by term and that it is black with all out") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -911,11 +952,17 @@ TEST_CASE("gi dark room: what lights a sealed room by term and that it is black 
       "hit fallback's share of the sky with the hit's ladder kept at four levels, 8 the open sky's "
       "ambient, which the picture takes whole with the bounce off. The bits' shares need not add "
       "up to all four's: a hit's light is gathered again by the cells it feeds, and two runs' "
-      "samples differ. With a cache, what is left with all four out is the light its cells hold. "
-      "Two lines are by other means: the setting renderer.gi.hit_fallback off, which also cuts a "
-      "hit's ladder to two levels, so what it takes past bit 4 is the ladder's; and the air by "
-      "arithmetic on a frame stopped before it, which should read as bit 1 does. Black is 0.00 "
-      "codes. One number is asserted: the box with the bounce off and all four out. "
+      "samples differ. With all four out the picture is read a second time at a dark room's "
+      "exposure, EV100 "
+      << static_cast<double>(k_dark_ev100)
+      << ", where a source too faint for noon's shows. With a cache and all four out what is left "
+         "is the light its cells hold, and a sealed room's should hold none: every ray stops on a "
+         "wall that nothing lights. Light on that line is a finding, a ray that got out or a "
+         "source not named, and it is reported and not asserted. Two lines are by other means: the "
+         "setting renderer.gi.hit_fallback off, which also cuts a hit's ladder to two levels, so "
+         "what it takes past bit 4 is the ladder's; and the air by arithmetic on a frame stopped "
+         "before it, which should read as bit 1 does. Black is 0.00 codes. One number is asserted: "
+         "the box with the bounce off and all four out, at the dark room's exposure. "
       << k_width << "x" << k_height << " is no measure of another resolution's cache");
 
   for (const ModeRow& row : k_modes) {
@@ -960,6 +1007,9 @@ TEST_CASE("gi dark room: what lights a sealed room by term and that it is black 
         if (!gates(row, mask.mask)) report += " (it gates nothing here: a check)";
         if (m != k_all_row) alone += t.as_set.light - out[m].at[i].light;
       }
+      report += reading_text("15 again, at the dark room's exposure", out[k_all_row].at_dark[i]);
+      report += row.resolved == GiMode::Off ? "; asserted: black within one code"
+                                            : "; the cells' light: any here is a finding";
       char line[160];
       std::snprintf(line, sizeof(line),
                     "\n  the bits alone add up to %.1f %% of the light, all four take %.1f %%",
@@ -987,13 +1037,16 @@ TEST_CASE("gi dark room: what lights a sealed room by term and that it is black 
     // within one code, read as: no colour channel of any pixel of the capture is over 1 of 255.
     // Bits 2 and 4 gate nothing here, so it says that the open sky's ambient and the air's
     // in-scatter are all the light this picture has. Red is a source nobody has named, and where
-    // its brightest pixel stands is where to look.
-    const Flight& dark = out[k_all_row];
-    REQUIRE(dark.terms == gfx::k_dark_room_all);  // the mask read back 15
-    REQUIRE(dark.mode == GiMode::Off);            // the bounce is off
-    REQUIRE(room.open_edges == 0u);               // the box is sealed
-    CHECK_MESSAGE(dark.at[0].worst <= 1.0, "another source: the brightest channel reads "
-                                               << dark.at[0].worst << " of 255 at (" << dark.at[0].x
-                                               << ", " << dark.at[0].y << ")");
+    // its brightest pixel stands is where to look. "Black within one code" names no exposure: the
+    // strict one is taken, `k_dark_ev100`, and that constant is all there is to change.
+    const Flight& every_out = out[k_all_row];
+    REQUIRE(every_out.terms == gfx::k_dark_room_all);  // the mask read back 15
+    REQUIRE(every_out.mode == GiMode::Off);            // the bounce is off
+    REQUIRE(room.open_edges == 0u);                    // the box is sealed
+    const Reading& dark = every_out.at_dark[0];
+    CHECK_MESSAGE(dark.worst <= 1.0, "another source: the brightest channel reads "
+                                         << dark.worst << " of 255 at (" << dark.x << ", " << dark.y
+                                         << ") at EV100 " << static_cast<double>(k_dark_ev100)
+                                         << ", and " << every_out.at[0].worst << " at noon's");
   }
 }

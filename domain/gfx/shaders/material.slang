@@ -1548,9 +1548,11 @@ float3 ambient_radiance(float3 sky, float3 ground, float3 normal) {
 // term by term"): what lights a room with no opening and no lamp, one term out at a time, each bit
 // one term and a wrong picture by design. 0, the module's default, leaves every line below as it
 // was once the pipeline folds it. Bits 2 and 8 are this function's, bit 1 the resolve's air
-// (visibility_resolve.slang), bit 4 the bounce's hit (gi_update.slang). `own` is the resolve's own
-// surface: this text is written out at every call, so the tests are asked at that one and fold away
-// in slangc at the hits' and the water's, which no bit reaches.
+// (visibility_resolve.slang), bit 4 the bounce's hit (gi_update.slang). `kOwn` 1 is the resolve's
+// own surface, the one call the bits reach; the hits and the water call `scene_ambient`, which is
+// `kOwn` 0. It is a compile-time argument, as water_waves.slang's `kCapillary` is, because this
+// text is written out at every call: under 0 each test below is a constant false, which slangc is
+// expected to leave out. What the modules weigh with it is to be measured (`build.shader_pool`).
 [vk::constant_id(576)] const uint k_dark_room_terms = 0u;
 static const uint k_dark_room_air = 1u;       // the air's in-scatter over the resolve's surface
 static const uint k_dark_room_lean = 2u;      // a pixel's lean on the sky where its cells hold few
@@ -1558,10 +1560,11 @@ static const uint k_dark_room_fallback = 4u;  // the hit fallback's sky share, t
 static const uint k_dark_room_ambient = 8u;   // the open sky's ambient where no cache is read
 bool dark_room_out(uint term) { return (k_dark_room_terms & term) != 0u; }
 
-float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_cell_scale,
-                     FrameEye eye, float3 from_eye, float distance, float3 normal,
-                     float3 harmonics, float crown = -1.0, bool own = false) {
-  if (own && dark_room_out(k_dark_room_ambient) &&
+float3 scene_ambient_of<let kOwn : int>(uint64_t gi_cells, uint gi_flags, uint gi_count,
+                                        float gi_cell_scale, FrameEye eye, float3 from_eye,
+                                        float distance, float3 normal, float3 harmonics,
+                                        float crown) {
+  if (kOwn != 0 && dark_room_out(k_dark_room_ambient) &&
       ((gi_flags & k_gi_read) == 0u || gi_cells == 0))
     return float3(0.0);
   if ((gi_flags & k_gi_read) == 0u || gi_cells == 0) return harmonics;
@@ -1581,7 +1584,7 @@ float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_c
   }
   const float taken =
       gi_read(gi_cells, gi_count, gi_flags, eye, from_eye, level, levels, normal, ratio, foliage);
-  if (own && dark_room_out(k_dark_room_lean) && !(taken > 0.0)) return float3(0.0);
+  if (kOwn != 0 && dark_room_out(k_dark_room_lean) && !(taken > 0.0)) return float3(0.0);
   if (!(taken > 0.0)) return harmonics;
   // **The far lift** (stage 2, `renderer.gi.far_lift`, a stated lever): a coarse cell (1.6 m at
   // level 6 to 6.4 m at 8, past 400 m) averages a crown's lit and shaded leaves into one value the
@@ -1590,8 +1593,16 @@ float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_c
   const float lift = gi_far_lift(gi_flags) * saturate((float(level) - 5.0) / 3.0);
   const float keep = gi_confidence_weight(taken) * (1.0 - lift);
   // R576: the line below less its harmonics, so what the cells hold keeps the weight it has there.
-  if (own && dark_room_out(k_dark_room_lean)) return ratio * gi_luminance(harmonics) * keep;
+  if (kOwn != 0 && dark_room_out(k_dark_room_lean)) return ratio * gi_luminance(harmonics) * keep;
   return lerp(harmonics, ratio * gi_luminance(harmonics), keep);
+}
+
+// The ambient of a hit and of the water, which no bit of R576's mask reaches.
+float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_cell_scale,
+                     FrameEye eye, float3 from_eye, float distance, float3 normal,
+                     float3 harmonics, float crown = -1.0) {
+  return scene_ambient_of<0>(gi_cells, gi_flags, gi_count, gi_cell_scale, eye, from_eye, distance,
+                             normal, harmonics, crown);
 }
 
 // Linear to what a UNORM target holds is `display_encode` in display.slang, included above: both

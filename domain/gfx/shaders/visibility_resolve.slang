@@ -2830,10 +2830,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                                s.position, card_law ? card.normal : s.normal);
       }
-      ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
-                              params->gi_cell_scale, params->eye, s.position,
-                              length(s.position - params->camera.xyz),
-                              card_law ? card.normal : s.normal, ambient, crown, true);
+      // `<1>`: the resolve's own surface, the one R576's diagnosis takes terms from.
+      ambient = scene_ambient_of<1>(params->gi_cells, params->gi_flags, params->gi_count,
+                                    params->gi_cell_scale, params->eye, s.position,
+                                    length(s.position - params->camera.xyz),
+                                    card_law ? card.normal : s.normal, ambient, crown);
 #ifdef TERRAIN_PARTS_OUT
       // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
       // a reflection's hit reads the cache through the same function.
