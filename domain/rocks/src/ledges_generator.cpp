@@ -80,8 +80,8 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   if (!(context.tile_size >= 0.25f && context.tile_size <= 4096.0f))
     return refused(error, "ledges: invalid tile_size");
   const i64 tile_mm = scene_gen::nearest_mm(static_cast<f64>(context.tile_size));
-  // G364: an image goes into the recipes as the pack names it, so a recipe, which is its mesh's key,
-  // is the same bytes wherever the scene, the pack and the derived-data root stand.
+  // G364: an image goes into the recipes as the pack names it, so a recipe, which its mesh is keyed
+  // by, is the same bytes wherever the scene, the pack and the derived-data root stand.
   std::string image_error;
   if (!detail::images_from_pack(layer.material, "ledges: material", image_error))
     return refused(error, image_error);

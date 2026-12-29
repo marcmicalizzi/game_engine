@@ -699,8 +699,8 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   std::string validation_error;
   if (!deposit_patch_in_range(validation, validation_error))
     return refused(error, validation_error);
-  // G364: an image goes into the recipes as the pack names it, so a recipe, which is its mesh's key,
-  // is the same bytes wherever the scene, the pack and the derived-data root stand.
+  // G364: an image goes into the recipes as the pack names it, so a recipe, which its mesh is keyed
+  // by, is the same bytes wherever the scene, the pack and the derived-data root stand.
   std::string why;
   if (!detail::images_from_pack(e->layer.patch.material, "deposits: patch.material", why))
     return refused(error, why);
