@@ -485,6 +485,269 @@ function Format-GpuShare($Share) {
 }
 
 <#
+  **A common rise: every pass of a frame dearer by a like amount** (T230; bench.md, "A common rise,
+  read from the flight's own records"). A change to the engine makes a pass dearer by what that pass
+  does; a card held by something else is read here as a rise of one size whatever the pass costs. So
+  the flight's own frame records are reduced to the frames that rose so, with no sampler beside the
+  flight. **It decides nothing**: a block of report.json and a line beside the verdict, and no
+  verdict, row, limit or exit code reads it.
+
+  The rule, over one flight's records:
+    - the judged passes are the `gpu_ms` buckets whose median over the flight is TimedMs or more,
+      less the sums (`total`, `rt`, `shadow`) and the remainder (`unbucketed`), which would carry a
+      rise once per zone they add up;
+    - a pass's rise on a frame is its milliseconds less its own median over the flight;
+    - the frame's size is the median of its passes' rises, and the frame is a common rise when the
+      size is FloorMs or more and every judged pass rose by between (1 - Band) and (1 + Band) of it.
+  A frame whose record lacks one of the judged passes, or holds a null for it, is not read and never
+  counts. Fewer than MinPasses judged passes, or MinFrames frames read, is no reading, with why.
+  A judged bucket that sums several zones (`cull`, at one view too) can carry a rise once a zone, past
+  the band: such a frame is in EveryPassUpUnlike and not in Common, so the two are read together.
+
+  The three numbers are reasoned from the row's records and not yet fitted to a flight read with
+  the rule; the page says from what.
+#>
+$script:CommonRise = @{
+  Sums = @('total', 'rt', 'shadow', 'unbucketed')
+  TimedMs = 0.001; FloorMs = 0.3; Band = 0.5; MinPasses = 3; MinFrames = 100
+}
+
+# Every frame record of a flight's .jsonl with its passes: { Repeat, Frame, Passes }, Passes a table
+# of the record's `gpu_ms` (a pass whose value is no number is there as $null), or $null for a record
+# with none. The summary, which has no `frame`, is left out. An empty array for a file with no record.
+function Read-FramePasses {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path)
+  $out = [System.Collections.Generic.List[object]]::new()
+  if (-not (Test-Path -LiteralPath $Path)) { return , $out.ToArray() }
+  $number = [System.Text.Json.JsonValueKind]::Number
+  $object = [System.Text.Json.JsonValueKind]::Object
+  foreach ($text in [IO.File]::ReadLines($Path)) {
+    if ([string]::IsNullOrWhiteSpace($text)) { continue }
+    $doc = $null
+    try { $doc = [System.Text.Json.JsonDocument]::Parse($text) } catch { continue }
+    try {
+      $root = $doc.RootElement
+      if ($root.ValueKind -ne $object) { continue }
+      $frame = [System.Text.Json.JsonElement]::new()
+      $repeat = [System.Text.Json.JsonElement]::new()
+      $gpu = [System.Text.Json.JsonElement]::new()
+      if (-not $root.TryGetProperty([string]'frame', [ref]$frame) -or $frame.ValueKind -ne $number) { continue }
+      $turn = if ($root.TryGetProperty([string]'repeat', [ref]$repeat) -and $repeat.ValueKind -eq $number) { $repeat.GetInt64() } else { [long]0 }
+      $passes = $null
+      if ($root.TryGetProperty([string]'gpu_ms', [ref]$gpu) -and $gpu.ValueKind -eq $object) {
+        $passes = @{}
+        foreach ($p in $gpu.EnumerateObject()) { $passes[$p.Name] = $(if ($p.Value.ValueKind -eq $number) { $p.Value.GetDouble() } else { $null }) }
+      }
+      $out.Add([pscustomobject]@{ Repeat = $turn; Frame = $frame.GetInt64(); Passes = $passes })
+    } finally { $doc.Dispose() }
+  }
+  return , $out.ToArray()
+}
+
+# The value at `P` (0 to 1) of sorted values, between two neighbours by a straight line: engine-view's
+# own rule for a summary's percentiles (systems/renderer/src/flythrough.cpp, `rank`), so a p99 taken
+# here is the one the budget judged.
+function Get-RankValue([double[]]$Sorted, [double]$P) {
+  $at = $P * ($Sorted.Count - 1)
+  $lo = [int][math]::Floor($at)
+  $hi = [math]::Min($lo + 1, $Sorted.Count - 1)
+  return $Sorted[$lo] + ($Sorted[$hi] - $Sorted[$lo]) * ($at - $lo)
+}
+
+# One pass's p99 over a flight's records less those whose index is in -LeftOut, as the summary takes
+# it: a frame's figure is the median of its repeats, and the percentile is over the frames. $null when
+# no record left carries the pass.
+function Get-PassP99([object[]]$Frames, [string]$Pass, [System.Collections.Generic.HashSet[int]]$LeftOut) {
+  $byFrame = @{}
+  for ($i = 0; $i -lt $Frames.Count; $i++) {
+    if ($LeftOut.Contains($i) -or $null -eq $Frames[$i].Passes) { continue }
+    $v = $Frames[$i].Passes[$Pass]
+    if ($null -eq $v) { continue }
+    $key = $Frames[$i].Frame
+    if (-not $byFrame.ContainsKey($key)) { $byFrame[$key] = [System.Collections.Generic.List[double]]::new() }
+    $byFrame[$key].Add([double]$v)
+  }
+  if ($byFrame.Count -eq 0) { return $null }
+  $figures = [double[]]::new($byFrame.Count)
+  $n = 0
+  foreach ($repeats in $byFrame.Values) {
+    $repeats.Sort()
+    $figures[$n++] = Get-RankValue $repeats.ToArray() 0.5
+  }
+  [Array]::Sort($figures)
+  return Get-RankValue $figures 0.99
+}
+
+<#
+  The reduction above over a flight's records (Read-FramePasses) and, for its last part, the run's
+  rows (Test-FrameBudgetRun). A function of its arguments alone. Returns
+    Decides                     $false, always
+    Why                         '' when the flight was read, else why not (every count is then $null)
+    Frames, Read                the records, and those that carry every judged pass
+    Passes                      the judged passes' names
+    FloorMs, Band               the rule's numbers
+    Common                      the frames that are a common rise
+    MedianMs, LargestMs         the size of those frames' rise ($null with none)
+    Runs, LongestRun            the stretches of consecutive frames they come in, and the longest
+    OnePassUp                   of the other frames read, those with one judged pass up by FloorMs or more
+    OnePassUpBy                 those frames by the pass that was up: { Frames, MedianMs } for every judged
+                                pass, in the order of Passes (MedianMs is $null with no frame)
+    SomePassesUp,               of the others again, those with several judged passes up but not all, and
+    EveryPassUpUnlike           with every one but by unlike amounts
+    TotalUp, TotalUpMedianMs    of all the frames read, the common rises too, those whose `total` is over
+                                its own median by FloorMs or more, and the median of that rise. `total` is
+                                the sum of the timed zones, so a hold inside any one zone is in it once,
+                                also one no judged pass holds (`shadow`'s own draw, an unnamed zone).
+                                $null when no record carries a `total`
+    Lines                       for each `gpu_ms` line over on its p99 with its median within its
+                                limit: { Line, Measured, P99, Without, Limit }, the summary's figure,
+                                the same taken here from every record, and from the records less the
+                                common rises
+  -Absent <why> is the block of a flight that could not be read at all.
+#>
+function Get-CommonRise {
+  [CmdletBinding()]
+  param([AllowEmptyCollection()] [object[]]$Frames = @(), [AllowEmptyCollection()] [object[]]$Rows = @(), [string]$Absent = '')
+  $rule = $script:CommonRise
+  $out = [pscustomobject][ordered]@{
+    Decides = $false; Why = $Absent; Frames = $Frames.Count; Read = 0; Passes = @(); FloorMs = $rule.FloorMs; Band = $rule.Band
+    Common = $null; MedianMs = $null; LargestMs = $null; Runs = $null; LongestRun = $null
+    OnePassUp = $null; OnePassUpBy = $null; SomePassesUp = $null; EveryPassUpUnlike = $null
+    TotalUp = $null; TotalUpMedianMs = $null; Lines = @()
+  }
+  if ($Absent) { return $out }
+  $values = @{}
+  $totals = [System.Collections.Generic.List[double]]::new()
+  foreach ($f in $Frames) {
+    if ($null -eq $f.Passes) { continue }
+    if ($null -ne $f.Passes['total']) { $totals.Add([double]$f.Passes['total']) }
+    foreach ($name in $f.Passes.Keys) {
+      $v = $f.Passes[$name]
+      if ($null -eq $v -or $name -in $rule.Sums) { continue }
+      if (-not $values.ContainsKey($name)) { $values[$name] = [System.Collections.Generic.List[double]]::new() }
+      $values[$name].Add([double]$v)
+    }
+  }
+  if ($values.Count -eq 0) { $out.Why = 'no frame record carries a pass''s time'; return $out }
+  $names = [System.Collections.Generic.List[string]]::new()
+  $medians = [System.Collections.Generic.List[double]]::new()
+  foreach ($name in @($values.Keys | Sort-Object)) {
+    $values[$name].Sort()
+    $median = Get-RankValue $values[$name].ToArray() 0.5
+    if ($median -ge $rule.TimedMs) { $names.Add($name); $medians.Add($median) }
+  }
+  $count = $names.Count
+  $out.Passes = $names.ToArray()
+  if ($count -lt $rule.MinPasses) { $out.Why = "$count timed passes, fewer than the $($rule.MinPasses) a rise can be common to"; return $out }
+
+  $common = [System.Collections.Generic.HashSet[int]]::new()
+  $sizes = [System.Collections.Generic.List[double]]::new()
+  $alone = @(foreach ($name in $names) { , [System.Collections.Generic.List[double]]::new() })
+  $totalMedian = $null
+  if ($totals.Count -gt 0) { $totals.Sort(); $totalMedian = Get-RankValue $totals.ToArray() 0.5 }
+  $totalRises = [System.Collections.Generic.List[double]]::new()
+  $read = 0; $one = 0; $some = 0; $unlike = 0; $runs = 0; $run = 0; $longest = 0
+  for ($i = 0; $i -lt $Frames.Count; $i++) {
+    $passes = $Frames[$i].Passes
+    if ($null -eq $passes) { continue }
+    $rises = [double[]]::new($count)
+    $up = 0
+    $upAt = -1
+    $upBy = 0.0
+    $whole = $true
+    for ($k = 0; $k -lt $count; $k++) {
+      $v = $passes[$names[$k]]
+      if ($null -eq $v) { $whole = $false; break }
+      $rises[$k] = [double]$v - $medians[$k]
+      if ($rises[$k] -ge $rule.FloorMs) { $up++; $upAt = $k; $upBy = $rises[$k] }
+    }
+    if (-not $whole) { continue }
+    $read++
+    if ($null -ne $passes['total'] -and [double]$passes['total'] - $totalMedian -ge $rule.FloorMs) { $totalRises.Add([double]$passes['total'] - $totalMedian) }
+    [Array]::Sort($rises)
+    $size = Get-RankValue $rises 0.5
+    if ($size -ge $rule.FloorMs -and $rises[0] -ge (1.0 - $rule.Band) * $size -and $rises[$count - 1] -le (1.0 + $rule.Band) * $size) {
+      # A run goes on only from the record before, the same repeat's frame before.
+      $follows = $i -gt 0 -and $common.Contains($i - 1) -and $Frames[$i - 1].Repeat -eq $Frames[$i].Repeat -and $Frames[$i - 1].Frame + 1 -eq $Frames[$i].Frame
+      if ($follows) { $run++ } else { $runs++; $run = 1 }
+      $longest = [math]::Max($longest, $run)
+      [void]$common.Add($i)
+      $sizes.Add($size)
+    } elseif ($up -eq $count) { $unlike++ } elseif ($up -eq 1) { $one++; $alone[$upAt].Add($upBy) } elseif ($up -gt 1) { $some++ }
+  }
+  $out.Read = $read
+  if ($read -lt $rule.MinFrames) { $out.Why = "$read frames read, fewer than the $($rule.MinFrames) a p99 needs to be more than its slowest frame"; return $out }
+  $out.Common = $common.Count
+  $out.Runs = $runs
+  $out.LongestRun = $longest
+  $out.OnePassUp = $one
+  $out.SomePassesUp = $some
+  $out.EveryPassUpUnlike = $unlike
+  $byPass = [ordered]@{}
+  for ($k = 0; $k -lt $count; $k++) {
+    $alone[$k].Sort()
+    $byPass[$names[$k]] = [pscustomobject][ordered]@{ Frames = $alone[$k].Count; MedianMs = $(if ($alone[$k].Count -gt 0) { Get-RankValue $alone[$k].ToArray() 0.5 } else { $null }) }
+  }
+  $out.OnePassUpBy = $byPass
+  if ($null -ne $totalMedian) {
+    $out.TotalUp = $totalRises.Count
+    if ($totalRises.Count -gt 0) { $totalRises.Sort(); $out.TotalUpMedianMs = Get-RankValue $totalRises.ToArray() 0.5 }
+  }
+  if ($sizes.Count -gt 0) {
+    $sizes.Sort()
+    $out.MedianMs = Get-RankValue $sizes.ToArray() 0.5
+    $out.LargestMs = $sizes[$sizes.Count - 1]
+  }
+  $none = [System.Collections.Generic.HashSet[int]]::new()
+  $out.Lines = @(foreach ($row in $Rows) {
+    if (-not $row.Over -or $row.Stat -ne 'p99' -or $row.Line -notlike 'gpu_ms.*') { continue }
+    $median = $Rows | Where-Object { $_.Line -eq $row.Line -and $_.Stat -eq 'median' } | Select-Object -First 1
+    if ($null -eq $median -or $median.Over) { continue }
+    $pass = $row.Line.Substring('gpu_ms.'.Length)
+    [pscustomobject][ordered]@{
+      Line = $row.Line; Measured = $row.Measured; P99 = (Get-PassP99 $Frames $pass $none); Without = (Get-PassP99 $Frames $pass $common); Limit = $row.Limit
+    }
+  })
+  return $out
+}
+
+# The block's words beside a verdict, a string a line: the frames, then each line's p99 without them.
+function Format-CommonRise($Rise) {
+  if ($null -eq $Rise) { return }
+  $head = 'common rise (recorded, decides nothing)'
+  if ($Rise.Why) { return "$($head): absent: $($Rise.Why)" }
+  $said = if ($Rise.Common -eq 0) { 'no frame of {0:N0} has every pass up alike' -f $Rise.Read } else {
+    '{0:N0} of {1:N0} frames ({2:N1}%) have every pass up alike, by {3:N3} ms at the median and {4:N3} at most, in {5:N0} runs, the longest {6:N0}' -f
+      $Rise.Common, $Rise.Read, (100.0 * $Rise.Common / $Rise.Read), $Rise.MedianMs, $Rise.LargestMs, $Rise.Runs, $Rise.LongestRun
+  }
+  # The pass most often up alone, the first of two with as many; the block has every pass.
+  $most = ''
+  $frames = 0
+  foreach ($name in $Rise.OnePassUpBy.Keys) {
+    $by = $Rise.OnePassUpBy[$name]
+    if ($by.Frames -gt $frames) { $frames = $by.Frames; $most = ' (most in {0}: {1:N0}, by {2:N3} ms at the median)' -f $name, $by.Frames, $by.MedianMs }
+  }
+  $total = if ($null -eq $Rise.TotalUp) { 'total not in the records' } elseif ($Rise.TotalUp -eq 0) { 'total up so on 0' } else {
+    'total up so on {0:N0}, by {1:N3} ms at the median' -f $Rise.TotalUp, $Rise.TotalUpMedianMs
+  }
+  '{0}: {1}; of the rest, one pass alone up {2:N1} ms or more on {3:N0}{4}, several on {5:N0}, every pass by unlike amounts on {6:N0}; of all, {7}' -f
+    $head, $said, $Rise.FloorMs, $Rise.OnePassUp, $most, $Rise.SomePassesUp, $Rise.EveryPassUpUnlike, $total
+  if ($Rise.Common -eq 0) { return }
+  $ms = { param($v) if ($null -eq $v) { '-' } else { '{0:N3}' -f [double]$v } }
+  foreach ($l in @($Rise.Lines)) {
+    '{0}: {1} p99 {2} ms would be {3} with those frames left out, limit {4}' -f $head, $l.Line, (& $ms $l.P99), (& $ms $l.Without), (& $ms $l.Limit)
+  }
+}
+
+# The lines the tool prints for a block: Format-CommonRise's, or the one line saying they could not be
+# made. The tool prints before it writes report.json, so a throw there would be a run with no report.
+function Get-CommonRiseLines($Rise) {
+  try { @(Format-CommonRise $Rise) }
+  catch { "common rise (recorded, decides nothing): its words could not be made: $($_.Exception.Message)" }
+}
+
+<#
   One run's summary against its budget. Returns the run's verdict and a row per budgeted number:
     Verdict  'pass'       every number within its limit
              'over'       a number over its limit on a quiet machine: the gate fails
@@ -1004,4 +1267,5 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
   Get-ThreadStart, Select-FrameThread, Test-ThreadGone, Add-FramePinLook,
   ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
+  Read-FramePasses, Get-CommonRise, Format-CommonRise, Get-CommonRiseLines,
   Get-PairOrder, Get-PairFlights, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines

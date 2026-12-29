@@ -6,7 +6,8 @@
 
 .DESCRIPTION
   No GPU and no nvidia-smi: canned sampler lines are reduced over measured windows (inside them only,
-  the percentiles, `[N/A]`, a card nvidia-smi does not find, no window at all), and a stand-in for
+  the percentiles, `[N/A]`, a card nvidia-smi does not find, no window at all; the clocks beside the
+  watts, T275: read, `[N/A]`, a line cut short, a file from before them), and a stand-in for
   nvidia-smi (ENGINE_BOARD_POWER_SMI, a script printing a line every 50 ms until it is stopped) is
   started and stopped: the samples land in the run's folder and the sampler is gone afterwards,
   also when the tool that started it ends without running its `finally`. The link's sampler (R227)
@@ -84,6 +85,103 @@ $localMin = [int]([DateTimeOffset]$t0).Offset.TotalMinutes
 $off = Read-BoardPowerSamples -Lines @((Line 0 '400')) -OffsetMinutes ($localMin + 60)
 Test-That 'a stamp is read in the sampler''s own offset' { $off.Samples[0].UnixMs -eq ($t0ms - 3600000) }
 
+Write-Host 'the clocks beside the watts (T275)'
+# A line with the sampler's two clock columns behind the four it had, in MHz: the SM's, the memory's.
+function ClockLine([int]$ms, [string]$w, [string]$sm, [string]$mem) { '{0}, {1}, {2}' -f (Line $ms $w), $sm, $mem }
+# The window 1000..3000 counts 2000..3250: five samples, the first on its edge, with an idle clock at
+# 1000 (before the lead) and at 3500 (past the tail) outside it.
+$clockRows = @(@(1000, '300', '210', '405'), @(2000, '400', '2600', '14001'), @(2250, '410', '2620', '14001'), @(2500, '420', '2640', '14001'),
+               @(2750, '430', '2660', '14001'), @(3000, '440', '2680', '14001'), @(3500, '450', '210', '405'))
+$clocked = Read-BoardPowerSamples -Lines @($clockRows | ForEach-Object { ClockLine $_[0] $_[1] $_[2] $_[3] })
+$plain = Read-BoardPowerSamples -Lines @($clockRows | ForEach-Object { Line $_[0] $_[1] })
+Test-That 'a line''s last two columns are the clocks, and the four before them read as they did' {
+  $s = $clocked.Samples[1]
+  $clocked.Samples.Count -eq 7 -and -not $clocked.Said -and $s.sm_clock_mhz -eq 2600 -and $s.memory_clock_mhz -eq 14001 -and
+  $s.watts -eq 400 -and $s.util_pct -eq 97 -and $s.memory_mib -eq 12000
+}
+$cb = Get-BoardPowerWindow -Samples $clocked.Samples -Windows @((Window 1000 3000))
+$pb = Get-BoardPowerWindow -Samples $plain.Samples -Windows @((Window 1000 3000))
+Test-That 'the clocks are reduced over the samples the watts are, both edges the same' {
+  $cb.count -eq 5 -and $cb.sm_clock_mhz.median -eq 2640 -and $cb.sm_clock_mhz.p10 -eq 2608 -and $cb.sm_clock_mhz.p90 -eq 2672 -and
+  $cb.sm_clock_mhz.count -eq 5 -and $cb.memory_clock_mhz.median -eq 14001 -and $cb.memory_clock_mhz.count -eq 5 -and $cb.clocks_absent -eq ''
+}
+Test-That 'the block''s first six keys and their text are what they are without the clocks, and so is the line' {
+  $old = @('count', 'watts', 'util_pct', 'memory_mib', 'absent', 'instrument')
+  (@($cb.PSObject.Properties.Name) -join ',') -ceq (($old + @('sm_clock_mhz', 'memory_clock_mhz', 'clocks_absent')) -join ',') -and
+  ($cb | Select-Object $old | ConvertTo-Json -Depth 4) -ceq ($pb | Select-Object $old | ConvertTo-Json -Depth 4) -and
+  $pb.watts.median -eq 420 -and (Format-BoardPower $cb) -ceq (Format-BoardPower $pb)
+}
+Test-That 'a file kept from before the clocks: its watts as before, the clocks absent saying why, never a zero' {
+  $pb.count -eq 5 -and $pb.absent -eq '' -and $null -eq $pb.sm_clock_mhz -and $null -eq $pb.memory_clock_mhz -and
+  $pb.clocks_absent -match 'no clock columns' -and $null -eq $plain.Samples[0].sm_clock_mhz
+}
+# A comma culture made from the invariant one, since a container's pwsh may run with no named cultures.
+$savedCulture = [cultureinfo]::CurrentCulture
+$comma = [cultureinfo]::InvariantCulture.Clone(); $comma.NumberFormat.NumberDecimalSeparator = ','; $comma.NumberFormat.NumberGroupSeparator = '.'
+try { [cultureinfo]::CurrentCulture = $comma; $cc = Read-BoardPowerSamples -Lines @((ClockLine 0 '410.25' '2655.5' '14001')) } finally { [cultureinfo]::CurrentCulture = $savedCulture }
+Test-That 'a clock is read with a point for its decimal under a comma culture, as the watts are' {
+  $cc.Samples[0].watts -eq 410.25 -and $cc.Samples[0].sm_clock_mhz -eq 2655.5 -and $cc.Samples[0].memory_clock_mhz -eq 14001
+}
+$cn = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '[N/A]' '[Not Supported]'), (ClockLine 2250 '410' '[N/A]' '[Not Supported]'))
+$cnb = Get-BoardPowerWindow -Samples $cn.Samples -Windows @((Window 1000 3000))
+Test-That 'a card that answers no clock: the clocks absent with the reason, the watts and the rest standing' {
+  $cnb.absent -eq '' -and $cnb.watts.median -eq 405 -and $cnb.util_pct.median -eq 97 -and $cnb.memory_mib.median -eq 12000 -and
+  $null -eq $cnb.sm_clock_mhz -and $null -eq $cnb.memory_clock_mhz -and $cnb.clocks_absent -eq 'clocks.sm reads [N/A] and clocks.mem reads [Not Supported] on this card'
+}
+$odd = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2730 MHz' ''))).Samples -Windows @((Window 1000 3000))
+Test-That 'a clock''s column that is no number is reported by its own text, an empty one as nothing' {
+  $odd.watts.median -eq 400 -and $null -eq $odd.sm_clock_mhz -and $null -eq $odd.memory_clock_mhz -and
+  $odd.clocks_absent -eq 'clocks.sm reads 2730 MHz and clocks.mem reads nothing on this card'
+}
+$c1b = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '[N/A]'), (ClockLine 2250 '400' '[N/A]' '[N/A]'))).Samples -Windows @((Window 1000 3000))
+Test-That 'one clock answered and one not: the answered one stands with its own count, the other named' {
+  $c1b.sm_clock_mhz.median -eq 2600 -and $c1b.sm_clock_mhz.count -eq 1 -and $c1b.count -eq 2 -and $null -eq $c1b.memory_clock_mhz -and
+  $c1b.clocks_absent -eq 'clocks.mem reads [N/A] on this card'
+}
+$cpb = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 2000 '[N/A]' '2600' '14001'))).Samples -Windows @((Window 1000 3000))
+Test-That 'a board that reads [N/A] for power keeps its clocks' {
+  $cpb.absent -match 'power\.draw reads \[N/A\]' -and $null -eq $cpb.watts -and $cpb.sm_clock_mhz.median -eq 2600 -and $cpb.clocks_absent -eq ''
+}
+# The stop can cut a file's last line short. It loses its end, so its watts are whole; the last figure
+# may be a part of one (26 of 2600), so neither clock is read from it.
+$cut = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), "$(Line 2250 '410'), 26", (Line 2500 '420'))
+Test-That 'a line cut short in the clock columns keeps its watts, and its clocks are absent' {
+  $cut.Samples.Count -eq 3 -and -not $cut.Said -and $cut.Samples[1].watts -eq 410 -and $cut.Samples[1].util_pct -eq 97 -and $cut.Samples[1].memory_mib -eq 12000 -and
+  $null -eq $cut.Samples[1].sm_clock_mhz -and $null -eq $cut.Samples[1].memory_clock_mhz -and
+  $cut.Samples[2].watts -eq 420 -and $null -eq $cut.Samples[2].sm_clock_mhz -and $null -eq $cut.Samples[2].memory_clock_mhz
+}
+$cutb = Get-BoardPowerWindow -Samples $cut.Samples -Windows @((Window 1000 3000))
+Test-That 'the clocks are reduced over the lines that have them, their count saying how many' {
+  $cutb.count -eq 3 -and $cutb.watts.median -eq 410 -and $cutb.watts.count -eq 3 -and $cutb.sm_clock_mhz.median -eq 2600 -and $cutb.sm_clock_mhz.p10 -eq 2600 -and
+  $cutb.sm_clock_mhz.count -eq 1 -and $cutb.memory_clock_mhz.median -eq 14001 -and $cutb.memory_clock_mhz.count -eq 1 -and $cutb.clocks_absent -eq ''
+}
+# Not wanted, only known: with all six columns there, nothing on the line says its last figure is a part
+# of one. A four-column file's last column, the memory in use, has always been read so.
+$inLast = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), (ClockLine 2250 '410' '2620' '1400'))
+$inLast4 = Read-BoardPowerSamples -Lines @((Line 2000 '400'), (Line 2250 '410' '97' '120'))
+Test-That 'known limit: a cut inside the last column is not seen and a part of the memory clock is read' {
+  $inLast.Samples.Count -eq 2 -and -not $inLast.Said -and $inLast.Samples[1].watts -eq 410 -and $inLast.Samples[1].util_pct -eq 97 -and
+  $inLast.Samples[1].memory_mib -eq 12000 -and $inLast.Samples[1].sm_clock_mhz -eq 2620 -and $inLast.Samples[1].memory_clock_mhz -eq 1400 -and
+  $inLast4.Samples.Count -eq 2 -and $inLast4.Samples[1].watts -eq 410 -and $inLast4.Samples[1].memory_mib -eq 120
+}
+$allCut = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((ClockLine 1000 '300' '2600' '14001'), "$(Line 2000 '400'), 26")).Samples -Windows @((Window 1000 3000))
+Test-That 'a window whose every line is cut short: the watts, and the clocks absent saying so' {
+  $allCut.count -eq 1 -and $allCut.watts.median -eq 400 -and $allCut.absent -eq '' -and $null -eq $allCut.sm_clock_mhz -and $null -eq $allCut.memory_clock_mhz -and
+  $allCut.clocks_absent -eq 'every line inside the measured frames is cut short of its clock columns'
+}
+$short = Read-BoardPowerSamples -Lines @((ClockLine 2000 '400' '2600' '14001'), ((Line 2250 '999') -replace ', 12000$', ''))
+Test-That 'a line of three columns is no sample, as before the clocks, and is kept for the reason' { $short.Samples.Count -eq 1 -and $short.Said -match '999, 97$' }
+$strict = Read-BoardPowerSamples -Lines @((Line 2000 '400'), "$(Line 2250 '999'), 26", (ClockLine 2500 '999' '2600' '14001'))
+Test-That 'a file of four columns stays as strict as it was: a line of five or six is no sample' {
+  $strict.Samples.Count -eq 1 -and $strict.Samples[0].watts -eq 400 -and $strict.Said -match '999, 97, 12000, 26$'
+}
+Test-That 'nothing read at all: the clocks carry the block''s own reason, never a zero' {
+  $none = @((Get-BoardPowerWindow -Samples $clocked.Samples -Windows @((Window 1000 1500))), (Get-BoardPowerWindow -Samples $clocked.Samples -Windows @()),
+            (Get-BoardPowerWindow -Samples $clocked.Samples -Windows @((Window 20000 22000))), (Get-BoardPowerWindow -Samples @() -Windows @((Window 0 2000)) -Said 'No devices were found'),
+            (Get-BoardPowerWindow -Samples @() -Absent 'the sampler is off'))
+  $none.Count -eq 5 -and @($none | Where-Object { -not $_.absent -or $_.clocks_absent -cne $_.absent -or $null -ne $_.sm_clock_mhz -or $null -ne $_.memory_clock_mhz }).Count -eq 0
+}
+
 Write-Host 'the link beside the watts (R227)'
 # Twelve seconds of `nvidia-smi dmon -s pucvmt -o DT -d 1` recorded beside a flight on 2026-11-30:
 # the sampler's own form (`-s t`) has fewer columns, and both are read by the header's names. Its
@@ -154,11 +252,14 @@ try {
 $tag = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $smi = Join-Path $scratch "smi-stub-$tag.ps1"
 @(
+  '# The clock columns are written only where they are asked for, last (T275), as the real one does.'
+  '$asked = "$args"'
+  '$clocks = if ($asked -match ''memory\.used,clocks\.sm,clocks\.mem( |$)'') { '', 2670, 14001'' } else { '''' }'
   '$i = 0'
   '# Bounded, so a sampler that nothing stops (the job object broken) still ends by itself.'
   'while ($i -lt 1200) {'
   '  $now = (Get-Date).ToString(''yyyy/MM/dd HH:mm:ss.fff'', [Globalization.CultureInfo]::InvariantCulture)'
-  '  [Console]::Out.WriteLine("$now, {0}, 88, 2048" -f (300 + ($i % 3)))'
+  '  [Console]::Out.WriteLine(("$now, {0}, 88, 2048{1}" -f (300 + ($i % 3)), $clocks))'
   '  [Console]::Out.Flush(); $i++'
   '  Start-Sleep -Milliseconds 50'
   '}'
@@ -204,6 +305,9 @@ try {
   Test-That 'the offset its stamps are written in is kept beside them' { [int](Get-Content "$csv.offset") -eq [int][DateTimeOffset]::Now.Offset.TotalMinutes }
   $block = Get-BoardPower -Sampler $sampler -Summary ([pscustomobject]@{ measured = @([pscustomobject]@{ repeat = 0; start_unix_ms = $from; end_unix_ms = $to }) })
   Test-That 'its lines are in the run''s folder and reduce over the window' { (Test-Path $csv) -and $block.count -ge 5 -and $block.watts.median -ge 300 -and $block.watts.median -le 302 -and $block.util_pct.median -eq 88 }
+  Test-That 'the sampler asks for both clocks, and they reduce over the same window (T275)' {
+    $block.sm_clock_mhz.median -eq 2670 -and $block.memory_clock_mhz.median -eq 14001 -and $block.sm_clock_mhz.count -eq $block.count -and -not $block.clocks_absent
+  }
   Stop-BoardPowerSampler $sampler
   Test-That 'stopping twice is harmless' { $sampler.Process.HasExited }
 
@@ -324,6 +428,7 @@ try {
   Test-That 'the run succeeds and its summary carries the watts of its measured frames' {
     $code -eq 0 -and $summary.board_power.count -ge 5 -and $summary.board_power.watts.median -ge 300 -and -not $summary.board_power.absent
   }
+  Test-That 'and the clocks beside them (T275)' { $summary.board_power.sm_clock_mhz.median -eq 2670 -and $summary.board_power.memory_clock_mhz.median -eq 14001 -and $summary.board_power.clocks_absent -eq '' }
   Test-That 'the samples are kept beside the run' { Test-Path (Join-Path $flyOut 'substitute-640x360-occlusion-on.power.csv') }
   Test-That 'the table has the column' { (Get-Content (Join-Path $flyOut 'summary.md') -Raw) -match '\| 30[0-2] W \(30[0-2]-30[0-2]\), 88 %, n \d+ \|' }
   Test-That 'and no sampler outlives the script' { (Get-Stubs).Count -eq 0 }
@@ -366,6 +471,10 @@ try {
     $j = @(Get-Content (Join-Path $scratch 'kept-report/report.json') -Raw | ConvertFrom-Json)[0]
     $j.BoardPower.watts.median -eq 465 -and $j.BoardPower.count -eq 6
   }
+  Test-That 'a flight kept from before the clocks re-reads with them absent, and its report as it was (T275)' {
+    $j = @(Get-Content (Join-Path $scratch 'kept-report/report.json') -Raw | ConvertFrom-Json)[0]
+    $null -eq $j.BoardPower.sm_clock_mhz -and $j.BoardPower.clocks_absent -match 'no clock columns' -and $report -notmatch 'clock columns'
+  }
   Remove-Item (Join-Path $kept 'scene-1080p.power.csv')
   $null = Invoke-TestScript (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2')
   Test-That 'a flight with no sampler file is reported absent, and still judged' {
@@ -394,6 +503,7 @@ try {
         Test-That 'with ENGINE_BOARD_POWER=1 the flight''s measured frames are sampled, and nothing outlives it' {
           -not $j.BoardPower.absent -and $j.BoardPower.count -ge 5 -and $j.BoardPower.watts.median -ge 300 -and $stubs -eq 0
         }
+        Test-That 'and report.json carries their clocks (T275)' { $j.BoardPower.sm_clock_mhz.median -eq 2670 -and $j.BoardPower.memory_clock_mhz.median -eq 14001 }
       }
     }
   } finally { $env:ENGINE_GPU_LOCK = $savedLock; $env:ENGINE_BOARD_POWER = $savedBp; $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
