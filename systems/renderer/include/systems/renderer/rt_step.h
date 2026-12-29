@@ -44,12 +44,15 @@ struct RtResizeCost {
 // card's memory does at a step"): the two capacities now, and the bytes of every buffer a step has
 // made and let go since the scene was created, each the buffer's own size, counted where it is made
 // and where it is retired or destroyed. The difference between two readings is what the steps
-// between them moved. A buffer let go is freed once the frames in flight have completed, not then.
+// between them moved. A swapped step's old buffers are retired, and freed once the frames in flight
+// have completed; a waited one's are destroyed there and then, before the new are made, and
+// `freed_bytes` counts those among what was let go.
 struct RtChainHeld {
   u32 capacity = 0;
   u32 references = 0;
   u64 made_bytes = 0;
   u64 let_go_bytes = 0;
+  u64 freed_bytes = 0;
 };
 
 // **A step in two halves** (R152; renderer.md, "A step is made on the worker"): what a step

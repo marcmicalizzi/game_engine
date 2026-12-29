@@ -1025,7 +1025,8 @@ class GpuScene {
   const RtResizeCost& rt_resize_cost() const noexcept { return rt_resize_cost_; }
   // The two capacities and what the steps have made and let go (R550; rt_step.h).
   RtChainHeld rt_held() const noexcept {
-    return {rt_capacity_, rt_reference_capacity_, rt_made_bytes_, rt_let_go_bytes_};
+    return {rt_capacity_, rt_reference_capacity_, rt_made_bytes_, rt_let_go_bytes_,
+            rt_freed_bytes_};
   }
   u32 rt_chunk_count() const noexcept { return rt_chunk_count_; }
   u32 rt_chunk_clusters() const noexcept { return rt_chunk_clusters_; }
@@ -2832,7 +2833,7 @@ class GpuScene {
   u32 rt_capacity_ = 0;
   RtResizeCost rt_resize_cost_;
   u64 rt_made_bytes_ = 0;  // `rt_held` (R550)
-  u64 rt_let_go_bytes_ = 0;
+  u64 rt_let_go_bytes_ = 0, rt_freed_bytes_ = 0;
   u64 rt_frame_set_bytes() const noexcept;  // every buffer a step replaces, as they stand
   u32 rt_chunk_count_ = 0;    // the chunks the frame's set stands in (R152)
   u32 rt_chunk_clusters_ = 0;  // a whole chunk's clusters; the last chunk holds what is left

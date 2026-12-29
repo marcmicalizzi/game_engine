@@ -212,6 +212,7 @@ void GpuScene::take_rt_step(RtStep& step, RtRetired* retired) {
       if (retired != nullptr && retired->count < RtRetired::k_buffers) {
         retired->buffers[retired->count++] = old;
       } else {
+        rt_freed_bytes_ += old.size;
         gfx::destroy_buffer(device, old);
       }
     }
@@ -304,7 +305,9 @@ bool GpuScene::resize_ray_tracing(u32 capacity, std::string* error, bool beyond_
   i64 free_ns = 0;
   if (!swap) {
     const i64 started = time::monotonic_ns();
-    rt_let_go_bytes_ += rt_frame_set_bytes();  // all of it, freed here and not retired (R550)
+    const u64 held = rt_frame_set_bytes();  // all of it, freed here and not retired (R550)
+    rt_let_go_bytes_ += held;
+    rt_freed_bytes_ += held;
     gfx::destroy_buffer(device, rt_cache_buffers.references);
     gfx::destroy_buffer(device, rt_cache_buffers.reference_keys);
     gfx::destroy_buffer(device, rt_cache_buffers.misses);

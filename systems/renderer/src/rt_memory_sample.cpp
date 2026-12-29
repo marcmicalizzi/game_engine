@@ -63,6 +63,7 @@ void RtMemorySampler::step(const gfx::Device& device, const RtChainHeld& held) n
     sample = RtMemorySample{};
     sample.capacity_from = held_.capacity;
     sample.references_from = held_.references;
+    sample.used_before_bytes = before_;
     pending_.taken = true;
   }
   ++sample.steps;
@@ -70,8 +71,17 @@ void RtMemorySampler::step(const gfx::Device& device, const RtChainHeld& held) n
   sample.references_to = held.references;
   sample.made_bytes += held.made_bytes - held_.made_bytes;
   sample.let_go_bytes += held.let_go_bytes - held_.let_go_bytes;
+  sample.freed_bytes += held.freed_bytes - held_.freed_bytes;
   held_ = held;
   read(device);
+}
+
+void RtMemorySampler::before(u64 used_bytes) noexcept {
+  if (on() && before_ == 0) before_ = used_bytes;
+}
+
+void RtMemorySampler::fell_back() noexcept {
+  if (pending_.taken) pending_.sample.fell_back = true;
 }
 
 void RtMemorySampler::frame(const gfx::Device& device) noexcept {
@@ -90,6 +100,7 @@ void RtMemorySampler::submitted(u32 slot) noexcept {
   if (slot >= slots_.size()) return;  // off: there are none
   slots_[slot] = pending_;
   pending_.taken = false;
+  before_ = 0;
 }
 
 void RtMemorySampler::folded(u32 slot) noexcept {

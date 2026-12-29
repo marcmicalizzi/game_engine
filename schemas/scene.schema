@@ -3325,10 +3325,21 @@ struct FrameRtMemory @version(1) {
   capacity_to: u32 = 0
   references_from: u32 = 0
   references_to: u32 = 0
-  /// The sizes of the buffers the steps made and let go, summed. What was let go is freed once the
-  /// frames in flight have completed, so it is still in `used_bytes` here.
+  /// The last of the steps is the smallest the chain takes, made because the one asked for could not
+  /// be: a shrink the demand did not ask for.
+  fell_back: bool = false
+  /// The sizes of the buffers the steps made and let go, summed; and of what was let go, what had
+  /// been destroyed when `used_bytes` was read. A swapped step lets its old buffers go to be freed
+  /// once the frames in flight have completed: `freed_bytes` is 0 and `used_bytes` holds old and new
+  /// together. A step that waited (no room beside the old) destroyed them before it made the new:
+  /// `freed_bytes` is all of `let_go_bytes`, and `used_bytes` no longer holds them.
   made_bytes: u64 = 0
   let_go_bytes: u64 = 0
+  freed_bytes: u64 = 0
+  /// `used_bytes` as it was read before the first of the steps was made (a worker's: when it was
+  /// asked for); 0 where nothing read it there: a sparse sample, a relayout, the first capacity made
+  /// before any frame.
+  used_before_bytes: u64 = 0
   /// What the driver answered after the last step: false when it answered no budget.
   valid: bool = false
   /// Every device-local heap, and the largest of them alone.

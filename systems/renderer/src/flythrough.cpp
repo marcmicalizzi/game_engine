@@ -224,8 +224,11 @@ scene::FrameRtMemory frame_rt_memory(const RtMemorySample& sample) {
   out.capacity_to = sample.capacity_to;
   out.references_from = sample.references_from;
   out.references_to = sample.references_to;
+  out.fell_back = sample.fell_back;
   out.made_bytes = sample.made_bytes;
   out.let_go_bytes = sample.let_go_bytes;
+  out.freed_bytes = sample.freed_bytes;
+  out.used_before_bytes = sample.used_before_bytes;
   const gfx::MemoryBudget& memory = sample.memory;
   out.valid = memory.valid;
   out.budget_bytes = memory.budget_bytes;

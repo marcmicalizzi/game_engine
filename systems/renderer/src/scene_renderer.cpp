@@ -662,7 +662,8 @@ struct RtFreer {
     bool pending = false;  // asked for and not yet taken or dropped
     bool made = false;
     i64 asked_ns = 0;
-    u32 from = 0;  // the capacity the scene held when it was asked for
+    u32 from = 0;         // the capacity the scene held when it was asked for
+    u64 used_before = 0;  // and what the device had in use, 0 when it did not say (R550)
     jobs::Counter done;
   };
   static void make(void* data) {
@@ -3611,7 +3612,7 @@ void SceneRenderer::begin_frame() {
             // smallest step, which a frame can still record into, rather than drawing with nothing.
             ENGINE_LOG_ERROR(log_renderer, "the ray tracing chain could not be resized",
                              log::field("capacity", next));
-            (void)apply_rt_capacity(rt_capacity_.config().step, nullptr);
+            if (apply_rt_capacity(rt_capacity_.config().step, nullptr)) rt_memory_.fell_back();
           }
         }
       }
@@ -3713,6 +3714,7 @@ bool SceneRenderer::apply_rt_capacity(u32 capacity, std::string* error, bool bey
   const bool room =
       !device_->memory_budget(budget) || !budget.valid ||
       budget.used_bytes + scene.rt_step_bytes(capacity, references) <= budget.budget_bytes;
+  rt_memory_.before(budget.used_bytes);  // R550
   if (rt_swap_resize_tunable() && room) {
     GpuScene::RtRetired retired;
     if (scene.resize_ray_tracing(capacity, nullptr, beyond_budget, references, &retired)) {
@@ -3810,6 +3812,7 @@ bool SceneRenderer::start_rt_step(u32 capacity, u32 references) {
   s.made = false;
   s.asked_ns = time::monotonic_ns();
   s.from = scene_->rt_capacity();
+  s.used_before = budget.used_bytes;
   s.done.add(1);
   rt_freer_->jobs.schedule(jobs::Pool::Performance, jobs::Job{&RtFreer::make, &s, &s.done});
   return true;
@@ -3868,6 +3871,7 @@ bool SceneRenderer::take_rt_step(bool wait) {
         log::field("blas_ms", static_cast<f64>(cost.blas_ns) / 1.0e6),
         log::field("scratch_ms", static_cast<f64>(cost.scratch_ns) / 1.0e6));
   }
+  rt_memory_.before(s.used_before);  // R550
   note_rt_step(before, references_before);
   return true;
 }

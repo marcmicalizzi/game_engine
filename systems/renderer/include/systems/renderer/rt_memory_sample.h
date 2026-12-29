@@ -46,12 +46,16 @@ struct RtMemorySample {
   u32 steps = 0;  // of the chain since the frame before; 0 for a sparse sample
   u32 capacity_from = 0, capacity_to = 0;
   u32 references_from = 0, references_to = 0;
-  // What those steps made and let go, buffer by buffer. What was let go is freed once the frames in
-  // flight have completed, so `memory`, read as the step is taken, still holds both.
+  bool fell_back = false;  // the last is the smallest step, the one asked for could not be made
+  // What those steps made and let go, buffer by buffer, and of what was let go what is destroyed
+  // already as `memory` is read: none of a swapped step's, so `memory` holds old and new together;
+  // all of a waited one's, which freed the old before it made the new (`RtChainHeld`).
   u64 made_bytes = 0;
   u64 let_go_bytes = 0;
-  gfx::MemoryBudget memory;  // after the frame's last step
-  f64 query_ms = 0.0;        // the frame thread's time inside the reads, all of the frame's
+  u64 freed_bytes = 0;
+  u64 used_before_bytes = 0;  // the device's use before the first was made; 0 where none read it
+  gfx::MemoryBudget memory;   // after the frame's last step
+  f64 query_ms = 0.0;         // the frame thread's time inside the reads, all of the frame's
 };
 
 // The samples of a renderer's frames: taken into storage made at `arm`, carried with the frame's
@@ -68,6 +72,11 @@ class RtMemorySampler {
   // The chain was stepped or laid out again and now holds `held`. Nothing where nothing moved. Two
   // in one frame are one sample, from the first's capacity to the last's.
   void step(const gfx::Device& device, const RtChainHeld& held) noexcept;
+  // Before a step is told: the use its maker read as it asked for room, no call of this one's. The
+  // frame's first is kept, so a failed step and the smaller one after it count from before both.
+  void before(u64 used_bytes) noexcept;
+  // The step just told is the smallest, taken because the one asked for could not be made.
+  void fell_back() noexcept;
   // A frame begins, its step (if any) taken: the sparse sample, when it is due and the frame has
   // none already.
   void frame(const gfx::Device& device) noexcept;
@@ -89,6 +98,7 @@ class RtMemorySampler {
   u32 since_ = 0;  // frames begun since the last sparse sample was due
   DeviceMemorySource source_;
   RtChainHeld held_;  // as of the last step told
+  u64 before_ = 0;    // `before`'s first since the last frame was submitted
   Taken pending_;     // the frame being recorded
   Taken last_;
   Vector<Taken> slots_;
