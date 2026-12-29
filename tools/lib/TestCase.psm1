@@ -32,7 +32,7 @@ function ConvertTo-TestCasePattern {
     is doctest's own escape. A run of characters outside ASCII becomes `*`: a name is UTF-8 in the
     executable, where such a character is several bytes, and the environment of a Windows process
     hands it over in the machine's code page. What the pattern may then match besides is seen in the
-    names a run prints.
+    names a run prints (Get-TestCaseVerdict).
   #>
   param([Parameter(Mandatory)][string]$Case)
   return [regex]::Replace($Case, '[^\x00-\x7f]+', '*').Replace(',', '?').Replace('\', '?')
@@ -55,7 +55,8 @@ function Get-TestCaseVerdict {
   <#
   .SYNOPSIS
     What a CTest log says of the cases a pattern ran: Ok (at least one), Cases (how many) and Lines
-    (each test that ran some, the ones that ran none, and the count, for the console).
+    (each test that ran some with the cases' names, the ones that ran none, and the count, for the
+    console).
   .DESCRIPTION
     A test's count is the highest number it gave a case, so a test run again in the same log
     (`--repeat`) counts its cases once. -Log is the path of a LastTest.log, or nothing where the run
@@ -92,7 +93,10 @@ function Get-TestCaseVerdict {
   $lines = @()
   foreach ($test in $ran) {
     $cases += $test.Cases
-    $lines += "test-case: $($test.Name) ran $($test.Cases)$(if ($test.Names.Count -eq 1) { ": $($test.Names[0])" })"
+    # Every match by name up to eight a test: a `?` that let a second case in shows which one it was,
+    # and a `*` that let in a whole suite does not fill the console. CTest's log has them all.
+    $more = $test.Names.Count - 8
+    $lines += "test-case: $($test.Name) ran $($test.Cases): $(@($test.Names | Select-Object -First 8) -join ' | ')$(if ($more -gt 0) { " | and $more more" })"
   }
   if ($none.Count -gt 0) { $lines += "test-case: ran none: $($none -join ', ')" }
   $lines += if ($cases -gt 0) { "test-case: '$Pattern' ran $cases case(s) in $($ran.Count) of $($tests.Count) test(s) started" }

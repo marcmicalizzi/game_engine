@@ -29,8 +29,9 @@ taken out can turn a case that skips into one that waits
 
 ## What is handed on
 
-The name as it stands in the source, quoted for the shell. One change is made to it, so that doctest
-reads one pattern and not two or none (`ConvertTo-TestCasePattern`, `tools/lib/TestCase.psm1`):
+The name as it stands in the source, quoted for the shell; a `\"` in the source is a plain `"` here. One
+change is made to it, so that doctest reads one pattern and not two or none (`ConvertTo-TestCasePattern`,
+`tools/lib/TestCase.psm1`):
 
 | In the name | Handed on | Why |
 |---|---|---|
@@ -38,8 +39,9 @@ reads one pattern and not two or none (`ConvertTo-TestCasePattern`, `tools/lib/T
 | a backslash | `?` | doctest's own escape before a comma |
 | a run of characters outside ASCII | `*` | a name is UTF-8 in the executable, several bytes a character, and a Windows process hands its environment over in the machine's code page |
 
-What the pattern matched besides, if anything, is in the names printed. An empty or blank `-Case` is
-refused before anything is built, as is one that holds a control character.
+What the pattern matched besides, if anything, is in the names printed: each test's first eight, with how
+many more there were, and all of them in CTest's log. An empty or blank `-Case` is refused before
+anything is built, as is one that holds a control character.
 
 ## A pattern that matches nothing is a failure
 
@@ -117,7 +119,9 @@ container's status is CTest's own where CTest failed, and otherwise the verdict'
 script is what it was, its last line an `exec` of `ctest`. The old log is removed before `ctest` starts,
 so that a run which wrote none is never judged by the one before it.
 
-`-Repeat` goes with `-Case`: the case is run up to that many times and still counts once.
+`-Repeat` goes with `-Case`: the case is run up to that many times and still counts once. Each preset is
+judged for itself, so `-Preset all` fails at one whose build does not hold the case, as the minimal build
+holds none of a capability's: name the preset.
 
 ## What holds it
 

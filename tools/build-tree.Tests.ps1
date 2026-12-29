@@ -461,7 +461,12 @@ foreach ($i in 1..40) { Add-LedgerLine -Path $Path -Line ('{"who":' + $Who + ',"
   & $setLog ((New-LogTest 'containers' @((& $begins 1 'a'), (& $begins 2 'b'))) + (New-LogTest 'containers' @((& $begins 1 'a'), (& $begins 2 'b'))))
   Test-That 'a test run twice in one log counts its cases once' {
     $v = Get-TestCaseVerdict -Log $caseLog -Pattern '*'
-    $v.Cases -eq 2 -and $v.Lines[0] -ceq 'test-case: containers ran 2'
+    $v.Cases -eq 2 -and $v.Lines[0] -ceq 'test-case: containers ran 2: a | b'
+  }
+  & $setLog (New-LogTest 'containers' @(1..10 | ForEach-Object { & $begins $_ "case $_" }))
+  Test-That 'a pattern that matched ten cases of one test names eight and says how many more, and counts ten' {
+    $v = Get-TestCaseVerdict -Log $caseLog -Pattern 'case *'
+    $v.Cases -eq 10 -and $v.Lines[0] -ceq "test-case: containers ran 10: $(@(1..8 | ForEach-Object { "case $_" }) -join ' | ') | and 2 more"
   }
   & $setLog (New-LogTest 'texture' @((& $begins 1 'a'), "[doctest] doctest ver$(& $begins 2 'b')", '==7==ERROR: AddressSanitizer: stack-use-after-scope'))
   Test-That 'a process that ended inside its second case has run two, one of them said in the middle of a line' {
