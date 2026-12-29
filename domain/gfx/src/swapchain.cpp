@@ -281,6 +281,9 @@ bool Swapchain::create_chain(std::string* error) {
   VkSwapchainKHR chain = VK_NULL_HANDLE;
   if (const VkResult r = vkCreateSwapchainKHR(h.device, &info, nullptr, &chain); r != VK_SUCCESS) {
     set_error(error, "vkCreateSwapchainKHR", r);
+    // The failed call retired the old chain all the same, and the next one may not be handed a
+    // retired chain (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933).
+    destroy_chain();
     return false;
   }
   destroy_chain();  // the old chain (retired through oldSwapchain) and its views/semaphores

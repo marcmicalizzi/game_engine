@@ -111,8 +111,8 @@ class Swapchain {
   bool valid() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
   // Recreates for a new pixel size (a zero size, as when minimized, keeps the old chain and
   // reports true; acquire() keeps returning OutOfDate until a real size arrives). Waits for the
-  // device to go idle first. After a false there may be no chain (valid()): the old one is gone by
-  // the time the new one's images are listed, and a new one that fails after it is destroyed too.
+  // device to go idle first. After a false there may be no chain (valid()): the old one goes once
+  // a new one has been asked for, made or not, and a new one that fails later is destroyed too.
   // acquire() is OutOfDate then, and resize() may be called again.
   bool resize(u32 width, u32 height, std::string* error = nullptr);
 
