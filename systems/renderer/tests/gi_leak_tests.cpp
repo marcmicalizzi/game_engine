@@ -848,6 +848,10 @@ constexpr f64 k_line_spreads = 5.45;
 constexpr u32 k_line = 16;
 constexpr f64 k_planted_pixel = 0.014;
 constexpr f64 k_planted_line = 0.005;
+// The fewest pixels a kind is taken for the noisiest by. The largest of many spreads is asked for,
+// and a spread over n pixels is itself uncertain by about 1 / sqrt(2 (n - 1)) of its size: 71 % at
+// two pixels, which can name a kind the noisiest by chance, and 13 % at thirty.
+constexpr u32 k_kind_pixels = 30;
 
 f64 light_at(const std::vector<f64>& rgb, u32 p) {
   return (rgb[p * 3] + rgb[p * 3 + 1] + rgb[p * 3 + 2]) / 3.0;
@@ -953,7 +957,8 @@ Scatter scatter_of(const Kinds& kinds, u32 kind, const std::vector<f64>& share) 
 
 // A room's straight lines of `k_line` pixels, in four directions: how much less their means scatter
 // than their pixels do (a quarter where pixels are independent, all of it where a line's pixels
-// share one rounding), and the line with the most of the lamp in it.
+// share one rounding), and the line with the most of the lamp in it. One offset is taken off for
+// the room, so kinds whose means differ make a line keep more: that errs to a wider bound.
 struct Lines {
   u32 count = 0;
   f64 kept = 0.0;  // the means' spread over the pixels'
@@ -1044,14 +1049,14 @@ void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, co
     const bool neutral = ground.x == ground.y && ground.y == ground.z;
     const bool stand_in_sky = !rig.data.sky.has_value();
     const bool one_lamp = rig.data.lamps.size() == 1;
-    bool grey = true;
+    bool grey = !rig.data.sources.empty();
     for (const auto& source : rig.data.sources) {
       for (const auto& material : source.data.materials) {
         const Vec4 base = material.base_color;
         grey = grey && base.x == base.y && base.y == base.z && material.base_color_image < 0;
       }
     }
-    REQUIRE_MESSAGE(grey, "a surface has a colour");
+    REQUIRE_MESSAGE(grey, "a surface has a colour, or the scene has no mesh to read one from");
     REQUIRE_MESSAGE(neutral, "the ground has a colour");
     REQUIRE_MESSAGE(stand_in_sky, "the scene names a sky, whose light is not `k_sky`'s");
     REQUIRE_MESSAGE(one_lamp, "the scene has not one lamp");
@@ -1079,25 +1084,32 @@ void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, co
     pictures.push_back({"THE GREEN LAMP AT TWICE", shares_of(twice_rgb), k_twice_spreads});
   }
 
-  // The floor, a kind of pixel at a time.
-  u32 noisiest = 0;
+  // The floor, a kind of pixel at a time; the noisiest is taken from the kinds of `k_kind_pixels`
+  // and more, and the others are named.
+  u32 noisiest = k_pixels;  // none
   f64 noisiest_spread = 0.0;
+  u32 left_out = 0;
+  std::ostringstream small_kinds;
   for (u32 k = 0; k < kinds.list.size(); ++k) {
-    std::ostringstream text;
-    text << kinds.list[k].name << ", " << kinds.list[k].pixels << " pixels";
+    const Kind& kind = kinds.list[k];
     for (const Picture& picture : pictures) {
       const Scatter s = scatter_of(kinds, k, picture.share);
-      text << "; " << picture.name << " mean " << s.mean << ", spread " << s.spread
-           << ", furthest from the mean " << s.furthest << ", "
-           << (s.spread > 0.0 ? std::fabs(s.furthest) / s.spread : 0.0) << " spreads";
+      MESSAGE(where << "A KIND OF PIXEL, " << kind.name << ", " << kind.pixels << " pixels, "
+                    << picture.name << ", shares of its light: mean " << s.mean << ", spread "
+                    << s.spread << ", furthest from the mean " << s.furthest << ", "
+                    << (s.spread > 0.0 ? std::fabs(s.furthest) / s.spread : 0.0) << " spreads");
     }
     const f64 null_spread = scatter_of(kinds, k, pictures[0].share).spread;
-    if (null_spread > noisiest_spread) {
+    if (kind.pixels < k_kind_pixels) {
+      ++left_out;
+      small_kinds << "; " << kind.name << ", " << kind.pixels << " pixels, spread " << null_spread;
+    } else if (noisiest == k_pixels || null_spread > noisiest_spread) {
       noisiest = k;
       noisiest_spread = null_spread;
     }
-    MESSAGE(where << "A KIND OF PIXEL, shares of its light: " << text.str());
   }
+  MESSAGE(where << "KINDS LEFT OUT of the floor, under " << k_kind_pixels << " pixels: " << left_out
+                << " of " << kinds.list.size() << small_kinds.str());
   const f64 floor_spread = std::max(k_worst_floor, noisiest_spread);
   const f64 bound = k_pixel_spreads * floor_spread + k_arithmetic;
   f64 kept = 0.0;
@@ -1111,11 +1123,17 @@ void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, co
   }
   // No line is taken for quieter than independent pixels would make it.
   const f64 line_bound = k_line_spreads * floor_spread * std::max(kept, 0.25);
-  MESSAGE(where << "THE FLOOR: the noisiest kind is " << kinds.list[noisiest].name << ", "
-                << kinds.list[noisiest].pixels << " pixels, spread " << noisiest_spread
-                << " (estimated: at most " << k_worst_floor << "); " << kinds.unlit
-                << " dark pixels have no light. The bound it would give, held nowhere: " << bound
-                << " of a pixel's light, " << line_bound << " for a line's mean");
+  std::ostringstream which;
+  if (noisiest == k_pixels) {
+    which << "no kind is large enough to give one, and the page's estimate stands alone";
+  } else {
+    which << "the noisiest kind is " << kinds.list[noisiest].name << ", "
+          << kinds.list[noisiest].pixels << " pixels, spread " << noisiest_spread;
+  }
+  MESSAGE(where << "THE FLOOR: " << which.str() << " (estimated: at most " << k_worst_floor
+                << "); " << kinds.unlit << " dark pixels have no light. The bound it would give, "
+                << "held nowhere: " << bound << " of a pixel's light, " << line_bound
+                << " for a line's mean");
 
   // Where each picture stands to that bound, and the most of the lamp it shows.
   for (const Picture& picture : pictures) {
@@ -1161,7 +1179,7 @@ void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, co
   // each channel, so scaled channel by channel to the green lamp it is w * k_green_lit / k_lit in
   // the green alone, which reads as w: the two are compared as they stand.
   {
-    const ScopedTunable plain("renderer.gi.mode", "off");  // as the white one's was drawn
+    const ScopedTunable plain("renderer.gi.mode", "off");  // no cache, as for the white one's
     Rig rig;
     std::vector<f64> mean, whole_rgb, direct_rgb;
     build(rig, k_green_lit, true);
@@ -1201,6 +1219,10 @@ void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, co
 
   // A leak made by hand in a copy of the green lamp's picture: this shows the bound's arithmetic
   // finds one, and nothing about how light would come through a wall.
+  if (noisiest == k_pixels) {
+    MESSAGE(where << "NO LEAK PLANTED: no kind has " << k_kind_pixels << " pixels to choose from");
+    return;
+  }
   const auto plant = [](std::vector<f64>& rgb, u32 p, f64 share) {
     rgb[p * 3 + 1] += share * light_at(rgb, p) / k_green_luminance;
   };
