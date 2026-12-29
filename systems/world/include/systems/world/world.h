@@ -77,7 +77,8 @@ u32 max_deactivations_tunable() noexcept;
 // `PlacementTiles::set_build_budget`), read once an update by whoever drives one.
 u32 max_builds_tunable() noexcept;
 // The most a budgeted update waits for the tile job in flight (`world.placements.build_wait_ms`,
-// T530; `PlacementTiles::settle_within`), 0 for never, read once an update by whoever drives one.
+// T530; `PlacementTiles::settle_within`), 0 for never, read once, at the world's creation, by
+// whoever drives one.
 u32 build_wait_ms_tunable() noexcept;
 
 // One consumer's row. Every function pointer may be null. `activate` and `change_ring` return
