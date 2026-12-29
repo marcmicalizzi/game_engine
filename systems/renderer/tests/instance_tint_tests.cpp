@@ -552,6 +552,11 @@ TEST_CASE("instance tint: a grid over a tinted scene file with no world is refus
     CHECK_FALSE(load_scene(tinted, refused, error));
     CHECK(error == asked);
   }
+  // With a world the answer is the same: the tint is asked before what the world streams.
+  tinted.world.enabled = true;
+  error.clear();
+  CHECK_FALSE(check_instance_grid(tinted, error));
+  CHECK(error == asked);
 
   // A grid over the same scene with no tint is taken as it was: four copies, none of them tinted.
   plain.grid_instances = 2;
