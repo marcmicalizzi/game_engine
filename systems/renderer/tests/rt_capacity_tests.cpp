@@ -2900,7 +2900,7 @@ TEST_CASE("rt capacity: a step's record carries the device's memory and what the
 // made (R550): the record says what was destroyed before the driver was asked, and that the chain
 // fell back. The calls are those `SceneRenderer::apply_rt_capacity` and `begin_frame` make, with
 // the scene's own arithmetic stood in for by `waited`: making a step fail takes a device, so that
-// the renderer makes these calls is not held here.
+// the renderer makes these calls is rt_memory_path_tests.cpp's to hold (R577).
 TEST_CASE("rt capacity: a step's record tells what was freed first and a step that fell back") {
   const gfx::Device device;
   StandInMemory memory;

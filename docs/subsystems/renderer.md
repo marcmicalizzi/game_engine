@@ -981,7 +981,14 @@ Roadmap R550 (2026-12-28; the row has the walk that asked for it). **A measureme
 
 **What is owed**: two flights of one path on one card, one whose steps pass the budget the device gives and one whose steps stay under it, and the table of both here, which ties the spell to a cause or clears the memory of it. A host that shows the figures asks `SceneRenderer::device_memory`.
 
-**What holds it**: the `rt capacity:` cases that name a step's record or the memory sample, and engine-view's two in `frame_records_tests.cpp`, with a stand-in for the driver; on a device, `rt capacity: a frame that stepped samples the device and adds up to the chain's bytes`, whose steps are the worker's. **No case drives the renderer through a waited step or the fallback**: with no device the scene has no chain to resize, so the case without one tells the sampler what those routes tell it and holds the record alone.
+**What holds it**: the `rt capacity:` cases that name a step's record or the memory sample, and engine-view's two in `frame_records_tests.cpp`, with a stand-in for the driver; on a device, `rt capacity: a frame that stepped samples the device and adds up to the chain's bytes`, whose steps are the worker's. With no device the scene has no chain to resize, so the cases without one tell the sampler what the renderer tells it and hold the record alone.
+
+**The four other routes have a device case each** (`rt_memory_path_tests.cpp`, roadmap R577), which requires its route by the renderer's own counters and capacities before it reads the sample:
+
+- a waited step: `rt memory path: a waited step's sample has all it let go freed first`, with `renderer.rt.swap_resize` false, known by a wait for the device in each `begin_frame` that moved the capacity;
+- the fallback: `rt memory path: a step that could not be made leaves a sample that fell back`, the failure `GpuScene::fail_next`'s, known by a capacity that fell to the smallest step while the chain counted a growth;
+- a relayout that waited: `rt memory path: a relayout that waited is a step from a capacity to the same`, the swapped one made to fail, known by `TileStats::relayout_waits`;
+- the first capacity: `rt memory path: the first capacity before any frame is in the first frame's sample`, known by a capacity that rose with no frame begun and nothing counted. That sample holds two steps, the relayout the tail also asked for and the capacity.
 
 ### Past the capacity, by size on screen
 
