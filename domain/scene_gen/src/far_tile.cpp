@@ -31,25 +31,43 @@ bool read_floats(const JsonValue* value, f32* out, u32 count) {
   return true;
 }
 
+// A member's path as the recipe holds it: from the root when its file is under it, else as given.
+std::string member_path(std::string_view path, std::string_view root) {
+  if (root.empty()) return std::string(path);
+  std::string within = io::normalize_path(root);
+  if (within.back() != '/') within += '/';
+  const std::string file = io::normalize_path(path);
+  if (file.size() <= within.size() || file.compare(0, within.size(), within) != 0)
+    return std::string(path);
+  return std::string(k_derived_member_prefix) + file.substr(within.size());
+}
+
+// The file that path is on the host whose root is `root`.
+std::string member_file(std::string_view path, std::string_view root) {
+  if (path.substr(0, k_derived_member_prefix.size()) != k_derived_member_prefix)
+    return std::string(path);
+  return io::join_path(root, path.substr(k_derived_member_prefix.size()));
+}
+
 }  // namespace
 
-bool far_tile_mesh(const FarTile& tile, std::string_view dir, f32 reach, PlacementMesh& out,
+bool far_tile_mesh(const FarTile& tile, std::string_view root, f32 reach, PlacementMesh& out,
                    std::string* error) {
   if (tile.placements.empty()) return refuse(error, "it places nothing");
-  JsonValue root = JsonValue::object();
-  root.set("far_tile", JsonValue(k_far_tile_version));
-  root.set("level", JsonValue(tile.level));
+  JsonValue text = JsonValue::object();
+  text.set("far_tile", JsonValue(k_far_tile_version));
+  text.set("level", JsonValue(tile.level));
   JsonValue meshes = JsonValue::array();
   for (const PlacementMesh& m : tile.meshes) {
     JsonValue entry = JsonValue::object();
-    entry.set("path", JsonValue(m.path));
+    entry.set("path", JsonValue(member_path(m.path, root)));
     entry.set("name", JsonValue(m.name));
     entry.set("hash", JsonValue(m.hash));
     entry.set("recipe", JsonValue(m.recipe));
     entry.set("reach", JsonValue(m.reach));
     meshes.push_back(std::move(entry));
   }
-  root.set("meshes", std::move(meshes));
+  text.set("meshes", std::move(meshes));
   JsonValue placements = JsonValue::array();
   for (const FarTilePlacement& p : tile.placements) {
     if (p.mesh >= tile.meshes.size()) return refuse(error, "a placement names a mesh it lacks");
@@ -66,22 +84,23 @@ bool far_tile_mesh(const FarTile& tile, std::string_view dir, f32 reach, Placeme
     entry.set("scale", floats(scale));
     placements.push_back(std::move(entry));
   }
-  root.set("placements", std::move(placements));
+  text.set("placements", std::move(placements));
   JsonWriteOptions compact;
   compact.pretty = false;
-  std::string recipe = write_json(root, compact);
+  std::string recipe = write_json(text, compact);
   const u64 h = hash_bytes(recipe.data(), recipe.size());
   char name[48];
   std::snprintf(name, sizeof(name), "far-%016llx", static_cast<unsigned long long>(h));
-  out = PlacementMesh(io::join_path(dir, std::string(name) + ".far.json"),
+  out = PlacementMesh(io::join_path(root, std::string(name) + ".far.json"),
                       std::string("far/") + name, 0, std::move(recipe), reach);
   return true;
 }
 
-bool read_far_tile(std::string_view recipe, FarTile& out, std::string* error) {
+bool read_far_tile(const PlacementMesh& mesh, FarTile& out, std::string* error) {
   out = FarTile{};
+  const std::string_view host_root = io::parent_path(mesh.path);
   JsonValue root;
-  if (!parse_json(recipe, root).ok || !root.is_object()) return refuse(error, "not JSON");
+  if (!parse_json(mesh.recipe, root).ok || !root.is_object()) return refuse(error, "not JSON");
   u64 version = 0, level = 0;
   const JsonValue* v = root.find("far_tile");
   if (v == nullptr || !v->get_u64(version) || version != k_far_tile_version)
@@ -106,7 +125,7 @@ bool read_far_tile(std::string_view recipe, FarTile& out, std::string* error) {
         h == nullptr || !h->get_u64(hash) || r == nullptr || !r->get_string(text) ||
         re == nullptr || !re->get_f64(reach))
       return refuse(error, "a mesh is not path, name, hash, recipe and reach");
-    out.meshes.push_back(PlacementMesh(std::string(path), std::string(name), hash,
+    out.meshes.push_back(PlacementMesh(member_file(path, host_root), std::string(name), hash,
                                        std::string(text), static_cast<f32>(reach)));
   }
   for (const JsonValue& e : placements->as_array()) {

@@ -13,6 +13,8 @@
 #include <test_temp_dir.h>
 
 #include <cmath>
+#include <filesystem>
+#include <system_error>
 
 using namespace engine;
 
@@ -254,6 +256,58 @@ TEST_CASE("far tile: its entry is the pack's, wherever the pack stands") {
   CHECK(hit(at_b));           // moved
   CHECK_FALSE(hit(another));  // another manifest
   CHECK(hit(another));
+}
+
+// G365 (scene_gen.md, "A far tile"): the recipe names a member's file from the derived-data root,
+// so one far tile over two roots is one key, and the file is found under the root of the host that
+// builds it. A file that is not under the root keeps the path it was given.
+TEST_CASE("far tile: a member under the derived-data root is found under the root that builds it") {
+  test::TempDir scratch;
+  std::string error;
+  geometry::ClusterFileData data = boulders();
+  const std::string roots[2] = {scratch.file("first/ddc"), scratch.file("a-second/place/ddc")};
+  std::string files[2];
+  scene_gen::PlacementMesh meshes[2];
+  for (u32 h = 0; h < 2; ++h) {
+    files[h] = io::join_path(roots[h], "imported/boulders.clusters");
+    REQUIRE(io::make_directories(io::parent_path(files[h])) == io::Status::Ok);
+    REQUIRE_MESSAGE(geometry::write_cluster_file(files[h], data, &error), error);
+    scene_gen::FarTile tile;
+    tile.meshes.push_back(scene_gen::PlacementMesh(files[h], "boulders"));
+    tile.placements.push_back(scene_gen::FarTilePlacement{});
+    REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, roots[h], 40.0f, meshes[h], &error), error);
+  }
+  REQUIRE_MESSAGE(files[0] != files[1], "the two roots name one place");
+  CHECK(meshes[0].recipe == meshes[1].recipe);
+  CHECK(renderer::placement_mesh_identity(meshes[0]) ==
+        renderer::placement_mesh_identity(meshes[1]));
+
+  // The first root's file gone, only the second root's far tile can be built.
+  std::error_code ec;
+  std::filesystem::remove(files[0], ec);
+  REQUIRE_FALSE(io::exists(files[0]));
+  renderer::PlacementMeshOptions options;
+  renderer::PlacementMeshData loaded;
+  CHECK_FALSE(renderer::load_far_tile(meshes[0], options, loaded, error));
+  REQUIRE_MESSAGE(renderer::load_far_tile(meshes[1], options, loaded, error), error);
+  // One key: the entry the second wrote answers for the first, whose member is never touched.
+  options.ddc = scratch.file("cache");
+  renderer::FarTileStats stats;
+  REQUIRE_MESSAGE(renderer::load_far_tile(meshes[1], options, loaded, error, &stats), error);
+  CHECK_FALSE(stats.cache_hit);
+  REQUIRE_MESSAGE(renderer::load_far_tile(meshes[0], options, loaded, error, &stats), error);
+  CHECK(stats.cache_hit);
+
+  // A scene's own file, beside the root and not under it.
+  const std::string outside = scratch.file("first/ddc-of-a-scene/boulders.clusters");
+  scene_gen::FarTile tile, read;
+  tile.meshes.push_back(scene_gen::PlacementMesh(outside, "boulders"));
+  tile.placements.push_back(scene_gen::FarTilePlacement{});
+  scene_gen::PlacementMesh mesh;
+  REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, roots[0], 40.0f, mesh, &error), error);
+  REQUIRE_MESSAGE(scene_gen::read_far_tile(mesh, read, &error), error);
+  REQUIRE(read.meshes.size() == 1);
+  CHECK(read.meshes[0].path == outside);
 }
 
 // S91 (geometry.md, "Doors"): the leaves a container declares reach the tile's loaded source as

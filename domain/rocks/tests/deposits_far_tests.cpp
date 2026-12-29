@@ -260,7 +260,7 @@ TEST_CASE("deposits far: a 64 m tile at the forest's budget hands a far tile a b
     CHECK(far.instances[k].mesh == k);
     REQUIRE(scene_gen::is_far_tile(far.meshes[k]));
     scene_gen::FarTile tile;
-    REQUIRE_MESSAGE(scene_gen::read_far_tile(far.meshes[k].recipe, tile, &error), error);
+    REQUIRE_MESSAGE(scene_gen::read_far_tile(far.meshes[k], tile, &error), error);
     members += tile.placements.size();
     for (u32 j = 0; j < k; ++j)
       CHECK(far.instances[j].id != far.instances[k].id);
@@ -306,7 +306,7 @@ TEST_CASE("deposits far: a ring past near_rings hands one far tile of what the n
     CHECK(far.instances[0].position.x == 32.0);
     CHECK(far.instances[0].position.z == 0.0);
     scene_gen::FarTile tile;
-    REQUIRE_MESSAGE(scene_gen::read_far_tile(far.meshes[0].recipe, tile, &error), error);
+    REQUIRE_MESSAGE(scene_gen::read_far_tile(far.meshes[0], tile, &error), error);
     CHECK(tile.level == ring - 1u);
     REQUIRE(tile.meshes.size() == near.meshes.size());
     REQUIRE(tile.placements.size() == near.instances.size());

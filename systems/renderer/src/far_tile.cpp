@@ -298,7 +298,7 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
   FarTileStats& s = stats != nullptr ? *stats : own_stats;
   s = FarTileStats{};
   scene_gen::FarTile tile;
-  if (!scene_gen::read_far_tile(mesh.recipe, tile, &error)) {
+  if (!scene_gen::read_far_tile(mesh, tile, &error)) {
     error = mesh.path + ": " + error;
     return false;
   }
