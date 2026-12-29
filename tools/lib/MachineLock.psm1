@@ -594,9 +594,9 @@ function Stop-MachineLockHeartbeat {
 
 # The GPU lock as this run's own caller holds it, read from the file, or $null: a process this one was
 # started by took it (`gpu-lock.ps1 run`, another session) and named itself in ENGINE_GPU_LOCK_HOLDER.
-# An expired lock is nobody's, and so is one that names another owner or pid. One rule with two
-# readers: Open-MachineLockSession, which then takes nothing, and a tool that must not wait inside
-# such a hold (tools/lib/FlightTurn.psm1, T523).
+# An expired lock is nobody's, and so is one that names another owner or pid. The rule has two readers
+# here: Open-MachineLockSession, which then takes nothing, and a tool that must not wait inside such a
+# hold (tools/lib/FlightTurn.psm1, T523). tools/generate.ps1 still asks it in words of its own.
 function Get-MachineLockHeldForThisRun {
   [CmdletBinding()]
   param([string]$Path = '', [string]$Owner = (Get-MachineLockOwner))
