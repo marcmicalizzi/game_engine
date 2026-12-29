@@ -504,7 +504,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     const JsonValue* edges = block->find("edge_depth_m");
     REQUIRE_MESSAGE(edges != nullptr, run.output);
     for (const char* wall : {"west", "south", "north"}) {
-      CAPTURE(wall);
+      CAPTURE(std::string(wall));
       CHECK(number(*edges, wall) == 0.0);
     }
     CHECK(number(*edges, "east") > 0.0);

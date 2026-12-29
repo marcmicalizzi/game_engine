@@ -328,7 +328,7 @@ std::string fixture(const test::TempDir& tmp, const char* built) {
   std::error_code ec;
   std::filesystem::copy_file(from, std::filesystem::path(to),
                              std::filesystem::copy_options::overwrite_existing, ec);
-  REQUIRE_MESSAGE(!ec, "copying " << built << ": " << ec.message());
+  REQUIRE_MESSAGE(!ec, "copying " << std::string(built) << ": " << ec.message());
   return to;
 }
 

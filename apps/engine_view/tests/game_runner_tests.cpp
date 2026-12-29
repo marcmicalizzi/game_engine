@@ -55,7 +55,7 @@ std::string place(const test::TempDir& dir, const char* built, std::string_view 
   std::error_code ec;
   std::filesystem::copy_file(from, std::filesystem::path(to),
                              std::filesystem::copy_options::overwrite_existing, ec);
-  REQUIRE_MESSAGE(!ec, "copying " << built << ": " << ec.message());
+  REQUIRE_MESSAGE(!ec, "copying " << std::string(built) << ": " << ec.message());
   std::filesystem::last_write_time(
       std::filesystem::path(to),
       std::filesystem::file_time_type::clock::now() + std::chrono::seconds(seconds), ec);

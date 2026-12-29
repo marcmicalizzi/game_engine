@@ -77,8 +77,8 @@ TEST_CASE("engine-view: --audio auto is the device only for somebody at the wind
     AudioMode mode = AudioMode::Device;
     std::string device = "stale";
     REQUIRE(view::resolve_audio(r.flag, run, mode, device, nullptr));
-    CAPTURE(r.flag);
-    CAPTURE(r.env);
+    CAPTURE(std::string(r.flag));
+    CAPTURE(std::string(r.env));
     CAPTURE(&r - rows);
     CHECK(mode == r.want);
     CHECK(device == (mode == AudioMode::Device && std::string_view(r.flag) != "auto"
@@ -146,7 +146,7 @@ std::string fixture(const test::TempDir& tmp, const char* built) {
   std::error_code ec;
   std::filesystem::copy_file(from, std::filesystem::path(to),
                              std::filesystem::copy_options::overwrite_existing, ec);
-  REQUIRE_MESSAGE(!ec, "copying " << built << ": " << ec.message());
+  REQUIRE_MESSAGE(!ec, "copying " << std::string(built) << ": " << ec.message());
   return to;
 }
 
@@ -921,7 +921,8 @@ TEST_CASE("engine-view: a crown's class is the mesh's own word, then its species
   // the grasses, the water plants, the alpine mats and the low shrubs declare no crown.
   for (const char* ground : {"meadow", "sedge", "reed", "water_lily", "silene_acaulis", "bearberry",
                              "big_sagebrush", "fern", "ivy"})
-    CHECK_FALSE_MESSAGE(view::canopy_class_of(k_none, 0.0f, ground, kind, needle), ground);
+    CHECK_FALSE_MESSAGE(view::canopy_class_of(k_none, 0.0f, ground, kind, needle),
+                        std::string(ground));
   CHECK(view::canopy_class_of(k_none, 0.0f, "spruce", kind, needle));
   CHECK(kind == world_sound::CanopyClass::Needle);
   CHECK(needle == 1.2f);
