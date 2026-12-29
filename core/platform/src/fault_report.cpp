@@ -457,9 +457,10 @@ u64 stack_room() noexcept {
 }
 
 // Claims the line for this thread. A second thread that faults meanwhile waits for the first to
-// end the process (and ends it itself after a while when the first was handed on, T526); a fault
-// inside the handler itself ends it at once with the first code, and one inside the host's hook
-// with the crashed code.
+// end the process (and ends it itself after a while when the first was handed on, T526). A second
+// failure on this thread that comes back here ends it at once with the first code, and one inside
+// the host's hook with the crashed code. An exception inside the exception filter does not come
+// back: the system asks no filter about it and ends the process itself.
 void claim(DWORD code) noexcept {
   const DWORD self = ::GetCurrentThreadId();
   if (self == g_hook_thread_id.load(std::memory_order_acquire) &&
