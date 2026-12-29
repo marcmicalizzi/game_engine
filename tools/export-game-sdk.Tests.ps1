@@ -72,13 +72,16 @@ $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
+$differed = New-Object System.Collections.Generic.List[string]   # what Test-Same found since the last check
 function Check([bool]$ok, [string]$what) {
   $script:checks++
   $ok = Confirm-TestChild $ok
   if ($ok) { Write-Host "  ok    $what" } else {
     $failures.Add($what); Write-Host "  FAIL  $what" -ForegroundColor Red
+    Format-Differences $differed | ForEach-Object { Write-Host "        $_" }
     Get-TestChildReport | ForEach-Object { Write-Host "        $_" }
   }
+  $differed.Clear()
 }
 function Run([string]$script, [string[]]$arguments) {
   # Past the 1800 s its engine-view may wait for the GPU lock, and under this test's 2400 s.
@@ -124,6 +127,47 @@ function Get-PenState {
   # By characters: to a language's order two names a joiner apart are one, and which comes first is chance.
   [System.Array]::Sort($state, [System.StringComparer]::Ordinal)
   return $state -join "`n"
+}
+# When each file, folder and link in $folders was written and what is set on it.
+function Get-Times([string[]]$folders) {
+  return @(Get-ChildItem -LiteralPath $folders -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }) -join "`n"
+}
+# A line of either picture as the name it is of and its fields, each with its value.
+function Read-Entry([string]$line) {
+  if ($line -cmatch '^(.+) ([0-9A-F]{64})\z') { return @{ Name = $Matches[1]; Fields = [ordered]@{ 'is' = 'a file'; 'bytes' = $Matches[2] } } }
+  if ($line -cmatch '^(.+) (\d{15,}) (-?\w+(?:, \w+)*)\z') { return @{ Name = $Matches[1]; Fields = [ordered]@{ 'written' = [datetime]::new([long]$Matches[2], [System.DateTimeKind]::Utc).ToString('o'); 'attributes' = $Matches[3] } } }
+  if ($line -cmatch '^(.+?) -> (.*)\z') { return @{ Name = $Matches[1]; Fields = [ordered]@{ 'is' = 'a link'; 'leads to' = $Matches[2] } } }
+  return @{ Name = $line; Fields = [ordered]@{ 'is' = 'a folder' } }
+}
+# What differs between two pictures of one kind, a line for each entry made, removed or changed. It
+# decides nothing: whether two are the same is the comparison of their text, in Test-Same.
+function Get-Differences([string]$was, [string]$now) {
+  $old = [System.Collections.Generic.SortedDictionary[string, object]]::new([System.StringComparer]::Ordinal)
+  $new = [System.Collections.Generic.SortedDictionary[string, object]]::new([System.StringComparer]::Ordinal)
+  foreach ($line in $was -split "`n") { if ($line) { $e = Read-Entry $line; $old[$e.Name] = $e.Fields } }
+  foreach ($line in $now -split "`n") { if ($line) { $e = Read-Entry $line; $new[$e.Name] = $e.Fields } }
+  $said = @(
+    foreach ($name in $old.Keys) {
+      if (-not $new.ContainsKey($name)) { "removed: $name"; continue }
+      $a = $old[$name]; $b = $new[$name]
+      $fields = foreach ($f in @($a.Keys) + @($b.Keys | Where-Object { $_ -notin $a.Keys })) { if ("$($a[$f])" -cne "$($b[$f])") { "$f '$($a[$f])', now '$($b[$f])'" } }
+      if ($fields) { "changed: ${name}: $($fields -join '; ')" }
+    }
+    foreach ($name in $new.Keys) { if (-not $old.ContainsKey($name)) { "made: $name" } }
+  )
+  return $(if ($said) { $said } else { 'the same entries, told in another order' })
+}
+# Those lines as a failed check prints them: the first twenty, and how many more there are.
+function Format-Differences([string[]]$lines) {
+  $lines | Select-Object -First 20 | ForEach-Object { $_ -replace '[\x00-\x1f\x7f]', '?' }
+  if ($lines.Count -gt 20) { "and $($lines.Count - 20) more" }
+}
+# Whether a picture is the one taken before. Where it is not, the check it is asked for says what differs:
+# without that a red here named no file (T536).
+function Test-Same([string]$was, [string]$now) {
+  if ($now -ceq $was) { return $true }
+  foreach ($line in Get-Differences $was $now) { $differed.Add($line) }
+  return $false
 }
 # That state without $folder and what is in it.
 function Get-Outside([string]$state, [string]$folder) {
@@ -241,7 +285,7 @@ exit $LASTEXITCODE
         $named = $bare.Contains((Get-Bare $(if ($case.Zip) { "the zip $($case.Zip) (" } else { "the output $($case.Out) (" })))
         Check ($run.Code -eq 2 -and $named -and $bare.Contains($expected) -and -not $bare.Contains('build_config.cmake')) "refused before the build is looked for, naming it and the repository: $label"
       }
-      Check ((Get-PenState) -ceq $before) "and nothing was made, changed or removed: $label"
+      Check (Test-Same $before (Get-PenState)) "and nothing was made, changed or removed: $label"
     }
   }
 
@@ -256,7 +300,36 @@ exit $LASTEXITCODE
   $null = $links.Remove($inGone)
   $left = Get-PenState
   Check ($left -cne $withGone) 'a folder that is removed is seen by the comparison'
-  Check ($left -ceq $before) 'and a link to the repository in it goes as a link: the repository is whole'
+  Check (Test-Same $before $left) 'and a link to the repository in it goes as a link: the repository is whole'
+
+  # And that a failure of one says what differs (T536): each entry made, removed or changed is named,
+  # with the field and both values, in the picture of names and bytes and in that of times and attributes.
+  $told = Join-Path $pen 'outer/told'
+  $toldAt = [System.IO.Path]::GetFullPath($told) + $slash
+  foreach ($name in 'bytes.txt', 'gone.txt', 'set.txt', 'when.txt') { Add-File (Join-Path $told $name) $name }
+  $set = Get-Item -LiteralPath (Join-Path $told 'set.txt')
+  $when = Get-Item -LiteralPath (Join-Path $told 'when.txt')
+  $when.LastWriteTimeUtc = [datetime]::new(2020, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc)
+  $setWas = "$($set.Attributes)"
+  $was = Get-PenState
+  $times = Get-Times $told
+  [System.IO.File]::Delete((Join-Path $told 'gone.txt'))
+  $null = [System.IO.Directory]::CreateDirectory((Join-Path $told 'made'))
+  [System.IO.File]::WriteAllText((Join-Path $told 'bytes.txt'), 'others')
+  $set.Attributes = $set.Attributes -bor [System.IO.FileAttributes]::ReadOnly
+  $set.Refresh()
+  $when.LastWriteTimeUtc = [datetime]::new(2021, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc)
+  $hashes = foreach ($text in "bytes.txt`n", 'others') { [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text))) }
+  $said = @(Get-Differences $was (Get-PenState)) -join '|'
+  Check ($said -ceq "changed: ${toldAt}bytes.txt: bytes '$($hashes[0])', now '$($hashes[1])'|removed: ${toldAt}gone.txt|made: ${toldAt}made") "a difference of names and bytes is told by its entries: $said"
+  $said = @(Get-Differences $times (Get-Times $told) | Where-Object { $_ -notmatch 'bytes\.txt' }) -join '|'
+  Check ($said -ceq "removed: ${toldAt}gone.txt|changed: ${toldAt}set.txt: attributes '$setWas', now '$($set.Attributes)'|changed: ${toldAt}when.txt: written '2020-01-02T03:04:05.0000000Z', now '2021-01-02T03:04:05.0000000Z'|made: ${toldAt}made") "and one of times and attributes: $said"
+  $said = @(Format-Differences (Get-Differences '' ((1..25 | ForEach-Object { "entry $_" }) -join "`n")))
+  Check ($said.Count -eq 21 -and $said[0] -ceq 'made: entry 1' -and $said[20] -ceq 'and 5 more') 'the first twenty of them, and how many more there are'
+  $same = Test-Same $was (Get-PenState)
+  Check (-not $same -and $differed.Count -eq 3) 'and the comparison itself keeps them for the check that asked it'
+  $set.Attributes = [System.IO.FileAttributes]::Normal
+  Remove-Item -LiteralPath $told -Recurse -Force
 
   # ---- -Force replaces an empty folder or an export, and nothing else ------------------------------
   # The build of this stand-in is files with nothing in them, and its engine-content is a folder, so that
@@ -298,10 +371,15 @@ exit $LASTEXITCODE
   $noMark = 'is not empty and has no mark of an export'
   $sdks = [System.IO.Path]::GetFullPath((Join-Path $pen 'outer/sdks'))
 
+  # Read-only with the Archive bit a new file has on Windows. Set to ReadOnly alone a file loses that bit,
+  # and gets it back when anything next writes to it. Half a second after the read-only zip below was made
+  # an extended attribute was written to it, a hash by its name and the virus scanner's by all signs, so
+  # the bit came back between two pictures of the attributes, and no exporter had touched the file (T536).
+  $readOnly = [System.IO.FileAttributes]'ReadOnly, Archive'
   # An export as one stands, finished: files, folders, one that is read only, and a link to the repository.
   function Add-OldExport([string]$folder) {
     foreach ($rel in @('sdk.json', 'README.md', 'bin/engine-view.exe', 'include/core/base/types.h')) { Add-File (Join-Path $folder $rel) "old: $rel" }
-    [System.IO.File]::SetAttributes((Join-Path $folder 'README.md'), [System.IO.FileAttributes]::ReadOnly)
+    [System.IO.File]::SetAttributes((Join-Path $folder 'README.md'), $readOnly)
     $null = Add-Link (Join-Path $folder 'to-repo') $workRepo
   }
   # What a run that replaced $folder leaves: the files it wrote before it was stopped and no other, no
@@ -314,7 +392,7 @@ exit $LASTEXITCODE
     return $run.Code -eq 2 -and (Get-Bare $run.Output).Contains($wentOn) -and $names -ceq (@($stoppedAt | Sort-Object -CaseSensitive) -join '|') -and
       $mark -and $mark.Length -gt 0 -and @($files | Where-Object { $_.LinkType }).Count -eq 0 -and
       $mark.LastWriteTimeUtc -le (Get-Item -LiteralPath (Join-Path $folder 'third_party/licenses/index.json')).LastWriteTimeUtc -and
-      (Get-Outside (Get-PenState) $folder) -ceq (Get-Outside $was $folder)
+      (Test-Same (Get-Outside $was $folder) (Get-Outside (Get-PenState) $folder))
   }
   $elsewhereMark = Join-Path $pen 'outer/marks'
   Add-File (Join-Path $elsewhereMark $markName) 'a mark of another folder'
@@ -381,7 +459,7 @@ exit $LASTEXITCODE
       if ($refusal) {
         $bare = Get-Bare $run.Output
         Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$folder $refusal")) -and -not $bare.Contains($wentOn)) "refused, naming it: $label"
-        Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+        Check (Test-Same $was (Get-PenState)) "and nothing was made, changed or removed: $label"
       }
       else { Check (Test-Replaced $run $folder $was) "replaced, its mark there before anything else and nothing outside it touched: $label" }
       # The odd names go by their raw ones, each a file or an empty folder made above.
@@ -420,7 +498,7 @@ exit $LASTEXITCODE
     $was = Get-PenState
     $run = Invoke-Exporter $(if ($case.Script) { $case.Script } else { $worksExporter }) $caller (@('-Out', $case.Out) + @(if ($case.More) { $case.More }) + @('-Force'))
     if ($refusal) {
-      Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $refusal)) -and (Get-PenState) -ceq $was) "a folder with no mark is refused and untouched by $($case.What), -Force"
+      Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $refusal)) -and (Test-Same $was (Get-PenState))) "a folder with no mark is refused and untouched by $($case.What), -Force"
     }
     else { Check (Test-Replaced $run $marked $was) "an export is replaced by $($case.What), -Force" }
   }
@@ -433,7 +511,7 @@ exit $LASTEXITCODE
                       @{ What = 'in the output'; Zip = (Join-Path $sdks 'zipped/sdk.zip'); Says = 'is inside the output' }, @{ What = 'the folder that holds the output'; Zip = $sdks; Says = 'holds the output' })) {
     $was = Get-PenState
     $run = Invoke-Exporter $worksExporter $caller @('-Out', (Join-Path $sdks 'zipped'), '-Zip', $case.Zip, '-Force')
-    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $case.Says)) -and (Get-PenState) -ceq $was) "a zip that is $($case.What) is refused before anything is written"
+    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare $case.Says)) -and (Test-Same $was (Get-PenState))) "a zip that is $($case.What) is refused before anything is written"
   }
   $run = Invoke-Exporter $worksExporter $caller @('-Out', $beside, '-Zip', "$beside.zip", '-Force')
   Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "$beside $noMark"))) 'and an old one beside the output, by its name, is not, -Force'
@@ -486,7 +564,7 @@ exit $LASTEXITCODE
   }
   if ($IsWin) {
     Add-File (Join-Path $zips 'read-only.zip') 'kept'
-    [System.IO.File]::SetAttributes((Join-Path $zips 'read-only.zip'), [System.IO.FileAttributes]::ReadOnly)
+    [System.IO.File]::SetAttributes((Join-Path $zips 'read-only.zip'), $readOnly)
     $noName = 'has a name Windows does not take as it is written'
     $refused += @(
       @{ What = 'an old zip in another case'; Zip = (Join-Path $zips 'OLD.zip'); Plain = 'is already there; -Force replaces it' }
@@ -510,19 +588,21 @@ exit $LASTEXITCODE
     }
     else { Write-Host '  note  this drive keeps no short names: the case of a zip by one is not run' }
   }
-  # Beside the comparison of names and bytes, when each file was written and what is set on it.
-  function Get-ZipTimes { return @(Get-ChildItem -LiteralPath $zips, $older -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }) -join "`n" }
   foreach ($case in $refused) {
     foreach ($force in @(if ($case.Plain) { $false }) + @(if ($case.Forced) { $true })) {
       $was = Get-PenState
-      $times = Get-ZipTimes
+      # Beside the comparison of names and bytes, when each file was written and what is set on it.
+      $times = Get-Times $zips, $older
       $label = "a zip that is $($case.What)$(if ($force) { ', -Force over an export' })"
       $run = Invoke-Exporter $worksExporter $caller (@('-Out', $(if ($force) { $older } else { $fresh }), '-Zip', $case.Zip) + @(if ($force) { '-Force' }))
       $bare = Get-Bare $run.Output
       $says = @($(if ($force) { $case.Forced } else { $case.Plain }) | Where-Object { $bare.Contains((Get-Bare $_)) })
       $named = $bare.Contains((Get-Bare "the zip $(if ($case.Named) { $case.Named } else { $case.Zip })"))
       Check ($run.Code -eq 2 -and $says.Count -gt 0 -and $named -and -not $bare.Contains($wentOn)) "refused, naming it: $label"
-      Check ((Get-PenState) -ceq $was -and (Get-ZipTimes) -ceq $times) "and nothing was made, changed or removed: $label"
+      # Both asked whatever the first says, so that a failure names what differs in either.
+      $same = Test-Same $was (Get-PenState)
+      $sameTimes = Test-Same $times (Get-Times $zips, $older)
+      Check ($same -and $sameTimes) "and nothing was made, changed or removed: $label"
     }
   }
   # And what only looks like one of those is taken: the export goes on to where every export here stops.
@@ -549,7 +629,7 @@ exit $LASTEXITCODE
   Add-File (Join-Path $halfWay 'include/half.h') 'half'
   $was = Get-PenState
   $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay)
-  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare '-Force replaces it')) -and (Get-PenState) -ceq $was) 'it is not replaced without -Force'
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare '-Force replaces it')) -and (Test-Same $was (Get-PenState))) 'it is not replaced without -Force'
   $run = Invoke-Exporter $worksExporter $caller @('-Out', $halfWay, '-Force')
   Check (Test-Replaced $run $halfWay $was) 'and is with it'
 
@@ -562,7 +642,7 @@ exit $LASTEXITCODE
     $was = Get-PenState
     $open = [System.IO.File]::Open((Join-Path $held 'sdk.json'), 'Open', 'Read', 'None')
     try { $run = Invoke-Exporter $worksExporter $caller @('-Out', $held, '-Force') } finally { $open.Dispose() }
-    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and (Get-PenState) -ceq $was) 'a removal starts at sdk.json: stopped there, by a program that holds it, nothing has gone'
+    Check ($run.Code -ne 0 -and -not (Get-Bare $run.Output).Contains($wentOn) -and (Test-Same $was (Get-PenState))) 'a removal starts at sdk.json: stopped there, by a program that holds it, nothing has gone'
     # The last name in the folder, so that every other had its turn before it, in the folder's own order.
     $lastFile = Join-Path $held 'zz.txt'
     Add-File $lastFile 'the last'
@@ -606,7 +686,7 @@ exit $LASTEXITCODE
            else { Invoke-Exporter $moved $caller (@('-Exporter', $worksExporter, '-Process', $case.Process) + $asked) }
     $bare = Get-Bare $run.Output
     Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$($case.Says) the output")) -and $bare.Contains((Get-Bare 'run it from a folder outside')) -and -not $bare.Contains($wentOn)) "refused, a caller that stands $($case.What)"
-    Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: a caller $($case.What)"
+    Check (Test-Same $was (Get-PenState)) "and nothing was made, changed or removed: a caller $($case.What)"
   }
   # A caller in a link the output holds. On Windows a process keeps the link's name for the folder it is
   # in, so by that name it stands in the output and is refused. Elsewhere it stands where the link leads
@@ -627,11 +707,11 @@ exit $LASTEXITCODE
     $bare = Get-Bare $run.Output
     if ($IsWin) {
       Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare 'is inside the output')) -and $bare.Contains((Get-Bare 'run it from a folder outside')) -and -not $bare.Contains($wentOn)) "refused, a caller that stands $($case.What)"
-      Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: a caller $($case.What)"
+      Check (Test-Same $was (Get-PenState)) "and nothing was made, changed or removed: a caller $($case.What)"
     }
     else {
       Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "no $(Join-Path $noBuild 'game_modules/build_config.cmake'):")) -and -not $bare.Contains((Get-Bare 'the folder this runs from'))) "not refused, a caller that stands $($case.What), which is where the link leads"
-      Check ((Get-PenState) -ceq $was) "and the folder it stands in is as it was, and all else: a caller $($case.What)"
+      Check (Test-Same $was (Get-PenState)) "and the folder it stands in is as it was, and all else: a caller $($case.What)"
     }
   }
   # Beside it by a name that begins with its own, and above it, it stands in the way of nothing.
@@ -657,7 +737,7 @@ exit $LASTEXITCODE
     $was = Get-PenState
     $run = Invoke-Exporter $worksExporter $caller (@('-Out', $kept, '-Force') + @(if ($case.Scene) { '-Scenes', $case.Scene }))
     $bare = Get-Bare $run.Output
-    Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare $case.Says)) -and -not $bare.Contains($wentOn) -and (Get-PenState) -ceq $was) "refused with the old export whole, -Force: the tree lacks $($case.What)"
+    Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare $case.Says)) -and -not $bare.Contains($wentOn) -and (Test-Same $was (Get-PenState))) "refused with the old export whole, -Force: the tree lacks $($case.What)"
     if ($case.Gone) { [System.IO.Directory]::Move("$($case.Gone).away", $case.Gone) }
   }
   # Nor does the export take away what it is made from: a build in the folder it would empty.
@@ -667,7 +747,7 @@ exit $LASTEXITCODE
   Copy-Item -LiteralPath $stub -Destination $inHolder -Recurse
   $was = Get-PenState
   $run = Invoke-Exporter $worksExporter $caller @('-Out', $holder, '-BuildDir', $inHolder, '-Force')
-  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "holds $inHolder")) -and (Get-PenState) -ceq $was) 'a marked folder that holds the build it is exported from is refused and untouched, -Force'
+  Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare "holds $inHolder")) -and (Test-Same $was (Get-PenState))) 'a marked folder that holds the build it is exported from is refused and untouched, -Force'
 
   # A scene names the kit the exporter generates, and by that name alone it is told where to write
   # (T484). The export ends once it has made the folder the kit would go to. By that folder a kit
@@ -726,11 +806,11 @@ exit $LASTEXITCODE
       $bare = Get-Bare $run.Output
       if ($case.Made) {
         Check ($run.Code -eq 2 -and $bare.Contains($wentOn) -and -not $bare.Contains('namesthekit') -and (Test-Path -LiteralPath (Join-Path $to $case.Made) -PathType Container) -and -not (Get-Item -LiteralPath (Join-Path $to $case.Made)).LinkType -and
-               (Get-Outside (Get-PenState) $to) -ceq (Get-Outside $was $to)) "its folder is made in the output, nothing outside it touched: $label"
+               (Test-Same (Get-Outside $was $to) (Get-Outside (Get-PenState) $to))) "its folder is made in the output, nothing outside it touched: $label"
       }
       else {
         Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "the scene content/scenes/$i.json names the kit $(if ($case.Named) { $case.Named } else { "$($case.Kit)," })"))) "refused, naming the scene and the kit: $label"
-        Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+        Check (Test-Same $was (Get-PenState)) "and nothing was made, changed or removed: $label"
       }
     }
   }
@@ -745,7 +825,7 @@ exit $LASTEXITCODE
       $run = Invoke-Exporter $worksExporter $caller (@('-Out', $case.Out) + @(if ($force) { '-Force' }))
       $bare = Get-Bare $run.Output
       Check ($run.Code -eq 2 -and $bare.Contains((Get-Bare "$($case.Says) the repository $workRepo;")) -and -not $bare.Contains($wentOn) -and -not $bare.Contains((Get-Bare '-Force replaces it'))) "refused as the repository: $label"
-      Check ((Get-PenState) -ceq $was) "and nothing was made, changed or removed: $label"
+      Check (Test-Same $was (Get-PenState)) "and nothing was made, changed or removed: $label"
     }
   }
 
@@ -754,7 +834,7 @@ exit $LASTEXITCODE
   if ($IsWin) {
     $was = Get-PenState
     $run = Invoke-Exporter $worksExporter $caller @('-Out', "\\?\$kept.", '-Force')
-    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare 'could not be followed to where it leads')) -and -not [System.IO.Directory]::Exists("\\?\$kept.") -and (Get-PenState) -ceq $was) 'an output by a \\?\ path whose name ends in a dot is refused, and none is made'
+    Check ($run.Code -eq 2 -and (Get-Bare $run.Output).Contains((Get-Bare 'could not be followed to where it leads')) -and -not [System.IO.Directory]::Exists("\\?\$kept.") -and (Test-Same $was (Get-PenState))) 'an output by a \\?\ path whose name ends in a dot is refused, and none is made'
   }
 
   # The comparison by itself, over names where nothing is: a drive's root, a share, and case.

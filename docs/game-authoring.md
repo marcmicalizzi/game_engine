@@ -632,7 +632,7 @@ the SDK's container headers compiled, with its own compiler, flags and `include/
 plus the refusals that need the build. 61 checks, 127 s in `msvc-debug` on 2026-10-18 (the module's build 16 s, the
 run 77 s, the package 5 s; 56 checks and 74 s before, on a quieter machine) on the RTX 5090
 beside five other agents' builds; it passes with a sentence and runs nothing where the
-build has no hotload capability. **`tools.game_sdk_refusals` needs no build** (T481, T484, T488, 2026-12-25: 366 checks, four of
+build has no hotload capability. **`tools.game_sdk_refusals` needs no build** (T481, T484, T488, 2026-12-29: 370 checks, four of
 them T489's on the two tests' declarations and on `-Part`, 366 s on a shared machine): a copy of the exporter in a stand-in repository inside a scratch directory is
 given that repository, the folders that hold it and folders inside it, by absolute and relative paths,
 through `..`, another case, links, a PowerShell drive, a stream's name and a share, a zip over one of
