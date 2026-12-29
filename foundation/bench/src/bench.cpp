@@ -133,9 +133,66 @@ const char* usage_text() {
          "               [--quiet-cpu=<pct>] [--quiet-gpu=<pct>] [--gpu-lock[=<max wait s>]]\n";
 }
 
-// How often --wait-quiet looks again. A diffusion job or another agent's build ends on its own
-// schedule and polling faster only costs a CPU sample each time.
-constexpr i64 k_poll_interval_s = 5;
+constexpr i64 k_ns_per_s = 1'000'000'000;
+
+// How often --wait-quiet looks again (five seconds unless a test says less). A diffusion job or
+// another agent's build ends on its own schedule and polling faster only costs a CPU sample each
+// time.
+i64 quiet_poll_ns(const Options& options) {
+  return std::max<i64>(options.wait_quiet_poll_ms, 1) * i64{1'000'000};
+}
+
+// A lock somebody else took for this process: `tools/gpu-lock.ps1 run`, or a parent with a device
+// open. A wait for quiet under it keeps the card from everybody for as long as it lasts.
+bool callers_hold(const gpu_lock::State& lock, const gpu_lock::Identity& self) noexcept {
+  return lock.present && lock.mine && !lock.expired && lock.pid != self.pid;
+}
+
+// The refusal of that wait, and the run's exit code.
+int refuse_wait_under_hold(const gpu_lock::State& lock) {
+  std::fprintf(stderr,
+               "bench: the gpu lock is already held for this run by pid %llu (%s), so the wait for "
+               "a quiet machine would keep the card idle. Start it without tools/gpu-lock.ps1 run: "
+               "--gpu-lock takes the lock itself, after the wait. To measure at once under the "
+               "lock as it is held, leave out --wait-quiet\n",
+               static_cast<unsigned long long>(lock.pid), lock.purpose.c_str());
+  return 2;
+}
+
+// What a run given --gpu-lock waited and held, for the header's `lock_turn`: the names and the
+// shape tools/flythrough.ps1 records a flight's turn in (tools/lib/FlightTurn.psm1, T523).
+struct LockTurn {
+  i64 waited_quiet_ns = 0;  // with no lock held, looks included
+  i64 waited_lock_ns = 0;   // in the lock's line
+  i64 held_ns = 0;          // over every hold of this run's own
+  i64 held_since_ns = 0;    // 0 while it holds none
+  const char* held_by = "nobody";
+  u32 handed_back = 0;
+  u32 looks = 0;
+  bool last_quiet = false;
+  MachineState last;  // the last look; unset while `looks` is 0
+};
+
+f64 tenths_of_s(i64 ns) { return std::round(static_cast<f64>(ns) / 1e8) / 10.0; }
+
+JsonValue lock_turn_json(const LockTurn& turn, i64 wait_quiet_limit_s) {
+  const bool cpu = turn.looks > 0 && turn.last.cpu_valid;
+  const bool gpu = turn.looks > 0 && turn.last.gpu_valid;
+  JsonValue o = JsonValue::object();
+  o.set("waited_quiet_s", tenths_of_s(turn.waited_quiet_ns));
+  o.set("wait_quiet_limit_s", wait_quiet_limit_s);
+  o.set("waited_lock_s", tenths_of_s(turn.waited_lock_ns));
+  o.set("held_s", tenths_of_s(turn.held_ns));
+  o.set("held_by", turn.held_by);
+  o.set("handed_back", turn.handed_back);
+  o.set("looks", turn.looks);
+  o.set("last_look_quiet", turn.looks > 0 ? JsonValue(turn.last_quiet) : JsonValue::null());
+  o.set("last_others_cpu_pct",
+        cpu ? JsonValue(std::round(turn.last.cpu_others_pct * 10.0) / 10.0) : JsonValue::null());
+  o.set("last_gpu_util_pct",
+        gpu ? JsonValue(std::round(turn.last.gpu_util_pct * 10.0) / 10.0) : JsonValue::null());
+  return o;
+}
 
 // The lease --gpu-lock writes: long enough to cover the run as the options predict it, twice
 // over, and never shorter than ten minutes, because a benchmark's own setup (a corpus, a world) is
@@ -392,11 +449,107 @@ int run(const Options& options, Vector<Result>* results) {
   };
   const bool sampled = !options.smoke;
 
-  // --gpu-lock: the lock is the queue, so it is taken *before* the machine is judged quiet — a
-  // run waits its turn first and then asks whether the machine is quiet enough, holding the GPU
-  // while it asks. A smoke run is not a measurement and never takes it.
+  // --gpu-lock. The run's start state is taken with the lock held, so --require-quiet judges the
+  // machine this run will measure; it is one look, and nothing waits on it. A *wait* for quiet is
+  // made before the lock is asked for (T525): inside the hold it kept the card idle and from
+  // everybody for as long as the machine was busy, and what is busy may be a build whose tests
+  // wait for this lock. A smoke run is not a measurement and never takes the lock.
   gpu_lock::Lease lease;
-  if (options.gpu_lock && sampled) {
+  gpu_lock::Lease::Config lock_config;
+  LockTurn turn;
+  const bool locks = options.gpu_lock && sampled;
+  const bool turn_waits = locks && options.wait_quiet_s > 0 && !options.require_quiet;
+  const std::string lock_file = lock_path.empty() ? gpu_lock::default_path() : lock_path;
+  const i64 quiet_limit_ns = options.wait_quiet_s * k_ns_per_s;
+  auto read_lock = [&]() {
+    return gpu_lock::read(lock_file, lock_self, time::wall_unix_ms() / 1000);
+  };
+  // A card that reads busy is read again a second later and the second reading counts: the
+  // utilization counter covers up to a second that is over, which may be the last holder's.
+  auto look = [&]() {
+    turn.last = sample_after_own_gpu_work(sampler, k_sample_window_ms, k_gpu_utilization_period_ms,
+                                          options.quiet_thresholds);
+    if (!lock_path.empty()) turn.last.gpu_lock = read_lock();
+    turn.last_quiet = is_quiet(turn.last, options.quiet_thresholds);
+    ++turn.looks;
+  };
+  // Until the next look, and never past the limit. It counts what it asked for at the least, so
+  // the rounds of the turn end whatever the clock and the sleep make of a short pause.
+  auto pause_before_look = [&]() {
+    const i64 pause_ns = std::min(quiet_limit_ns - turn.waited_quiet_ns, quiet_poll_ns(options));
+    if (pause_ns <= 0) return;
+    const i64 began_ns = time::monotonic_ns();
+    std::this_thread::sleep_for(std::chrono::nanoseconds(pause_ns));
+    turn.waited_quiet_ns += std::max(time::monotonic_ns() - began_ns, pause_ns);
+  };
+  // Holding nothing, waits until the machine is quiet, or until somebody else has the lock: their
+  // work is what is busy then, and the line is where to wait for it. False at the limit.
+  bool said_waiting = false;
+  auto wait_for_quiet = [&]() -> bool {
+    while (turn.waited_quiet_ns < quiet_limit_ns) {
+      if (read_lock().held_by_other()) return true;
+      const i64 began_ns = time::monotonic_ns();
+      look();
+      turn.waited_quiet_ns += time::monotonic_ns() - began_ns;
+      if (turn.last_quiet || turn.last.gpu_lock.held_by_other()) return true;
+      if (!said_waiting) {
+        said_waiting = true;
+        std::fprintf(stderr,
+                     "bench: waiting up to %lld s for a quiet machine, the gpu lock not held: %s\n",
+                     static_cast<long long>(options.wait_quiet_s), describe(turn.last).c_str());
+      }
+      pause_before_look();
+    }
+    return false;
+  };
+  // 0 with the lock had, by this run or its caller, or on a machine that has none; otherwise the
+  // run's exit code. The seconds in the line add up over the turn's rounds.
+  bool said_no_directory = false;
+  auto take_lock = [&]() -> int {
+    lock_config.timeout_s =
+        std::max<i64>(options.gpu_lock_timeout_s - turn.waited_lock_ns / k_ns_per_s, 0);
+    const i64 asked_ns = time::monotonic_ns();
+    const gpu_lock::Lease::Outcome outcome = lease.acquire(lock_config);
+    const i64 answered_ns = time::monotonic_ns();
+    turn.waited_lock_ns += answered_ns - asked_ns;
+    switch (outcome) {
+      case gpu_lock::Lease::Outcome::Taken:
+        turn.held_by = "this run";
+        turn.held_since_ns = answered_ns;
+        return 0;
+      case gpu_lock::Lease::Outcome::AlreadyMine: turn.held_by = "the caller"; return 0;
+      case gpu_lock::Lease::Outcome::NoDirectory:
+        if (!said_no_directory) {
+          said_no_directory = true;
+          std::fprintf(stderr,
+                       "bench: the gpu lock's directory does not exist (%s); this machine does not "
+                       "use the lock, so the run goes ahead without it\n",
+                       lock_file.c_str());
+        }
+        return 0;
+      case gpu_lock::Lease::Outcome::TimedOut: {
+        const gpu_lock::State held = read_lock();
+        std::fprintf(stderr,
+                     "bench: gave up waiting for the gpu lock after %lld s; held by '%s': %s\n",
+                     static_cast<long long>(options.gpu_lock_timeout_s), held.owner.c_str(),
+                     held.purpose.c_str());
+        return k_exit_not_quiet;
+      }
+      case gpu_lock::Lease::Outcome::Error: break;
+    }
+    std::fprintf(stderr, "bench: cannot write the gpu lock at %s\n", lock_file.c_str());
+    return 2;
+  };
+  // Whatever way the run ends the lease's destructor releases it; this one also counts the hold.
+  auto release_lock = [&]() {
+    if (turn.held_since_ns != 0) turn.held_ns += time::monotonic_ns() - turn.held_since_ns;
+    turn.held_since_ns = 0;
+    lease.release();
+  };
+
+  MachineState start;
+  bool start_known = false;
+  if (locks) {
     u64 variants = 0;
     for (const Registration* reg : regs) {
       const std::span<const i64> all_args = reg->args();
@@ -412,43 +565,47 @@ int run(const Options& options, Vector<Result>* results) {
       }
     }
     const u64 sweeps = sweep_target != nullptr ? sweep_values.size() : 1;
-    gpu_lock::Lease::Config config;
-    config.path = lock_path;
-    config.self = lock_self;
-    config.purpose = "bench " + std::string(options.filter.empty() ? "*" : options.filter);
-    config.lease_s = gpu_lock_lease_s(options, variants * sweeps);
-    config.poll_s = options.gpu_lock_poll_s;
-    config.timeout_s = options.gpu_lock_timeout_s;
-    config.log = stderr;
-    switch (lease.acquire(config)) {
-      case gpu_lock::Lease::Outcome::Taken:
-      case gpu_lock::Lease::Outcome::AlreadyMine: break;
-      case gpu_lock::Lease::Outcome::NoDirectory:
-        std::fprintf(stderr,
-                     "bench: the gpu lock's directory does not exist (%s); this machine does not "
-                     "use the lock, so the run goes ahead without it\n",
-                     lock_path.empty() ? gpu_lock::default_path().c_str() : lock_path.c_str());
-        break;
-      case gpu_lock::Lease::Outcome::TimedOut: {
-        const gpu_lock::State held =
-            gpu_lock::read(lock_path.empty() ? gpu_lock::default_path() : lock_path, lock_self,
-                           time::wall_unix_ms() / 1000);
-        std::fprintf(stderr,
-                     "bench: gave up waiting for the gpu lock after %lld s; held by '%s': %s\n",
-                     static_cast<long long>(options.gpu_lock_timeout_s), held.owner.c_str(),
-                     held.purpose.c_str());
-        return k_exit_not_quiet;
+    lock_config.path = lock_path;
+    lock_config.self = lock_self;
+    lock_config.purpose = "bench " + std::string(options.filter.empty() ? "*" : options.filter);
+    lock_config.lease_s = gpu_lock_lease_s(options, variants * sweeps);
+    lock_config.poll_s = options.gpu_lock_poll_s;
+    lock_config.log = stderr;
+    if (turn_waits) {
+      const gpu_lock::State held = read_lock();
+      if (callers_hold(held, lock_self)) return refuse_wait_under_hold(held);
+    }
+    for (;;) {
+      const bool look_again = turn_waits && wait_for_quiet();
+      if (turn_waits && !look_again) {
+        std::fprintf(stderr, "bench: not quiet after %lld s; measuring the machine as it is\n",
+                     static_cast<long long>(options.wait_quiet_s));
       }
-      case gpu_lock::Lease::Outcome::Error:
-        std::fprintf(stderr, "bench: cannot write the gpu lock at %s\n",
-                     lock_path.empty() ? gpu_lock::default_path().c_str() : lock_path.c_str());
-        return 2;
+      const int refused = take_lock();
+      if (refused != 0) return refused;
+      if (!look_again) break;
+      look();
+      if (turn.last_quiet) {
+        start = turn.last;
+        start_known = true;
+        break;
+      }
+      release_lock();
+      ++turn.handed_back;
+      std::fprintf(stderr,
+                   "bench: no longer quiet with the gpu lock in hand, so it is given back: %s\n",
+                   describe(turn.last).c_str());
+      pause_before_look();
     }
   }
 
-  MachineState start;
-  if (sampled) {
+  if (sampled && !start_known) {
     start = sample();
+    // The same wait without --gpu-lock, asked for inside a wrapper's hold.
+    if (options.wait_quiet_s > 0 && !options.require_quiet && !locks &&
+        callers_hold(start.gpu_lock, lock_self)) {
+      return refuse_wait_under_hold(start.gpu_lock);
+    }
     if (!is_quiet(start, options.quiet_thresholds)) {
       if (options.require_quiet) {
         std::fprintf(stderr, "bench: the machine is busy and --require-quiet was given: %s\n",
@@ -463,17 +620,18 @@ int run(const Options& options, Vector<Result>* results) {
         }
         return k_exit_not_quiet;
       }
-      if (options.wait_quiet_s > 0) {
+      // With --gpu-lock the wait is over: it was made above, before the lock.
+      if (options.wait_quiet_s > 0 && !locks) {
         std::fprintf(stderr, "bench: waiting up to %lld s for a quiet machine: %s\n",
                      static_cast<long long>(options.wait_quiet_s), describe(start).c_str());
         const i64 began_ns = time::monotonic_ns();
-        const i64 deadline_ns = began_ns + options.wait_quiet_s * i64{1'000'000'000};
+        const i64 deadline_ns = began_ns + quiet_limit_ns;
         for (;;) {
           // Never sleep past the deadline: --wait-quiet is a bound on the waiting, not a
           // rounding of it up to the next poll.
           const i64 remaining_ns = deadline_ns - time::monotonic_ns();
           if (remaining_ns <= 0) break;
-          const i64 sleep_ns = std::min(remaining_ns, k_poll_interval_s * i64{1'000'000'000});
+          const i64 sleep_ns = std::min(remaining_ns, quiet_poll_ns(options));
           std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_ns));
           start = sample();
           if (is_quiet(start, options.quiet_thresholds)) break;
@@ -612,6 +770,7 @@ int run(const Options& options, Vector<Result>* results) {
     finish = sample();
     worst = worst_of(start, finish);
   }
+  release_lock();  // the last sample is taken: the report is written with the card free
   for (Result& result : ran_results) {
     result.machine_state_known = sampled;
     result.worst_others_cpu_pct = sampled && worst.cpu_valid ? worst.cpu_others_pct : 0.0;
@@ -633,6 +792,9 @@ int run(const Options& options, Vector<Result>* results) {
       header.set("machine_state", std::move(machine));
     } else {
       header.set("machine_state", JsonValue::null());
+    }
+    if (locks) {
+      header.set("lock_turn", lock_turn_json(turn, turn_waits ? options.wait_quiet_s : i64{0}));
     }
     std::string line = write_json(header, JsonWriteOptions{.pretty = false});
     line.push_back('\n');
