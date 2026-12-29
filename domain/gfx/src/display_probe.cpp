@@ -210,12 +210,14 @@ bool display_outputs(Vector<DisplayOutput>& out, std::string* error) {
     if (error != nullptr) *error = "CreateDXGIFactory1 failed: no DXGI to ask about the displays";
     return false;
   }
+  // Each list ends at the first call that did not succeed, DXGI_ERROR_NOT_FOUND or any other: only
+  // a call that succeeded filled the pointer.
   IDXGIAdapter1* adapter = nullptr;
-  for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+  for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
     DXGI_ADAPTER_DESC1 adapter_desc{};
     adapter->GetDesc1(&adapter_desc);
     IDXGIOutput* output = nullptr;
-    for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+    for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
       DisplayOutput entry;
       entry.adapter = narrow(adapter_desc.Description);
       IDXGIOutput6* output6 = nullptr;
