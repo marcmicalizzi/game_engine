@@ -130,14 +130,14 @@ bool read_far_tile(const PlacementMesh& mesh, FarTile& out, std::string* error) 
   }
   for (const JsonValue& e : placements->as_array()) {
     FarTilePlacement p;
-    u64 mesh = 0;
+    u64 member = 0;
     const JsonValue* m = e.find("mesh");
     const JsonValue* mm = e.find("mm");
-    if (m == nullptr || !m->get_u64(mesh) || mesh >= out.meshes.size() || mm == nullptr ||
+    if (m == nullptr || !m->get_u64(member) || member >= out.meshes.size() || mm == nullptr ||
         !mm->is_array() || mm->size() != 3 || !(*mm)[0].get_i64(p.x_mm) ||
         !(*mm)[1].get_i64(p.y_mm) || !(*mm)[2].get_i64(p.z_mm))
       return refuse(error, "a placement is not a mesh and three millimetres");
-    p.mesh = static_cast<u32>(mesh);
+    p.mesh = static_cast<u32>(member);
     f32 turn[4], scale[3];
     if (!read_floats(e.find("rotation"), turn, 4) || !read_floats(e.find("scale"), scale, 3))
       return refuse(error, "a placement has no rotation or scale");
