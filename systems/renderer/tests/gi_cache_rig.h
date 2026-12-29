@@ -282,6 +282,7 @@ struct Rig {
   u32 width = k_width;  // the stand of trees (stage 6) is drawn larger
   u32 height = k_height;
   std::string shader_manifest;  // R224: a measurement module in the drawn one's place
+  ViewLayout layout = ViewLayout::Single;  // R564: a list of hits a view
 
   bool build(const gfx::Device& device, const SceneDesc& desc, bool with_reference,
              gfx::ResolveMode view_mode = gfx::ResolveMode::Shaded) {
@@ -289,6 +290,7 @@ struct Rig {
     settings.shadows = ShadowMode::RayTraced;
     settings.lights = false;
     settings.view_mode = static_cast<u32>(view_mode);
+    settings.views = layout;
     if (!load_scene(desc, data, error)) return false;
     resolve_settings(settings, device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
@@ -303,6 +305,7 @@ struct Rig {
     rd.width = width;
     rd.height = height;
     rd.shader_manifest = shader_manifest;
+    rd.views.layout = resolved.settings.views;
     if (!renderer.create(device, scene, resolved, rd, &error)) return false;
     return !with_reference || reference.create(device, scene, renderer, {}, &error);
   }

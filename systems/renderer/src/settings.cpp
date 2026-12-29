@@ -826,6 +826,13 @@ tunables::Int gi_diagnose{
     "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
     "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
     "default, none (frame-waits-on-the-card.md section 20; read at load)"};
+tunables::Bool gi_hit_read_one{
+    "renderer.gi.hit_read_one", false,
+    "A bounce's hit reads the world-space cache by one probe a level, its cell and face drawn at "
+    "random by the weights the full read blends with, instead of eight cells a face a level: fewer "
+    "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
+    "more of its share to the coarser cells than the full read does; acts under "
+    "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -1007,6 +1014,19 @@ tunables::Bool gi_shell_clip{
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
     "that holds the geometry round the eye (false: they run to the scene's end) (renderer.md, "
     "Indirect light, Stage 8; read at load)"};
+tunables::Bool gi_tile_windows{
+    "renderer.gi.tile_windows", false,
+    "The bounce's sample pass takes the picture's windows in blocks of 4 by 8, a wave a block, "
+    "instead of along a row: the same samples, nearer each other, but for the ones the threads' "
+    "order picks where the young half of the rays runs out or a bucket or a guide's probe is full "
+    "(renderer.md, Indirect light, The windows in blocks; read at load)"};
+tunables::Bool gi_split{
+    "renderer.gi.split", false,
+    "The bounce's sample pass stops at each ray's hit and lists it, and a second pass, a thread a "
+    "hit, lights them, instead of one program that does both: less time where many rays escape and "
+    "more where nearly all hit; acts under renderer.gi.mode=bounce, and is refused above 4193216 "
+    "renderer.gi.rays_per_frame or 65536 renderer.gi.shell_rays (renderer.md, Indirect light, The "
+    "bounce in two passes; read at load)"};
 tunables::Bool gi_shell_first{
     "renderer.gi.shell_first", true,
     "The directions round the eye are the sample pass's first threads, so their long rays run "
@@ -1309,6 +1329,20 @@ const char* sun_alternate_refused(const ResolvedSettings& out, RasterMode raster
   return nullptr;
 }
 
+// R564: why `renderer.gi.split` is refused under `out`, and the bounce drawn in its one pass; null
+// where it stands. A rule of who asks for a young ray that gi_split.slang does not implement is
+// refused here too, by a line of its own: today there is one rule, shared by both forms
+// (gi_update.slang, `gi_young_asks`).
+const char* gi_split_refused(const ResolvedSettings& out) noexcept {
+  if (out.gi_mode != GiMode::Bounce)
+    return "renderer.gi.mode is not bounce, so no hit brings light back";
+  if (out.gi_rays_per_frame > gfx::k_gi_split_max_rays)
+    return "renderer.gi.rays_per_frame is over 4193216, more hits than one dispatch may light";
+  if (out.gi_shell_rays > gfx::k_gi_split_max_shell)
+    return "renderer.gi.shell_rays is over 65536, more than a hit's record can number";
+  return nullptr;
+}
+
 }  // namespace
 
 // What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
@@ -1485,6 +1519,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
+  out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =
@@ -1546,6 +1581,14 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
+  out.gi_tile_windows = gi_tile_windows.get();
+  if (gi_split.get() && out.gi_mode != GiMode::Off) {
+    const char* refused = gi_split_refused(out);
+    out.gi_split = refused == nullptr;
+    if (refused != nullptr) {
+      ENGINE_LOG_WARN(log_renderer, "the bounce not in two passes", log::field("reason", refused));
+    }
+  }
   out.gi_preroll = static_cast<u32>(gi_preroll.get());
   out.gi_cut_m = static_cast<f32>(gi_cut_m.get());
   // More than one view needs the cull pass: every view's draw reads its own run of the visible

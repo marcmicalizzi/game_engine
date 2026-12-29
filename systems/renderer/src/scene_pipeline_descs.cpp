@@ -62,6 +62,14 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
                                 facts.projection);
 }
 
+const char* scene_gi_sample_module(bool terrain, bool split) noexcept {
+  if (split) return terrain ? "gi_split_terrain" : "gi_split";
+  return terrain ? "gi_update_terrain" : "gi_update";
+}
+const char* scene_gi_sample_entry(bool split) noexcept {
+  return split ? "gi_trace_main" : "gi_sample_main";
+}
+
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept {
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
@@ -216,11 +224,17 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
     ScenePipelineDesc sample =
-        compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
+        compute(Slot::gi_sample, scene_gi_sample_module(facts.terrain, resolved.gi_split),
+                scene_gi_sample_entry(resolved.gi_split), sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
     sample.specialization =
-        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_diagnose);
+        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_sample_word());
     out.push_back(sample);
+    if (resolved.gi_split) {  // R564, the hits' light: the same module, facts and block
+      sample.slot = Slot::gi_shade;
+      sample.entry = "gi_shade_main";
+      out.push_back(sample);
+    }
     ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
     fold.bindless_set = true;
     out.push_back(fold);

@@ -24,6 +24,8 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/resolve_classify.slang shaders/resolve_classify_water.slang
                              # R69: the world-space radiance cache's sample and fold passes.
                              shaders/gi_update.slang shaders/gi_update_terrain.slang
+                             # R564: the sample pass as a tracing and a shading program (renderer.gi.split).
+                             shaders/gi_split.slang shaders/gi_split_terrain.slang
                              shaders/path_trace_terrain.slang
                              # R344: the reference path tracer of a scene whose ground water wets.
                              shaders/path_trace_water.slang

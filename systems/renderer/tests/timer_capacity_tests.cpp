@@ -286,6 +286,7 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
   add("motion", 1);
   add("half sun", 2, with.traced);  // the half-rate pass and the sun's own
   add("gi sample", 1, with.traced);
+  add("gi hits", 1, with.traced);
   add("gi fold", 1, with.traced);
   add("resolve classify", 1);
   add("resolve", 1);
@@ -308,12 +309,12 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
 // the renderer's sum (`timer_room`) with them.
 //
 // **The room is three more, and none of it is to spare.** The table's frame is not a renderer's
-// first, and the first one under a sky also makes the sky's load tables, a zone each. That makes 81
-// and 88 a bound: a new scene's first frame has no table to carry, no pair to shift and no mesh to
+// first, and the first one under a sky also makes the sky's load tables, a zone each. That makes 82
+// and 89 a bound: a new scene's first frame has no table to carry, no pair to shift and no mesh to
 // move, so only a new renderer over a scene another has drawn could reach it, and no case flies
 // one. The room is held to that bound exactly, or a sum one to three short would lose nothing here.
-constexpr u32 k_fullest = 78;
-constexpr u32 k_fullest_published = 85;
+constexpr u32 k_fullest = 79;
+constexpr u32 k_fullest_published = 86;
 
 // The two rocks of the gap: the room is filled with the small one, and the large one fits only
 // where two of them were.
@@ -500,6 +501,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     return;
   }
   const ScopedTunable gi("renderer.gi.mode", "bounce");
+  const ScopedTunable split("renderer.gi.split", "true");
   const ScopedTunable sun("renderer.shadow.sun_pass", "true");
   const ScopedTunable half("renderer.resolve.half_rate_centre", "true");
   const ScopedTunable occluded("renderer.lod.occluded_scale", "4");

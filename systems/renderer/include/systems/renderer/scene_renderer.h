@@ -267,6 +267,11 @@ struct GiStats {
   u32 let_go = 0;
   u32 followed = 0;
   u32 guided = 0;
+  // R564 (`gfx::k_gi_stat_hits`): the bounces' hits the second pass lit, every view's; counted only
+  // under `renderer.gi.split` and 0 without it. `1 - hits / rays` is the share of the frame's rays
+  // with no hit to light, the shell's rays from the eye among them. A frame with a pre-roll counts
+  // its last step's hits against every step's rays.
+  u32 hits = 0;
 };
 
 // **The pass list** (T85; renderer.md, "The pass list"): every GPU bucket a frame's record carries,
@@ -698,6 +703,10 @@ struct Stats {
   // fold pairs it recorded before its own because it started cold — the cache's first frame, or
   // one whose eye jumped. 0 on every other frame.
   u32 gi_preroll_steps = 0;
+  // The flags the cache's sample pass was last pushed (`gfx::GiStepPush::flags`, `k_gi_step_*`), so
+  // a case whose two settings must draw one picture can tell that the setting arrived (R561). The
+  // last view's number is in its top byte (`k_gi_step_view_shift`, R564).
+  u32 gi_sample_flags = 0;
   // The vertex path's indexed draw, last frame, both hardware passes and every view: the triangles
   // the cut's clusters hold, which is what it draws (three indices each), and how many of those
   // clusters the index budget had no room for, which the fallback drew instead at one vertex
@@ -1607,6 +1616,7 @@ class SceneRenderer {
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;  // R564, `renderer.gi.split`: the hits the sample pass listed
     gfx::ComputePipeline gi_fold;
     // pair_expand.slang: a streamed world's changed pair-table entries, from its instance table.
     gfx::ComputePipeline pair_expand;
@@ -1878,6 +1888,30 @@ class SceneRenderer {
     }
   };
   void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
+  // R564, `renderer.gi.split` (scene_renderer_gi_split.cpp): where a view's list of hits lies in
+  // the cache's buffer, the lists' headers emptied before a step, the pass that lights a step's
+  // hits, and the frame's counts copied with the hits in their word.
+  struct GiHitsInputs {
+    gfx::RgBuffer cache;
+    u32 views = 0;
+    u32 step = 0;
+    u32 flags = 0;                 // the step's `gfx::GiStepPush` flags but for the view's number
+    bool last = false;             // the frame's own step, which is timed; the pre-roll's are not
+    u64 params[k_max_views] = {};  // each view's resolve block
+    // What the sample pass declares it reads: called while the pass is added, as
+    // `WaterReflectInputs::receiver` is.
+    void (*reads)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& own_reads) noexcept {
+      reads = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &own_reads;
+    }
+  };
+  u64 gi_hit_block_at(u32 view) const noexcept;
+  void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
+  void add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs& in);
+  void copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
@@ -1903,6 +1937,7 @@ class SceneRenderer {
     gfx::ComputePipeline half_sun;
     gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;       // R564, only under `renderer.gi.split`
     gfx::ComputePipeline water_reflect;  // R380, only where the load made its own
     void destroy(const gfx::Device& device) noexcept;
   };

@@ -3272,7 +3272,8 @@ struct FrameGpu @version(7) @additive(2, 3, 4, 6, 7) {
 /// later) and belong to the record that carries them, not to the frame being drawn then.
 /// `cache_frame` is the cache's own frame count after the frame's last step (its samples' stamp;
 /// a pre-roll adds its steps), which the log line names as `counted`. Rays traced; stride pixels
-/// sampled and those whose own cell was young; inserts a full bucket turned away (`dropped`); cells
+/// sampled and those whose own cell was young; inserts a full bucket turned away, and hits past the
+/// split bounce's list, of which there should be none (`dropped`); cells
 /// held after the fold and those of them young; cells the fold freed for a full bucket (`evicted`)
 /// and for their age (`expired`); the eye's shell (directions, hits, near hits, hits on whole cells
 /// that took no bounce); face cells whose fold gave up a long history (`let_go`), those folded at

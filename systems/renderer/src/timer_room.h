@@ -25,6 +25,7 @@
 //   whether the load asked for them or not, since a game may switch them in play (R496). They open
 //   3; the fourth is the third load table's.
 // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
+// - 1, the bounce's hits (R564, `renderer.gi.split`): one zone, every view's dispatch in it.
 // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
 // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
 //
@@ -47,7 +48,7 @@ inline constexpr u32 k_sky_load_table_zones = 3;
 
 // The zones a frame of `views` views has room for; `published` is `renderer.frame.zones`.
 constexpr u32 timer_room(u32 views, bool published) noexcept {
-  return 72 + 16 * (views - 1) + 4 + 1 + k_max_frame_steps +
+  return 72 + 16 * (views - 1) + 4 + 1 + 1 + k_max_frame_steps +
          (published ? gfx::k_resolve_classes * views : 0u);
 }
 

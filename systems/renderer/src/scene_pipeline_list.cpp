@@ -10,6 +10,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/texture_hit_floor.h>
@@ -219,7 +220,9 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
-    add(out, gi, "gi_sample_main");
+    const char* sample = scene_gi_sample_module(facts.terrain, resolved.gi_split);
+    add(out, sample, scene_gi_sample_entry(resolved.gi_split));
+    if (resolved.gi_split) add(out, sample, "gi_shade_main");
     add(out, gi, "gi_fold_main");
   }
   // The rasterizers. The vertex path's indexed draw has its own module, a fallback whose fragment

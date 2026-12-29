@@ -1183,6 +1183,74 @@ TEST_CASE("gi cache key: the shell's word holds the reach in whole metres and th
   CHECK(gi_shell_base(0u) == 0u);
 }
 
+// R561: every window is taken by exactly one thread, whatever the size and the stride, and a wave's
+// 32 windows are 4 by 8 of the picture where the row is a whole number of them.
+TEST_CASE("gi cache key: the windows in blocks are the windows, each once") {
+  const struct {
+    u32 width, height;
+  } sizes[] = {{1920, 1080}, {960, 540}, {853, 479}, {128, 96}, {33, 17}, {7, 5}, {1, 1}};
+  for (const auto& size : sizes) {
+    for (const u32 stride : {1u, 2u, 3u, 5u, 8u, 64u}) {
+      const u32 windows = (size.width * size.height + stride - 1u) / stride;
+      std::vector<u8> taken(windows, 0);
+      u32 bad = 0;
+      for (u32 t = 0; t < windows; ++t) {
+        const u32 w = gi_window_tiled(t, size.width, size.height, stride);
+        if (w >= windows || taken[w] != 0) {
+          ++bad;
+        } else {
+          taken[w] = 1;
+        }
+      }
+      CHECK(bad == 0u);
+      // The dispatch's spare threads, up to a workgroup, stay past the last window.
+      for (u32 t = windows; t < windows + k_gi_workgroup; ++t) {
+        CHECK(gi_window_tiled(t, size.width, size.height, stride) >= windows);
+      }
+    }
+  }
+  const u32 pitch = 1920u / 3u;
+  for (u32 lane = 0; lane < 32u; ++lane) {
+    const u32 w = gi_window_tiled(32u * 5u + lane, 1920u, 1080u, 3u);
+    CHECK(w / pitch == lane / 4u);
+    CHECK(w % pitch == 5u * 4u + lane % 4u);
+  }
+}
+
+// R564: the split's list (gi_cache.h, "The bounce in two passes"). One view's block holds the most
+// hits that view can append in a step were every ray of it to hit. With young rays a half of the
+// budget strides over the views and the other half is the young pixels' and the shell's, a hit a
+// direction at most; without them the stride takes the budget less the shell's cost.
+TEST_CASE("gi cache key: the split's list holds every hit a step can append") {
+  const struct {
+    u32 width, height;
+  } sizes[] = {{1, 1}, {7, 3}, {640, 360}, {1920, 1080}, {3840, 2160}};
+  for (const auto& size : sizes) {
+    for (const u32 views : {1u, 2u, 4u}) {
+      for (const u32 rays : {1u, 2u, 3u, 1000u, 65537u, 2000000u, k_gi_split_max_rays}) {
+        for (const u32 wanted : {0u, 1u, 512u, 100000u}) {
+          const u64 pixels = u64{size.width} * size.height;
+          const u64 half = rays - rays / 2;
+          const u64 shell = std::min<u64>(wanted, half / 2 / (gi_shell_ray_cost(1) * views));
+          const u64 cost = gi_shell_ray_cost(static_cast<u32>(shell)) * views;
+          const u32 trickle = gi_trickle_stride(pixels * views, rays);
+          const u32 whole = gi_stride(pixels * views, rays - cost);
+          const u64 with_young = (pixels + trickle - 1) / trickle + (half - cost) + shell;
+          const u64 without = (pixels + whole - 1) / whole + shell;
+          CHECK(with_young <= gi_hit_capacity(rays));
+          CHECK(without <= gi_hit_capacity(rays));
+        }
+      }
+    }
+  }
+  CHECK(gi_hit_block_bytes(1000u) == 64u + 2024u * 80u);
+  // At the most rays the split takes, a full list is dispatched in the groups every device allows,
+  // and one ray more would not be.
+  const u32 full = gi_hit_capacity(k_gi_split_max_rays);
+  CHECK((full + k_gi_workgroup - 1u) / k_gi_workgroup == 65535u);
+  CHECK((full + 1u + k_gi_workgroup - 1u) / k_gi_workgroup == 65536u);
+}
+
 // R171's fifth leg: the guide (gi_cache.h, "the guide"; the shader's gi_guide.slang).
 TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles") {
   CHECK(k_gi_guide_bytes == 800u);

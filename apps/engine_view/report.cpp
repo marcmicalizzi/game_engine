@@ -123,6 +123,8 @@ JsonValue report_json(const RunReport& report) {
   machine.set("trace_field_out", report.trace_field_out);    // R321
   machine.set("trace_raster_drawn_only", report.trace_raster_drawn_only);  // R226
   machine.set("gi_diagnose", report.gi_diagnose);                          // R431
+  machine.set("gi_hit_read_one", report.gi_hit_read_one);                  // R562
+  machine.set("gi_split", report.gi_split);                                // R564
   machine.set("device", report.have_device);
   machine.set("os", os_version());
   machine.set("cpu", std::string(platform::cpu_features().brand));

@@ -3765,7 +3765,8 @@ reading each view's own `ResolveParams`):
   the frame's touched cells would trace from whichever pixel won each cell's slot in the list — the
   order threads reach an atomic — and the picture would depend on it; integer sums of every sampled
   pixel's ray are the same in any order, and `gi cache: a scene moved by whole cells draws the same
-  bytes with the cache on` holds the result to the byte.
+  bytes with the cache on` holds the result to the byte. Under `renderer.gi.split` its hits are lit
+  by a pass behind it, **`gi hits`**, whose zone is counted in the same `gi_trace`.
 - **`gi fold`** (`gpu_ms.gi_fold`): a thread a cell folds the frame's sums into the mean with an
   exponential average whose rate is the frame's samples over the history's (`n / min(N + n, 256)`),
   so a new cell takes its first frame whole and an old one moves a frame's share; a cell nothing
@@ -4145,7 +4146,9 @@ bounce's hits have read cells that already held thirty-one rounds of the bounce 
 rounds still arriving). The first frame is then inside the same bound as any other (`gi cache:
 the pre-roll runs on the first frame and on a cut, and neither shows a fill`). The fold counts
 only on the frame's last step and the young claims are a step's, so a frame's counts are the
-frame's; `Stats::gi_preroll_steps` says which frames pre-rolled. A turn is not a cut and never
+frame's; `Stats::gi_preroll_steps` says which frames pre-rolled, and `Stats::gi_sample_flags` is
+the step word last pushed to the sample pass (`k_gi_step_*`, the view's number in its top byte),
+written on the CPU as the pass is recorded, for a test to read. A turn is not a cut and never
 pre-rolls.
 **The bounce off the ground** takes the ground's own material: the cache's passes have a terrain
 module (`gi_update_terrain.slang`, picked as the resolve picks its own) in which a hit on a
@@ -4362,6 +4365,58 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   **They are the pass's first threads now** (`gfx::k_gi_shell_first`, `gi_shell_base`,
   `renderer.gi.shell_first`): the same directions, the same rays, the same cells, run beside
   the windows' 620,000 samples. Nothing a picture can show changes.
+  **The windows in blocks** (R561, `renderer.gi.tile_windows`, off; `gfx::gi_window_tiled`): a
+  window is `stride` pixels of one row, so a wave's 32 threads, in order, sample a strip one pixel
+  high. Under the setting a wave takes 4 windows by 8 rows, whose surfaces and cells lie nearer
+  each other. All a sample is drawn from is its window's number, so the samples are the same ones
+  while no race the threads' order decides is run. Three are (R500): who gets the last of the
+  young half (`renderer.gi.young_rays`, on by default), which keys a full bucket keeps, and which
+  a full probe of the guide's four slots does (`renderer.gi.guide`). Two runs of one order differ
+  there by chance; this setting changes the order itself, so its winners shift the same way every
+  frame. With the young half off and a cache so large that none is full, both orders draw the same
+  bytes: the device case (`gi cache: the windows in blocks draw the same bytes, frame by frame`)
+  and flights at 3840x2160 on an RTX 5090 on 2026-12-28 say so. **Equal bytes are shown with the
+  young half off alone; at the defaults the setting is a change of picture**: one frame there was
+  one picture in three flights without it and another in the three with it. It took about 0.04 ms
+  off `gi sample`, an upper bound from a loaded machine; [the flights and the
+  times](../experiments/bounce-two-passes-2026-12-28.md#the-windows-in-blocks-at-3840x2160). The
+  shader's order is held to the header's as text.
+  **The bounce in two passes** (R564, `renderer.gi.split`, off; `gi_split.slang`): `gi sample` stops
+  at a ray's hit and appends it to a list behind the guides, and `gi hits`, dispatched indirectly,
+  lights them a thread a hit, so a lane whose ray escaped does not wait for one that is shading. **It
+  pays where rays escape and is a loss in a closed room**: an earlier trial form, not this tree, took
+  6.57 to 3.75 ms where 62 % of the rays escape and 3.88 to 4.20, dearer, where 8 % do (2026-12-28,
+  an RTX 4070 Laptop GPU at 1920x1080). As it stands here it has been timed on no card. Who asks for
+  a young ray, who is given one, which window a thread takes and how a hit is lit are one function
+  each for both forms, and the record rounds nothing (`gfx::GiHitRecord`, 80 bytes), so by the
+  arithmetic of the source the picture is the one-pass form's to the byte **while none of
+  R500's three races is run**: with the young half off, the guide off, a cache of 1,024 MiB and
+  `dropped` read at 0. With the young half on it holds while that half cannot run out: at the default
+  budget it cannot at 1920x1080 (691,200 windows, 868,928 places) and can at 3840x2160 (921,600), where
+  `renderer.gi.shell_rays=0` makes room. **That is an argument and not yet a fact**: the two programs
+  are compiled apart, and nothing holds the driver to the same floating-point contraction in both. The
+  device case (`gi cache: the bounce in two passes draws the same bytes, frame by frame`) is what
+  settles it, and it has not run. **What it costs in memory**:
+  the list holds every ray a step may trace, 152.7 MiB a view at the default
+  `renderer.gi.rays_per_frame` whatever the resolution, because the cache's buffer outlives a resize,
+  so about 458 MiB for three views, a good part of an 8 GB card; it is made at the load, whose `gi
+  cache made` line gives its bytes, and with the split off nothing is made. **It is refused**, with
+  the reason logged and the bounce drawn in one pass, above 4,193,216 rays a frame (one indirect
+  dispatch lights the list, and 65,535 groups is all a device need allow), above 65,536 directions
+  round the eye (a record's room for one's number), and in a mode whose hits bring no light. **The
+  share that escaped** is `1 - hits / rays` of `renderer.gi.log`'s line (`GiStats::hits`, 0 with the
+  split off): the hits lit, in the ninth word of the counts' copy, which the fold leaves 0. The rays
+  from the eye are in `rays` and have no hit to light; the frame records do not carry it.
+  **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one`): the
+  face and the corner are drawn by the weights the full read blends with, up to three times where the
+  corner has no cell, then the point's own. **It is a cheaper read and a biased one**, a look to be
+  judged against its cost. Two cells of equal weight and light 1, one whole and one with a tenth of
+  the samples that read it whole, under a whole coarser cell of light 4: the full read weighs the
+  thin cell by its samples and answers 1.25 (1.05 with `renderer.gi.reveal`, the default); the one
+  probe meets it half the time, sends nine tenths of that up, and answers 2.35 on average. A cell
+  with no sample folded is no cell to it (`gi_find_folded`), as to the full read: whether one made
+  in this step stands when a hit asks is the threads' order. The three settings' times, one at a
+  time and together: [the bounce in two passes](../experiments/bounce-two-passes-2026-12-28.md).
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**
@@ -6914,7 +6969,7 @@ Document-backed `render.load` forwards the same pre-load `terrain_tiles` hint as
 
 And with no device: **a rebuild of changes draws what a whole build draws** (`terrain_tiles_tests.cpp`) — a camera flies a curve across 30 tiles in steps of a third of a tile, handing the set the first-fill rule's tiles as changes, and after each of the 90 rebuilds every tile a set built afresh round the same camera has is drawn at the same level with the same key, no other tile is, nothing is withheld, every chunk the rebuild says it added has no slot yet, and no rebuild builds more than 37 tiles, under half the set. And end to end (`apps/engine_view/tests/walk_view_tests.cpp`): **a flight started high over the tiles has them where it starts** — a session started in flight 1.5 km off the erg's window and 350 m up, replayed offscreen, draws from its first frame the tiles the world holds round it, with no rebuild; with the first layout built round the orbit camera, as it was until 2026-10-03, it rebuilt all 52.
 
-**The timer says when it is full** (T448, 2026-12-23). `gfx::GpuTimer` has room for a fixed number of zones a frame, a sum in `src/timer_room.h`; a zone past it is timed by nobody, so `gpu_ms` and the pass's bucket are short by it and its time stands in `untimed_ms`, unless nested in another. Each record's `gpu_frame` carries `timer_zones`, the zones the frame opened, and `timer_zones_lost`, those past the room (not `zones_ns.dropped`: zones timed that did not fit the record). The summary's and the report's `timer` carry `capacity` and the most of each since the renderer was made. **A row that adds a timed pass adds to the capacity in the same commit**; `timer_capacity_tests.cpp` draws the fullest frame of one view, stands in for what its scene cannot make, and requires none lost and the count exact: 85 of 88, 78 of 81 with `renderer.frame.zones` off (R547; seen on an RTX 5090, 2026-12-28, and red with the sum's first term at 67 for 72: 83 and 76 of room, 2 lost). **The 3 left are not to spare**: a renderer's first frame under a sky also makes the sky's load tables, the transmittance, the multiscatter and the glow's transfer, a zone each. That bound, 88 and 81, is by reading and no case flies it; the case with no device holds the sum to it exactly, since the fullest frame alone is green with a sum one to three short.
+**The timer says when it is full** (T448, 2026-12-23). `gfx::GpuTimer` has room for a fixed number of zones a frame, a sum in `src/timer_room.h`; a zone past it is timed by nobody, so `gpu_ms` and the pass's bucket are short by it and its time stands in `untimed_ms`, unless nested in another. Each record's `gpu_frame` carries `timer_zones`, the zones the frame opened, and `timer_zones_lost`, those past the room (not `zones_ns.dropped`: zones timed that did not fit the record). The summary's and the report's `timer` carry `capacity` and the most of each since the renderer was made. **A row that adds a timed pass adds to the capacity in the same commit**; `timer_capacity_tests.cpp` draws the fullest frame of one view, stands in for what its scene cannot make, and requires none lost and the count exact: 86 of 89, 79 of 82 with `renderer.frame.zones` off, one of them the split bounce's `gi hits` (R564). Before that zone it was 85 of 88 and 78 of 81 (R547; seen on an RTX 5090, 2026-12-28, and red with the sum's first term at 67 for 72: 83 and 76 of room, 2 lost). **The 3 left are not to spare**: a renderer's first frame under a sky also makes the sky's load tables, the transmittance, the multiscatter and the glow's transfer, a zone each. That bound, 89 and 82, is by reading and no case flies it; the case with no device holds the sum to it exactly, since the fullest frame alone is green with a sum one to three short.
 
 ### What a frame writes for the card and copies back
 

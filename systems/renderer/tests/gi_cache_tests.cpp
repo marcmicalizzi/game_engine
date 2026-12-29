@@ -478,6 +478,235 @@ TEST_CASE("gi cache: every place of the motion pass draws the same bytes, frame 
   CHECK(changed > 0);
 }
 
+// R561 (renderer.md, "Indirect light", "The windows in blocks"): `renderer.gi.tile_windows` changes
+// which thread takes which window and nothing a sample is drawn from, so with the races the
+// threads' order decides kept out — the young half off, and a cache large enough that no bucket
+// and no guide's probe fills — every frame of a moving camera is the same bytes in either order. A
+// shader's order that skipped a window or took one twice would show here as a frame apart. The
+// size and the budget make a row that is no whole number of windows, and a picture that is no
+// whole number of blocks across or down, so the leaned row and both remainders are flown.
+// Three flights, the order off, on and off again: the two with it off tell whether the fixture
+// itself is one picture. Equal pictures would also come of a flag that never arrived, so the
+// word each flight pushed is checked beside them; to see that red, take the setting out of
+// `gi_sample_step_flags`.
+TEST_CASE("gi cache: the windows in blocks draw the same bytes, frame by frame") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  constexpr u32 k_wide = 149;
+  constexpr u32 k_high = 128;
+  constexpr u32 k_rays = 3000;
+  constexpr u32 k_shell_rays = 256;
+  constexpr u32 k_stride =
+      gfx::gi_stride(u64{k_wide} * k_high, k_rays - gfx::gi_shell_ray_cost(k_shell_rays));
+  constexpr u32 k_pitch = (k_wide + k_stride / 2) / k_stride;
+  constexpr u32 k_windows = (k_wide * k_high + k_stride - 1) / k_stride;
+  static_assert(k_stride > 1 && k_wide % k_stride != 0);  // the row leans
+  static_assert(k_pitch > 4 && k_pitch % 4 != 0);         // blocks and columns left over
+  static_assert(k_windows / k_pitch > 8 && k_windows / k_pitch % 8 != 0);  // and rows
+  const test::TempDir tmp("engine_gi_tile_windows");
+  const Fixture fixture = field_fixture(tmp.native(), WorldPos{});
+  const std::string rays_text = std::to_string(k_rays);
+  const std::string shell_text = std::to_string(k_shell_rays);
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable young("renderer.gi.young_rays", "false");
+  const ScopedTunable cache("renderer.gi.cache_mib", "1024");
+  const ScopedTunable guide("renderer.gi.guide", "true");
+  const ScopedTunable memory("renderer.gi.memory", "true");
+  const ScopedTunable rays("renderer.gi.rays_per_frame", rays_text.c_str());
+  const ScopedTunable shell_rays("renderer.gi.shell_rays", shell_text.c_str());
+  constexpr u32 k_frames = 12;
+  constexpr u32 k_flights = 3;
+  std::vector<CapturedFrame> shots[k_flights];
+  std::vector<GiStats> counts[k_flights];
+  u32 preroll = 0;
+  for (u32 m = 0; m < k_flights; ++m) {
+    const ScopedTunable tiles("renderer.gi.tile_windows", m == 1 ? "true" : "false");
+    Rig rig;
+    rig.width = k_wide;
+    rig.height = k_high;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+    REQUIRE_FALSE(rig.resolved.gi_young_rays);
+    CHECK(rig.resolved.gi_tile_windows == (m == 1));
+    preroll = rig.resolved.gi_preroll;
+    FrameDesc frame;
+    for (u32 i = 0; i < k_frames; ++i) {
+      frame.frame_index = i;
+      frame.camera = fixture.camera;
+      const DVec3 step{0.03 * static_cast<f64>(i), 0.0, 0.0};  // new cells every frame
+      frame.camera.position = frame.camera.position + step;
+      frame.camera.target = frame.camera.target + step;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, shot, &rig.error), rig.error);
+      shots[m].push_back(std::move(shot));
+      counts[m].push_back(rig.renderer.stats().gi);
+      CHECK((rig.renderer.stats().gi_sample_flags & gfx::k_gi_step_tiles) ==
+            (m == 1 ? gfx::k_gi_step_tiles : 0u));
+    }
+  }
+  const char* names[k_flights] = {"off", "on", "off again"};
+  u64 changed = 0;  // the fixture's premise: the frames are not one picture
+  u32 sampled = 0;  // and the pass took samples, whose counts are a frame late
+  for (u32 i = 0; i < k_frames; ++i) {
+    if (i > 0) changed += bytes_apart(shots[0][i - 1], shots[0][i]);
+    sampled = std::max(sampled, counts[0][i].samples);
+    CHECK(counts[0][i].dropped == 0u);
+    for (u32 m = 1; m < k_flights; ++m) {
+      INFO("frame " << i << ", the order " << std::string(names[m]) << " against off");
+      const u64 apart = bytes_apart(shots[0][i], shots[m][i]);
+      CHECK(apart == 0);
+      CHECK(counts[m][i].dropped == 0u);
+      CHECK(counts[m][i].samples == counts[0][i].samples);
+      CHECK(counts[m][i].rays == counts[0][i].rays);
+      CHECK(counts[m][i].cells == counts[0][i].cells);
+    }
+  }
+  // A step takes at most one sample a window; the first frame's count holds its pre-roll's too.
+  MESSAGE("a stride of " << k_stride << " over " << k_wide << " by " << k_high << ": " << k_windows
+                         << " windows a step; at most " << sampled
+                         << " samples in a frame's count, where the first frame's holds " << preroll
+                         << " pre-roll steps besides its own; " << changed
+                         << " colour steps between frames, summed over the run");
+  CHECK(changed > 0);
+  CHECK(sampled > 0u);
+}
+
+// R564 (renderer.md, "Indirect light", "The bounce in two passes"): `renderer.gi.split` lights the
+// hits in a pass of their own, from a record that rounds nothing, so with the races the threads'
+// order decides kept out every frame of a moving camera is the same bytes in one pass or two, as
+// far as the driver compiles the two programs to the same arithmetic, which is what this settles.
+// Kept out how: a cache large enough that no bucket fills (`dropped` is checked at 0), and the
+// young half either off or given a budget every window fits. A full probe of the guide's is counted
+// nowhere; the setting with the guide on has at this cache a table far wider than the field's
+// coarse cells, as the windows' case above has. The last setting is three views, each a list of its
+// own behind the one before (no layout has two). Three flights a setting, one pass, two and one
+// again: the two with it off tell whether the fixture itself is one picture, and the hits counted
+// in the second alone that the setting arrived.
+// To see it red, make `r.base` 1.0 in gi_split.slang's `gi_hit_load`: every hit's sum is another.
+// Not every field reddens it: the origin only turns the hit's plane towards the ray, the pixel
+// seeds rays the field's hits may not ask for, and a slot the bucket refused is read by nobody.
+// And not every field may be left out: without `guide` a hit would add its light to whatever the
+// unwritten word names.
+TEST_CASE("gi cache: the bounce in two passes draws the same bytes, frame by frame") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  constexpr u32 k_wide = 149;
+  constexpr u32 k_high = 128;
+  constexpr u32 k_pixels = k_wide * k_high;
+  constexpr u32 k_young_rays = 3170;
+  constexpr u32 k_young_shell = 48;
+  // The young half has a place for every window, so none waits on which wave asked first.
+  constexpr u32 k_young_stride = gfx::gi_trickle_stride(u64{k_pixels}, k_young_rays);
+  static_assert(k_young_stride >= 2);  // a window has its second pixel
+  static_assert((k_pixels + k_young_stride - 1) / k_young_stride <=
+                k_young_rays - k_young_rays / 2 - gfx::gi_shell_ray_cost(k_young_shell));
+  constexpr u32 k_three_wide = 192;  // three views of 64 by 96
+  constexpr u32 k_three_high = 96;
+  const struct {
+    const char* name;
+    const char* young;
+    const char* one_probe;
+    bool guide;  // and its memory, as the windows' case flies it
+    u32 rays;
+    u32 shell;
+    u32 wide;
+    u32 high;
+    ViewLayout layout;
+  } settings[] = {
+      {"no young rays", "false", "false", false, 3000, 256, k_wide, k_high, ViewLayout::Single},
+      {"no young rays, one probe a hit", "false", "true", false, 3000, 256, k_wide, k_high,
+       ViewLayout::Single},
+      {"a young place for every window", "true", "false", false, k_young_rays, k_young_shell,
+       k_wide, k_high, ViewLayout::Single},
+      {"no young rays, the guide on", "false", "false", true, 3000, 256, k_wide, k_high,
+       ViewLayout::Single},
+      {"no young rays, three views", "false", "false", false, 3000, 48, k_three_wide, k_three_high,
+       ViewLayout::Surround3}};
+  const test::TempDir tmp("engine_gi_split");
+  const Fixture fixture = field_fixture(tmp.native(), WorldPos{});
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable cache("renderer.gi.cache_mib", "1024");
+  constexpr u32 k_frames = 12;
+  constexpr u32 k_flights = 3;
+  for (const auto& setting : settings) {
+    INFO(std::string(setting.name));
+    const u32 view_count = setting.layout == ViewLayout::Surround3 ? 3u : 1u;
+    const std::string rays_text = std::to_string(setting.rays);
+    const std::string shell_text = std::to_string(setting.shell);
+    const ScopedTunable guide("renderer.gi.guide", setting.guide ? "true" : "false");
+    const ScopedTunable memory("renderer.gi.memory", setting.guide ? "true" : "false");
+    const ScopedTunable young("renderer.gi.young_rays", setting.young);
+    const ScopedTunable one_probe("renderer.gi.hit_read_one", setting.one_probe);
+    const ScopedTunable rays("renderer.gi.rays_per_frame", rays_text.c_str());
+    const ScopedTunable shell_rays("renderer.gi.shell_rays", shell_text.c_str());
+    std::vector<CapturedFrame> shots[k_flights];
+    std::vector<GiStats> counts[k_flights];
+    for (u32 m = 0; m < k_flights; ++m) {
+      const ScopedTunable split("renderer.gi.split", m == 1 ? "true" : "false");
+      Rig rig;
+      rig.width = setting.wide;
+      rig.height = setting.high;
+      rig.layout = setting.layout;
+      REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+      REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+      CHECK(rig.resolved.gi_split == (m == 1));
+      CHECK(rig.resolved.gi_guide == setting.guide);
+      FrameDesc frame;
+      for (u32 i = 0; i < k_frames; ++i) {
+        frame.frame_index = i;
+        frame.camera = fixture.camera;
+        const DVec3 step{0.03 * static_cast<f64>(i), 0.0, 0.0};  // new cells every frame
+        frame.camera.position = frame.camera.position + step;
+        frame.camera.target = frame.camera.target + step;
+        CapturedFrame shot;
+        REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, shot, &rig.error),
+                        rig.error);
+        shots[m].push_back(std::move(shot));
+        counts[m].push_back(rig.renderer.stats().gi);
+        REQUIRE(rig.renderer.stats().view_count == view_count);
+        // The last view's number, in the word its dispatch pushed.
+        CHECK((rig.renderer.stats().gi_sample_flags >> gfx::k_gi_step_view_shift) ==
+              view_count - 1u);
+      }
+    }
+    const char* names[k_flights] = {"one pass", "two passes", "one pass again"};
+    u64 changed = 0;  // the fixture's premise: the frames are not one picture
+    u32 lit = 0;      // and the second pass had hits to light, whose counts are a frame late
+    u32 guided = 0;   // and samples were drawn from a trained guide, where there is one
+    for (u32 i = 0; i < k_frames; ++i) {
+      if (i > 0) changed += bytes_apart(shots[0][i - 1], shots[0][i]);
+      lit = std::max(lit, counts[1][i].hits);
+      guided = std::max(guided, counts[1][i].guided);
+      CHECK(counts[1][i].hits <= counts[1][i].rays);
+      for (u32 m = 0; m < k_flights; ++m) {
+        INFO("frame " << i << ", " << std::string(names[m]));
+        CHECK(counts[m][i].dropped == 0u);
+        if (m != 1) CHECK(counts[m][i].hits == 0u);
+        const u64 apart = bytes_apart(shots[0][i], shots[m][i]);
+        CHECK(apart == 0);
+        CHECK(counts[m][i].samples == counts[0][i].samples);
+        CHECK(counts[m][i].rays == counts[0][i].rays);
+        CHECK(counts[m][i].cells == counts[0][i].cells);
+        CHECK(counts[m][i].guided == counts[0][i].guided);
+      }
+    }
+    // A step's list begins empty, so the hits are the last step's of a frame, over its views.
+    MESSAGE(std::string(setting.name)
+            << ": at most " << lit << " hits lit by a frame's last step, at most " << guided
+            << " samples guided a frame, " << changed
+            << " colour steps between frames, summed over the run");
+    CHECK(changed > 0);
+    CHECK(lit > 0u);
+    CHECK((guided > 0u) == setting.guide);
+  }
+}
+
 // R431 (`renderer.gi.diagnose`; frame-waits-on-the-card.md §20). A term taken out of the sample
 // pass must leave the ray, or the rung times nothing: a program whose result does not depend on
 // its ray need not trace it. The record's count of rays cannot see that, since it counts threads

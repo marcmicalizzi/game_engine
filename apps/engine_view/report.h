@@ -91,6 +91,11 @@ struct RunReport {
   // R431: the terms out of the bounce's sample pass (`renderer.gi.diagnose`, as resolved); not 0, a
   // wrong picture by design.
   u32 gi_diagnose = 0;
+  // R562 and R564: a hit's light read through one probe a level, a look of its own
+  // (`renderer.gi.hit_read_one`), and the hits lit in a second pass (`renderer.gi.split`), both as
+  // resolved: a split that was refused reads false.
+  bool gi_hit_read_one = false;
+  bool gi_split = false;
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

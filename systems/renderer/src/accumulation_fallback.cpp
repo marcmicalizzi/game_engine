@@ -100,6 +100,8 @@ bool SceneRenderer::accumulation_fits(const ResolvedSettings& wanted, bool scree
   if (pipelines_.gi_sample.pipeline.valid() && !gi_cache_.buffer.valid()) {
     reserve += gfx::gi_buffer_bytes(gfx::gi_cell_count(wanted.gi_cache_bytes), wanted.gi_guide) +
                wanted.gi_cache_pad_bytes;
+    if (wanted.gi_split)
+      reserve += gfx::gi_hit_block_bytes(wanted.gi_rays_per_frame) * view_count();
   }
   gfx::MemoryBudget budget;
   const AccumulationBudgetSource& source = desc_.accumulation_budget;

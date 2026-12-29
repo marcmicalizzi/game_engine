@@ -13,6 +13,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -512,6 +513,14 @@ struct ResolvedSettings {
   // measurement and a wrong picture by design. 0 with the cache off. A swap that moves it makes
   // the renderer again, as every field here does.
   u32 gi_diagnose = 0;
+  // `renderer.gi.hit_read_one` (R562): a bounce's hit reads the cache by one probe a level, drawn
+  // at random, in place of the eight cells round it: cheaper, and biased. False, the default,
+  // leaves the pipeline as it was.
+  bool gi_hit_read_one = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the two above.
+  u32 gi_sample_word() const noexcept {
+    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
+  }
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,
@@ -582,8 +591,12 @@ struct ResolvedSettings {
   bool gi_shell_first = false;  // `renderer.gi.shell_first`: the directions are the first threads
   u32 gi_preroll = 0;           // `renderer.gi.preroll`: steps before a cold frame's own (stage 5)
   f32 gi_cut_m = 0.0f;          // `renderer.gi.cut_m`: an eye that moved this far starts cold
-  bool occlusion = false;       // two-pass occlusion culling runs
-  bool rt_chain = false;        // the frame builds acceleration structures from its visible list
+  // `renderer.gi.tile_windows` (R561): a wave of the sample pass takes a block of windows.
+  bool gi_tile_windows = false;
+  // `renderer.gi.split` (R564): the sample pass traces and lists its hits, a second lights them.
+  bool gi_split = false;
+  bool occlusion = false;  // two-pass occlusion culling runs
+  bool rt_chain = false;   // the frame builds acceleration structures from its visible list
   // The cull pass keeps what its cone test rejects as shadow casters, in the visible list's run
   // `gfx::k_caster_run`, and the chain builds them beside the drawn clusters. True when shadows
   // are traced, the cone test is on, and the records are build records rather than template
