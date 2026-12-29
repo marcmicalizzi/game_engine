@@ -9,6 +9,7 @@
 // engine-lint: allow-exceptions test harness
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <core/platform/cpu_baseline.h>
+#include <core/platform/crash.h>
 #include <core/platform/process.h>
 
 #include <doctest/doctest.h>
@@ -260,6 +261,49 @@ void note_assert(bool failed, doctest::assertType::Enum at, const char* file, in
   end_as_the_give_up();
 }
 
+// **A case that dies of a fault says where** (roadmap T526; docs/subsystems/platform.md, "What a
+// dying test prints"). For the length of each case doctest stands its own fault handlers over the
+// engine's: its report names the signal and the case, on stdout, and no address, module or thread.
+// So the engine's line goes in front of doctest's handlers, with the case named beside it on
+// stderr, and doctest then reports and ends the process as it always has.
+//
+// The case's name, file and line are kept as text of our own, because a fault's handler reads them
+// and may ask nothing of doctest. Two buffers, so the one a handler may be reading is not the one
+// being written.
+class FaultNote {
+ public:
+  void set(const char* name, const char* file, unsigned line) noexcept {
+    char* text = text_[next_];
+    next_ ^= 1;
+    (void)std::snprintf(text, k_size, "engine-test: the case that was running: \"%s\" at %s:%u",
+                        name, file, line);
+    engine::platform::set_fault_note(text);
+  }
+  void clear() noexcept { engine::platform::set_fault_note(nullptr); }
+
+ private:
+  static constexpr size_t k_size = 1024;
+  char text_[2][k_size] = {};
+  unsigned next_ = 0;
+};
+FaultNote g_fault_note;
+doctest::detail::funcType g_body = nullptr;  // the case in progress, as it was registered
+
+// What doctest calls in the place of a case's body, once a pass of it. doctest installs its
+// handlers right before that call and tells nobody, so there is no earlier place to be after them;
+// it takes them out, and the engine's line with them, when the pass has ended.
+void run_the_body() {
+  (void)engine::platform::report_faults_before_others();
+  g_body();
+}
+
+// The registered case that a listener is handed for `test_case_start`: doctest passes the object
+// it is about to run, which it holds as const and which is not.
+doctest::detail::TestCase& registered(const doctest::TestCaseData& data) {
+  return const_cast<doctest::detail::TestCase&>(
+      static_cast<const doctest::detail::TestCase&>(data));
+}
+
 class RunListener : public doctest::IReporter {
  public:
   explicit RunListener(const doctest::ContextOptions&) {}
@@ -276,9 +320,16 @@ class RunListener : public doctest::IReporter {
     g_run.failures_left.store(either ? k_decided_at_its_end : data.m_expected_failures);
     g_run.current_failed.store(false);
     g_run.current.store(data.m_name);
+    g_fault_note.set(data.m_name, data.m_file.c_str(), data.m_line);
+    running_ = &registered(data);
+    g_body = running_->m_test;
+    running_->m_test = &run_the_body;
   }
   void test_case_reenter(const doctest::TestCaseData&) override { no_exception_in_flight(); }
   void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+    if (running_ != nullptr) running_->m_test = g_body;
+    running_ = nullptr;
+    g_fault_note.clear();
     if (!stats.testCaseSuccess) {
       note_failure();
       g_run.cases_failed.fetch_add(1);
@@ -320,6 +371,9 @@ class RunListener : public doctest::IReporter {
     note_assert(true, data.m_severity, data.m_file, data.m_line, data.m_string.c_str(), "");
   }
   void test_case_skipped(const doctest::TestCaseData&) override {}
+
+ private:
+  doctest::detail::TestCase* running_ = nullptr;
 };
 
 // The exit code of a run that ends here because a wait for the GPU lock ran out, and one line that

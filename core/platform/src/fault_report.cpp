@@ -23,6 +23,10 @@
 // made when it was registered, woken by an event (`SetEvent`) or a semaphore (`sem_post`, which a
 // signal handler may call), while the faulting thread waits on a clock for it to finish or for its
 // deadline. The hook itself may do what it likes; nothing here depends on it returning.
+//
+// **In front of another's handlers** (T526). A test's framework installs its own for the length of
+// each case, over these; `report_faults_before_others` puts a second set over those, which writes
+// the line and hands the fault on. The first set still ends whatever reaches it.
 #include "fault_report.h"
 
 #include <core/base/assert_failure.h>
@@ -152,6 +156,32 @@ std::atomic<u32> g_hook_state{0};
 char g_crash_path[1024];
 std::atomic<bool> g_have_crash_path{false};
 Text<256> g_second;  // the one line a second fault inside the hook writes
+
+// ---- a fault handed on, and the program's own line (crash.h, T526) ----
+std::atomic<const char*> g_note{nullptr};
+Text<1536> g_note_line;
+std::atomic<bool> g_passes_on{false};  // the line's owner hands the fault on
+// How long another thread's fault waits for a first one that is handed on. This file ends the
+// process after any other, but the handler that one went to may allocate and take locks, and the
+// thread that waits may be the one holding them. Past this the waiting thread ends the process with
+// its own fault's status. A first fault that is not handed on is waited for as long as it takes.
+constexpr u32 k_second_fault_wait_ms = 10'000;
+// Ends a line that a second fault on its own thread stopped: whoever reads it sees that there was
+// more to come, and what prints next starts on a line of its own.
+constexpr char k_cut_short[] = "; cut short by a second fault\n";
+
+// Builds the program's own line, with `lead` before it; false when it has set none. `lead` ends a
+// line somebody else left open, so it goes before whichever of the two lines is first.
+bool put_note(const char* lead) noexcept {
+  const char* note = g_note.load(std::memory_order_acquire);
+  if (note == nullptr) return false;
+  g_note_line.size = 0;
+  g_note_line.put(lead);
+  g_note_line.put(note);
+  if (g_note_line.size == sizeof(g_note_line.text)) --g_note_line.size;  // cut, and still a line
+  g_note_line.put('\n');
+  return true;
+}
 
 bool hook_armed() noexcept {
   return g_hook.load(std::memory_order_acquire) != nullptr &&
@@ -342,6 +372,10 @@ void put_thread() noexcept {
 }
 
 void put_exit(DWORD code) noexcept {
+  if (g_passes_on.load(std::memory_order_acquire)) {
+    g_line.put("; passed on");
+    return;
+  }
   g_line.put("; exit code ");
   if (hook_armed()) {
     g_line.dec(static_cast<u64>(k_exit_crashed));
@@ -423,8 +457,10 @@ u64 stack_room() noexcept {
 }
 
 // Claims the line for this thread. A second thread that faults meanwhile waits for the first to
-// end the process; a fault inside the handler itself ends it at once with the first code, and one
-// inside the host's hook with the crashed code.
+// end the process (and ends it itself after a while when the first was handed on, T526). A second
+// failure on this thread that comes back here ends it at once with the first code, and one inside
+// the host's hook with the crashed code. An exception inside the exception filter does not come
+// back: the system asks no filter about it and ends the process itself.
 void claim(DWORD code) noexcept {
   const DWORD self = ::GetCurrentThreadId();
   if (self == g_hook_thread_id.load(std::memory_order_acquire) &&
@@ -433,10 +469,48 @@ void claim(DWORD code) noexcept {
   DWORD expected = 0;
   if (!g_owner.compare_exchange_strong(expected, self)) {
     if (expected == self) ::TerminateProcess(::GetCurrentProcess(), g_code);
-    for (;;)
-      ::Sleep(INFINITE);
+    for (;;) {
+      ::Sleep(k_second_fault_wait_ms);
+      if (g_passes_on.load(std::memory_order_acquire))
+        ::TerminateProcess(::GetCurrentProcess(), code);
+    }
   }
   g_code = hook_armed() ? static_cast<DWORD>(k_exit_crashed) : code;
+}
+
+// The same for a fault that is handed on: whether this thread writes the line. Not twice, so what
+// this thread does after it, an abort() in the next handler for one, goes straight on. Another
+// thread's never goes on: the process is the first fault's to end, and the handler that one went to
+// may take a lock that the first holds (doctest's filter does), where this thread would stand with
+// one the first needs. It waits, and ends the process here if nothing has by then.
+bool claim_to_pass_on(DWORD code) noexcept {
+  const DWORD self = ::GetCurrentThreadId();
+  DWORD expected = 0;
+  if (g_owner.compare_exchange_strong(expected, self)) {
+    g_code = code;
+    g_passes_on.store(true, std::memory_order_release);
+    return true;
+  }
+  if (expected != self) {
+    ::Sleep(k_second_fault_wait_ms);
+    ::TerminateProcess(::GetCurrentProcess(), code);
+  }
+  return false;
+}
+
+// The program's own line, when it has set one, goes out by itself before anything of the fault is
+// looked up.
+void open_line(const char* lead) noexcept {
+  if (put_note(lead)) {
+    write_text(g_note_line.text, g_note_line.size);
+  } else {
+    g_line.put(lead);
+  }
+}
+
+void close_line() noexcept {
+  g_line.put('\n');
+  write_line();
 }
 
 void write_crash_file(u64 exit_code) noexcept {
@@ -461,9 +535,8 @@ void run_hook() noexcept {
     ::Sleep(5);
 }
 
+// Ends the process, the line written.
 [[noreturn]] void finish(DWORD code) noexcept {
-  g_line.put('\n');
-  write_line();
   for (u32 s = 0; s < g_pc_count; ++s)
     g_info.stack[s] = address_piece(g_pcs[s]);
   g_info.stack_count = g_pc_count;
@@ -504,13 +577,11 @@ const char* exception_name(DWORD code) noexcept {
   }
 }
 
-LONG WINAPI fault_filter(EXCEPTION_POINTERS* info) {
+// The line of an exception no frame handled, for the thread that claimed it.
+void describe_exception(const EXCEPTION_POINTERS* info) noexcept {
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   const DWORD code = record.ExceptionCode;
-  // A C++ exception nobody caught is the runtime's to end: its filter calls terminate(), which
-  // aborts, and the abort handler prints the line.
-  if (code == k_cpp_exception && g_previous != nullptr) return g_previous(info);
-  claim(code);
+  open_line("");
   g_line.put("engine: fatal: ");
   g_info.code = code;
   if (const char* name = exception_name(code)) {
@@ -538,24 +609,33 @@ LONG WINAPI fault_filter(EXCEPTION_POINTERS* info) {
   g_info.at = address_piece(reinterpret_cast<u64>(record.ExceptionAddress));
   put_thread();
   put_exit(code);
-  // The description goes out before the stack is walked: a walk that faults on a broken stack
-  // ends the process (claim) with the first half of the line already written.
+  // The description goes out before the stack is walked: a walk that faults on a broken stack ends
+  // the process, or the line where the fault is handed on, with the first half already written.
   write_line();
   if (code != EXCEPTION_STACK_OVERFLOW || stack_room() > 16 * 1024) {
     put_stack(*info->ContextRecord, 1);
   } else {
     g_line.put("; stack: (no room left to walk it)");
   }
+  close_line();
+}
+
+LONG WINAPI fault_filter(EXCEPTION_POINTERS* info) {
+  const DWORD code = info->ExceptionRecord->ExceptionCode;
+  // A C++ exception nobody caught is the runtime's to end: its filter calls terminate(), which
+  // aborts, and the abort handler prints the line.
+  if (code == k_cpp_exception && g_previous != nullptr) return g_previous(info);
+  claim(code);
+  describe_exception(info);
   finish(code);
 }
 
-// Failures that are not exceptions: abort(), a pure virtual call, an invalid argument to the C
-// runtime. There is no faulting instruction; the stack from the runtime's call down says where.
-[[noreturn]] ENGINE_NO_INLINE void report_call(const char* lead, const char* what,
-                                               const wchar_t* detail, DWORD exit_code,
-                                               bool assertion) noexcept {
-  claim(exit_code);
-  g_line.put(lead);
+// The line of a failure that is not an exception: abort(), a pure virtual call, an invalid
+// argument to the C runtime. There is no faulting instruction; the stack from the runtime's call
+// down says where. Called by the handler itself, which has claimed it.
+ENGINE_NO_INLINE void describe_call(const char* lead, const char* what, const wchar_t* detail,
+                                    DWORD exit_code, bool assertion) noexcept {
+  open_line(lead);
   g_line.put("engine: fatal: ");
   g_line.put(what);
   g_info.what = what;
@@ -572,7 +652,7 @@ LONG WINAPI fault_filter(EXCEPTION_POINTERS* info) {
   CONTEXT here;
   ::RtlCaptureContext(&here);
   put_stack(here, 2);  // this function and the handler that called it
-  finish(exit_code);
+  close_line();
 }
 
 // The debug runtime has written "abort() has been called" to stderr before it raises SIGABRT
@@ -585,12 +665,16 @@ constexpr const char* k_after_abort_message = "";
 #endif
 
 void __cdecl on_abort(int) {
-  report_call(k_after_abort_message, abort_name(), nullptr, k_abort_exit,
-              failed_assertion() != nullptr);
+  claim(k_abort_exit);
+  describe_call(k_after_abort_message, abort_name(), nullptr, k_abort_exit,
+                failed_assertion() != nullptr);
+  finish(k_abort_exit);
 }
 
 void __cdecl on_pure_call() {
-  report_call("", "pure virtual function call", nullptr, k_abort_exit, false);
+  claim(k_abort_exit);
+  describe_call("", "pure virtual function call", nullptr, k_abort_exit, false);
+  finish(k_abort_exit);
 }
 
 // The debug runtime names the function the bad argument went to (and has already reported the
@@ -598,8 +682,81 @@ void __cdecl on_pure_call() {
 // passes nothing at all.
 void __cdecl on_invalid_parameter(const wchar_t*, const wchar_t* function, const wchar_t*,
                                   unsigned int, uintptr_t) {
-  report_call("", "invalid parameter passed to the C runtime", function, k_invalid_parameter_exit,
-              false);
+  claim(k_invalid_parameter_exit);
+  describe_call("", "invalid parameter passed to the C runtime", function, k_invalid_parameter_exit,
+                false);
+  finish(k_invalid_parameter_exit);
+}
+
+// ---- in front of another's handlers (crash.h, T526) ----
+//
+// Each writes the line and calls the handler that stood here before it. Which one that was is known
+// only from the call that replaces it, so a fault on another thread in between finds none, and the
+// process ends there and then.
+using AbortHandler = void(__cdecl*)(int);
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_next_filter{nullptr};
+std::atomic<AbortHandler> g_next_abort{nullptr};
+std::atomic<std::terminate_handler> g_next_terminate{nullptr};
+
+LONG WINAPI fault_filter_first(EXCEPTION_POINTERS* info) {
+  if (claim_to_pass_on(info->ExceptionRecord->ExceptionCode)) {
+    // A fault in the description, from a walk over a smashed stack for one, is stopped here, with
+    // the line as far as it had got: the system asks no filter about a fault inside a filter, it
+    // ends the process, and the handler this goes on to would never be heard.
+    __try {
+      describe_exception(info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+      write_text(k_cut_short, sizeof(k_cut_short) - 1);
+    }
+  }
+  if (const LPTOP_LEVEL_EXCEPTION_FILTER next = g_next_filter.load()) return next(info);
+  finish(g_code);
+}
+
+void __cdecl on_abort_first(int signal) {
+  if (claim_to_pass_on(k_abort_exit)) {
+    describe_call(k_after_abort_message, abort_name(), nullptr, k_abort_exit,
+                  failed_assertion() != nullptr);
+  }
+  const AbortHandler next = g_next_abort.load();
+  if (next == nullptr) finish(k_abort_exit);
+  next(signal);
+}
+
+[[noreturn]] void on_terminate_first() noexcept {
+  if (claim_to_pass_on(k_abort_exit)) {
+    describe_call("", "std::terminate()", nullptr, k_abort_exit, false);
+  }
+  if (const std::terminate_handler next = g_next_terminate.load()) next();
+  std::abort();
+}
+
+// Puts the three in front of whatever stands there, and takes one back out where that is ours or
+// nobody's: the first set ends the process from there, as it always did.
+bool install_first() noexcept {
+  bool any = false;
+  const LPTOP_LEVEL_EXCEPTION_FILTER filter = ::SetUnhandledExceptionFilter(fault_filter_first);
+  if (filter == nullptr || filter == fault_filter) {
+    (void)::SetUnhandledExceptionFilter(filter);
+  } else {
+    if (filter != fault_filter_first) g_next_filter.store(filter);
+    any = true;
+  }
+  const AbortHandler aborts = std::signal(SIGABRT, on_abort_first);
+  if (aborts == on_abort || aborts == SIG_DFL || aborts == SIG_IGN || aborts == SIG_ERR) {
+    if (aborts != SIG_ERR) (void)std::signal(SIGABRT, aborts);
+  } else {
+    if (aborts != on_abort_first) g_next_abort.store(aborts);
+    any = true;
+  }
+  const std::terminate_handler terminates = std::set_terminate(on_terminate_first);
+  if (terminates == nullptr || terminates == on_terminate) {
+    (void)std::set_terminate(terminates);
+  } else {
+    if (terminates != on_terminate_first) g_next_terminate.store(terminates);
+    any = true;
+  }
+  return any;
 }
 
 DWORD WINAPI hook_thread(void*) {
@@ -847,8 +1004,9 @@ const char* code_name(int sig, int code) noexcept {
 }
 
 // The default action for `sig`, delivered as the handler returns: the signal is blocked while
-// its handler runs, so `raise` leaves it pending, and an instruction that is re-executed after
-// the return meets the default too. Either way the parent's wait says the process died of it.
+// `on_signal` runs, so `raise` leaves it pending, and an instruction that is re-executed after
+// the return meets the default too. `on_signal_first` leaves it unblocked, and there the raise
+// itself is the end. Either way the parent's wait says the process died of it.
 void default_action(int sig) noexcept {
   struct sigaction dfl{};
   dfl.sa_handler = SIG_DFL;
@@ -900,21 +1058,10 @@ void run_hook() noexcept {
   }
 }
 
-void on_signal(int sig, siginfo_t* info, void* context) {
-  const pid_t self = thread_id();
-  if (static_cast<u64>(self) == g_hook_thread_id.load(std::memory_order_acquire) &&
-      g_hook_state.load(std::memory_order_acquire) == 1)
-    second_fault_in_hook(sig);
-  pid_t expected = 0;
-  if (!g_owner.compare_exchange_strong(expected, self)) {
-    if (expected == self) {  // a fault inside the handler: the default action, now
-      if (hook_armed()) ::_exit(k_exit_crashed);
-      default_action(sig);
-      return;
-    }
-    for (;;)
-      ::pause();  // the first fault's thread is ending the process
-  }
+// The line of a signal, for the thread that claimed it, called by the handler itself.
+ENGINE_NO_INLINE void describe_signal(int sig, const siginfo_t* info, const void* context,
+                                      pid_t self) noexcept {
+  if (put_note("")) write_text(g_note_line.text, g_note_line.size);
   const ucontext_t* uc = static_cast<const ucontext_t*>(context);
 #if defined(__x86_64__)
   const u64 pc = static_cast<u64>(uc->uc_mcontext.gregs[REG_RIP]);
@@ -974,7 +1121,9 @@ void on_signal(int sig, siginfo_t* info, void* context) {
   g_info.main_thread = self == ::getpid();
   g_line.put("; signal ");
   g_line.dec(static_cast<u64>(sig));
-  if (hook_armed()) {
+  if (g_passes_on.load(std::memory_order_acquire)) {
+    g_line.put(", passed on");
+  } else if (hook_armed()) {
     g_line.put(", exit code ");
     g_line.dec(static_cast<u64>(k_exit_crashed));
     g_line.put(" after the host's turn");
@@ -982,11 +1131,12 @@ void on_signal(int sig, siginfo_t* info, void* context) {
     g_line.put(", re-raised");
   }
   write_line();
-  // The stack, by glibc's unwinder through the signal frame. Its first frames are this handler and
-  // the kernel's trampoline; the faulting pc is the one after them, and the list starts past it.
+  // The stack, by glibc's unwinder through the signal frame. Its first frames are this function,
+  // the handler and the kernel's trampoline; the faulting pc is the one after them, and the list
+  // starts past it.
   void* frames[k_stack_frames + 8];
   const int count = ::backtrace(frames, static_cast<int>(k_stack_frames + 8));
-  int from = count < 2 ? count : 2;
+  int from = count < 3 ? count : 3;
   for (int i = 0; i < count; ++i) {
     if (reinterpret_cast<u64>(frames[i]) == pc) {
       from = i + 1;
@@ -1011,6 +1161,34 @@ void on_signal(int sig, siginfo_t* info, void* context) {
   if (g_pc_count == 0) g_line.put(" (none)");
   g_line.put('\n');
   write_line();
+}
+
+void on_signal(int sig, siginfo_t* info, void* context) {
+  const pid_t self = thread_id();
+  if (static_cast<u64>(self) == g_hook_thread_id.load(std::memory_order_acquire) &&
+      g_hook_state.load(std::memory_order_acquire) == 1)
+    second_fault_in_hook(sig);
+  pid_t expected = 0;
+  if (!g_owner.compare_exchange_strong(expected, self)) {
+    // A fault inside the handler, or one the handler it was passed on to has raised again (T526):
+    // the default action, now.
+    if (expected == self) {
+      if (hook_armed()) ::_exit(k_exit_crashed);
+      default_action(sig);
+      return;
+    }
+    // The first fault's thread is ending the process: waited for, but not for ever once that fault
+    // was handed on (T526).
+    const i64 start = monotonic_ms();
+    while (!g_passes_on.load(std::memory_order_acquire) ||
+           monotonic_ms() - start < k_second_fault_wait_ms) {
+      const timespec nap{1, 0};
+      (void)::nanosleep(&nap, nullptr);
+    }
+    default_action(sig);
+    return;
+  }
+  describe_signal(sig, info, context, self);
   for (u32 s = 0; s < g_pc_count; ++s)
     g_info.stack[s] = address_piece(g_pcs[s]);
   g_info.stack_count = g_pc_count;
@@ -1023,6 +1201,90 @@ void on_signal(int sig, siginfo_t* info, void* context) {
   // A crash file still says what the parent's wait will: the signal (128 + it, as a shell does).
   write_crash_file(128u + static_cast<u64>(sig));
   default_action(sig);
+}
+
+// ---- in front of another's handlers (crash.h, T526) ----
+
+constexpr u32 k_signal_count = sizeof(k_signals) / sizeof(k_signals[0]);
+struct sigaction g_next[k_signal_count];  // what stood there before `on_signal_first`, by k_signals
+std::atomic<bool> g_handed_on{false};     // the line's owner has gone on to one of them
+std::atomic<bool> g_line_whole{false};    // and had written the whole line before it did
+
+// The same claim for a fault that is handed on: whether this thread writes the line. Not twice, so
+// a second fault on it, a walk over a smashed stack among them, goes straight on: the signals stay
+// unblocked in the handler for that (`install_first`), since the kernel ends a process whose fault
+// is blocked without asking anybody.
+bool claim_to_pass_on(pid_t self) noexcept {
+  pid_t expected = 0;
+  if (!g_owner.compare_exchange_strong(expected, self)) return false;
+  g_passes_on.store(true, std::memory_order_release);
+  return true;
+}
+
+// Another thread's fault never goes on: the process is the first fault's to end, and the handler
+// that one went to may need a lock this thread holds. This is its wait, and once it is over the
+// process is this thread's to end.
+void wait_for_the_first() noexcept {
+  const i64 start = monotonic_ms();
+  while (monotonic_ms() - start < k_second_fault_wait_ms) {
+    const timespec nap{0, 1'000'000};
+    (void)::nanosleep(&nap, nullptr);
+  }
+}
+
+void on_signal_first(int sig, siginfo_t* info, void* context) {
+  const pid_t self = thread_id();
+  if (claim_to_pass_on(self)) {
+    describe_signal(sig, info, context, self);
+    g_line_whole.store(true, std::memory_order_release);
+  } else if (g_owner.load(std::memory_order_acquire) != self) {
+    wait_for_the_first();
+    default_action(sig);
+    return;
+  }
+  // Handed on once. A handler that faults before it has put back what stood before it comes here
+  // again, and would for ever: that fault ends the process.
+  if (g_handed_on.exchange(true)) {
+    default_action(sig);
+    return;
+  }
+  // A fault inside `describe_signal` comes here with the line as far as that had got.
+  if (!g_line_whole.load(std::memory_order_acquire))
+    write_text(k_cut_short, sizeof(k_cut_short) - 1);
+  for (u32 i = 0; i < k_signal_count; ++i) {
+    if (k_signals[i] != sig) continue;
+    if ((g_next[i].sa_flags & SA_SIGINFO) != 0) {
+      g_next[i].sa_sigaction(sig, info, context);
+    } else {
+      g_next[i].sa_handler(sig);
+    }
+  }
+}
+
+// Puts `on_signal_first` in front of every handler that is somebody else's. What stands there is
+// known before it is replaced, so a fault on another thread meanwhile meets one or the other.
+bool install_first() noexcept {
+  bool any = false;
+  for (u32 i = 0; i < k_signal_count; ++i) {
+    struct sigaction now{};
+    if (::sigaction(k_signals[i], nullptr, &now) != 0) continue;
+    if ((now.sa_flags & SA_SIGINFO) != 0) {
+      if (now.sa_sigaction == on_signal) continue;
+      if (now.sa_sigaction == on_signal_first) {
+        any = true;
+        continue;
+      }
+    } else if (now.sa_handler == SIG_DFL || now.sa_handler == SIG_IGN) {
+      continue;
+    }
+    g_next[i] = now;
+    struct sigaction first{};
+    first.sa_sigaction = on_signal_first;
+    first.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;  // see `claim_to_pass_on`
+    first.sa_mask = now.sa_mask;
+    if (::sigaction(k_signals[i], &first, nullptr) == 0) any = true;
+  }
+  return any;
 }
 
 void* hook_thread(void*) {
@@ -1103,6 +1365,7 @@ void install_fault_report() noexcept {
 namespace {
 bool make_hook_thread() noexcept { return false; }
 bool set_crash_path(std::string_view) noexcept { return false; }
+bool install_first() noexcept { return false; }
 }  // namespace
 
 void install_fault_report() noexcept { g_installed.store(true); }
@@ -1127,6 +1390,15 @@ bool set_crash_hook(CrashHook hook, void* context, u32 deadline_ms) noexcept {
 bool set_crash_file(std::string_view path) noexcept {
   if (ENGINE_FAULT_UNDER_SANITIZER) return false;
   return detail::set_crash_path(path);
+}
+
+void set_fault_note(const char* text) noexcept {
+  detail::g_note.store(text, std::memory_order_release);
+}
+
+bool report_faults_before_others() noexcept {
+  if (ENGINE_FAULT_UNDER_SANITIZER || detail::error_dialogs_wanted()) return false;
+  return detail::install_first();
 }
 
 u64 current_thread_id() noexcept {

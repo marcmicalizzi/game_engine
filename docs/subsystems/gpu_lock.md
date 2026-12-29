@@ -63,7 +63,7 @@ What a reader of results sees, by what came first in a run in which nothing had 
 | An exception | left before that wait | at that wait | 75 | as the first row |
 | An exception past no `Process` | none / left | a later give-up / at doctest's report | **1** / 75 | as an assert's |
 | An assert or an exception | never left: no run, or no file could be made | a later give-up, or that child's 75 when it is waited for | **1** | as an assert's |
-| The test crashes | any | at the crash, by doctest's handler: a crash is the test's own whatever a child said | **1** on Windows, the signal elsewhere: failed | doctest's report of the crash, and no `engine-test:` line |
+| The test crashes | any | at the crash, by doctest's handler: a crash is the test's own whatever a child said | **1** on Windows, the signal elsewhere: failed | the case and the fault ([platform](platform.md#what-a-dying-test-prints)), then doctest's report of the crash on stdout; no `engine-test:` line of a give-up |
 | An assert or an exception | any | no give-up ends the run: doctest's end | 1 | doctest's own summary |
 
 **What remains**, each on the side it is on:
