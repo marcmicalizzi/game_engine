@@ -213,6 +213,7 @@ TEST_CASE(
   const std::string hash = text(at(a, {"interactive", "trajectory", "hash"}));
   CHECK(!hash.empty());
   CHECK(text(at(b, {"interactive", "trajectory", "hash"})) == hash);
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
   CHECK(write_json(*at(b, {"interactive", "player", "actor"})) ==
         write_json(*at(a, {"interactive", "player", "actor"})));

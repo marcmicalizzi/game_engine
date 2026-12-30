@@ -2,6 +2,7 @@
 
 #include <core/containers/vector.h>
 #include <core/platform/address_space.h>
+#include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/resources.h>
@@ -34,6 +35,45 @@ u64 private_committed(const platform::AddressSpaceReport& r) {
 }
 u64 private_resident(const platform::AddressSpaceReport& r) {
   return r.kinds[static_cast<u32>(platform::RegionKind::private_memory)].resident;
+}
+
+// The largest device-local heap as the driver and the allocator give it, past `Device`.
+struct LargestHeap {
+  u32 device_local_heaps = 0;
+  u64 budget = 0;
+  u64 used = 0;
+  u64 free = 0;
+  u64 host_budget = 0;  // every heap that is not device-local, summed (R550)
+  u64 host_used = 0;
+  bool operator==(const LargestHeap&) const = default;
+};
+
+LargestHeap largest_heap(const gfx::Device& device) {
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
+  budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+  VkPhysicalDeviceMemoryProperties2 properties{};
+  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+  if (device.features().memory_budget) properties.pNext = &budget;
+  vkGetPhysicalDeviceMemoryProperties2(device.handles().physical, &properties);
+  VmaBudget held[VK_MAX_MEMORY_HEAPS] = {};
+  vmaGetHeapBudgets(device.handles().allocator, held);
+  const VkPhysicalDeviceMemoryProperties& memory = properties.memoryProperties;
+  LargestHeap out;
+  u64 size = 0;
+  for (u32 i = 0; i < memory.memoryHeapCount; ++i) {
+    if ((memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+      out.host_budget += budget.heapBudget[i];  // zeros where the extension did not fill them
+      out.host_used += budget.heapUsage[i];
+      continue;
+    }
+    ++out.device_local_heaps;
+    if (memory.memoryHeaps[i].size <= size) continue;
+    size = memory.memoryHeaps[i].size;
+    out.budget = budget.heapBudget[i];
+    out.used = budget.heapUsage[i];
+    out.free = held[i].statistics.blockBytes - held[i].statistics.allocationBytes;
+  }
+  return out;
 }
 
 }  // namespace
@@ -94,6 +134,65 @@ TEST_CASE("gfx: the device memory report counts what is put on the device and in
 
   gfx::destroy_buffer(device, host);
   gfx::destroy_buffer(device, local);
+}
+
+// R495: the largest device-local heap's own figures beside the sums, which is what an image the
+// size of the target is asked of. Red with another heap's figures read, or on a card with more than
+// one device-local heap the sums'. The driver's estimate may move between two reads, so `Device`'s
+// is held to a second reading only between two of those that agree. How far the usage moves is the
+// driver's to say, so it is printed.
+TEST_CASE("gfx: the memory budget gives the largest device-local heap alone") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  std::string error;
+  gfx::BufferResource small;  // a block with room left in it, where the allocator makes one
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, 64 * 1024, gfx::BufferUsage::Storage, false, small, &error),
+      error);
+  gfx::MemoryBudget before;
+  LargestHeap read;
+  bool steady = false;
+  for (u32 i = 0; i < 16 && !steady; ++i) {
+    read = largest_heap(device);
+    REQUIRE(device.memory_budget(before));
+    steady = read == largest_heap(device);
+  }
+  REQUIRE(read.device_local_heaps > 0);
+  MESSAGE(read.device_local_heaps << " device-local heaps; the largest has "
+                                  << before.heap_free_bytes / k_mib << " MiB free in its blocks");
+  CHECK(before.heap_free_bytes == read.free);
+  if (steady) {
+    CHECK(before.heap_budget_bytes == read.budget);
+    CHECK(before.heap_used_bytes == read.used);
+    CHECK(before.host_budget_bytes == read.host_budget);
+    CHECK(before.host_used_bytes == read.host_used);
+  } else {
+    MESSAGE("part skipped: the driver's figures: they moved between every two reads");
+  }
+  CHECK(before.valid == device.features().memory_budget);
+  CHECK(before.heap_budget_bytes <= before.budget_bytes);
+  CHECK(before.heap_used_bytes <= before.used_bytes);
+  CHECK((before.heap_budget_bytes > 0) == before.valid);
+  constexpr u64 k_bytes = 300 * k_mib;
+  gfx::BufferResource made;
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, k_bytes, gfx::BufferUsage::Storage, false, made, &error), error);
+  gfx::MemoryBudget after;
+  REQUIRE(device.memory_budget(after));
+  gfx::DeviceMemoryReport report;
+  REQUIRE(gfx::device_memory_report(device, report));
+  // Every byte in a block and in no allocation, of all device-local heaps, is at least this one's.
+  CHECK(after.heap_free_bytes <=
+        report.device_local_block_bytes - report.device_local_allocation_bytes);
+  if (before.valid) {
+    MESSAGE("300 MiB made: the largest heap's usage moved "
+            << mib_delta(after.heap_used_bytes, before.heap_used_bytes) << " MiB of a budget of "
+            << after.heap_budget_bytes / k_mib << " MiB");
+  } else {
+    MESSAGE("no memory budget on this device: only the heaps' size is known");
+  }
+  gfx::destroy_buffer(device, made);
+  gfx::destroy_buffer(device, small);
 }
 
 // W51-6 (gfx.md, "What the device holds"): the log's events are every make and free in order, a

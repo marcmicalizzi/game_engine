@@ -53,6 +53,14 @@ f64 shaded_top_m(const SceneData& scene, const scene_gen::Atmosphere& air, bool 
   return (whole ? bounds : std::max(bounds, sky)) + std::max(-eye_y, 0.0);
 }
 
+u32 traced_shadow_flags(bool traced) noexcept {
+  return traced ? gfx::k_shadow_sun | gfx::k_shadow_lights : 0u;
+}
+
+u32 mapped_shadow_flags(bool array_light) noexcept {
+  return gfx::k_shadow_sun | gfx::k_shadow_cascades | (array_light ? gfx::k_shadow_lights : 0u);
+}
+
 void clear_sun_queries(gfx::ResolveParams& resolve) noexcept {
   resolve.shadow_flags &= ~gfx::k_shadow_sun;
   resolve.far_word &= ~gfx::k_far_word_sun;

@@ -249,4 +249,7 @@ if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_EXPORT_COMPILE_COMMANDS)
     COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}"
             -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestPaths.cmake")
   set_tests_properties(build.test_paths PROPERTIES LABELS "build")
+  # Handed the build tree, and reads the compile database the configure wrote: it starts nothing
+  # (engine_test_starts, cmake/EngineTestReach.cmake, roadmap T279).
+  engine_test_starts(build.test_paths)
 endif()

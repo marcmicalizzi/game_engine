@@ -334,6 +334,47 @@ TEST_CASE("light reach: the setting is off, and a scene with no sky is untouched
   CHECK(block.far_word == gfx::k_far_word_sun);
 }
 
+// The bounce's pass reads either light's bit as "this frame traces" where it read the sun's alone
+// (gi_update.slang, `k_gi_traced`; R523). The two readings are one on every block the renderer
+// starts, whatever the shadows, so with the setting off the change draws nothing new; they part
+// where the sun is taken out of a block that has the lights' bit, which the setting alone does.
+TEST_CASE("light reach: no block has the lights' bit without the sun's until the sun is left out") {
+  REQUIRE_FALSE(skip_unreaching_tunable());
+  const auto sun_read = [](u32 flags) { return (flags & gfx::k_shadow_sun) != 0u; };
+  const auto either_read = [](u32 flags) {
+    return (flags & (gfx::k_shadow_sun | gfx::k_shadow_lights)) != 0u;
+  };
+  const u32 traced = traced_shadow_flags(true);
+  // The values themselves, so that a function that set no bit at all would not pass.
+  CHECK(traced == (gfx::k_shadow_sun | gfx::k_shadow_lights));
+  CHECK(traced_shadow_flags(false) == 0u);
+  CHECK(mapped_shadow_flags(false) == (gfx::k_shadow_sun | gfx::k_shadow_cascades));
+  CHECK(mapped_shadow_flags(true) ==
+        (gfx::k_shadow_sun | gfx::k_shadow_cascades | gfx::k_shadow_lights));
+  struct Start {
+    const char* name;
+    u32 flags;
+    bool parts;  // whether the readings differ once the sun is out: the lights' bit was there
+  };
+  const Start starts[] = {
+      {"no shadows", traced_shadow_flags(false), false},
+      {"rays", traced, true},
+      {"rays near, maps far", traced | gfx::k_shadow_cascades | gfx::k_shadow_hybrid, true},
+      {"the sun's maps", mapped_shadow_flags(false), false},
+      {"maps that are a light's of the array", mapped_shadow_flags(true), true},
+  };
+  for (const Start& start : starts) {
+    const std::string name = start.name;
+    CAPTURE(name);
+    CHECK(sun_read(start.flags) == either_read(start.flags));
+    gfx::ResolveParams block{};
+    block.shadow_flags = start.flags;
+    clear_sun_queries(block);
+    CHECK_FALSE(sun_read(block.shadow_flags));
+    CHECK(either_read(block.shadow_flags) == start.parts);
+  }
+}
+
 // ---- the pictures, on a device --------------------------------------------------------------
 
 namespace {

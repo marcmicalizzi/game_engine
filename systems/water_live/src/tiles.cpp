@@ -57,10 +57,12 @@ u32 side_length(const TileRect& r, u32 side) noexcept {
   return side == k_edge_west || side == k_edge_east ? r.ny : r.nx;
 }
 
+}  // namespace
+
 // The velocity rule and the fastest speeds exactly as `water_state::Solver` takes them
 // (velocity_rows, max_speeds and step), so that a step over every tile is the length a Solver over
 // the whole area would take.
-void fold_speed(f64 h, f64 hu, f64 hv, f64& a, f64& b) noexcept {
+void TiledArea::fold_speed(f64 h, f64 hu, f64 hv, f64& a, f64& b) noexcept {
   const water_state::Config c{};
   const bool wet = h >= c.dry_depth_m;
   const f64 u = wet ? hu / h : 0.0;
@@ -71,8 +73,6 @@ void fold_speed(f64 h, f64 hu, f64 hv, f64& a, f64& b) noexcept {
   a = au > a ? au : a;
   b = av > b ? av : b;
 }
-
-}  // namespace
 
 TiledArea::~TiledArea() = default;
 
@@ -131,6 +131,14 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   land_x_.clear();
   land_y_.clear();
   coarse_count_ = 0;
+  kept_fine_count_ = 0;
+  slow_count_ = 0;
+  kept_fast_count_ = 0;
+  for (bool& lip : lip_)
+    lip = false;
+  owed_s_ = 0.0;
+  run_substeps_ = 0;
+  run_ticks_ = 0;
   return true;
 }
 
@@ -141,6 +149,9 @@ void TiledArea::accept_feet() {
   // A foot lands on fine cells (W195): from here on can_coarsen refuses every tile.
   for (u32 i = 0; i < tile_count() && coarse_count_ != 0; ++i)
     set_coarse(i, false);
+  // Nor on a tile that stands behind the tick it lands in (W436): can_slow refuses every tile too.
+  for (u32 i = 0; i < tile_count() && slow_count_ != 0; ++i)
+    set_slow(i, false);
   feet_ = true;
   const u32 cells = nx_ * ny_;
   land_m_.assign(cells, 0.0);
@@ -389,8 +400,9 @@ f64 TiledArea::momentum_y(u32 x, u32 y) const noexcept {
   return tiles_[t].hv[(y - r.y0) * r.nx + (x - r.x0)];
 }
 
-std::span<f64> TiledArea::page_depth(u32 tile) noexcept {
+std::span<f64> TiledArea::page_depth(u32 tile) {
   ENGINE_ASSERT(!tiles_[tile].coarse, "water_live: a coarse tile's page is not its state");
+  catch_up();
   return {tiles_[tile].h.data(), tiles_[tile].h.size()};
 }
 
@@ -408,6 +420,7 @@ f64 TiledArea::volume_m3() const noexcept {
 void TiledArea::wake(u32 tile, TileWake reason) {
   Tile& t = tiles_[tile];
   if (t.awake) return;
+  catch_up();
   const TileRect r = rect(tile);
   const u32 n = r.nx * r.ny;
   if (t.h.empty()) {  // the pages, made at the first wake and kept (ADR-0081 decision 11)
@@ -446,6 +459,7 @@ void TiledArea::wake(u32 tile, TileWake reason) {
 void TiledArea::retire(u32 tile, bool settled) {
   Tile& t = tiles_[tile];
   if (!t.awake) return;
+  catch_up();
   const TileRect r = rect(tile);
   const f64 area = static_cast<f64>(desc_.grid.cell_m) * static_cast<f64>(desc_.grid.cell_m);
   f64 held = 0.0;
@@ -471,6 +485,10 @@ void TiledArea::retire(u32 tile, bool settled) {
     t.twice->grid.reset();
     --coarse_count_;
   }
+  if (t.slow) {  // caught up above (W436)
+    t.slow = false;
+    --slow_count_;
+  }
   for (u32 s = 0; s < 4; ++s) {
     const i32 nb = neighbour(tile, s);
     if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
@@ -478,39 +496,70 @@ void TiledArea::retire(u32 tile, bool settled) {
   flux_sharers_changed(tile);
 }
 
-// One kind a side, over the tile's own cells of it; make_grid puts a wall at a halo's end cells
-// (W378). A kind per border cell (the lists W280 and W305 gave the step) would replace the one kind
-// here, and nowhere else (docs/experiments/water-tiles.md, "Seams").
+// A side's kinds over the tile's own cells of it; list_edges puts a wall at a halo's end cells
+// (W378; docs/experiments/water-tiles.md, "Seams").
 TileEdges TiledArea::tile_edges(u32 tile) const {
   TileEdges out;
+  for (u32 side = 0; side < 4; ++side) {
+    const i32 nb = neighbour(tile, side);
+    if (nb >= 0) {
+      if (tiles_[static_cast<u32>(nb)].awake)
+        out.halo[side] = true;
+      else
+        seam_runs(tile, side, out.seam[side]);
+      continue;
+    }
+    out.area_edge[side] = true;
+    water_state::Edge kind = side_kind(desc_.edges, side);
+    if (kind == water_state::Edge::flux) {
+      // What the edge's awake tiles bring in together: the discharge the area declares (W380:
+      // never the baked momenta themselves, whose sum need not be it) less the sleeping tiles'
+      // parts. The step gives this tile its own cells' share of it (W379). Where the sleeping
+      // tiles keep it all there is nothing to share.
+      const f64 part = awake_flux_part(tile, side);
+      if (part > 0.0)
+        out.discharge_m3s[side] = desc_.edge_discharge_m3s[side] * part;
+      else
+        kind = water_state::Edge::outflow;
+    } else if (kind == water_state::Edge::stage) {
+      out.level_datum_m[side] = desc_.edge_level_m[side] - desc_.grid.origin.y;
+    }
+    side_kind(out.edges, side) = kind;
+  }
+  return out;
+}
+
+// W251's edge with the baked answer outside it (ADR-0083 decision 4), chosen a border cell at a
+// time and joined into runs (W381). A tile at twice the cell reads its two fine cells as one.
+void TiledArea::seam_runs(u32 tile, u32 side, Vector<SeamRun>& runs) const {
+  runs.clear();
   const TileRect r = rect(tile);
   const water_state::Config c{};
   const f64 cell = static_cast<f64>(desc_.grid.cell_m);
-  for (u32 side = 0; side < 4; ++side) {
-    const i32 nb = neighbour(tile, side);
-    const bool at_area_edge = nb < 0;
-    // Inward along the side's normal: +x at the west side, -x at the east, likewise in y.
-    const f64 inward = side == k_edge_west || side == k_edge_south ? 1.0 : -1.0;
-    const bool along_x = side == k_edge_west || side == k_edge_east;
-    if (!at_area_edge && tiles_[static_cast<u32>(nb)].awake) {
-      out.halo[side] = true;
-      side_kind(out.edges, side) = water_state::Edge::closed;
-      continue;
-    }
-    // The baked answer along the tile's own cells of this side.
+  // Inward along the side's normal: +x at the west side, -x at the east, likewise in y.
+  const f64 inward = side == k_edge_west || side == k_edge_south ? 1.0 : -1.0;
+  const Vector<f64>& along_normal =
+      side == k_edge_west || side == k_edge_east ? desc_.hu_m2s : desc_.hv_m2s;
+  const u32 each = tiles_[tile].coarse ? 2u : 1u;
+  // The last run's levels, read only while it is a stage run: their sum over its wet cells, how
+  // many those are, and the lowest and highest of its border cells'.
+  f64 run_sum = 0.0;
+  u32 run_wet = 0;
+  f64 run_low = 0.0;
+  f64 run_high = 0.0;
+  for (u32 k = 0; k < side_length(r, side); k += each) {
     f64 inflow = 0.0;
     f64 level = 0.0;
     f64 froude = 0.0;
     u32 wet = 0;
-    for (u32 k = 0; k < side_length(r, side); ++k) {
+    for (u32 m = k; m < k + each; ++m) {
       u32 x = 0;
       u32 y = 0;
-      side_cell(r, side, k, x, y);
+      side_cell(r, side, m, x, y);
       const u32 i = y * nx_ + x;
       const f64 h = desc_.depth_m[i];
       if (!(h >= c.dry_depth_m)) continue;
-      const f64 q = along_x ? (desc_.hu_m2s.empty() ? 0.0 : desc_.hu_m2s[i])
-                            : (desc_.hv_m2s.empty() ? 0.0 : desc_.hv_m2s[i]);
+      const f64 q = along_normal.empty() ? 0.0 : along_normal[i];
       inflow += inward * q * cell;
       level += desc_.bed_m[i] + h;
       const f64 fr = std::fabs(q / h) / std::sqrt(c.gravity * h);
@@ -518,37 +567,90 @@ TileEdges TiledArea::tile_edges(u32 tile) const {
       ++wet;
     }
     water_state::Edge kind = water_state::Edge::outflow;
-    if (at_area_edge) {
-      out.area_edge[side] = true;
-      kind = side_kind(desc_.edges, side);
-      if (kind == water_state::Edge::flux) {
-        // What the edge's awake tiles bring in together: the discharge the area declares (W380:
-        // never the baked momenta themselves, whose sum need not be it) less the sleeping tiles'
-        // parts. The step gives this tile its own cells' share of it (W379). Where the sleeping
-        // tiles keep it all there is nothing to share.
-        const f64 part = awake_flux_part(tile, side);
-        if (part > 0.0)
-          out.discharge_m3s[side] = desc_.edge_discharge_m3s[side] * part;
-        else
-          kind = water_state::Edge::outflow;
-      } else if (kind == water_state::Edge::stage) {
-        out.level_datum_m[side] = desc_.edge_level_m[side] - desc_.grid.origin.y;
-      }
-    } else if (wet > 0) {
-      // A seam with a sleeping tile: W251's edge with the baked answer outside it (decision 4).
-      if (inflow > 0.0) {
-        kind = water_state::Edge::flux;
-        out.discharge_m3s[side] = inflow;
-      } else if (froude > 1.0) {
-        kind = water_state::Edge::open;
-      } else {
-        kind = water_state::Edge::stage;
-        out.level_datum_m[side] = level / wet;
-      }
+    if (wet > 0)
+      kind = inflow > 0.0   ? water_state::Edge::flux
+             : froude > 1.0 ? water_state::Edge::open
+                            : water_state::Edge::stage;
+    const bool stage = kind == water_state::Edge::stage;
+    const f64 mean = wet > 0 ? level / wet : 0.0;
+    bool joins = !runs.empty() && runs.back().kind == kind;
+    if (joins && stage) {
+      // One level serves a run only while its cells' own stand within the settling bound's floor of
+      // each other: past that a sloping surface would be held up at one end and down at the other.
+      run_low = std::min(run_low, mean);
+      run_high = std::max(run_high, mean);
+      joins = run_high - run_low <= k_settle_floor_m;
     }
-    side_kind(out.edges, side) = kind;
+    if (!joins) {
+      SeamRun fresh;
+      fresh.kind = kind;
+      runs.push_back(fresh);
+      run_sum = 0.0;
+      run_wet = 0;
+      run_low = mean;
+      run_high = mean;
+    }
+    SeamRun& run = runs.back();
+    ++run.cells;
+    if (kind == water_state::Edge::flux) run.discharge_m3s += inflow;
+    if (stage) {
+      run_sum += level;
+      run_wet += wet;
+      run.level_datum_m = run_sum / run_wet;
+    }
   }
-  return out;
+}
+
+// The kinds of a grid's sides as the lists the step takes (W280), over the tile's own cells, with a
+// wall at each end that is a halo's (W378). Where a side runs on over a halo's end cell, that cell
+// is the awake neighbour's, stepped there under that tile's own edge: walled here, a flux edge's
+// discharge is shared over the cells that keep it, and no crossing is counted by two tiles. No cell
+// of this tile sees the wall: its faces read the halo's cells as they stood before the sub-step,
+// and the halo's own update is thrown away. A seam's runs carry a value each (W316), kept in the
+// tile for its sub-steps; an area's edge keeps its one value, which its tiles share (W379).
+void TiledArea::list_edges(Tile& t, const u32 (&ends)[4], Vector<water_state::EdgeRun> (&listed)[4],
+                           water_state::Config& c) {
+  c.edges = t.edges.edges;
+  for (u32 side = 0; side < 4; ++side) {
+    Vector<f64>& discharge = t.run_discharge_m3s[side];
+    Vector<f64>& level = t.run_level_m[side];
+    discharge.clear();
+    level.clear();
+    const Vector<SeamRun>& seam = t.edges.seam[side];
+    const bool x_side = side == k_edge_west || side == k_edge_east;
+    const u32 low = ends[x_side ? k_edge_south : k_edge_west];
+    const u32 high = ends[x_side ? k_edge_north : k_edge_east];
+    const water_state::Edge kind = side_kind(t.edges.edges, side);
+    if (seam.empty() && (kind == water_state::Edge::closed || low + high == 0)) continue;
+    Vector<water_state::EdgeRun>& list = listed[side];
+    if (low != 0) list.push_back(water_state::EdgeRun{water_state::Edge::closed, low});
+    if (seam.empty())
+      list.push_back(water_state::EdgeRun{kind, (x_side ? c.ny : c.nx) - low - high});
+    for (const SeamRun& run : seam)
+      list.push_back(water_state::EdgeRun{run.kind, run.cells});
+    if (high != 0) list.push_back(water_state::EdgeRun{water_state::Edge::closed, high});
+    c.edge_runs[side] = std::span<const water_state::EdgeRun>(list.data(), list.size());
+    if (seam.empty()) continue;
+    discharge.assign(list.size(), 0.0);
+    level.assign(list.size(), 0.0);
+    const u32 first = low != 0 ? 1u : 0u;
+    for (u32 k = 0; k < static_cast<u32>(seam.size()); ++k) {
+      discharge[first + k] = seam[k].discharge_m3s;
+      level[first + k] = seam[k].level_datum_m;
+    }
+  }
+}
+
+// What one side's edge imposes, into a sub-step's inputs: a seam's values a run, or the one value
+// of an area's edge.
+void TiledArea::edge_inputs(const Tile& t, u32 side, water_state::Inputs& in) {
+  in.edge_discharge_m3_per_s[side] = t.edges.discharge_m3s[side];
+  in.edge_level_m[side] = t.edges.level_datum_m[side];
+  const Vector<f64>& discharge = t.run_discharge_m3s[side];
+  const Vector<f64>& level = t.run_level_m[side];
+  if (discharge.empty()) return;
+  in.edge_run_discharge_m3_per_s[side] = {discharge.data(), discharge.size()};
+  in.edge_run_level_m[side] = {level.data(), level.size()};
 }
 
 void TiledArea::make_grid(u32 tile) {
@@ -559,35 +661,24 @@ void TiledArea::make_grid(u32 tile) {
   }
   const TileRect r = rect(tile);
   t.edges = tile_edges(tile);
-  const u32 hw = t.edges.halo[k_edge_west] ? 1u : 0u;
-  const u32 he = t.edges.halo[k_edge_east] ? 1u : 0u;
-  const u32 hs = t.edges.halo[k_edge_south] ? 1u : 0u;
-  const u32 hn = t.edges.halo[k_edge_north] ? 1u : 0u;
+  // A slow tile has a halo beside another slow one alone: on a side it shares with a tile that
+  // steps every sub-step it has a wall whose faces are given (W436, as a coarse tile's are).
+  const auto halo_cells = [this, tile, &t](u32 side) {
+    return t.edges.halo[side] && (!t.slow || slow_neighbour(tile, side)) ? 1u : 0u;
+  };
+  const u32 hw = halo_cells(k_edge_west);
+  const u32 he = halo_cells(k_edge_east);
+  const u32 hs = halo_cells(k_edge_south);
+  const u32 hn = halo_cells(k_edge_north);
   t.gx0 = r.x0 - hw;
   t.gy0 = r.y0 - hs;
   water_state::Config c;
   c.nx = r.nx + hw + he;
   c.ny = r.ny + hs + hn;
   c.cell_m = static_cast<f64>(desc_.grid.cell_m);
-  c.edges = t.edges.edges;
-  // A side's kind is its own cells' alone (W378). Where the side runs on over a halo's end cell,
-  // that cell is the awake neighbour's, stepped there under that tile's own edge, and here it is a
-  // wall: a flux edge's discharge is then shared over the cells that keep it, and no crossing is
-  // counted by two tiles. No cell of this tile sees the wall: its faces read the halo's cells as
-  // they stood before the sub-step, and the halo's own update is thrown away.
-  water_state::EdgeRun listed[4][3];
-  for (u32 side = 0; side < 4; ++side) {
-    const water_state::Edge kind = side_kind(t.edges.edges, side);
-    const bool x_side = side == k_edge_west || side == k_edge_east;
-    const u32 low = x_side ? hs : hw;
-    const u32 high = x_side ? hn : he;
-    if (kind == water_state::Edge::closed || low + high == 0) continue;
-    u32 runs = 0;
-    if (low != 0) listed[side][runs++] = {water_state::Edge::closed, low};
-    listed[side][runs++] = {kind, side_length(r, side)};
-    if (high != 0) listed[side][runs++] = {water_state::Edge::closed, high};
-    c.edge_runs[side] = std::span<const water_state::EdgeRun>(listed[side], runs);
-  }
+  const u32 ends[4] = {hw, he, hs, hn};
+  Vector<water_state::EdgeRun> listed[4];  // the Solver keeps a copy of its own
+  list_edges(t, ends, listed, c);
   t.grid = std::make_unique<water_state::Solver>(c);
   const u32 n = c.nx * c.ny;
   t.bed.resize(n);
@@ -613,6 +704,7 @@ void TiledArea::make_grid(u32 tile) {
     }
   }
   if (coarse_count_ != 0) lay_coarse_halo(tile, true);
+  if (t.slow) make_seams(tile);
   t.dirty = false;
 }
 
@@ -630,10 +722,13 @@ void TiledArea::load_grid(u32 tile) {
       const u32 ax = t.gx0 + x;
       const u32 ay = t.gy0 + y;
       const u32 owner = tile_of(ax, ay);
-      if (owner != tile && (!tiles_[owner].awake || tiles_[owner].coarse)) {
+      if (owner != tile &&
+          (!tiles_[owner].awake || tiles_[owner].coarse || (t.slow && !tiles_[owner].slow))) {
         // A halo's corner over a sleeping diagonal tile: read by no cell of this tile. Over a
         // coarse tile the page is older than its cells inside an advance (W195): a corner stays
-        // dry, so no sub-step is held to it, and a side is laid by lay_coarse_halo below.
+        // dry, so no sub-step is held to it, and a side is laid by lay_coarse_halo below. A slow
+        // tile's halo is over slow tiles, and a corner over any other stays dry for the same
+        // reason: a run's length does not count it (W436).
         h[k] = 0.0;
         hu[k] = 0.0;
         hv[k] = 0.0;
@@ -651,10 +746,61 @@ void TiledArea::load_grid(u32 tile) {
   g.reset_ledger();
 }
 
-f64 TiledArea::substep(f64 max_dt) {
-  for (u32 i = 0; i < tile_count(); ++i)
-    if (tiles_[i].awake && tiles_[i].dirty) make_grid(i);
-  // The fastest speeds over every awake cell, as one Solver over the awake cells takes them.
+void TiledArea::grid_inputs(const Tile& t, water_state::Inputs& in) const {
+  in.bed_m = {t.bed.data(), t.bed.size()};
+  if (!t.manning.empty()) in.manning = {t.manning.data(), t.manning.size()};
+  if (!t.source.empty()) in.source_m_per_s = {t.source.data(), t.source.size()};
+  if (feet_) {
+    in.landing_m_per_s = {t.land.data(), t.land.size()};
+    in.momentum_source_x_m2_per_s2 = {t.push_x.data(), t.push_x.size()};
+    in.momentum_source_y_m2_per_s2 = {t.push_y.data(), t.push_y.size()};
+  }
+  for (u32 e = 0; e < 4; ++e)
+    edge_inputs(t, e, in);
+}
+
+void TiledArea::keep_pages(u32 tile) {
+  Tile& t = tiles_[tile];
+  const TileRect r = rect(tile);
+  const water_state::Solver& g = *t.grid;
+  const u32 gnx = g.config().nx;
+  for (u32 y = 0; y < r.ny; ++y) {
+    for (u32 x = 0; x < r.nx; ++x) {
+      const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
+      const u32 j = y * r.nx + x;
+      t.h[j] = g.depth()[k];
+      t.hu[j] = g.momentum_x()[k];
+      t.hv[j] = g.momentum_y()[k];
+    }
+  }
+}
+
+void TiledArea::count_grid(Tile& t, const water_state::Solver& g) {
+  const water_state::Ledger& l = g.ledger();
+  account_.source_m3 += l.source_m3;
+  account_.roundoff_m3 += l.roundoff_m3;
+  for (u32 e = 0; e < 4; ++e) {
+    if (t.edges.halo[e]) continue;
+    // A side's sum is its own cells': a halo's end cells are walls there (list_edges).
+    const f64 out = l.edge_out_m3[e];
+    if (t.edges.area_edge[e]) {
+      account_.edge_out_m3 += out;
+      t.side_out_m3[e] += out;
+      continue;
+    }
+    account_.seam_out_m3 += out;
+    // By run, so a side with a stream in and a stream out counts both (W381).
+    for (const f64 crossed : g.edge_run_out_m3(e)) {
+      if (crossed > 0.0)
+        account_.seam_out_by_side_m3[e] += crossed;
+      else
+        account_.seam_in_by_side_m3[e] -= crossed;
+    }
+  }
+}
+
+// The fastest speeds over every awake cell, as one Solver over the awake cells takes them.
+f64 TiledArea::awake_length(f64 max_dt) const noexcept {
   f64 a = 0.0;
   f64 b = 0.0;
   for (const Tile& t : tiles_) {
@@ -670,7 +816,16 @@ f64 TiledArea::substep(f64 max_dt) {
   const f64 speed = a + b;
   const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const f64 stable = speed > 0.0 ? c.cfl * cell / speed : std::numeric_limits<f64>::infinity();
-  f64 dt = stable < max_dt ? stable : max_dt;
+  return stable < max_dt ? stable : max_dt;
+}
+
+f64 TiledArea::substep(f64 max_dt) {
+  for (u32 i = 0; i < tile_count(); ++i)
+    if (tiles_[i].awake && tiles_[i].dirty) make_grid(i);
+  f64 dt = awake_length(max_dt);
+  // The slow tiles' run takes this sub-step in, or closes before it and another opens (W436).
+  if (slow_count_ != 0) dt = fit_run(dt, max_dt);
+  if (!(dt > 0.0)) return 0.0;
   // The area's flux edges are shared over every awake tile's cells of them by the conveyance the
   // sub-step starts from (W379), which a retry below does not change.
   water_state::EdgeWhole whole[4];
@@ -683,22 +838,12 @@ f64 TiledArea::substep(f64 max_dt) {
     bool again = false;
     for (u32 i = 0; i < tile_count() && !again; ++i) {
       Tile& t = tiles_[i];
-      if (!t.awake || t.coarse) continue;
+      if (!t.awake || t.coarse || t.slow) continue;
       load_grid(i);
       water_state::Inputs in;
-      in.bed_m = {t.bed.data(), t.bed.size()};
-      if (!t.manning.empty()) in.manning = {t.manning.data(), t.manning.size()};
-      if (!t.source.empty()) in.source_m_per_s = {t.source.data(), t.source.size()};
-      if (feet_) {
-        in.landing_m_per_s = {t.land.data(), t.land.size()};
-        in.momentum_source_x_m2_per_s2 = {t.push_x.data(), t.push_x.size()};
-        in.momentum_source_y_m2_per_s2 = {t.push_y.data(), t.push_y.size()};
-      }
-      for (u32 e = 0; e < 4; ++e) {
-        in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
-        in.edge_level_m[e] = t.edges.level_datum_m[e];
+      grid_inputs(t, in);
+      for (u32 e = 0; e < 4; ++e)
         if (t.edges.area_edge[e]) in.edge_whole[e] = whole[e];
-      }
       const f64 taken = t.grid->step(in, dt);
       if (!(taken > 0.0)) return 0.0;
       if (taken < dt) {
@@ -714,43 +859,18 @@ f64 TiledArea::substep(f64 max_dt) {
   // The tiles' own cells back into their pages, and their account.
   for (u32 i = 0; i < tile_count(); ++i) {
     Tile& t = tiles_[i];
-    if (!t.awake) continue;
-    const TileRect r = rect(i);
-    const water_state::Solver& g = t.coarse ? *t.twice->grid : *t.grid;
-    const u32 gnx = g.config().nx;
+    if (!t.awake || t.slow) continue;
     // A coarse tile's cells are kept by keep_coarse, its pages laid at the end of `advance` (W195).
-    if (t.coarse) keep_coarse(i);
+    if (t.coarse)
+      keep_coarse(i);
+    else
+      keep_pages(i);
     account_.cell_steps += t.coarse ? t.twice->h.size() : t.h.size();
-    const u32 page_rows = t.coarse ? 0 : r.ny;
-    for (u32 y = 0; y < page_rows; ++y) {
-      for (u32 x = 0; x < r.nx; ++x) {
-        const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
-        const u32 j = y * r.nx + x;
-        t.h[j] = g.depth()[k];
-        t.hu[j] = g.momentum_x()[k];
-        t.hv[j] = g.momentum_y()[k];
-      }
-    }
-    const water_state::Ledger& l = g.ledger();
-    account_.source_m3 += l.source_m3;
-    account_.roundoff_m3 += l.roundoff_m3;
-    for (u32 e = 0; e < 4; ++e) {
-      if (t.edges.halo[e]) continue;
-      // A side's sum is its own cells': a halo's end cells are walls there (make_grid).
-      const f64 out = l.edge_out_m3[e];
-      if (t.edges.area_edge[e]) {
-        account_.edge_out_m3 += out;
-        t.side_out_m3[e] += out;
-        continue;
-      }
-      account_.seam_out_m3 += out;
-      if (out > 0.0)
-        account_.seam_out_by_side_m3[e] += out;
-      else
-        account_.seam_in_by_side_m3[e] -= out;
-    }
+    count_grid(t, t.coarse ? *t.twice->grid : *t.grid);
   }
   ++account_.substeps;
+  // What these steps sent into the slow tiles; a run that has no room for another closes (W436).
+  if (slow_count_ != 0 && !extend_run(dt)) return 0.0;
   return dt;
 }
 
@@ -767,6 +887,7 @@ u64 TiledArea::advance(f64 duration_s) {
     remaining -= dt;
   }
   if (coarse_count_ != 0) lay_pages();
+  if (owed_s_ > 0.0 && ++run_ticks_ >= ranges_.slow_ticks) close_run();  // W436
   return steps;
 }
 
@@ -913,6 +1034,8 @@ void TiledArea::begin_tick(const TileTick& tk) {
   }
   // The awake tiles' levels, once a tick and never inside a step (W195).
   if (ranges_.coarse_m > 0.0) set_levels(tk.observers);
+  // Then their rates, by what the caller says nobody observes (W436).
+  if (ranges_.slow_ticks > 1) set_rates(tk.unobserved);
 }
 
 void TiledArea::finish_tick(const TileTick& tk) {
@@ -926,7 +1049,9 @@ void TiledArea::finish_tick(const TileTick& tk) {
     std::fill(land_y_.begin(), land_y_.end(), 0.0);
     landing_ = false;
   }
-  if (tk.tick % k_check_ticks == 0) check(tk);
+  if (tk.tick % k_check_ticks != 0) return;
+  catch_up();  // a check reads every tile at one time (W436)
+  check(tk);
 }
 
 }  // namespace engine::water_live

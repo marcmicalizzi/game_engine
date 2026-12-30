@@ -631,7 +631,8 @@ TEST_CASE("ecs: record tiers keep a row when an earlier holder of its id lets go
   const sim::TierChange change{0, 0, 3};
   scheduler.apply_tier_changes(std::span<const sim::TierChange>(&change, 1),
                                std::span<const sim::EntityHandle>(&before, 1));
-  scheduler.dematerialize(std::span<const sim::EntityHandle>(&before, 1));
+  scheduler.dematerialize(std::span<const sim::EntityHandle>(&before, 1),
+                          sim::LeaveReason::Removed);
   u8 tier = 99;
   CHECK(tiers.members() == 1);
   REQUIRE(tiers.tier_of(rid(1), tier));
@@ -639,7 +640,7 @@ TEST_CASE("ecs: record tiers keep a row when an earlier holder of its id lets go
   CHECK(tiers.stats().foreign == 2);
 
   // The one that holds the row now takes it away.
-  scheduler.dematerialize(std::span<const sim::EntityHandle>(&now, 1));
+  scheduler.dematerialize(std::span<const sim::EntityHandle>(&now, 1), sim::LeaveReason::Unloaded);
   CHECK(tiers.members() == 0);
   CHECK(tiers.stats().foreign == 2);
 }

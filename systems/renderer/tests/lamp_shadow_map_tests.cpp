@@ -285,6 +285,38 @@ TEST_CASE("renderer: the nearest spot lamps get the maps past those that cannot 
   CHECK_FALSE(lamp_map_candidate(kind));
 }
 
+// R464. With `lit_spot`'s last test (lamp_shadow_maps.cpp, `light.spot.z >= 0.0f`) taken out, the
+// checks after the two lamps are marked go red, but for the count: the near one is a candidate and
+// keeps the first map, and the wide one is counted.
+TEST_CASE("renderer: a spot lamp that casts no shadow has no map and takes no other lamp's") {
+  const Vec3 down{0.0f, -1.0f, 0.0f};
+  gfx::ResolveLight lights[4] = {
+      spot(Vec3{0.0f, 3.0f, -1.0f}, down, 30.0f, 8.0f),   // 0: the nearest, and casts none
+      spot(Vec3{0.0f, 3.0f, -20.0f}, down, 30.0f, 8.0f),  // 1
+      spot(Vec3{0.0f, 3.0f, -40.0f}, down, 30.0f, 8.0f),  // 2
+      spot(Vec3{0.0f, 3.0f, -2.0f}, down, 80.0f, 8.0f),   // 3: too wide for a map, and casts none
+  };
+  // Each is what it is but for the word: with a globe of no radius the first is a candidate and the
+  // last is counted.
+  const std::span<const gfx::ResolveLight> all(lights, 4);
+  LampShadowMaps lamps;
+  CHECK(lamp_map_candidate(lights[0]));
+  fit_lamp_shadow_maps(all, 0, 2, 4, 512, lamps);
+  REQUIRE(lamps.count == 2u);
+  CHECK(lamps.maps[0].owner == 1u);  // the index plus one
+  CHECK(lamps.maps[1].owner == 2u);
+  CHECK(lamps.too_wide == 1u);
+
+  lights[0].spot.z = gfx::k_light_unshadowed;
+  lights[3].spot.z = gfx::k_light_unshadowed;
+  CHECK_FALSE(lamp_map_candidate(lights[0]));
+  fit_lamp_shadow_maps(all, 0, 2, 4, 512, lamps);
+  REQUIRE(lamps.count == 2u);
+  CHECK(lamps.maps[0].owner == 2u);  // its place goes to the next that casts
+  CHECK(lamps.maps[1].owner == 3u);
+  CHECK(lamps.too_wide == 0u);
+}
+
 TEST_CASE("renderer: the lamps' runs follow the cascades' with a view and a tile of their own") {
   const Vec3 down{0.0f, -1.0f, 0.0f};
   const gfx::ResolveLight light = spot(Vec3{0.0f, 3.0f, -6.0f}, down, 30.0f, 8.0f);

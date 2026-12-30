@@ -19,9 +19,29 @@
 #include <cmath>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 using namespace engine;
 using namespace engine::renderer;
+
+// The sampler keeps its terrain description's address, so it is made from one with a name and
+// refuses a temporary (T507).
+static_assert(std::is_constructible_v<TerrainSampler, TerrainDesc&>);
+static_assert(std::is_constructible_v<TerrainSampler, const TerrainDesc&>);
+static_assert(!std::is_constructible_v<TerrainSampler, TerrainDesc>);
+static_assert(!std::is_constructible_v<TerrainSampler, const TerrainDesc>);
+
+// So does the ring set, from its `build`. (Written as a concept: an ill-formed call outside a
+// template is an error, not false.)
+template <class T>
+concept rings_build_from = requires(TerrainRingSet& rings, T&& terrain, WorldPos camera) {
+  rings.build(std::forward<T>(terrain), camera, nullptr);
+};
+static_assert(rings_build_from<TerrainDesc&>);
+static_assert(rings_build_from<const TerrainDesc&>);
+static_assert(!rings_build_from<TerrainDesc>);
+static_assert(!rings_build_from<const TerrainDesc>);
 
 namespace {
 

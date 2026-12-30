@@ -13,6 +13,7 @@
 #include <domain/doc/document_store.h>
 #include <domain/protocol/paths.h>
 #include <domain/protocol/policy.h>
+#include <domain/protocol/record_classes.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
 #include <foundation/io/vfs.h>
@@ -25,7 +26,7 @@ namespace engine::protocol {
 
 namespace {
 
-constexpr std::string_view k_placement_type = "engine.scene.MeshPlacement";
+constexpr std::string_view k_placement_type = k_mesh_placement_type;
 constexpr std::string_view k_origin_type = "engine.protocol.TemplateOrigin";
 
 // A generated id: a function of what the call names alone, so the same call makes the same ids
@@ -58,7 +59,7 @@ bool ends_with(std::string_view s, std::string_view suffix) {
 // A path refused for leaving the document's directory and one with no readable file under it get
 // the same code and the same sentence, so the answer says nothing about the disk outside.
 bool check_asset(Context& ctx, const Session& s, std::string_view asset, std::string& kind,
-                 u64& bytes, RpcError& error) {
+                 u64& bytes, std::string& native, RpcError& error) {
   if (asset.empty()) {
     error = make_error(codes::k_invalid_argument, "asset is required: a .gltf, .glb or .clusters");
     return false;
@@ -110,6 +111,7 @@ bool check_asset(Context& ctx, const Session& s, std::string_view asset, std::st
                        "asset '" + std::string(asset) + "' does not read as a " + kind + " file");
     return false;
   }
+  native = path;
   return true;
 }
 
@@ -130,7 +132,23 @@ bool place_asset(Context& ctx, const PlaceAssetParams& params, PlaceResult& out,
     error = make_error(codes::k_invalid_argument, "placements is empty: nothing to place");
     return false;
   }
-  if (!check_asset(ctx, *s, params.asset, out.kind, out.bytes, error)) return false;
+  std::string native;
+  if (!check_asset(ctx, *s, params.asset, out.kind, out.bytes, native, error)) return false;
+  // The asset's own declared class, written on every record made (C63; record_classes.h): the
+  // record says what it places, and the fall check then holds an agent to it. Nothing for an asset
+  // that declares nothing, so such a record is the bytes it always was.
+  JsonValue classes;
+  if (std::string why; !read_asset_classes(s->categories(), native, classes, why)) {
+    JsonValue data = JsonValue::object();
+    data.set("reason", JsonValue("content class"));
+    error = make_error(codes::k_invalid_argument,
+                       "asset '" + params.asset +
+                           "' declares a content class that cannot be "
+                           "read, so it is not placed: " +
+                           why,
+                       std::move(data));
+    return false;
+  }
   // Generated ids are a function of the seed, the asset and the placement's index: the same call
   // places the same ids, and another asset under the same seed others.
   const u64 asset_key = hash_bytes(params.asset.data(), params.asset.size());
@@ -151,6 +169,12 @@ bool place_asset(Context& ctx, const PlaceAssetParams& params, PlaceResult& out,
     c.type = std::string(k_placement_type);
     c.parent = p.parent;
     c.value = schema::to_json(record);
+    // An absent class is no member at all, not a null one: an unclassified record is byte for
+    // byte what it was before the field existed.
+    if (!classes.is_null())
+      c.value.set(k_content_classes_property, classes);
+    else
+      c.value.as_object().erase(k_content_classes_property);
     out.ids.push_back(c.id);
     commands.push_back(std::move(c));
   }

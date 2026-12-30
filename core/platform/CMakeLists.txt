@@ -25,7 +25,8 @@ engine_strip_cpu_baseline(engine_platform)
 engine_module_tests(NAME platform
   SOURCES tests/topology_tests.cpp tests/cpu_features_tests.cpp tests/cpu_baseline_tests.cpp
           tests/process_tests.cpp tests/error_dialogs_tests.cpp tests/fault_report_tests.cpp
-          tests/random_tests.cpp tests/address_space_tests.cpp tests/size_table.cpp)
+          tests/test_crash_tests.cpp tests/random_tests.cpp tests/address_space_tests.cpp
+          tests/size_table.cpp)
 
 # A process that fails on request — an access violation, a stack overflow, abort() and the rest,
 # one argument per kind — for the test that reads the line its death prints
@@ -38,6 +39,16 @@ if(TARGET engine_platform_tests)
   add_dependencies(engine_platform_tests engine_platform_fault_probe)
   target_compile_definitions(engine_platform_tests PRIVATE
     ENGINE_PLATFORM_FAULT_PROBE_PATH="$<TARGET_FILE:engine_platform_fault_probe>")
+
+  # A test executable whose cases die on request (roadmap T526): it links the shared test main,
+  # whose last words are what test_crash_tests.cpp reads, and is registered with CTest nowhere,
+  # since its runs end red on purpose.
+  add_executable(engine_platform_crash_probe tests/crash_probe.cpp)
+  target_link_libraries(engine_platform_crash_probe PRIVATE engine::platform engine_test_main)
+  engine_apply_warnings(engine_platform_crash_probe)
+  add_dependencies(engine_platform_tests engine_platform_crash_probe)
+  target_compile_definitions(engine_platform_tests PRIVATE
+    ENGINE_PLATFORM_CRASH_PROBE_PATH="$<TARGET_FILE:engine_platform_crash_probe>")
 endif()
 
 # The error mode a test is created with (roadmap T218): a test of its own, whose process is the one

@@ -7,6 +7,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/wind_places.h>
+#include <systems/renderer/wind_tile_cache.h>
 
 #include <algorithm>
 #include <bit>
@@ -49,8 +50,8 @@ tunables::Int wind_field_memory_mib{
 tunables::Int wind_field_keep{
     "renderer.wind.field_keep", 64, 1, 512,
     "The most wind field tiles kept round the eye (W277): only the nearest this many are built, "
-    "and a tile past the bound is given back (and built again, to the same bytes, if the eye "
-    "returns); read at the field's start"};
+    "and a tile past the bound is given back (and read back from the derived-data root, or built "
+    "again to the same bytes, if the eye returns); read at the field's start"};
 tunables::Bool wind_field_multigrid{
     "renderer.wind.field_multigrid", false,
     "A scene's wind field's tiles are solved by multigrid cycles instead of the line relaxation "
@@ -739,10 +740,67 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   return true;
 }
 
-// **A runner** (W277): takes the next tile under the lock, builds it outside it into the tile's own
-// slot (a tile is a function of its desc alone, so the bytes never depend on which runner built it
-// or when), and hands it to the frame as finished. Ends at the stop, at a failure, and waits while
-// nothing within the bound is left to build.
+// **The built tiles, kept** (W216; wind_tile_cache.h; wind_field.md, "A built tile kept and read
+// back"). All three run on a runner, outside the lock, on the tile's own slot: the frame's thread
+// reads, writes and hashes nothing for it. A field with no root, or whose builder names no key,
+// keeps nothing and runs as it did.
+gfx::WindFieldTileKey WindPlaces::kept_key(u32 t) {
+  if (config_.ddc_root.empty() || builder_->tile_key == nullptr) return {};
+  // Once a field, by the first runner here: what a killed writer left beside the tiles.
+  if (!swept_.exchange(true, std::memory_order_acq_rel)) {
+    if (const u32 removed = sweep_wind_tiles(config_.ddc_root); removed != 0)
+      ENGINE_LOG_INFO(log_renderer, "kept wind tiles: stale temporary files removed",
+                      log::field("count", removed));
+  }
+  return builder_->tile_key(descs_[t]);
+}
+
+bool WindPlaces::read_kept(u32 t, const gfx::WindFieldTileKey& key,
+                           gfx::WindFieldBuildReport& report) {
+  if (key.key == 0) return false;
+  WindTileAccount account;
+  std::string why;
+  switch (read_wind_tile(config_.ddc_root, key, descs_[t], tiles_[t], account, why)) {
+    case WindTileRead::absent: return false;
+    case WindTileRead::refused:
+      tiles_refused_.fetch_add(1u, std::memory_order_acq_rel);
+      ENGINE_LOG_INFO(log_renderer, "a kept wind tile is not its key's, and is built again",
+                      log::field("tile", t), log::field("why", why),
+                      log::field("path", wind_tile_path(config_.ddc_root, key.key)));
+      return false;
+    case WindTileRead::hit: break;
+  }
+  report.clamped = account.clamped;
+  report.capped = account.capped;
+  tiles_read_.fetch_add(1u, std::memory_order_acq_rel);
+  return true;
+}
+
+void WindPlaces::keep_built(u32 t, const gfx::WindFieldTileKey& key,
+                            const gfx::WindFieldBuildReport& report) {
+  // A tile no sector of which solved anything is the open response, a fill: as cheap to build as to
+  // read, and a city's outskirts would keep half a mebibyte each of the same bytes. And only what
+  // the desc asked for is kept, since that is all a reader will take.
+  if (key.key == 0 || report.cells_solved == 0 || !wind_tile_is(tiles_[t], descs_[t])) return;
+  const io::Status status = write_wind_tile(config_.ddc_root, key, tiles_[t],
+                                            WindTileAccount{report.clamped, report.capped});
+  if (status == io::Status::Ok) {
+    tiles_written_.fetch_add(1u, std::memory_order_acq_rel);
+    return;
+  }
+  // The tile in hand is good and the load goes on; the next load builds it again. Said for the
+  // first alone: a root that takes no file takes none of a city's.
+  if (tiles_unwritten_.fetch_add(1u, std::memory_order_acq_rel) == 0)
+    ENGINE_LOG_WARN(log_renderer, "a built wind tile could not be kept, the next load builds it",
+                    log::field("tile", t), log::field("status", io::status_name(status)),
+                    log::field("path", wind_tile_path(config_.ddc_root, key.key)));
+}
+
+// **A runner** (W277): takes the next tile under the lock, reads it (W216) or builds it outside it
+// into the tile's own slot (a tile is a function of its desc alone, so the bytes never depend on
+// which runner built it or when, nor on whether this process did), and hands it to the frame as
+// finished. Ends at the stop, at a failure, and waits while nothing within the bound is left to
+// build.
 void WindPlaces::runner(void* self_ptr) {
   WindPlaces& self = *static_cast<WindPlaces*>(self_ptr);
   for (;;) {
@@ -761,7 +819,9 @@ void WindPlaces::runner(void* self_ptr) {
     }
     gfx::WindFieldBuildReport one;
     std::string why;
-    const bool ok = self.builder_->build(self.descs_[t], self.tiles_[t], &one, &why);
+    const gfx::WindFieldTileKey key = self.kept_key(t);
+    const bool read = self.read_kept(t, key, one);
+    const bool ok = read || self.builder_->build(self.descs_[t], self.tiles_[t], &one, &why);
     if (!ok) {
       {
         const std::lock_guard<std::mutex> lock(self.mutex_);
@@ -775,6 +835,8 @@ void WindPlaces::runner(void* self_ptr) {
       self.work_cv_.notify_all();  // the other runners end too
       return;
     }
+    // Before the tile is counted finished: the frame moves it out of its slot from then on.
+    if (!read) self.keep_built(t, key, one);
     u32 done = 0;
     {
       const std::lock_guard<std::mutex> lock(self.mutex_);
@@ -783,11 +845,16 @@ void WindPlaces::runner(void* self_ptr) {
     // One line a finished tile, from its runner (a sink takes records from any thread), so a field
     // of several tiles says how far it is; never a line a frame. Said before the tile is counted
     // built, so whoever reads the count has the line.
-    ENGINE_LOG_INFO(log_renderer, "a wind field tile is built", log::field("tile", t),
-                    log::field("built", done), log::field("tiles", self.descs_.size()),
-                    log::field("seconds", one.seconds),
-                    log::field("cells", u64{self.descs_[t].nx} * self.descs_[t].nz),
-                    log::field("solved", one.cells_solved));
+    if (read)
+      ENGINE_LOG_INFO(log_renderer, "a wind field tile is read", log::field("tile", t),
+                      log::field("built", done), log::field("tiles", self.descs_.size()),
+                      log::field("cells", u64{self.descs_[t].nx} * self.descs_[t].nz));
+    else
+      ENGINE_LOG_INFO(log_renderer, "a wind field tile is built", log::field("tile", t),
+                      log::field("built", done), log::field("tiles", self.descs_.size()),
+                      log::field("seconds", one.seconds),
+                      log::field("cells", u64{self.descs_[t].nx} * self.descs_[t].nz),
+                      log::field("solved", one.cells_solved));
     {
       const std::lock_guard<std::mutex> lock(self.mutex_);
       self.state_[t] = k_built;
@@ -819,7 +886,7 @@ void WindPlaces::fail(const std::string& why) {
 // but only those farther than the `keep`-th nearest tile of the plan by more than half a tile's
 // side, so an eye standing on the line between two tiles does not give one back and build it
 // again with each step. A tile given back is idle again, and built again to the same bytes if the
-// eye returns.
+// eye returns, or read back where the field keeps its tiles (W216).
 void WindPlaces::evict() {
   if (!eye_known_ || visible_.size() <= config_.keep) return;
   kept_distance_.clear();
@@ -942,12 +1009,13 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
       u64 cells = 0, bytes = 0;
       for (const gfx::WindFieldTile& t : visible_)
         cells += u64{t.nx} * t.nz, bytes += t.bytes();
-      ENGINE_LOG_INFO(
-          log_renderer, "the wind field is there", log::field("tiles", visible_.size()),
-          log::field("of", descs_.size()), log::field("cells", cells),
-          log::field("slices", layers_.size()), log::field("bytes", bytes),
-          log::field("solved", report_.cells_solved), log::field("sweeps_max", report_.sweeps_max),
-          log::field("clamped", report_.clamped), log::field("seconds", report_.seconds));
+      ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("tiles", visible_.size()),
+                      log::field("of", descs_.size()), log::field("cells", cells),
+                      log::field("slices", layers_.size()), log::field("bytes", bytes),
+                      log::field("solved", report_.cells_solved),
+                      log::field("sweeps_max", report_.sweeps_max),
+                      log::field("clamped", report_.clamped),
+                      log::field("seconds", report_.seconds), log::field("read", tiles_read()));
     }
   }
   const u32 before = evictions_;
@@ -1228,6 +1296,9 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     config.sized = &data_->wind_sized;              // the load's sizing (W297)
     config.trees_a_frame = static_cast<u32>(wind_trees_a_frame.get());
     config.trees_take = wind_trees_take.get();
+    // W216: the root this scene's meshes and micromaps are kept under, none where it was loaded
+    // with no cache or made by hand.
+    if (data_->mesh_options.cache) config.ddc_root = data_->mesh_options.ddc;
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);

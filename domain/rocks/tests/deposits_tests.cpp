@@ -252,8 +252,9 @@ TEST_CASE("deposits: mesh identity and cluster container are deterministic") {
   // in the source hash alone, the mesh above unmoved (was 7783980573357481640), and again for its
   // k_deposit_version 10 (edited faces shed nothing; was 13888751263830557499), and for G191's
   // k_deposit_version 11 in the source hash alone (dense patches handed as pieces; was
-  // 14261916470828244392).
-  CHECK(geometry::cluster_file_hash(a) == 15951997956349641803ull);
+  // 14261916470828244392), and for G353's `k_cluster_cache_version` 17 in the build key alone (was
+  // 15951997956349641803).
+  CHECK(geometry::cluster_file_hash(a) == 687472210624763812ull);
   CHECK(geometry::cluster_file_hash(a) == geometry::cluster_file_hash(b));
   CHECK(a.source_hash == deposit_source_hash(p));
   CHECK(a.source_hash == b.source_hash);
@@ -290,7 +291,7 @@ TEST_CASE("deposits: explicit and pack PBR sets have sampling records") {
     normal_scale = .75f;
   }
   SUBCASE("pack supplies all maps") {
-    prefix = "C:/stand-in/";
+    prefix = "pack:";
     normal_scale = .6f;
   }
   geometry::ClusterFileData data;
@@ -357,12 +358,10 @@ TEST_CASE("deposits: a bed samples the pack's scree before its rock's") {
   geometry::ClusterFileData data;
   REQUIRE_MESSAGE(build_deposit_container(p, {}, 0, data, error, &both), error);
   REQUIRE(data.materials[0].base_color_image >= 0);
-  CHECK(data.image_paths[static_cast<u32>(data.materials[0].base_color_image)] ==
-        "C:/stand-in/s.png");
+  CHECK(data.image_paths[static_cast<u32>(data.materials[0].base_color_image)] == "pack:s.png");
   REQUIRE_MESSAGE(build_deposit_container(p, {}, 0, data, error, &granite_only), error);
   REQUIRE(data.materials[0].base_color_image >= 0);
-  CHECK(data.image_paths[static_cast<u32>(data.materials[0].base_color_image)] ==
-        "C:/stand-in/g.png");
+  CHECK(data.image_paths[static_cast<u32>(data.materials[0].base_color_image)] == "pack:g.png");
   // A recipe that names its own image keeps it.
   p.material.base_color = "own/c.png";
   REQUIRE_MESSAGE(build_deposit_container(p, {}, 0, data, error, &both), error);
@@ -411,16 +410,16 @@ TEST_CASE("deposits: a loose stone wears its rock's own surface and the bed the 
   // wear the granite; each names its own clusters.
   REQUIRE(data.materials.size() == 2);
   REQUIRE(data.material_sampling.size() == 2);
-  CHECK(image_of(data, 0) == "C:/stand-in/s.png");
-  CHECK(image_of(data, 1) == "C:/stand-in/g.png");
+  CHECK(image_of(data, 0) == "pack:s.png");
+  CHECK(image_of(data, 1) == "pack:g.png");
   CHECK(clusters_of(data, 0) > 0u);
   CHECK(clusters_of(data, 1) > 0u);
   CHECK(clusters_of(data, 0) + clusters_of(data, 1) == data.mesh.mesh.clusters.size());
   // With only the rock's set, both wear it; with no pack, both are the type's flat colour.
   REQUIRE_MESSAGE(build_deposit_container(p, {}, 0, data, error, &granite_only), error);
   REQUIRE(data.materials.size() == 2);
-  CHECK(image_of(data, 0) == "C:/stand-in/g.png");
-  CHECK(image_of(data, 1) == "C:/stand-in/g.png");
+  CHECK(image_of(data, 0) == "pack:g.png");
+  CHECK(image_of(data, 1) == "pack:g.png");
   REQUIRE_MESSAGE(build_deposit_container(p, {}, 0, data, error), error);
   REQUIRE(data.materials.size() == 2);
   CHECK(data.materials[0].base_color_image < 0);

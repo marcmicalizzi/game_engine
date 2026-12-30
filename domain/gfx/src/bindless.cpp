@@ -21,10 +21,11 @@ void set_error(std::string* error, const char* what, VkResult result) {
   error->append(result_name(result));
 }
 
-// All that tells one table's layouts from another's, for its pipelines' keys (T417): the bindings,
-// their types, stages and flags are `create`'s own, the same every time. **A field of the layouts
-// that comes to vary joins it here.**
-u64 layout_hash(const BindlessConfig& granted) noexcept {
+}  // namespace
+
+namespace detail {
+
+u64 table_layout_hash(const BindlessConfig& granted) noexcept {
   u64 hash = hash_combine(k_hash_seed, granted.sampled_images);
   hash = hash_combine(hash, granted.storage_images);
   hash = hash_combine(hash, granted.samplers);
@@ -32,7 +33,7 @@ u64 layout_hash(const BindlessConfig& granted) noexcept {
   return hash_combine(hash, granted.push_constant_bytes);
 }
 
-}  // namespace
+}  // namespace detail
 
 BindlessSet::~BindlessSet() { destroy(); }
 
@@ -159,8 +160,8 @@ bool BindlessSet::create(const Device& device, const BindlessConfig& config, std
   }
   pipeline_layout_ = vk::wrap(pipeline_layout);
   if (h.pipelines != nullptr) {
-    detail::register_layout(*h.pipelines,
-                            {layout_.bits(), pipeline_layout_.bits(), layout_hash(capacity_)});
+    detail::register_layout(*h.pipelines, {layout_.bits(), pipeline_layout_.bits(),
+                                           detail::table_layout_hash(capacity_), capacity_});
   }
 
   pools_[0].capacity = capacity_.sampled_images;

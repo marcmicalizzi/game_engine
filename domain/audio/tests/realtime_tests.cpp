@@ -11,12 +11,14 @@
 //     trace.
 //
 // Also here: the null backend, device enumeration on a machine that may have no devices at all,
-// and the `audio.devices` protocol method.
+// and the `audio.devices` protocol method. No case opens an audio endpoint unless
+// ENGINE_AUDIO_DEVICE_TEST is 1; enumerating is opening (T483).
 #include "audio_test_support.h"
 
 #include <core/json/json.h>
 #include <core/log/log.h>
 #include <core/memory/memory.h>
+#include <core/schema/json_reflect.h>
 #include <domain/audio/audio.h>
 #include <domain/audio/protocol.h>
 #include <domain/protocol/rpc.h>
@@ -249,6 +251,65 @@ TEST_CASE("the audio thread allocates nothing and logs nothing, whatever the com
   }
   CHECK(sink.records.load() == before + 1u);
 
+  log::reset_levels();
+  log::remove_sink(&sink);
+}
+
+// The same contract for a tree whose buses carry signals (S41): the clear, the fold, the low-pass
+// and every command that reaches one, over calls longer than a block and with the submixes falling
+// silent and starting again.
+TEST_CASE("a mix through submixes allocates nothing and logs nothing on the audio thread") {
+  CountingSink sink;
+  log::add_sink(&sink);
+  log::set_global_min_level(log::Level::Trace);
+  std::string spec_error;
+  REQUIRE(log::apply_level_spec("trace", &spec_error));
+
+  constexpr ChannelMapping front = ChannelMapping::FrontPair;
+  constexpr BusDesc tree[] = {
+      {"master", k_no_parent, 1.0f, false, front, false, 0.0f},
+      {"music", k_bus_master, 1.0f, true, front, false, 0.0f},
+      {"sfx", k_bus_master, 1.0f, false, front, true, 0.0f},
+      {"steps", k_bus_sfx, 1.0f, false, front, true, 1500.0f},
+  };
+  ClipStore clips;
+  MixerConfig config;
+  config.voices = 6;
+  config.layout = ChannelLayout::Surround714;
+  config.buses = tree;
+  Mixer mixer(clips, config);
+  REQUIRE(mixer.submix_count() == 2u);
+  const ClipHandle clip = clips.add_pcm(Id128{9, 7}, exact_sine(700, 48, 0.6f), 1);
+
+  Vector<f32> out;
+  out.resize_exact(4000u * mixer.channels());
+  Counted total;
+  for (u32 block = 0; block < 40; ++block) {
+    mixer.update();
+    // One-shots shorter than a long call, and none in half the rounds, so both submixes run dry.
+    // That is by construction and not checked: 700 frames a clip, and the last of a run of four is
+    // played before a call of 4000.
+    if (block % 8u < 4u) {
+      PlayParams p;
+      p.clip = clip;
+      p.bus = block % 2u == 0 ? k_bus_sfx : u8{3};
+      p.source.position = Vec3{1.0f, 0.0f, -2.0f};
+      mixer.play(p);
+    }
+    mixer.set_bus_gain(k_bus_sfx, block % 5u == 0 ? 0.0f : 0.8f);
+    const f32 corner = 200.0f * static_cast<f32>(block + 1u);
+    mixer.set_bus_lowpass(k_bus_sfx, block % 7u == 0 ? 0.0f : corner);
+    const Counted c = render_counted(mixer, out.data(), block % 2u == 0 ? 480u : 4000u, sink);
+    total.new_calls += c.new_calls;
+    total.engine_allocations += c.engine_allocations;
+    total.log_records += c.log_records;
+  }
+  CHECK(mixer.control_stats().plays == 20u);
+  CHECK(mixer.control_stats().bus_lowpasses == 40u);
+  CHECK(mixer.control_stats().events > 0u);
+  CHECK(total.new_calls == 0u);
+  CHECK(total.engine_allocations == 0u);
+  CHECK(total.log_records == 0u);
   log::reset_levels();
   log::remove_sink(&sink);
 }
@@ -612,7 +673,15 @@ TEST_CASE(
   CHECK(mixer.stats().blocks == blocks);  // closed means no callback runs any more
 }
 
-TEST_CASE("device enumeration answers on a machine with no audio device at all") {
+TEST_CASE(
+    "device enumeration answers on a machine with no audio device at all (opt-in: "
+    "ENGINE_AUDIO_DEVICE_TEST=1)") {
+  // Enumeration opens every playback endpoint, unstarted, to read its channel map: nothing is
+  // heard, and it is still somebody's hardware, so it is asked for like the case above (T483).
+  if (engine::test::detail::environment("ENGINE_AUDIO_DEVICE_TEST") != "1") {
+    MESSAGE("skipped: set ENGINE_AUDIO_DEVICE_TEST=1 to open each playback device and read it");
+    return;
+  }
   // The CI runners and the headless server have no device; a desktop has several. Both are normal,
   // so the test asserts what holds for every answer rather than a count.
   const DeviceList list = enumerate_devices();
@@ -645,26 +714,91 @@ TEST_CASE("device enumeration answers on a machine with no audio device at all")
   }
 }
 
+namespace {
+
+// What a client reads of an `audio.devices` result, whatever machine or list it came from.
+void check_devices_json(const JsonValue& result) {
+  REQUIRE(result.find("backend") != nullptr);
+  REQUIRE(result.find("devices") != nullptr);
+  CHECK(result.find("devices")->is_array());
+  // Each device says what it is (schema version 2 of AudioDevice).
+  for (const JsonValue& device : result.find("devices")->as_array())
+    CHECK(device.find("form_factor") != nullptr);
+  REQUIRE(result.find("mix_sample_rate") != nullptr);
+  u64 rate = 0;
+  CHECK(result.find("mix_sample_rate")->get_u64(rate));
+  CHECK(rate == 48000u);
+  REQUIRE(result.find("mix_layout") != nullptr);
+  CHECK(result.find("mix_layout")->as_string() != "Unknown");
+}
+
+// The answer over a list the test made: every field of every device in the list's order, the mix
+// rate, and `mix`, the layout a mixer would be declared with.
+void check_devices_result(const DeviceList& list, ChannelLayout mix) {
+  AudioDevicesResult result;
+  fill_devices_result(list, result);
+  CHECK(result.backend == list.backend);
+  CHECK(result.mix_sample_rate == 48000u);
+  CHECK(result.mix_layout == mix);
+  REQUIRE(result.devices.size() == list.devices.size());
+  for (u32 i = 0; i < list.devices.size(); ++i) {
+    CAPTURE(i);
+    const DeviceInfo& given = list.devices[i];
+    const AudioDevice& told = result.devices[i];
+    CHECK(told.name == given.name);
+    CHECK(told.layout == given.layout);
+    CHECK(told.channels == given.channels);
+    CHECK(told.sample_rate == given.sample_rate);
+    CHECK(told.is_default == given.is_default);
+    CHECK(told.form_factor == given.form_factor);
+  }
+  check_devices_json(schema::to_json(result));
+}
+
+}  // namespace
+
 TEST_CASE("audio.devices answers through the protocol with the devices and the mix format") {
   protocol::Dispatcher dispatcher(protocol::Context{});
   register_methods(dispatcher);
-  REQUIRE(dispatcher.find("audio.devices") != nullptr);
+  const protocol::MethodDesc* method = dispatcher.find("audio.devices");
+  REQUIRE(method != nullptr);
+  CHECK(method->read_only);
+
+  // The answer, over lists made here, so that no endpoint is opened (T483). A machine with none:
+  DeviceList none;
+  check_devices_result(none, ChannelLayout::Stereo);
+
+  // a stereo default after a wider device that is not it, each with a rate of its own;
+  DeviceList stereo;
+  stereo.backend = "wasapi";
+  stereo.devices.push_back(DeviceInfo{"receiver", ChannelLayout::Surround71, 8, 96000, false,
+                                      EndpointFormFactor::Digital});
+  stereo.devices.push_back(DeviceInfo{"desk speakers", ChannelLayout::Stereo, 2, 44100, true,
+                                      EndpointFormFactor::Speakers});
+  check_devices_result(stereo, ChannelLayout::Stereo);
+
+  // and headphones as the default, whose channel map says stereo, before a wider device and one
+  // that would not say what it is.
+  DeviceList worn;
+  worn.backend = "wasapi";
+  worn.devices.push_back(DeviceInfo{"headphones", ChannelLayout::Stereo, 2, 48000, true,
+                                    EndpointFormFactor::Headphones});
+  worn.devices.push_back(DeviceInfo{"desk speakers", ChannelLayout::Surround51, 6, 48000, false,
+                                    EndpointFormFactor::Speakers});
+  worn.devices.push_back(DeviceInfo{"silent", ChannelLayout::Unknown, 0, 0, false,
+                                    EndpointFormFactor::Unknown});
+  check_devices_result(worn, ChannelLayout::Headphones);
+
+  // This machine's own answer, through the dispatcher.
+  if (engine::test::detail::environment("ENGINE_AUDIO_DEVICE_TEST") != "1") {
+    MESSAGE("the call itself skipped: set ENGINE_AUDIO_DEVICE_TEST=1 to open each playback device");
+    return;
+  }
   const std::string response =
       dispatcher.dispatch_text(R"({"jsonrpc":"2.0","id":1,"method":"audio.devices"})");
   JsonValue value;
   REQUIRE(parse_json(response, value).ok);
   const JsonValue* result = value.find("result");
   REQUIRE(result != nullptr);
-  REQUIRE(result->find("backend") != nullptr);
-  REQUIRE(result->find("devices") != nullptr);
-  CHECK(result->find("devices")->is_array());
-  // Each device says what it is (schema version 2 of AudioDevice).
-  for (const JsonValue& device : result->find("devices")->as_array())
-    CHECK(device.find("form_factor") != nullptr);
-  REQUIRE(result->find("mix_sample_rate") != nullptr);
-  u64 rate = 0;
-  CHECK(result->find("mix_sample_rate")->get_u64(rate));
-  CHECK(rate == 48000u);
-  REQUIRE(result->find("mix_layout") != nullptr);
-  CHECK(result->find("mix_layout")->as_string() != "Unknown");
+  check_devices_json(*result);
 }

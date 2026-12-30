@@ -11,6 +11,13 @@ namespace {
 
 bool devices(protocol::Context&, AudioDevicesResult& result, protocol::RpcError&) {
   const DeviceList list = enumerate_devices();
+  fill_devices_result(list, result);
+  return true;
+}
+
+}  // namespace
+
+void fill_devices_result(const DeviceList& list, AudioDevicesResult& result) {
   result.backend = list.backend;
   result.mix_sample_rate = k_sample_rate;
   DeviceInfo default_device;
@@ -27,10 +34,7 @@ bool devices(protocol::Context&, AudioDevicesResult& result, protocol::RpcError&
     result.devices.push_back(std::move(out));
   }
   result.mix_layout = resolve_layout(default_device);
-  return true;
 }
-
-}  // namespace
 
 void register_methods(protocol::Dispatcher& dispatcher) {
   dispatcher.add(protocol::read_only(protocol::method_no_params<AudioDevicesResult, &devices>(

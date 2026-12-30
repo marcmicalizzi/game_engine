@@ -38,6 +38,7 @@ struct LoadPush {
 
 // A bijective 32-bit mixer (the "lowbias32" constants, Chris Wellons' hash-prospector, public
 // domain, as in hex_lattice.slang); the compiler cannot fold it.
+// engine-credit: hash-prospector
 uint mix(uint h) {
   h ^= h >> 16;
   h *= 0x7feb352du;

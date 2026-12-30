@@ -12,6 +12,7 @@
 #include <domain/geometry/flora_species.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/materials/materials.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -629,8 +630,9 @@ TEST_CASE(
   // R164-3: the optics folded into every flora key move the key alone; it was 0x7cfed0871826a7ef.
   // R202: the palm bakes no normal, so the bakes' convention left its key (it was
   // 0xdf628e869a92507c with the convention in the shape key; `k_flora_version` 14 still moves it
-  // from 13's).
-  constexpr u64 k_golden = 0xbb65f153e0a248f0ull;
+  // from 13's). G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves the build key
+  // alone; it was 0xbb65f153e0a248f0.
+  constexpr u64 k_golden = 0x7e2c2b36dd75c9b6ull;
   CHECK_MESSAGE(hash == k_golden, "the default palm's container hashes to " << hex);
 
   // The canonical form is the parameters, defaults filled in, whatever the file spelled.
@@ -754,7 +756,8 @@ TEST_CASE("flora: the motion table round-trips through the container, appended t
   // version 12's was 0x54f0151776cdaeee. R164/version 13: the fronds' foliage optics and the key;
   // it was 0xd9a0852ec6e82a2e. R164-3: the optics folded into the key; it was 0x46037b61b73a04d2.
   // R202: the convention left the palm's key, as above; it was 0x9d0a7df633b2d3fb.
-  constexpr u64 k_rigid_golden = 0xabc3b7b7c24d1242ull;
+  // G353: version 17's key alone, as above; it was 0xabc3b7b7c24d1242.
+  constexpr u64 k_rigid_golden = 0x6bb01dba8b3ef26full;
   const u64 rigid_hash = geometry::cluster_file_hash(rigid);
   char hex[32];
   std::snprintf(hex, sizeof(hex), "0x%016llxull", static_cast<unsigned long long>(rigid_hash));
@@ -1211,8 +1214,9 @@ TEST_CASE("flora: a file's species picks the solver, and its key carries that sp
 
 namespace {
 
-// A pack of the test's own, in memory: every map of every role a path under `dir`.
-materials::Pack stand_in_pack(std::initializer_list<const char*> roles, f32 tile_m) {
+// A pack of the test's own, in memory: every map of every role a path under its root.
+materials::Pack stand_in_pack(std::initializer_list<const char*> roles, f32 tile_m,
+                              const char* root = "C:/stand-in/materials") {
   std::string text = R"({"format":"engine.materials.pack/1","name":"stand-in","version":"1",)"
                      R"("roles":{)";
   bool first = true;
@@ -1231,7 +1235,7 @@ materials::Pack stand_in_pack(std::initializer_list<const char*> roles, f32 tile
   text += "}}";
   materials::Pack pack;
   std::string error;
-  REQUIRE_MESSAGE(materials::parse_pack(text, "C:/stand-in/materials", pack, error), error);
+  REQUIRE_MESSAGE(materials::parse_pack(text, root, pack, error), error);
   return pack;
 }
 
@@ -1278,9 +1282,8 @@ TEST_CASE("flora: each part takes the recipe's set, else the pack's role, else i
   CHECK(data.materials[0].roughness == 1.0f);
   CHECK(data.materials[0].normal_scale == doctest::Approx(0.4f));
   CHECK(slot_scale(data, 0, geometry::k_slot_base_color) == doctest::Approx(2.0f));  // 1 / 0.5 m
-  // The frond: the pack's, absolute, at the pack's repeat.
-  CHECK(image_of(data, data.materials[1].base_color_image) ==
-        "C:/stand-in/materials/palm/frond/base_color.png");
+  // The frond: the pack's, named from its root, at the pack's repeat.
+  CHECK(image_of(data, data.materials[1].base_color_image) == "pack:palm/frond/base_color.png");
   CHECK(slot_scale(data, 1, geometry::k_slot_normal) == doctest::Approx(4.0f));  // 1 / 0.25 m
   // The skirt: no set anywhere, so the flat colour it always had.
   CHECK(data.materials[2].base_color_image == -1);
@@ -1322,6 +1325,41 @@ TEST_CASE("flora: each part takes the recipe's set, else the pack's role, else i
   // A set's numbers are checked when the file is read.
   CHECK_FALSE(flora::read_flora_file(R"({"materials":{"leaf":{"tile_m":0.01}}})", file, error));
   CHECK(error.find("materials.leaf.tile_m") != std::string::npos);
+}
+
+// G360 (materials.md, "A pack's image is named from its root"): a container is a function of the
+// pack's manifest and never of where the pack stands.
+TEST_CASE("flora: one pack at two places gives one key and one file") {
+  const materials::Pack here = stand_in_pack({"palm/bark", "palm/frond"}, 0.25f);
+  const materials::Pack there =
+      stand_in_pack({"palm/bark", "palm/frond"}, 0.25f, "/srv/other place");
+  REQUIRE(here.root != there.root);
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(R"({"species":"date_palm"})", file, error), error);
+  engine::test::TempDir tmp("flora_pack_place");
+  std::string bytes[2];
+  u64 key[2] = {0, 0};
+  const materials::Pack* packs[2] = {&here, &there};
+  for (u32 i = 0; i < 2; ++i) {
+    geometry::ClusterFileData data;
+    REQUIRE_MESSAGE(flora::build_flora_container(file, geometry::ClusterLodOptions{},
+                                                 geometry::ClusterPagesOptions{}.page_bytes, data,
+                                                 nullptr, error, packs[i]),
+                    error);
+    key[i] = data.build_key;
+    CHECK(data.image_paths.size() == 6);
+    const std::string path = tmp.file(i == 0 ? "here.clusters" : "there.clusters");
+    REQUIRE_MESSAGE(geometry::write_cluster_file(path, data, &error), error);
+    REQUIRE(io::read_file(path, bytes[i]) == io::Status::Ok);
+  }
+  CHECK(key[0] == key[1]);
+  const bool same = bytes[0] == bytes[1];  // not the bytes themselves into a failure's message
+  CHECK(same);
+  // Another manifest is another key.
+  const materials::Pack other = stand_in_pack({"palm/bark", "palm/frond"}, 0.5f);
+  CHECK(flora::flora_build_key(1, geometry::ClusterLodOptions{}, 0, &other) !=
+        flora::flora_build_key(1, geometry::ClusterLodOptions{}, 0, &here));
 }
 
 TEST_CASE("flora: with no block and no pack the palm's container names no image") {

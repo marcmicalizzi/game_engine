@@ -544,3 +544,65 @@ TEST_CASE("schemac: a rename is an alias, carried into the tables") {
                   "struct B @alias(\"t.rn6.Old\") { y: u8 }\n",
                   3, "another type claims that former name");
 }
+
+// `@path` marks a string field as naming a file (schemas/README.md, "`@path`"): it reaches the
+// field's descriptor as `FieldFlag::path`, the JSON Schema as `x-path` and the page as a flag, and
+// it is refused on a field that holds no string, on a transient field and with an argument.
+TEST_CASE("schemac: @path marks a string field, and is refused where no string is") {
+  TempDir tmp("schemac");
+  const Run run = compile(tmp, "paths",
+                          "namespace t.paths\n"
+                          "struct Layer {\n"
+                          "  color: string @path\n"
+                          "}\n"
+                          "struct Prop @kind(record) {\n"
+                          "  name: string\n"
+                          "  /// The mesh.\n"
+                          "  mesh: string @path\n"
+                          "  thumb: string? @path\n"
+                          "  decals: string[] @path\n"
+                          "  faces: string[6] @path\n"
+                          "  by_slot: map<string, string[]> @path\n"
+                          "  old: string @path @deprecated\n"
+                          "  layers: Layer[]\n"
+                          "}\n");
+  INFO(run.output);
+  REQUIRE(run.exit_code == 0);
+  std::string source;
+  REQUIRE(io::read_file(io::join_path(tmp.path(), "out/src/paths.cpp"), source) == io::Status::Ok);
+  CHECK(source.find("offsetof(Prop, mesh)), 1, static_cast<engine::u16>(0 | "
+                    "engine::schema::FieldFlag::path)") != std::string::npos);
+  CHECK(source.find("offsetof(Prop, old)), 1, static_cast<engine::u16>(0 | "
+                    "engine::schema::FieldFlag::deprecated | engine::schema::FieldFlag::path)") !=
+        std::string::npos);
+  CHECK(source.find("offsetof(Prop, name)), 1, static_cast<engine::u16>(0)") != std::string::npos);
+  CHECK(source.find("offsetof(Prop, layers)), 1, static_cast<engine::u16>(0)") !=
+        std::string::npos);
+  CHECK(source.find("offsetof(Layer, color)), 1, static_cast<engine::u16>(0 | "
+                    "engine::schema::FieldFlag::path)") != std::string::npos);
+  std::string json;
+  REQUIRE(io::read_file(io::join_path(tmp.path(), "out/json/paths.schema.json"), json) ==
+          io::Status::Ok);
+  CHECK(json.find("\"mesh\": {\"type\": \"string\", \"description\": \"The mesh.\", "
+                  "\"x-path\": true}") != std::string::npos);
+  CHECK(json.find("\"name\": {\"type\": \"string\"}") != std::string::npos);
+  std::string page;
+  REQUIRE(io::read_file(io::join_path(tmp.path(), "out/docs/paths.md"), page) == io::Status::Ok);
+  CHECK(page.find("| `mesh` | `string` | value-initialized | 1 | path  | The mesh. |") !=
+        std::string::npos);
+
+  expect_rejected(tmp, "path_number", "namespace t.p1\nstruct A {\n  x: u32 @path\n}\n", 3,
+                  "@path on 'x', which is u32 and holds no string to name a file");
+  expect_rejected(tmp, "path_struct",
+                  "namespace t.p2\nstruct B { f: string }\nstruct A {\n  b: B @path\n}\n", 4,
+                  "holds no string to name a file");
+  expect_rejected(tmp, "path_json", "namespace t.p3\nstruct A {\n  x: json @path\n}\n", 3,
+                  "holds no string to name a file");
+  expect_rejected(tmp, "path_keys", "namespace t.p4\nstruct A {\n  x: map<string, u32> @path\n}\n",
+                  3, "holds no string to name a file");
+  expect_rejected(tmp, "path_argument", "namespace t.p5\nstruct A {\n  x: string @path(file)\n}\n",
+                  3, "@path takes no argument");
+  expect_rejected(tmp, "path_transient",
+                  "namespace t.p6\nstruct A {\n  x: string @path @transient\n}\n", 3,
+                  "which is @transient: no record ever carries it");
+}

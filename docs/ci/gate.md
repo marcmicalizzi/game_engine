@@ -141,14 +141,17 @@ through `cmd` or a Unix shell. In order:
    three presets the set every `tools/dev.ps1 test -Affected` selects whatever changed (the lint,
    the licences, `docs_check`, `structure_check`, `build.shader_pool`; read from
    `tools/lib/Affected.psm1`, so the two lists are one), and in `msvc-debug` the tools' own tests
-   that open no device (`ctest -N -R ^tools\. -LE gpu`), less `tools.gate_scenarios`. Batch 76's
+   that open no device (`ctest -N -R ^tools\. -LE gpu`), less `tools.gate_scenarios` and
+   `tools.game_sdk_refusals`. Batch 76's
    second gate was a follow-up whose reach was `engine_view`'s parts over a mend that also added two
    sentences to a page: no Windows suite ran `structure_check`, the three Linux containers (which
    run everything) failed on it alone, and a third gate was run for a 480-byte raise file. The
    tools' tests run in one preset because a script is the same in every configuration; on gate
    b82 they were 1 to 267 s each, 740 to 990 s of CPU a preset beside the suites' device tests,
    which is why `tools.gate_scenarios` (7 to 15 minutes of the gate's own scripts) is left out: a
-   follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
+   follow-up that touches the gate names it in its reach. `tools.game_sdk_refusals` (about six
+   minutes, T489) is left out as well: a follow-up that touches the SDK's exporter names it in its
+   reach. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
    `reach not counted`, red, as above.
    **`-Line split` moves the off-configurations' device tests to wave two** (T286): before wave one,
@@ -692,7 +695,11 @@ case by its mark.
   flights is laid by the records to the machine, not to the look
   ([the sampler's cost](../experiments/gpu-share-sampler-cost-2026-12-05.md)). The share is a record
   for a threshold to be set from gates' own flights once a busy day's are on record; until then a
-  red stays red, read as before, by hand against the previous gated binary.
+  red stays red, read as before, by hand against the previous gated binary. Under the line of a run
+  held to a budget the tool also prints its common rise, the frames on which every pass rose alike,
+  read from the flight's own records; a run that failed, lost its device or its session's state, has
+  no baseline or was reconstructed gets no such line. It decides nothing either, and bench.md's "A
+  common rise, read from the flight's own records" says how to read it.
 
 **What the scripts deliberately do not do**: take or wait on the GPU lock (every test takes it,
 ADR-0049); stop a process, theirs included; reset, stack or cherry-pick the gate worktree (the

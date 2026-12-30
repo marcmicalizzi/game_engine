@@ -129,6 +129,12 @@ if(TARGET engine::flora AND TARGET engine::authored AND TARGET engine::world)
   # picture where every tile is in the inner ring, and no pixel changed by a ring's handover.
   list(APPEND _view_tests tests/authored_view_tests.cpp)
 endif()
+if(TARGET engine::bridges AND TARGET engine::authored AND TARGET engine::world)
+  # A mesh room too small for its tiles (W449; world.md, "A tile the room refuses draws what it
+  # can"): each tile's post, the scene's own mesh, drawn beside a bridge the room refused, the
+  # records' counts and the summary's, and the posts' pixels under a held camera.
+  list(APPEND _view_tests tests/refused_tiles_view_tests.cpp)
+endif()
 if(TARGET engine::litter AND TARGET engine::world)
   # A placement's form by ring (G197; renderer.md, "A placement's form by ring"): a streamed
   # litter entry's patches drawn as their rings' cuts, fewer pairs, and no pixel changed by a
@@ -211,7 +217,10 @@ if(TARGET engine::hotload)
   # runner's table and the renderer's tail; the table is checked with no GPU (game_props_tests.cpp)
   # and the tail end to end (game_props_view_tests.cpp); the actors a module moves (ABI 5, S88)
   # end to end beside them (game_actors_view_tests.cpp, which needs the animation build too).
-  set(_view_game game_runner.cpp game_hud.cpp game_props.cpp)
+  set(_view_game game_runner.cpp game_hud.cpp game_props.cpp game_accumulation.cpp)
+  # The accumulation as a game's own setting (ABI 15, R496): with no device, and a live window.
+  list(APPEND _view_tests tests/game_accumulation_tests.cpp tests/game_accumulation_view_tests.cpp
+                          game_accumulation.cpp)
   list(APPEND _view_tests tests/game_runner_tests.cpp tests/game_props_tests.cpp
                           tests/game_props_view_tests.cpp tests/game_actors_view_tests.cpp
                           tests/player_view_tests.cpp tests/player_rest_tests.cpp tests/player_look_tests.cpp

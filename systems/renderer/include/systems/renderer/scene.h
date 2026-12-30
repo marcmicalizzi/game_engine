@@ -773,7 +773,11 @@ struct SceneDesc {
   // The recipes of the meshes above that were handed and not written (`MeshRecipe`), by path. A
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
-  Vector<SceneInstance> instances;  // empty: one identity instance of every mesh
+  // Empty: one identity instance of mesh 0. With more than one mesh the load refuses an empty list
+  // (W444), a `grid_instances` grid's too (copies of mesh 0), unless `streamed` holds entries,
+  // whose tiles place the meshes. A scene file's reader names one a mesh itself
+  // (`read_scene_file`).
+  Vector<SceneInstance> instances;
   // **The sward's paint blocks** (G308 stage 2; docs/experiments/sward-brush-paint.md): a placement
   // entry's `scene_gen::Placements::blocks`, each naming its instance by its place in `instances`,
   // in that order. The load renames them by the loaded place (`SceneData::paint_blocks`).
@@ -786,7 +790,10 @@ struct SceneDesc {
   // mesh after every other instance and before the terrain's, beside each instance of a mesh that
   // declares one. Empty for a scene with none.
   Vector<SceneLeaf> leaves;
-  u32 grid_instances = 0;  // n: n x n copies of mesh 0, varied in rotation and scale
+  // n: n x n copies of mesh 0, varied in rotation and scale, in place of `instances`. Above 1 it is
+  // refused over a streamed world's own instances (`authored_count`), which other records name
+  // (R544).
+  u32 grid_instances = 0;
   Procedural procedural = Procedural::heightfield;  // which mesh an empty path builds
   // A still authored terrain drawn from tile levels needs only a small material/UV carrier,
   // independent of its heightfield's extent and resolution (ADR-0057).
@@ -834,9 +841,10 @@ struct SceneDesc {
   // heightfield has no cache entry, so a caller that wants many small pages — a test, or a
   // measurement of what a budget does — may say so. Zero is the default target.
   u32 page_bytes = 0;
-  // The workers the load's meshes and textures run over (renderer.md, "What the load reads"): 0
-  // one per performance CPU, as `engine-content --jobs 0`. The result does not depend on it — a
-  // test loads a scene at 1 and at 0 and requires the same tables.
+  // The workers of the pool the scene's read hands its placement generators, and of the load's
+  // (renderer.md, "How many threads a load takes"): 0 the host's `renderer.load.workers`, whose own
+  // 0, the default, is one per performance CPU, as `engine-content --jobs 0`. The result does not
+  // depend on it — a test loads a scene at 1 and at 0 and requires the same tables.
   u32 load_jobs = 0;
   // **Measure each mesh's leaves for the world's sound** (`SceneData::mesh_leaves`, S112): only a
   // host that hears the world sets it (engine-view with `world_sound` and `--audio` not `off`), so
@@ -1039,8 +1047,9 @@ struct SceneFileOptions {
 // `{"meshes":[{"path":"..."}],"instances":[{"mesh":0,"translation":[x,y,z],"rotation":[x,y,z,w],
 // "scale":[x,y,z]}]}` — is a valid scene of the same type and reads exactly as it always did.
 // Mesh paths resolve against the file's own directory, so a scene file is movable as a unit; an
-// empty instance list gives one identity instance of every mesh. The terrain, when present, is
-// the last mesh and has one identity instance, after the file's own.
+// empty instance list gives one identity instance of each of the file's own meshes, when it has no
+// scatters, ruins or placements either. The terrain, when present, is the last mesh and has one
+// identity instance, after the file's own.
 bool read_scene_file(const std::string& path, SceneDesc& out, std::string& error);
 bool read_scene_file(const std::string& path, const SceneFileOptions& options, SceneDesc& out,
                      std::string& error);
@@ -1083,6 +1092,7 @@ struct SourceMesh {
   // container named outright, or a generated one, owns all of its. `~0u`: all of them.
   u32 file_materials = ~0u;
   std::string image_dir;  // what the relative image paths are relative to
+  std::string pack_root;  // where its pack's images stand on this host (G360); empty for none
   std::string path;       // the mesh as the scene named it (a form: its source's); for sentences
   // R263: whether its recipe was handed (`MeshRecipe`, by its path or its end), and `hash_bytes`
   // over the bytes of one handed by its exact path under a derived-data root, or 0.
@@ -1117,8 +1127,9 @@ struct SourceMesh {
   // samples"): parallel to `textures`, `texture::least_cluster_density` over every cluster of every
   // level, UV units a metre; empty when the bound does not manage this mesh's textures (it is open
   // as the cap's rule has it, or `renderer.textures.bound` is off). A tile's mesh has it too, with
-  // the bound on (W170). `texture_sphere` is the mesh-space sphere round its vertices (xyz centre,
-  // w radius) the bound measures an observer's nearest approach to.
+  // the bound on (W170). Which density a triangle has is `texture_bound_density_rule`'s
+  // (texture_hit_floor.h, W445). `texture_sphere` is the mesh-space sphere round its vertices (xyz
+  // centre, w radius) the bound measures an observer's nearest approach to.
   Vector<f64> texture_least_density;
   Vec4 texture_sphere{};
   // The derived-data root those textures are looked up under; empty when the load reads no cache
@@ -1185,6 +1196,11 @@ struct SourceMesh {
 // is a file's resident sections.
 std::span<const u8> source_image_bytes(const SourceMesh& mesh, u32 image, Vector<u8>& storage,
                                        std::string* error = nullptr);
+
+// **The file an image of the mesh named by path is** (G360; materials.md, "A pack's image is named
+// from its root"): a pack's under the material root this load reads, any other beside its source.
+// Every reader of `data.images[i].uri` that wants the file asks here. Empty for an image with none.
+std::string source_image_file(const SourceMesh& mesh, const assets::ImageRef& image);
 
 // What `load_scene` read and did to have the scene's meshes and their textures (renderer.md, "What
 // the load reads"; roadmap W75): the numbers a test holds a cooked load to — no source image read —
@@ -1362,8 +1378,8 @@ struct SceneData {
   i64 build_ns = 0;  // import, weld, cluster, page, and merge
   // The ground's albedo, linear: the lower half of the resolve's hemisphere ambient is this ground
   // lit by the frame's sun and sky (`FrameLighting::ground`), so a surface turned towards the
-  // ground is lit by it. `load_scene` makes it the terrain's sand when the scene has a terrain
-  // (`terrain_sand_albedo`) and leaves the neutral grey otherwise.
+  // ground is lit by it. `load_scene` makes it the mean of what the scene's terrain draws
+  // (`terrain_ground_albedo`) and leaves the neutral grey without one.
   Vec3 ground_albedo{gfx::k_neutral_ground_albedo, gfx::k_neutral_ground_albedo,
                      gfx::k_neutral_ground_albedo};
   // Carried from the `SceneDesc`, for a host that has only the loaded scene: the terrain answers
@@ -1532,6 +1548,12 @@ struct SceneData {
 // Loads every mesh of `desc`, merges them into one set of buffers, expands the instances, and
 // computes the bounds. `error` says which mesh failed and why.
 bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error);
+
+// False, and why in `error`, where a grid is asked for over instances a streamed world may take
+// (R544): its copies of mesh 0 replace every placed instance, while the tail, the far forest and
+// the map of the whole read name the file's own by their places. `load_scene` asks it of every
+// caller; a host asks it first, to tell the caller's own mistake from a file that does not load.
+bool check_instance_grid(const SceneDesc& desc, std::string& error);
 
 // `SceneData::dynamic` from the description alone: a streamed world's instances come and go,
 // unless all it streams is its ground. `load_scene` sets it with this, and the early resolve's

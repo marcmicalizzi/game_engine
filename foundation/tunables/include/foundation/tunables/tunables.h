@@ -51,6 +51,11 @@ class Tunable {
   Kind kind() const noexcept { return kind_; }
   // Incremented on every accepted change of value.
   u32 version() const noexcept { return version_.load(std::memory_order_relaxed); }
+  // Whether a run named it: a command line's override (`apply_overrides`) or a file (`load_json`)
+  // gave it a value, its default among them, which `version()` does not count. A `set` by code
+  // does not name it, and `reset_all` forgets it (R496).
+  bool named() const noexcept { return named_.load(std::memory_order_relaxed); }
+  void note_named(bool by_run) noexcept { named_.store(by_run, std::memory_order_relaxed); }
   // Registry chain, most recently registered first.
   Tunable* next() const noexcept { return next_; }
 
@@ -81,6 +86,7 @@ class Tunable {
   const char* doc_;
   Tunable* next_ = nullptr;
   Kind kind_;
+  std::atomic<bool> named_{false};  // in the padding before `version_`
   std::atomic<u32> version_{0};
 };
 

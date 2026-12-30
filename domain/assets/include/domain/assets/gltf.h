@@ -47,6 +47,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/material_sampling.h>
+#include <domain/geometry/part_borders.h>
 #include <domain/geometry/uv_repair.h>
 #include <domain/geometry/zero_area_repair.h>
 
@@ -186,6 +187,12 @@ struct Material {
   // not read is ignored with a log line, never refused. In the tail padding: the record keeps its
   // size.
   u32 projection = 0;
+  // **Masks from the mesh's own shape** (G335; assets.md, "Masks an imported material asks for"):
+  // the container's record as the material's `extras.shape_masks` asks for it, `true` for the
+  // engine's defaults or an object naming any of `curvature_radius_m`, `openness_radius_m` and
+  // `rays`; all zero for a material that does not ask. A value the engine does not read is ignored
+  // with a log line, never refused.
+  geometry::ClusterFileMaterialShape shape;
 };
 
 // An image referenced by a material, undecoded. `bytes` holds the encoded file for images that
@@ -207,6 +214,9 @@ struct Primitive {
   u32 index_count = 0;
   i32 material = -1;
   i32 skin = -1;
+  // Its node's `extras.hold_borders` is `true` or 1 (G348; docs/subsystems/content_build.md, "Held
+  // borders"): the open borders of this primitive are held at every level (`open_border_locks`).
+  bool hold_borders = false;
 };
 
 // **A named part** (G225; assets.md, "Named parts"): a node of the default scene that has a name
@@ -368,6 +378,10 @@ struct MeshData {
   u32 influences_over_four = 0;
   f32 influence_dropped_max = 0.0f;
   f64 influence_dropped_sum = 0.0;
+  // Nodes of the file with a mesh whose `extras.hold_borders` is neither `true` nor `false`, nor 1
+  // nor 0 (G348; content_build.md, "Held borders"): said in the log, ignored, and counted here for
+  // a build's summary.
+  u32 hold_borders_ignored = 0;
 };
 // A perch whose node says no size: a songbird's to a crow's branch, metres.
 inline constexpr f32 k_default_perch_size_m = 0.05f;
@@ -461,6 +475,30 @@ bool repair_uv_degenerate_triangles(MeshData& mesh, geometry::UvRepairReport& re
 // have it.
 u32 weld_vertices(MeshData& mesh);
 
+// **The borders the primitives of an import share** (G346; docs/subsystems/geometry.md, "Part
+// borders: locked where two parts meet"): `geometry::lock_part_borders` over the whole mesh, one
+// part a primitive, with the alpha-tested ones left out unless their node asked for held borders.
+// Both builders call it after the weld and before the first primitive is built, when
+// `ClusterLodOptions::part_borders` is set, and build each primitive with `part_attribute_source`,
+// because they share cache entries and have to produce the same bytes. `locked` is empty when no
+// two primitives share a border.
+void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats);
+
+// **The open borders a file asked to have held** (G348; docs/subsystems/geometry.md, "A module's
+// open borders, held when its file asks"): `geometry::lock_open_borders` over the same parts, for
+// the primitives with `Primitive::hold_borders`. Both builders call it right after
+// `part_border_locks`, always, and it adds to the same `locked`; a mesh in which nothing asks is
+// left after one look at each primitive.
+void open_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::OpenBorderStats& stats);
+
+// `source` (the mesh's `attribute_source`) as one primitive is built with it: with the locks, or
+// without them for an alpha-tested primitive, whose cards are coarsened as loose islands and would
+// stay whole at every level if they were held — which is what one whose node asked for held
+// borders gets.
+geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Primitive& primitive,
+                                                const geometry::AttributeSource& source,
+                                                const Vector<u8>& locked) noexcept;
+
 // **One material record, and the import's other container sections, written one way** (G2): both
 // builders of a cluster container — `engine-content build` and the renderer's glTF path — call
 // these, because they share derived-data cache entries and must write the same bytes, and the
@@ -469,8 +507,9 @@ u32 weld_vertices(MeshData& mesh);
 // images — the second-UV slots (section 50, one record per entry of `data.materials`, the default
 // material a caller appended included, and nothing when no material reads the second set), the
 // lights (51) and the cameras (52), and the stated reflectances (55, R234; likewise one per entry,
-// and nothing when no material states KHR_materials_ior or _specular) — after the caller has
-// filled `data.materials`.
+// and nothing when no material states KHR_materials_ior or _specular), and what the materials ask
+// of the mesh's shape (`MaterialShape`, G335; the same rule) — after the caller has filled
+// `data.materials`.
 geometry::ClusterFileMaterial cluster_file_material(const Material& material) noexcept;
 // Its section 33 record: the slots' sampling, the occlusion strength, and in `flags` the request
 // for stochastic sampling (`Material::stochastic`, T150), zero when it asks for nothing.

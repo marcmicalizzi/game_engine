@@ -3,13 +3,15 @@
 // `ENGINE_GFX_TEST_DEVICE` for the renderer's cases that honour it (roadmap T153): the device a
 // case opens lacks what the profile removes, through `DeviceOptions::overrides`, so a card with
 // mesh shaders runs the case as the TITAN Xp would. The profiles are `gfx`'s
-// (`domain/gfx/tests/raster_path.h`, which a renderer test cannot include: it names the Vulkan
-// backend): `baseline` removes `VK_EXT_mesh_shader`, `titanxp` the TITAN Xp's absences, anything
-// else is a comma-separated list of requirement rows. A forced profile that yields no device fails
-// the case, not skips it, and `device_options()` sees to that itself (docs/subsystems/renderer.md,
-// "Running a case as a weaker card").
+// (`domain/gfx/test_profile.h`; gfx's own tests/raster_path.h names the Vulkan backend, which a
+// renderer test cannot include): `baseline` removes `VK_EXT_mesh_shader`, `titanxp` the TITAN Xp's
+// absences, anything else is a comma-separated list of requirement rows. A forced profile that
+// yields no device fails the case, not skips it, and `device_options()` sees to that itself
+// (docs/subsystems/renderer.md, "Running a case as a weaker card").
 
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
+#include <systems/renderer/accumulation_off.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -26,32 +28,11 @@ inline const std::string& device_profile() {
 
 namespace detail {
 
-// The options profile `profile` names: its absences, or none.
+// The options profile `profile` names: its absences, or none. The table is gfx's
+// (`gfx::test_profile_overrides`), the one a host started by a test reads too.
 inline gfx::DeviceOptions options_of(const std::string& profile) {
   gfx::DeviceOptions options;
-  if (profile == "baseline") {
-    options.overrides.absent.push_back("VK_EXT_mesh_shader");
-  } else if (profile == "titanxp") {
-    for (const char* row :
-         {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-          "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
-      options.overrides.absent.push_back(row);
-    }
-  } else {
-    usize start = 0;
-    while (start < profile.size()) {
-      usize end = profile.find(',', start);
-      if (end == std::string::npos) end = profile.size();
-      usize first = start;
-      usize last = end;
-      while (first < last && profile[first] == ' ')
-        ++first;
-      while (last > first && profile[last - 1] == ' ')
-        --last;
-      if (last > first) options.overrides.absent.push_back(profile.substr(first, last - first));
-      start = end + 1;
-    }
-  }
+  options.overrides = gfx::test_profile_overrides(profile);
   return options;
 }
 
@@ -85,6 +66,15 @@ inline gfx::DeviceOptions device_options() {
                                          << " yields no device: " << detail::profile_failure());
   }
   return detail::options_of(device_profile());
+}
+
+// For `SceneRenderer::Desc::accumulation_budget` in a case about anything but the budget (roadmap
+// R495): a device that reports none, so the accumulation is tried. Without it, whether such a case
+// accumulates hangs on what else holds the card's memory that minute.
+inline renderer::AccumulationBudgetSource unstated_budget() noexcept {
+  renderer::AccumulationBudgetSource source;
+  source.ask = [](void*, const gfx::Device&, gfx::MemoryBudget&) { return false; };
+  return source;
 }
 
 }  // namespace engine::renderer_test

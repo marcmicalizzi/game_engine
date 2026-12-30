@@ -320,6 +320,7 @@ struct Rig {
     }
     if (!scene.create(device, data, resolved, &error)) return false;
     SceneRenderer::Desc rd;
+    rd.accumulation_budget = renderer_test::unstated_budget();
     rd.width = g_width;
     rd.height = g_height;
     rd.frames_in_flight = 2;

@@ -32,6 +32,7 @@
 #include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_reach.h>
 #include <domain/gfx/wind.h>
+#include <domain/gfx/wind_place.h>
 
 #include <cstddef>
 #include <type_traits>
@@ -365,6 +366,10 @@ ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
 // gi_guide.slang: a guide is eight words, 128 shares as u16 and 128 frame sums as u32.
 ENGINE_EXPECT_SIZE(32, 4, gfx::GiCell);
 ENGINE_EXPECT_SIZE(800, 4, gfx::GiGuide);
+// R564: the bounce's list of hits, behind the guides in the same buffer (gi_split.slang): a view's
+// block's head, and a hit.
+ENGINE_EXPECT_SIZE(64, 4, gfx::GiHitListHeader);
+ENGINE_EXPECT_SIZE(80, 4, gfx::GiHitRecord);
 
 // The shore's record (S97; water.md, "The shore"), mirrored by water.slang's WaterShore. 64 since
 // S94: the swash's run-up, period, drain, slope, tide, wave height, foam and shore widths, and the
@@ -485,6 +490,10 @@ ENGINE_EXPECT_SIZE(32, 4, gfx::WaterWave);
 // The sea a wind raises (wind.h), compared by its bytes: 104 before W338, 120 since, its ripples'
 // bool, seven bytes of explicit zero pad and the drawn share, so no byte of it is padding.
 ENGINE_EXPECT_SIZE(120, 8, gfx::SeaState);
+// A wind field's cell and sector (wind_place.h), a tile's memory is counted in it and a kept tile's
+// file is laid over it (W216, `renderer::k_wind_tile_layout`): four bytes, no padding.
+ENGINE_EXPECT_SIZE(4, 1, gfx::WindCell);
+static_assert(std::is_trivially_copyable_v<gfx::WindCell>);
 // A fall's foot in a body (visibility_resolve.h; S98, water.md "The plunge"), GPU-mirrored by
 // water.slang's `WaterPlunge`: seven of them filled one 112-byte material entry, and still do
 // (`k_water_plunges`); the eighth row of a 128-byte entry is zero.

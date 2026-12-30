@@ -929,6 +929,12 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
       error = protocol::make_error(protocol::codes::k_io_error, std::move(load_error));
       return false;
     }
+    // The file is read and nothing is wrong with it: the grid is, so this answers as the other
+    // refusals of `grid_instances` do, and not as `load_scene`'s below, which are the file's.
+    if (!renderer::check_instance_grid(desc, load_error)) {
+      error = invalid(std::move(load_error));
+      return false;
+    }
   } else {
     if (!params.mesh.empty() && !io::exists(mesh_at.native)) {
       error = protocol::path_not_found("mesh", params.mesh, io::Access::read);
@@ -1069,8 +1075,14 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
         channels.depth = true;
       } else if (name == "normals") {
         channels.normals = true;
+      } else if (name == "depth_m") {
+        channels.depth_m = true;
+      } else if (name == "position_from_eye") {
+        channels.position_from_eye = true;
       } else {
-        error = invalid("channels take color, ids, depth, or normals; got '" + name + "'");
+        error = invalid(
+            "channels take color, ids, depth, normals, depth_m, or position_from_eye; got '" +
+            name + "'");
         return false;
       }
     }
@@ -1131,6 +1143,7 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
     shot.width = picture.width;
     shot.height = picture.height;
     shot.color = std::move(picture.color);
+    shot.eye = frame.camera.position;
     out.integrator = "reference";
     out.samples = picture.samples;
     out.trace_ms = picture.trace_ms;
@@ -1191,6 +1204,7 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   out.covered = shot.covered;
   out.depth_min = shot.depth_min;
   out.depth_max = shot.depth_max;
+  out.eye = shot.eye;
   if (!files.color.empty()) out.files.insert_or_assign("color", file_uri(files.color));
   if (!files.ids.empty()) {
     out.files.insert_or_assign("ids", file_uri(files.ids));
@@ -1199,6 +1213,15 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   }
   if (!files.depth.empty()) out.files.insert_or_assign("depth", file_uri(files.depth));
   if (!files.normals.empty()) out.files.insert_or_assign("normals", file_uri(files.normals));
+  if (!files.depth_m.empty()) {
+    out.files.insert_or_assign("depth_m", file_uri(files.depth_m));
+    out.files.insert_or_assign("depth_m_header", file_uri(files.depth_m_header));
+  }
+  if (!files.position_from_eye.empty()) {
+    out.files.insert_or_assign("position_from_eye", file_uri(files.position_from_eye));
+    out.files.insert_or_assign("position_from_eye_header",
+                               file_uri(files.position_from_eye_header));
+  }
   // The named parts the ids show (G225; assets.md, "Named parts"): a census by part, and what a
   // client picks a pixel's part by.
   if (!shot.ids.empty()) {
@@ -1406,6 +1429,7 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
     renderer::summarize_stats(scene->view->stats(), summary);
     summary.pair_breakdown = scene->gpu->pair_summary();
     renderer::summarize_textures(*scene->gpu, summary.textures);
+    renderer::summarize_geometry(*scene->gpu, scene->view->streamer(), summary.geometry.emplace());
     JsonValue machine = JsonValue::object();
     machine.set("start", bench::machine_state_json(machine_start));
     machine.set("end", bench::machine_state_json(machine_end));
@@ -2161,7 +2185,7 @@ void add_render_methods(protocol::Dispatcher& d) {
                                          protocol::RenderCaptureResult>>(
           "render.capture",
           "Render one frame of a loaded scene offscreen and write the asked-for channels (color, "
-          "ids, depth, normals) as files."),
+          "ids, depth, normals, depth_m, position_from_eye) as files."),
       &capture_leaves_files));
   d.add(protocol::read_only(protocol::method<
                             protocol::RenderBenchmarkParams, protocol::RenderBenchmarkResult,

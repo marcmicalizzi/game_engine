@@ -1,4 +1,5 @@
 #include "brdf_reference.h"
+#include "raster_path.h"
 #include "terrain_hex_reference.h"
 
 #include <core/math/math.h>
@@ -26,11 +27,11 @@ using namespace engine;
 TEST_CASE("gfx: variance footprint is monotone and continuous between texture mips") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
+  if (!gfx_test::open_device(device)) return;
+  if (!device.features().texture_compression_bc) {
+    MESSAGE("skipped: no BC texture compression here");
     return;
   }
-  if (!device.features().texture_compression_bc) return;
   gfx::BindlessSet bindless;
   REQUIRE(bindless.create(device, {}, &error));
   Vector<Vector<u8>> bytes;
@@ -119,10 +120,7 @@ TEST_CASE("gfx: variance footprint is monotone and continuous between texture mi
 TEST_CASE("gfx: normal filtering agrees with the double reference") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);
@@ -225,10 +223,7 @@ TEST_CASE(
     "slopes") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);
@@ -362,10 +357,7 @@ u32 probe_wet(i64 gx, i64 gz, u32 mip) {
 TEST_CASE("gfx: the mask sampler reads one tile's table and filters its mips at every place") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module = gfx::create_shader_module(device, shaders::k_terrain_mask_probe_spirv,
                                                 shaders::k_terrain_mask_probe_spirv_size, &error);
   REQUIRE_MESSAGE(module.valid(), error);
@@ -892,10 +884,7 @@ Glint glint(i32 cell_x, i32 cell_z, f32 x_mm, f32 z_mm, f64 footprint, f64 densi
 TEST_CASE("gfx: sand and snow responses agree with their double references") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);
@@ -1179,10 +1168,7 @@ TEST_CASE("gfx: the far terrain's read rules are bands, and exactly off under a 
   // their double mirrors, exactly 0 (or the weight) on the near side.
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);
@@ -1275,10 +1261,7 @@ TEST_CASE("gfx: a stochastic tile under 1/128 of the blend is ramped out, the re
   // the double mirror's band, renormalized, with the operator's gain from the kept weights.
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
                                 shaders::k_terrain_material_probe_spirv_size, &error);

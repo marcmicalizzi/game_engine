@@ -38,7 +38,9 @@
 // (PATH_TRACE_WATER), which a scene with a shore record or a live body takes: the resolve's own
 // reading and its own terms, path_trace_wet.slang. Every line of it here is under that name, or a
 // macro that without it is the plain call, so the two dry modules' text is what it was, token for
-// token.
+// token. **What the paths reach** (W430) is a fourth module, `path_trace_reach.slang`
+// (PATH_TRACE_REACH), under that name in the same way: it marks the clusters its rays hit and
+// writes no picture.
 
 // The reference reads a stochastic mesh material as the resolve's stochastic variant does (R131):
 // its cost is no budget's, so it always carries the path.
@@ -148,6 +150,25 @@ static const uint k_pt_alpha_masks = 8u;
 // every one a vertex (gfx::k_pt_one_lamp; `lamps_direct` below).
 static const uint k_pt_one_lamp = 16u;
 
+#ifdef PATH_TRACE_REACH
+// What the paths reached (W430, path_trace_reach.slang): `output` is a word a scene cluster, and
+// `background` how many there are. A committed hit sets its kind's bit of its cluster's word.
+static const uint k_pt_reach_camera = 1u;  // gfx::k_pt_reach_*
+static const uint k_pt_reach_shadow = 2u;
+static const uint k_pt_reach_bounce = 4u;
+
+void pt_reach_mark(PathTraceParams* params, uint geometry, uint instance_id, uint bit) {
+  const uint visible_index =
+      hit_visible_entry(params->hit_entries, params->instances, geometry, instance_id);
+  bool is_static = false;
+  const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
+                               instance_id, is_static);
+  if (entry.y >= params->background) return;
+  uint* marks = (uint*)params->output;
+  if ((marks[entry.y] & bit) == 0) InterlockedOr(marks[entry.y], bit);
+}
+#endif
+
 // The loop's rule for a non-opaque candidate (alpha_mask.slang): a masked pair by its mask at level
 // 0; anything else non-opaque is a shadow caster, which the camera ray leaves out (as the culling
 // flag did) and every later ray stops on (as forcing opacity did).
@@ -233,6 +254,12 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
         masked.CommitNonOpaqueTriangleHit();
       }
     }
+#ifdef PATH_TRACE_REACH
+    if (masked.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+      pt_reach_mark(params, masked.CommittedGeometryIndex(), masked.CommittedInstanceID(),
+                    k_pt_reach_shadow);
+    }
+#endif
     return masked.CommittedStatus() != COMMITTED_NOTHING;
   }
   const uint flags = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
@@ -240,6 +267,12 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
   query.TraceRayInline(g_scenes[params->scene], flags, k_ray_mask_caster, ray);
   while (query.Proceed()) {
   }
+#ifdef PATH_TRACE_REACH
+  if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+    pt_reach_mark(params, query.CommittedGeometryIndex(), query.CommittedInstanceID(),
+                  k_pt_reach_shadow);
+  }
+#endif
   return query.CommittedStatus() != COMMITTED_NOTHING;
 }
 
@@ -279,9 +312,11 @@ bool lamp_term(ResolveLight lamp, BrdfSurface surface, BrdfCoat coat, float3 pos
 }
 
 // Whether the lamp is seen from the vertex: the array's lights' ray, stopped short by the vertex's
-// offset and the globe's radius (`spot.z`), as the resolve's.
+// offset and the globe's radius (`spot.z`), as the resolve's. A lamp that casts no shadow (R464) is
+// seen from everywhere and traces nothing.
 bool lamp_seen(PathTraceParams* params, ResolveLight lamp, float3 position, float3 front,
                float bias, bool foliage, float3 light_dir, float light_distance) {
+  if (!light_casts(lamp.spot.z)) return true;
   const float3 origin =
       foliage ? position + ray_side(front, light_dir) * bias : position + front * bias;
   return !occluded(params, origin, light_dir, light_distance - bias - lamp.spot.z);
@@ -455,6 +490,10 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       radiance += throughput * environment(params, direction, bounce == 0);
       break;
     }
+#ifdef PATH_TRACE_REACH
+    pt_reach_mark(params, query.CommittedGeometryIndex(), query.CommittedInstanceID(),
+                  bounce == 0 ? k_pt_reach_camera : k_pt_reach_bounce);
+#endif
     if (bounce == 0) {
       hit_primary = true;
       if (params->sky_params != 0) {
@@ -741,12 +780,16 @@ void path_trace_main(uint3 id : SV_DispatchThreadID) {
     sum += trace_path(params, origin, direction, rng, hit_primary);
     covered = covered || hit_primary;
   }
+#ifndef PATH_TRACE_REACH  // the reach module writes no picture: its marks are written at the hits
   const float4 previous = params->sample_base == 0 ? float4(0.0) : accum[pixel];
   accum[pixel] = float4(previous.rgb + sum, previous.w + float(params->spp));
   uint* coverage = (uint*)params->coverage;
   const uint before = params->sample_base == 0 ? 0u : coverage[pixel];
   coverage[pixel] = before | (covered ? 1u : 0u);
+#endif
 }
+
+#ifndef PATH_TRACE_REACH
 
 // The accumulator to the bytes a UNORM target would hold, through the display transform the
 // resolve ends on, so a reference image and a real-time image are in the same space.
@@ -795,3 +838,4 @@ void tonemap_main(uint3 id : SV_DispatchThreadID) {
   const uint b = uint(encoded.z * 255.0 + 0.5);
   output[pixel] = r | (g << 8) | (b << 16) | (255u << 24);
 }
+#endif

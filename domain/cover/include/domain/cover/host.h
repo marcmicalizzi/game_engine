@@ -14,6 +14,10 @@
 //               ambient-occlusion proxy over `crevice_radius`: its complement is crevice-ness),
 //               the height above the ground and the distance to water
 //
+// The weld, the BVH and the sky's share are `geometry`'s (domain/geometry/mesh_surface.h), which
+// the shape masks read too (G335); what is the cover's own is here: which triangles hold a
+// climber, their roughness, the site and the terms it adds.
+//
 // **Deterministic**: f64 arithmetic with IEEE `+ - * /` and `sqrt` and the deterministic sines,
 // the BVH split by a total order (centroid, then index), every query visiting children in a fixed
 // order and breaking ties by the lower triangle, so the same host gives the same bytes on every
@@ -23,80 +27,48 @@
 #include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <domain/assets/mesh_generator.h>
+#include <domain/geometry/mesh_surface.h>
 
 #include <schemas/cover.h>
 #include <string>
 
 namespace engine::cover {
 
-struct P3 {
-  f64 x = 0.0;
-  f64 y = 0.0;
-  f64 z = 0.0;
-};
-inline P3 operator+(P3 a, P3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline P3 operator-(P3 a, P3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline P3 operator*(P3 a, f64 s) { return {a.x * s, a.y * s, a.z * s}; }
-inline f64 dot(P3 a, P3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline P3 cross(P3 a, P3 b) {
-  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-f64 length_of(P3 a);
-P3 normalized(P3 a);  // (0, 1, 0) for a zero vector
+using geometry::cross;
+using geometry::dot;
+using geometry::length_of;
+using geometry::normalized;
+using geometry::P3;
+using HostHit = geometry::SurfaceHit;
 
-// The host, welded and measured.
-struct HostSurface {
-  Vector<P3> positions;          // the host's vertices as given, widened to f64
-  Vector<u32> indices;           // three per triangle, into `positions`
-  Vector<f32> roughness;         // per triangle
-  Vector<u8> holds;              // per triangle
-  Vector<u32> weld;              // per vertex: its welded vertex
-  u32 welded = 0;                // welded vertices
-  Vector<P3> face_normal;        // per triangle, unit (a degenerate triangle's is +y)
-  Vector<f64> face_area;         // per triangle
-  Vector<P3> welded_normal;      // per welded vertex, area-weighted
-  Vector<u32> adjacency_offset;  // CSR over welded vertices: `welded + 1` offsets
-  Vector<u32> adjacency;         // each welded vertex's neighbours, ascending
-  P3 lo;
-  P3 hi;
-  u32 triangle_count() const noexcept { return indices.size() / 3u; }
-  P3 corner(u32 triangle, u32 k) const noexcept { return positions[indices[triangle * 3u + k]]; }
-  P3 centroid(u32 triangle) const noexcept;
+// The host, welded and measured, with what the cover asks of each triangle.
+struct HostSurface : geometry::MeshSurface {
+  Vector<f32> roughness;  // per triangle
+  Vector<u8> holds;       // per triangle
 };
 
 // False, with a sentence, for a host with no triangles or an index past its vertices.
 bool make_host_surface(const assets::GeneratorHostMesh& host, HostSurface& out, std::string& error);
-
-struct HostHit {
-  P3 point;
-  P3 normal;  // the triangle's
-  u32 triangle = 0;
-  f64 distance = 0.0;
-};
 
 class HostBvh {
  public:
   void build(const HostSurface& surface);
 
   // The closest point of the surface to `p` within `max_distance` (strictly closer), over every
-  // triangle or, with `holding_only`, over the triangles that hold a climber. False when none is
-  // that close.
+  // triangle or, with `holding_only`, over the triangles that hold a climber (read from the
+  // surface at the call). False when none is that close.
   bool closest(P3 p, f64 max_distance, bool holding_only, HostHit& out) const;
   // Whether the segment from `origin` along the unit `direction` for `length` hits a triangle.
-  bool occluded(P3 origin, P3 direction, f64 length) const;
+  bool occluded(P3 origin, P3 direction, f64 length) const {
+    return bvh_.occluded(origin, direction, length);
+  }
 
-  u32 node_count() const noexcept { return nodes_.size(); }
+  u32 node_count() const noexcept { return bvh_.node_count(); }
+  const geometry::SurfaceBvh& surface_bvh() const noexcept { return bvh_; }
 
  private:
-  struct Node {
-    P3 lo;
-    P3 hi;
-    u32 first = 0;  // a leaf's first entry of `order_`, or an inner node's left child
-    u32 count = 0;  // a leaf's triangles; 0 for an inner node (whose right child is left + 1)
-  };
   const HostSurface* surface_ = nullptr;
-  Vector<Node> nodes_;
-  Vector<u32> order_;
+  geometry::SurfaceBvh bvh_;
 };
 
 // The exposure terms, per triangle (cover.md, "The exposure terms").

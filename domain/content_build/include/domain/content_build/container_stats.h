@@ -33,6 +33,12 @@ bool load_container(const std::string& path, std::string& file, geometry::Cluste
 // and how connected they are. The head of `info`'s and of `container_stats`' page object.
 JsonValue page_summary(const geometry::ClusterPages& pages);
 
+// How tightly the clusters hold their triangles (R546; geometry.md, "What a cluster holds"): the
+// `cluster_shape` object of `build`'s summary and of `stats`', one writer so the two agree.
+// `level_0` and `all_levels`, each `{clusters, degenerate, many_pieces, spread, pieces}`, the last
+// two `{median, p95, worst}`.
+JsonValue cluster_shape_json(const geometry::ClusterShapes& shapes);
+
 // Reads the container at `path` and computes its metrics. `summary` is the one JSON object
 // `engine-content stats` prints on stdout; `human` is the tables and lines it prints on stderr for
 // a person — the streaming sweep, the morph, identity and atlas lines, and the LOD attribute error

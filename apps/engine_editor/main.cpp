@@ -47,6 +47,7 @@
 #include <foundation/io/roots.h>
 #include <foundation/io/vfs.h>
 #include <foundation/net/socket.h>
+#include <foundation/tunables/override_flag.h>
 #include <foundation/tunables/tunables.h>
 #include <foundation/window/backend/vulkan/surface.h>
 #include <foundation/window/window.h>
@@ -94,6 +95,7 @@ constexpr const char* k_usage =
     "              [--drag X0,Y0 X1,Y1] [--look DX,DY] [--capture out.png] [--ddc <dir>]\n"
     "              [--webview-profile <dir>] [--resize-to W,H] [--test-keys] [--test-page]\n"
     "              [--test-drop-socket-at N] [--test-relayout-at N] [--trace-input <file>]\n"
+    "              [--tunable <name=value,...>]\n"
     "engine-editor --version\n"
     "  --doc        the document directory (protocol::Session opens it)\n"
     "  --create     create the document when the directory holds none\n"
@@ -113,6 +115,9 @@ constexpr const char* k_usage =
     "               --issue-credential writes them; ADR-0069)\n"
     "  --root <name>=<dir>[:rw]  a directory clients may name paths under, as engine-host's\n"
     "               --root; the document (doc://) and its out/ (out://) always are\n"
+    "  --tunable <s>  set tunables before the document is opened, as engine-view's --tunable:\n"
+    "               \"renderer.load.workers=4\"; repeatable, the flags combine in order and a\n"
+    "               later value for a name wins\n"
     "  --offscreen  no window: draw --frames frames into the renderer's own target\n"
     "  --frames N   stop after N frames of the viewport (0: until the window closes); with the\n"
     "               shell, counted from when the page last placed the viewport\n"
@@ -173,6 +178,7 @@ struct Options {
   std::string shell_dir;
   std::string credentials;         // --credentials (ADR-0069)
   Vector<std::string> root_specs;  // --root <name>=<dir>[:rw], as engine-host's
+  std::string tunable_overrides;   // --tunable, every flag's list joined in order (F65)
   u32 frames = 0;
   bool pick = false;
   bool pick_center = false;
@@ -1964,6 +1970,9 @@ int main(int argc, char** argv) {
       // The host's file roots (T174): one flag, one block, engine-host's spelling.
       if (!value(v)) return usage("--root needs <name>=<dir>[:rw]");
       options.root_specs.push_back(v);
+    } else if (a == "--tunable") {
+      if (!value(v)) return usage("--tunable needs <name=value,...>");
+      tunables::add_override_flag(options.tunable_overrides, v);
     } else if (a == "--frames") {
       if (!value(v) || !parse_u32(v, options.frames)) return usage("--frames needs a count");
     } else if (a == "--pick") {
@@ -2084,6 +2093,9 @@ int main(int argc, char** argv) {
         "--test-page clicks the page, so it runs only on a document under the tests' "
         "scratch root (<system temp>/engine-tests/, where engine::test::TempDir makes "
         "every test's directory)");
+  // Before the document, so before anything reads one: the first load is capped as the later ones
+  // are, and a refusal opens and creates nothing.
+  if (!tunables::apply_override_flags("engine-editor", options.tunable_overrides, stderr)) return 2;
 
   editor::EditorDocument document;
   std::string error;

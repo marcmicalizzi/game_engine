@@ -195,6 +195,7 @@ uint hit_lamps_clock(ResolveParams* params) { return asuint(params->water_time_s
 uint hit_lamps_clock(ResolveParams* params) { return params->display_pad; }
 #endif
 
+// engine-credit: hash-prospector
 uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
   x ^= x >> 16u;
   x *= 0x7feb352du;
@@ -263,6 +264,11 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
     if (k_scene_coat && coat.weight > 0.0) lit = brdf_coat_over(coat, surface, dir, radiance, lit);
     sum += lit;
     if (!shadowed) continue;
+#ifdef RESOLVE_RAY_SHADOWS
+    // R464: a light that casts no shadow is in the sum and never the one the ray is asked toward:
+    // the choice is over the others, and the estimate's mean is still each light's own answer.
+    if (!light_casts(lights[i].spot.z)) continue;
+#endif
     const float w = dot(lit, float3(0.2126, 0.7152, 0.0722));
     if (!(w > 0.0)) continue;
     total += w;
@@ -279,6 +285,63 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
   if (!shadow_ray_blocked(params, k_shadow_lights, position + side * bias, chosen_dir, chosen_t))
     return sum;
   return max(sum - chosen_lit * (total / chosen_w), float3(0.0));
+}
+
+// **The least a hit's width in UV is** (roadmap W445; docs/subsystems/texture.md, "Stage 1: the
+// bound, built", item 6; `renderer.textures.hit_floor`, off). The width below is the root of the
+// triangle's UV area over its area: 0 where its UVs lie on a line, so such a hit reads level 0 at
+// any distance. The texture bound's density for that triangle is not 0
+// (`texture::LeastDensity::anisotropic`: a sixteenth of the root mean square of the two singular
+// values), so a hit has to ask for no finer than that density does. Unset, the test folds out and a
+// hit reads what it read. gfx::k_spec_hit_density_floor
+[vk::constant_id(445)] const bool k_hit_density_floor = false;
+// 1 / (2 * 16^2): `texture::k_sampler_max_anisotropy`, squared, and the mean of two squares.
+static const float k_hit_density_share = 1.0 / 512.0;
+
+// The squared stretch of one edge, its UV length over its length: 0 for one of no length.
+// texel_density.cpp's `edge_stretch2`.
+float hit_edge_stretch2(float3 edge, float2 uv) {
+  const float length2 = dot(edge, edge);
+  return length2 > 0.0 ? dot(uv, uv) / length2 : 0.0;
+}
+
+// Lengthens the two UV derivatives of a hit to the floor above, each along its own direction; one
+// already as long is left to the bit. `e1` and `e2` are the triangle's UV edges as stored.
+//
+// **The expression is the density's, term for term** (texel_density.cpp, `anisotropic_density`),
+// and in its frame: the mesh's own corners over the instance's largest axis scale, as the bound
+// takes its density, so how far the eye is has no part in the rounding. A triangle the grid closes
+// is met by a ray, and its area here is a rounding, over 0 or not as it falls (a driver may fuse
+// the cross product): its edges' stretch is what the density counts it at, and no rounding takes
+// the floor under that. With all three corners on one place it has no edge and is in no density: a
+// whole repeat across, a level always held. UVs on one point are left as they are, at level 0,
+// which the density says too.
+void hit_density_floor(ResolveMaterial material, InstanceDesc instance, TriangleFetch tri,
+                       float2 e1, float2 e2, float footprint_m, inout float2 duv_dx,
+                       inout float2 duv_dy) {
+  const float2 h1 = material_duv(material, e1 * material.uv_scale);
+  const float2 h2 = material_duv(material, e2 * material.uv_scale);
+  if (all(h1 == float2(0.0, 0.0)) && all(h2 == float2(0.0, 0.0))) return;
+  const float3 a = tri.in_mesh[1] - tri.in_mesh[0];
+  const float3 b = tri.in_mesh[2] - tri.in_mesh[0];
+  float least = 1.0;
+  if (any(a != float3(0.0, 0.0, 0.0)) || any(b != float3(0.0, 0.0, 0.0))) {
+    const float3 normal = cross(a, b);
+    const float area2 = dot(normal, normal);
+    const float3 u = h1.x * b - h2.x * a;
+    const float3 v = h1.y * b - h2.y * a;
+    float mean2 = area2 > 0.0 ? (dot(u, u) + dot(v, v)) / area2 : 0.0;
+    mean2 = max(mean2, hit_edge_stretch2(a, h1));
+    mean2 = max(mean2, hit_edge_stretch2(b, h2));
+    mean2 = max(mean2, hit_edge_stretch2(b - a, h2 - h1));
+    least = footprint_m * sqrt(mean2 * k_hit_density_share) / instance.scale_max;
+  }
+  const float2 along_u = material_duv(material, float2(1.0, 0.0));
+  const float2 along_v = material_duv(material, float2(0.0, 1.0));
+  const float su = length(along_u);
+  const float sv = length(along_v);
+  if (length(duv_dx) < least) duv_dx = (su > 0.0 ? along_u / su : float2(1.0, 0.0)) * least;
+  if (length(duv_dy) < least) duv_dy = (sv > 0.0 ? along_v / sv : float2(0.0, 1.0)) * least;
 }
 
 // The hit's radiance towards the ray's origin (above). `footprint_m` is the ray's width at the hit,
@@ -359,6 +422,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       const float width = footprint_m * sqrt(area_uv / max(area_m, 1e-12));
       duv_dx = material_duv(material, float2(width, 0.0) * material.uv_scale);
       duv_dy = material_duv(material, float2(0.0, width) * material.uv_scale);
+      if (k_hit_density_floor)
+        hit_density_floor(material, instance, tri, e1, e2, footprint_m, duv_dx, duv_dy);
     }
     // R236: a projected material on its planes, at the ray's footprint in tiles.
     MaterialSample sampled;

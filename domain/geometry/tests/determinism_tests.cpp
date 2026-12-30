@@ -206,7 +206,9 @@ void check_against(const char* name, bool ray_tracing, u64 golden_content,
   const std::string what = std::string(name) + ": " +
                            std::to_string(data.mesh.mesh.clusters.size()) + " clusters in " +
                            std::to_string(data.mesh.level_cluster_counts.size()) + " levels, " +
-                           std::to_string(data.pages.pages.size()) + " pages";
+                           std::to_string(data.pages.pages.size()) + " pages, " +
+                           std::to_string(data.mesh.aggregate.emptied) +
+                           " groups simplified to nothing";
   MESSAGE(what);
   bool same = content == golden_content && got.size() == golden.size();
   for (u32 i = 0; same && i < got.size(); ++i)

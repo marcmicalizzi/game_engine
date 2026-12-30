@@ -14,9 +14,11 @@
 #include <core/memory/memory.h>
 #include <core/time/time.h>
 #include <foundation/input/input_log.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <doctest/doctest.h>
+#include <test_clocks.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -602,6 +604,70 @@ TEST_CASE(
   CHECK(verify.find("last_recorded_frame")->is_null());
 }
 
+// R550 (frame_records.h, `write_benchmark`): a frame's memory sample is written with its own
+// record and no other, and with none the file is the one a benchmark always wrote.
+TEST_CASE("engine-view: a benchmark's file carries a memory sample on its own frame's line") {
+  const test::TempDir dir("engine_view_rt_memory_lines");
+  Vector<scene::FrameRecord> records(3);
+  for (u32 i = 0; i < 3; ++i)
+    records[i].frame = i;
+  Vector<renderer::RtMemoryLine> samples(2);  // two, so the second is reached past the first
+  samples[0].record = 0;
+  samples[0].sample.steps = 1;
+  samples[0].sample.used_bytes = 123;
+  samples[1].record = 2;
+  samples[1].sample.used_bytes = 456;
+  const std::span<const scene::FrameRecord> all(records.data(), records.size());
+  const auto lines_of = [](const std::string& path) {
+    Vector<std::string> lines;
+    std::ifstream file(path);
+    for (std::string line; std::getline(file, line);)
+      lines.push_back(line);
+    return lines;
+  };
+  const std::string with = dir.file("with.jsonl");
+  const std::string without = dir.file("without.jsonl");
+  REQUIRE(view::write_benchmark(with, all, "{}", {samples.data(), samples.size()}) ==
+          io::Status::Ok);
+  REQUIRE(view::write_benchmark(without, all, "{}") == io::Status::Ok);
+  const Vector<std::string> sampled = lines_of(with);
+  const Vector<std::string> plain = lines_of(without);
+  REQUIRE(sampled.size() == 4);
+  REQUIRE(plain.size() == 4);
+  CHECK(sampled[0] != plain[0]);
+  CHECK(sampled[1] == plain[1]);
+  CHECK(sampled[2] != plain[2]);
+  CHECK(sampled[3] == "{}");
+  const auto used_of = [](const std::string& text) {
+    JsonValue line;
+    REQUIRE(parse_json(text, line).ok);
+    REQUIRE(line.find("rt_memory") != nullptr);
+    u64 used = 0;
+    REQUIRE(line.find("rt_memory")->find("used_bytes")->get_u64(used));
+    return used;
+  };
+  CHECK(used_of(sampled[0]) == 123);
+  CHECK(used_of(sampled[2]) == 456);
+  for (const std::string& text : plain)
+    CHECK(text.find("rt_memory") == std::string::npos);
+}
+
+// R550 (frame_records.h, `reserve_rt_memory`): the loop's room for the samples is made before its
+// first frame, and with the setting off none is.
+TEST_CASE("engine-view: the memory samples' room is made with the records' and only when asked") {
+  Vector<renderer::RtMemoryLine>& lines = view::rt_memory_lines();
+  REQUIRE(lines.empty());
+  const u32 before = lines.capacity();
+  view::reserve_rt_memory(before + 100);
+  CHECK(lines.capacity() == before);  // the default: off
+  tunables::Tunable* sample = tunables::find("renderer.rt.memory_sample");
+  REQUIRE(sample != nullptr);
+  REQUIRE(sample->set_from_text("steps"));
+  view::reserve_rt_memory(before + 100);
+  REQUIRE(sample->set_from_text("off"));
+  CHECK(lines.capacity() >= before + 100);
+}
+
 // T373 (session_window.h; bench.md, "The card's watts beside a window session"): the report names
 // its frames' wall-clock window as a flight's summary names its repeats, so a sampler's watts are
 // reduced over a walk's frames and not its load. Driven with the clock given, as the window loop
@@ -634,11 +700,28 @@ TEST_CASE("engine-view: a session's report names its frames' window on the wall 
   CHECK(replay.end_unix_ms() == 2'000'000);
   CHECK(replay.json().size() == 1);
   // On the real clock: the first frame's window starts its own milliseconds before the read.
-  const i64 before = view::SessionWindow::wall_now_ms();
+  const test::ClockReading before = test::read_clocks();
   view::SessionWindow clocked;
   clocked.add(10.0);
-  const i64 after = view::SessionWindow::wall_now_ms();
-  CHECK(clocked.start_unix_ms() >= before - 10);
-  CHECK(clocked.start_unix_ms() <= after - 10);
-  CHECK(clocked.end_unix_ms() == clocked.start_unix_ms() + 10);
+  const test::ClockReading after = test::read_clocks();
+  const i64 start = clocked.start_unix_ms();
+  CHECK(clocked.end_unix_ms() == start + 10);
+  // The system clock may step between the case's two readings, microseconds apart as they are, and
+  // the window's one reading then lies between them by the clock before the step or after it
+  // (test_clocks.h; T504). The millisecond in each sum is the steady span's rounding.
+  const i64 step_ms = test::clock_step_ms(before, after);
+  if (step_ms == 0) {
+    CHECK(start >= before.wall_ms - 10);
+    CHECK(start <= after.wall_ms - 10);
+    return;
+  }
+  const i64 span_ms = test::outer_span_ms(before, after);
+  const bool by_the_first =
+      start >= before.wall_ms - 10 && start <= before.wall_ms + span_ms + 1 - 10;
+  const bool by_the_last = start >= after.wall_ms - span_ms - 1 - 10 && start <= after.wall_ms - 10;
+  MESSAGE("the system clock stepped against the steady clock by at least "
+          << step_ms << " ms between the case's two readings");
+  CHECK_MESSAGE((by_the_first || by_the_last),
+                "the window starts at " << start << ", the wall clock read " << before.wall_ms
+                                        << " before it and " << after.wall_ms << " after it");
 }

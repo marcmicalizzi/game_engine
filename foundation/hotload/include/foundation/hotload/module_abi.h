@@ -150,7 +150,14 @@ namespace engine::hotload {
 // change. The host writes a state only as far as the module's `size` reaches and reads a request
 // only that far, the fields past it at their defaults, which ask for nothing; so a module built
 // against 3 to 13 loads on a host of 14 and runs unchanged.
-inline constexpr u32 k_abi_version = 14;
+//
+// **15** (2026-12-25): **the frame accumulation** (roadmap R496; apps.md, "The accumulation,
+// switched by a game"). `GraphicsState` and `GraphicsRequest` each grew at their end again: the
+// state by the accumulation's name, whether a request may move it and why it is off or fixed, the
+// request by the name asked for. `HostApi` did not change. Copied as 14's are, so a module built
+// against 3 to 14 loads on a host of 15, is told nothing of the accumulation and asks nothing of
+// it.
+inline constexpr u32 k_abi_version = 15;
 // The oldest module ABI a host of this header loads (4, above, says why 3 and not 4).
 inline constexpr u32 k_abi_oldest = 3;
 
@@ -333,16 +340,29 @@ struct GraphicsState {
   char white[24] = {};      // "off", "sky", "d50", "d55", "d65", "a"
   f32 white_degree = 1.0f;  // how far it goes, [0, 1]
   u32 white_movable = 0;    // 1: a request moves it: the scene named a white, the run did not
+  // ---- ABI 15 (R496) ----
+  // The frame accumulation, as it is **set**: "off", "on", or "mean" where the run named the
+  // tests' own. A request the host took reads back here from the same tick on, though the picture
+  // follows some frames later.
+  char accumulation[24] = {};
+  u32 accumulation_movable = 0;  // 1: a request switches it
+  // Words for an options screen. While it is set on and the picture is drawn without it: why ("no
+  // memory" where the card had no room). Else, where a request would be refused: why. Else empty.
+  // The first is the machine's and not the session's, as `tier` is: a replay need not repeat it,
+  // so nothing a game simulates may read it.
+  char accumulation_reason[96] = {};
 };
 // The bytes of a `GraphicsState` before ABI 14's fields: what a module built against 4 to 13 passes
-// as its `size`, and the least the host takes.
+// as its `size`, and the least the host takes; and before ABI 15's, what one built against 14 does.
 inline constexpr u32 k_graphics_state_v4_size = 528;
+inline constexpr u32 k_graphics_state_v14_size = 560;
 
 // A change a module asks for. The host **records** it and applies it at its next safe point — a
 // restart of the session, today; nothing is rebuilt under a running frame — and answers
 // `Unsupported` for what it cannot change at all. An empty name, or a zero size, leaves that
-// setting as it is. **The white is the one that needs no restart**: the next frame drawn is
-// balanced to it, so a request naming only a white is applied and not recorded as pending.
+// setting as it is. **The white and the accumulation need no restart**: the next frame drawn is
+// balanced to the white, and the accumulation is switched at a frame's start once what it needs is
+// made, so a request naming only these is applied and not recorded as pending.
 struct GraphicsRequest {
   u32 size = sizeof(GraphicsRequest);
   u32 width = 0;
@@ -358,9 +378,14 @@ struct GraphicsRequest {
   // degree: the host fades nothing by itself.
   char white[24] = {};
   f32 white_degree = 1.0f;
+  // ---- ABI 15 (R496) ----
+  // "off" or "on"; empty leaves it. Asking for what is set already does nothing, so a module may
+  // ask each tick. After "no memory" the setting stays on: ask off and then on to try again.
+  char accumulation[24] = {};
 };
-// The bytes of a `GraphicsRequest` before ABI 14's fields, as above.
+// The bytes of a `GraphicsRequest` before ABI 14's fields and before ABI 15's, as above.
 inline constexpr u32 k_graphics_request_v4_size = 112;
+inline constexpr u32 k_graphics_request_v14_size = 140;
 
 // ---- actors, as the host keeps them (ABI 5; apps.md, "Actors: the characters a game moves") ----
 
@@ -787,7 +812,8 @@ struct HostApi {
   // and a request the host records for its next safe point (`GraphicsRequest`).
   // `request_graphics` answers `Ok` for a request recorded, `Unsupported` for one asking what the
   // host cannot change (a raster path the device lacks, HDR on an SDR display, a white where
-  // `white_movable` is 0, a name it does not know), and `InvalidArgument` for a malformed struct.
+  // `white_movable` is 0, an accumulation where `accumulation_movable` is 0, a name it does not
+  // know), and `InvalidArgument` for a malformed struct.
   // A request is taken whole or not at all.
   Result (*graphics_state)(void* host, GraphicsState* out);
   Result (*request_graphics)(void* host, const GraphicsRequest* request);

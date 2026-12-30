@@ -270,7 +270,8 @@ TEST_CASE("engine-view: a streamed world's hand-over reads only the tiles it cha
     auto field = [&](const char* name) {
       u64 v = 0;
       const JsonValue* x = p->find(name);
-      if (x != nullptr) (void)x->get_u64(v);
+      REQUIRE_MESSAGE(view_test::is_number(x), "no number at " << name);
+      (void)x->get_u64(v);
       return v;
     };
     if (field("handed") == 0) continue;
@@ -314,6 +315,11 @@ TEST_CASE(
   // flight spent 1.5 s of a 1.6 s frame outside every section it had. The budget: with
   // `world.placements.max_builds` at 1, no frame's update builds more than one tile, where the
   // town's columns come back two tiles at a time, and the second waits as due.
+  //
+  // T530: the tiles are built on a worker below normal priority (T131) and nothing paces these
+  // frames, so on a loaded machine sixty of them were over before it had built one. Each frame
+  // waits for the job the last one started, two seconds at most: a flight that still builds none
+  // had a worker that did not run for two minutes.
   const test::TempDir tmp("engine_view_world_turn");
   std::string error;
   REQUIRE_MESSAGE(
@@ -349,7 +355,9 @@ TEST_CASE(
                         "--benchmark",
                         tmp.file("frames.jsonl"),
                         "--tunable",
-                        "world.placements.max_builds=1"});
+                        "world.placements.max_builds=1",
+                        "--tunable",
+                        "world.placements.build_wait_ms=2000"});
   if (run.exit_code == 3) {
     MESSAGE("engine-view unavailable here: " << run.output);
     return;
@@ -379,7 +387,8 @@ TEST_CASE(
     auto num = [](const JsonValue* o, const char* name) {
       f64 v = 0.0;
       const JsonValue* x = o->find(name);
-      if (x != nullptr) (void)x->get_f64(v);
+      REQUIRE_MESSAGE(view_test::is_number(x), "no number at " << name);
+      (void)x->get_f64(v);
       return v;
     };
     const f64 total = num(w, "total_ms");
@@ -423,7 +432,14 @@ TEST_CASE(
   }
   MESSAGE("flight: " << built << " tiles built, at most " << most << " in a frame; hand-over "
                      << handover << " ms");
-  CHECK(built > 0);
+  f64 wall_ms = 0.0;
+  for (const Frame& f : frames)
+    wall_ms += f.frame_ms;
+  CHECK_MESSAGE(built > 0, "no tile was built in "
+                               << frames.size() << " frames and " << wall_ms
+                               << " ms, where each frame waits up to 2000 ms for the tile job "
+                                  "before it: the worker the tiles are built on never ran, or the "
+                                  "frames did not wait");
   CHECK(handover > 0.0);
   CHECK(most <= 1);
   CHECK(pending_seen > 0);

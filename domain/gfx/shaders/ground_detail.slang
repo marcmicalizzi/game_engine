@@ -152,6 +152,7 @@ GroundLane* ground_lanes(uint64_t block) { return (GroundLane*)(block + k_ground
 // It follows the code of Melissa O'Neill's pcg-c (Apache-2.0 OR MIT, taken under MIT; licence read
 // at raw.githubusercontent.com on 2026-12-24): third_party/LICENSES.md, "Routines that follow a
 // source".
+// engine-credit: pcg-c
 uint ground_pcg(uint v) {
   const uint state = v * 747796405u + 2891336453u;
   const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -353,6 +354,7 @@ float2 ground_grain_gradient(uint h, uint channel) {
 // article "Gradient noise derivatives" (iquilezles.org/articles/gradientnoise): MIT License, which
 // the site's index of articles gives its technical snippets; read at iquilezles.org on 2026-12-24.
 // third_party/LICENSES.md, "Routines that follow a source", keeps the notice.
+// engine-credit: Gradient noise derivatives
 GroundGrain ground_gradient_noise3(float2 p, float size, int2 base, float2 rem, uint seed,
                                    uint stream) {
   const GroundCell cell = ground_cell_at(p, size, base, rem);

@@ -26,9 +26,11 @@ TEST_CASE("litter: complete containers agree across toolchains") {
   // optics folded into every flora key, the wood's source key carries the tree's, move twig and
   // tangle by their identity alone again (they were eaa6f7b1ad2bd074 / 59ffb2f0b99ab8d4). R202's
   // second step: the bakes' convention left the tree's shape key the wood's source key carries;
-  // they were 242d5998c023c9fb / d68656611d60b7a4.
-  constexpr u64 expected[] = {0x341e406800665f85ull, 0xabfbd865a0676d1dull, 0xdefb0dd9440f730aull,
-                              0xf94b5a4d69cd7d2cull, 0x630127739d3c1886ull, 0x336d444fff14ed8full};
+  // they were 242d5998c023c9fb / d68656611d60b7a4. G353 (2026-12-28, MSVC first):
+  // `k_cluster_cache_version` 17 moves all six by the build key alone; they were 341e406800665f85,
+  // abfbd865a0676d1d, defb0dd9440f730a, f94b5a4d69cd7d2c, 630127739d3c1886 and 336d444fff14ed8f.
+  constexpr u64 expected[] = {0x2b2963bcd70a603full, 0x2571ecea4dddeb54ull, 0x70fd4fb8a702ca4cull,
+                              0x3c9267408ffde2f2ull, 0x8c2c3236b0af707eull, 0xdcfa62992b391056ull};
   for (u32 k = 0; k < 6; ++k) {
     litter::Recipe p;
     p.kind = static_cast<litter::Kind>(k);

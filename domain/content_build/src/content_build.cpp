@@ -50,6 +50,15 @@ u64 morph_key(u64 key, const MeshOptions& options) noexcept {
   return split_mix(key ^ 0x6e6f2d6d6f727068ull);  // "no-morph"
 }
 
+// And of one built with `--no-hold-borders`. A file that asks for nothing builds the same bytes
+// under either value, so its ordinary key is left where it is and only the asked-for "without"
+// moves: a term in `geometry::cluster_cache_key` would have moved every import's key for a word
+// almost no file says.
+u64 hold_key(u64 key, const MeshOptions& options) noexcept {
+  if (options.hold_borders) return key;
+  return split_mix(key ^ 0x6e6f2d686f6c6421ull);  // "no-hold!"
+}
+
 // And of one built with `--atlas repack`: moved by the atlas step's own key, which covers every
 // option that changes its bytes and the module's version (`atlas::repack_options_key`). `keep`
 // leaves the key alone, so every container built before the flag existed is still the answer to
@@ -96,6 +105,8 @@ geometry::ClusterLodOptions lod_options_of(const MeshOptions& options) {
 geometry::ClusterLodOptions import_lod_options_of(const MeshOptions& options) {
   geometry::ClusterLodOptions lod_options = lod_options_of(options);
   lod_options.loose_islands = options.loose_islands;
+  lod_options.part_borders = options.part_borders;
+  lod_options.bound_closed_parts = options.bound_closed_parts;
   return lod_options;
 }
 
@@ -180,13 +191,36 @@ void attach_repository_pack(std::string_view source, std::string_view executable
     options.materials = repository_pack(executable_dir);
 }
 
-// Every key a build records: the geometry's, then the two steps outside it.
+const materials::Pack* pack_of_container(const geometry::ClusterFileData& data,
+                                         std::string_view executable_dir) {
+  for (const std::string& path : data.image_paths)
+    if (materials::is_pack_image(path)) return repository_pack(executable_dir);
+  return nullptr;
+}
+
+std::string container_image_file(const geometry::ClusterFileData& data, u32 image,
+                                 const materials::Pack* pack) {
+  if (image >= data.image_paths.size() || data.image_paths[image].empty()) return std::string();
+  return materials::image_file(data.image_paths[image], io::parent_path(data.source_path),
+                               materials::root_of(pack));
+}
+
+bool unresolved_pack_image(const geometry::ClusterFileData& data, u32 image,
+                           const materials::Pack* pack) {
+  if (image >= data.image_paths.size() || !materials::is_pack_image(data.image_paths[image]))
+    return false;
+  if (image < data.images.size() && !data.images[image].bytes.empty()) return false;
+  const std::string file = container_image_file(data, image, pack);
+  return materials::is_pack_image(file) || !io::exists(file);
+}
+
+// Every key a build records: the geometry's, then the three steps outside it.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept {
-  return atlas_key(
-      morph_key(geometry::cluster_cache_key(source_hash, import_lod_options_of(options),
-                                            options.weld, options.page_bytes),
-                options),
-      options);
+  u64 key = geometry::cluster_cache_key(source_hash, import_lod_options_of(options), options.weld,
+                                        options.page_bytes);
+  key = morph_key(key, options);
+  key = hold_key(key, options);
+  return atlas_key(key, options);
 }
 
 bool read_seam_rule(std::string_view text, geometry::SeamRule& out) {
@@ -336,8 +370,8 @@ bool validate_mesh(const assets::MeshData& mesh, const std::string& source, Diag
 // nothing the jobs write is ordered by when they finish.
 struct PartBuild {
   const assets::MeshData* mesh = nullptr;
-  geometry::ClusterLodOptions options;  // the build's, with this primitive's mask cover
-  const geometry::AttributeSource* attributes = nullptr;
+  geometry::ClusterLodOptions options;   // the build's, with this primitive's mask cover
+  geometry::AttributeSource attributes;  // the mesh's streams, with this primitive's locks
   u32 first_index = 0;
   u32 index_count = 0;
   i32 material = -1;
@@ -350,13 +384,13 @@ void build_part(void* data) {
   PartBuild& part = *static_cast<PartBuild*>(data);
   const std::span<const u32> range(part.mesh->indices.data() + part.first_index, part.index_count);
   part.ok = geometry::build_cluster_lod(part.mesh->positions, range, part.options, part.out,
-                                        &part.error, *part.attributes);
+                                        &part.error, part.attributes);
 }
 
 }  // namespace
 
 void collect_texture_sources(const geometry::ClusterFileData& data, std::string_view dir,
-                             Vector<TextureSource>& out) {
+                             const materials::Pack* pack, Vector<TextureSource>& out) {
   out.clear();
   for (u32 i = 0; i < data.textures.size(); ++i) {
     const geometry::ClusterFileTexture& record = data.textures[i];
@@ -367,7 +401,7 @@ void collect_texture_sources(const geometry::ClusterFileData& data, std::string_
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       source.bytes = data.images[i].bytes;
     } else if (i < data.image_paths.size() && !data.image_paths[i].empty()) {
-      source.file = dir.empty() ? data.image_paths[i] : io::join_path(dir, data.image_paths[i]);
+      source.file = materials::image_file(data.image_paths[i], dir, materials::root_of(pack));
     } else {
       continue;  // an image with neither bytes nor a path: validation has already said so
     }
@@ -447,7 +481,7 @@ bool build_generated(const std::string& input, const std::string& output,
     return false;
   }
   // The images its parts sample (a recipe's sets, a material pack's), for the host's texture step.
-  collect_texture_sources(data, io::parent_path(input), out.texture_sources);
+  collect_texture_sources(data, io::parent_path(input), options.materials, out.texture_sources);
   io::FileInfo info;
   const geometry::ClusterLodMesh& lod = data.mesh;
   out.clusters = lod.mesh.clusters.size();
@@ -457,6 +491,7 @@ bool build_generated(const std::string& input, const std::string& output,
   out.vertices = lod.mesh.vertices.size();
   out.pages = data.pages.pages.size();
   out.page_bytes = options.page_bytes;
+  out.cluster_shapes = geometry::measure_cluster_shapes(lod);
   out.materials = data.materials.size();
   out.images = data.image_paths.size();
   out.bytes = io::stat_file(output, info) == io::Status::Ok ? info.size : 0;
@@ -1118,6 +1153,11 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     return false;
   }
   if (!options.morph) mesh.morph.clear();
+  if (!options.hold_borders) {
+    for (assets::Primitive& primitive : mesh.primitives)
+      primitive.hold_borders = false;
+  }
+  out.hold_borders_ignored = mesh.hold_borders_ignored;
 
   Diagnostics diagnostics;
   if (!validate_mesh(mesh, input, diagnostics)) {
@@ -1223,6 +1263,26 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   // part"). Only with the rule on, so `--no-loose-islands` is the builder before it.
   Vector<f32> mask_covers;
   if (lod_options.loose_islands) measure_mask_covers(mesh, io::parent_path(input), mask_covers);
+  // The borders two primitives share, found once here so that no primitive's build depends on
+  // another's (geometry.md, "Part borders: locked where two parts meet"). The renderer's glTF path
+  // calls the same functions at the same point, because the two write one container.
+  Vector<u8> locked;
+  if (lod_options.part_borders) assets::part_border_locks(mesh, locked, out.part_borders);
+  if (out.part_borders.positions != 0) {
+    ENGINE_LOG_INFO(log_content, "part borders locked", log::field("path", input),
+                    log::field("positions", out.part_borders.positions),
+                    log::field("vertices", out.part_borders.vertices));
+  }
+  // And the open borders the file asked to have held (G348; geometry.md, "A module's open borders,
+  // held when its file asks"), added to the same locks. Said whenever a part asked: `edges` 0 is a
+  // file whose word holds nothing, a closed mesh or one drawn from both sides.
+  assets::open_border_locks(mesh, locked, out.held_borders);
+  if (out.held_borders.parts != 0) {
+    ENGINE_LOG_INFO(log_content, "open borders held", log::field("path", input),
+                    log::field("parts", out.held_borders.parts),
+                    log::field("edges", out.held_borders.edges),
+                    log::field("vertices", out.held_borders.vertices));
+  }
   Vector<PartBuild> parts;
   parts.reserve(mesh.primitives.size());
   for (const assets::Primitive& primitive : mesh.primitives) {
@@ -1236,7 +1296,7 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
                       log::field("material", primitive.material),
                       log::field("cover", static_cast<f64>(part.options.mask_cover)));
     }
-    part.attributes = &attributes;
+    part.attributes = assets::part_attribute_source(mesh, primitive, attributes, locked);
     part.first_index = primitive.first_index;
     part.index_count = primitive.index_count;
     part.material = primitive.material;
@@ -1287,8 +1347,26 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     out.loose_islands.islands_restored += a.islands_restored;
     out.loose_islands.vertices_added += a.vertices_added;
     out.loose_islands.errors_raised += a.errors_raised;
+    out.loose_islands.emptied += a.emptied;
+    out.loose_islands.closed_parts += a.closed_parts;
+    out.loose_islands.open_parts += a.open_parts;
+    out.loose_islands.closed_grown += a.closed_grown;
+    out.loose_islands.closed_left += a.closed_left;
+    out.loose_islands.open_short += a.open_short;
+    out.loose_islands.pairs_left += a.pairs_left;
+    out.loose_islands.cut_short += a.cut_short;
+    out.loose_islands.area_lost += a.area_lost;
+    // Each primitive against its own box, which the merged mesh's holds.
+    out.loose_islands.vertices_outside += a.vertices_outside;
+    out.loose_islands.farthest_outside =
+        std::max(out.loose_islands.farthest_outside, a.farthest_outside);
     lods.push_back(std::move(part.out));
     part_material.push_back(part.material);
+  }
+  // Drawn at every distance, so the mesh costs its triangles far away (G353).
+  if (out.loose_islands.emptied != 0) {
+    ENGINE_LOG_INFO(log_content, "groups whose simplification came back empty are always drawn",
+                    log::field("path", input), log::field("groups", out.loose_islands.emptied));
   }
 
   geometry::ClusterFileData data;
@@ -1297,6 +1375,10 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
     error.rule = "geometry.cluster_merge";
     error.message = message;
     return false;
+  }
+  for (u32 c = 0; c < data.mesh.lod.size(); ++c) {
+    if (data.mesh.lod[c].parent_error == geometry::k_lod_terminal_error)
+      out.coarsest_triangles += data.mesh.mesh.clusters[c].triangle_count;
   }
   if (data.mesh.mesh.clusters.size() > k_max_clusters) {
     error.rule = k_rule_cluster_budget;
@@ -1379,7 +1461,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   // images this container carries, the key (docs/subsystems/texture.md). engine-view's own cache
   // writer calls the same function, because the two share cache entries byte for byte.
   texture::fill_cluster_texture_records(data);
-  collect_texture_sources(data, io::parent_path(input), out.texture_sources);
+  // No pack: an imported mesh names its own images alone.
+  collect_texture_sources(data, io::parent_path(input), nullptr, out.texture_sources);
   // The perches its nodes declare (section 43; A43), as engine-view's own cache writer adds them.
   data.perches = mesh.perches;
 
@@ -1412,6 +1495,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   out.vertices = lod.mesh.vertices.size();
   out.pages = data.pages.pages.size();
   out.page_bytes = options.page_bytes;
+  // Of the merged mesh as it was written, so `stats` finds the same figures in the container.
+  out.cluster_shapes = geometry::measure_cluster_shapes(lod);
   if (out.pages != 0) {
     u64 page_total = 0;
     for (const geometry::ClusterPageDesc& page : data.pages.pages)
@@ -2016,7 +2101,7 @@ JsonValue textures_json(const Vector<TextureResult>& results, u32 mesh, bool ena
 }
 
 void texture_sources_of_container(const std::string& path, const std::string& source,
-                                  Vector<TextureSource>& out) {
+                                  const materials::Pack* pack, Vector<TextureSource>& out) {
   out.clear();
   geometry::ClusterFileReader reader;
   geometry::ClusterFileData resident;
@@ -2026,7 +2111,7 @@ void texture_sources_of_container(const std::string& path, const std::string& so
                     log::field("error", error));
     return;
   }
-  collect_texture_sources(resident, io::parent_path(source), out);
+  collect_texture_sources(resident, io::parent_path(source), pack, out);
 }
 
 // ---- many meshes -------------------------------------------------------------------------------

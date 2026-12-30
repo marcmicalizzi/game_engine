@@ -57,6 +57,7 @@
 #include "canopy.slang"
 #include "display.slang"
 #include "ground_detail.slang"
+#include "highlight_horizon.slang"
 #include "highlight_occlusion.slang"
 #include "material.slang"
 #include "scene.slang"
@@ -384,7 +385,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // folds the law, its test of a pixel and its reads out (sward_card.slang).
 [vk::constant_id(305)] const uint k_sward_card_law = 0u;
 // gfx::k_spec_highlight_occlusion (R458): 0 gives the indirect highlight the ambient at the normal
-// times the occlusion map and the driver folds the rest out (highlight_occlusion.slang).
+// times the occlusion map and the driver folds the rest out (highlight_occlusion.slang). 1 takes
+// the ambient along the lobe, and 2 (R539) the sky and the ground by the share of the lobe on each
+// side of the horizon (highlight_horizon.slang). Every test of it names the values it is for.
 [vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
@@ -1178,6 +1181,32 @@ float3 highlight_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, Br
   const float3 gain =
       select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
   return gain * raw_along;
+}
+
+// R539: the light the lobe itself gathers from a sky over a ground (highlight_horizon.slang),
+// scaled by what the scene let through at the normal as the read above is. The sky is one radiance
+// over the lobe, the frame's table along its direction, or at the horizon under one that looks
+// down; the ground is the one radiance the ambient's lower half has. The frame's up is +y.
+float3 highlight_horizon_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface s,
+                                 float n_dot_v, float3 ambient) {
+  const float alpha = brdf_alpha(s.roughness);
+  const HighlightHorizonFrame frame =
+      highlight_horizon_frame(s.normal, s.view, float3(0.0, 1.0, 0.0));
+  const float share = highlight_horizon_share(frame, brdf_surface_f0(s), alpha);
+  float3 over, under;
+  if (has_sky) {
+    const float3 lobe = highlight_direction(s.normal, s.view, n_dot_v, alpha);
+    over = sky_environment(sky, (SkyFrame*)sky->frame, highlight_horizon_sky_direction(lobe));
+    under = ((SkyFrame*)sky->frame)->ground.rgb;
+  } else {
+    over = sky_radiance(params->sky.rgb);
+    under = ground_radiance(params->sky.rgb, params->ground.rgb, params->sun);
+  }
+  float3 raw_normal, against;
+  foliage_raw_ambient_pair(params, sky, has_sky, s.normal, raw_normal, against);
+  const float3 gain =
+      select(raw_normal > float3(1e-9), ambient / max(raw_normal, float3(1e-9)), float3(1.0));
+  return gain * lerp(under, over, share);
 }
 
 // **A water pixel** (water.slang; docs/subsystems/water.md, "Shading"): the waves' normal at the
@@ -2846,13 +2875,24 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // opening holds. Here, before R71's ray, whose fade ends in this light, so the pixel just past
     // the fade and the one just under it agree under a map too. The map is read again below.
     float3 along_lobe = ambient;
-    if (k_highlight_occlusion != 0u && !card_law) {
+    if (k_highlight_occlusion == 1u && !card_law) {
       float open = vertex_sky;
       if (material.occlusion_texture != k_no_texture) {
         open *= projected ? sample_occlusion_projected(material, projection)
                           : sample_occlusion(material, uv, duv_dx, duv_dy);
       }
       along_lobe = highlight_ambient(params, sky, has_sky, surface, n_dot_v, ambient) *
+                   highlight_open_share(n_dot_v, brdf_alpha(surface.roughness), open);
+    }
+    // R539: the light by the horizon in place of the light along the lobe. What a crease hides of
+    // the lobe is the same share whatever light the rest of it meets.
+    if (k_highlight_occlusion == 2u && !card_law) {
+      float open = vertex_sky;
+      if (material.occlusion_texture != k_no_texture) {
+        open *= projected ? sample_occlusion_projected(material, projection)
+                          : sample_occlusion(material, uv, duv_dx, duv_dy);
+      }
+      along_lobe = highlight_horizon_ambient(params, sky, has_sky, surface, n_dot_v, ambient) *
                    highlight_open_share(n_dot_v, brdf_alpha(surface.roughness), open);
     }
     float3 indirect;
@@ -2935,8 +2975,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // R458: the highlight of `along_lobe` in place of the one the lines above darkened by the map
     // (highlight_occlusion.slang). Not on a card under the law, nor where a ray brought the
     // highlight (R71): its share, what its fade left to `along_lobe` included, is added below, and
-    // the map never darkened what the ray saw.
-    if (k_highlight_occlusion != 0u && !card_law) {
+    // the map never darkened what the ray saw. One exchange for both values, of each's own light.
+    if ((k_highlight_occlusion == 1u || k_highlight_occlusion == 2u) && !card_law) {
 #ifdef RESOLVE_RAY_SHADOWS
       if (!traced)
 #endif
@@ -3037,6 +3077,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       uint candidates = 0u;
       while (light_walk_next(rank, i)) {
         if (i < directional) continue;  // traced as below, uncounted
+        // R464: a light that casts no shadow asks no ray, so it takes none of the cap's.
+        if (!light_casts(lights[i].spot.z)) continue;
         float3 light_dir;
         float3 radiance;
         float light_distance;
@@ -3100,7 +3142,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           lit = brdf_coat_over(coat, surface, light_dir, radiance, lit);
       }
       float v = 1.0;
-      if ((card_law || (foliage ? foliage_lights(material, surface, light_dir)
+      // R464: a light that casts no shadow is added whole here, before the faint light's test,
+      // whose borrowed answer is a shadow too. An untraced module asks nothing: no pipeline of it
+      // is given the constant, and a map is asked for only by the light that has one.
+      if (
+#ifdef RESOLVE_RAY_SHADOWS
+          light_casts(lights[i].spot.z) &&
+#endif
+          (card_law || (foliage ? foliage_lights(material, surface, light_dir)
                                 : dot(surface.normal, light_dir) > 0.0)) &&
           !stop_skips(k_stop_light_shadows)) {
         if (weigh && max(lit.r, max(lit.g, lit.b)) <= rest) {
@@ -3239,7 +3288,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       const float3 mirrored = wet_film_mirror(params, sky, has_sky, s, surface.normal, surface.view,
                                               surface.roughness, ray_bias);
       const float3 lobe_spec = brdf_env_specular_of(surface, n_dot_v);
-      color = max(color + film_w * (mirrored - ambient * lobe_spec), float3(0.0));
+      // The highlight the film's mirror stands in place of: with the switch off, `ambient`'s.
+      float3 held = ambient * lobe_spec;
+      // R540: with it on, the one the pixel holds, whatever light `along_lobe` is: what
+      // `highlight_indirect` put in, or what a ray brought (R71), under the coat's share (R469).
+      if (k_highlight_occlusion == 1u || k_highlight_occlusion == 2u) {
+        held = along_lobe * lobe_spec;
+        if (k_scene_coat && coat.weight > 0.0) held *= 1.0 - coat.share;
+#ifdef RESOLVE_RAY_SHADOWS
+        if (k_scene_reflect && traced) held = traced_specular;  // the coat's share is in it already
+#endif
+      }
+      color = max(color + film_w * (mirrored - held), float3(0.0));
     }
     if (wet_foam > 0.0) {
       float3 foam_light = foam_ambient;  // under a sheet, the level surface's, as the water's foam

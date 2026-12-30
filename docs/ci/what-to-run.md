@@ -280,8 +280,8 @@ by them, and one that cannot be written never fails a run.
   CTest files) is the module's own or among its starts, or the same file under a phony alias Ninja
   writes for it (on Linux an app's OUTPUT name), which fails on `platform.error_mode` with the
   edge taken out, and fails a listing whose module tests carry no command rather than checking
-  none of them. It reads module tests only, not schemac, `tools.*`, `build.*`, the lint, the docs
-  and structure checks or Recast's `Tests`; T279 is where `tools.*` would come in. Behind them, **every target a selected test's command runs whose file is named after the
+  none of them. The tests that are no module's (schemac, `tools.*`, `build.*`, the lint, the docs
+  and structure checks) are read beside them against rows of their own ([below](#what-a-test-that-is-no-modules-starts), T279). Behind them, **every target a selected test's command runs whose file is named after the
   target** (roadmap T225). Those come from the CTest files the configure wrote
   (`Get-CTestCommands`, then `Get-TestHelperTargets`), which name a target's file whether it is
   built or not: every argument that is an absolute path under the build directory and whose file name is a
@@ -368,6 +368,80 @@ reported passed counts across ranges. Preserve
 the default skip policy; separately registered cases such as engine_view.frame_loop still need
 their normal run. This changes process grouping only, not assertions, the GPU lock, or its queue
 budget. Do not wrap these runs in an outer GPU lock or report a skipped range as passed.
+
+### What a test that is no module's starts
+
+A module's test has a test target, and what it starts is an `add_dependencies` on that target
+(T264, above). A test that is no module's has none: a script under `tools/`, a check in CMake's
+script mode, the schema compiler's own test executable. Until 2026-12-23 what such a test started
+was declared nowhere and the tree check did not read it (roadmap T279). Now **it says so where it
+is registered**, in one call beside its `add_test`:
+
+```cmake
+engine_test_starts(tools.game_sdk engine_engine_view engine_engine_content engine_engine_host
+                   engine_engine_cli engine_game_walk_poc engine_schemac)
+engine_test_starts(tools.affected)   # handed the build tree, and starts nothing in it
+```
+
+`cmake/EngineTestReach.cmake` writes the calls into `modules.json` as `tests`, a row a test in the
+shape a module's row has (`{"name": "tools.game_sdk", "test_reach": {"starts": [...]}}`), and makes
+`<test>.starts`, a target that builds a test's starts and nothing else: the build dependency a test
+with no target of its own can carry (`cmake --build --preset <p> --target tools.game_sdk.starts`).
+`Get-AffectedTargets -Tests` adds a row's starts to the build list whenever the selection's filter
+matches the test, so `build -Affected` builds them with it. A name that is no target of the
+configuration is left out and said once on the configure's status line (a game module with the
+hotload capability off); a call after `engine_finalize_modules()` has written the file stops the
+configure, which is why `engine_cpu_baseline_finalize()` now runs before it.
+
+**A host tool is the one built target a test may run undeclared**, as it is the one kind a
+module's row leaves out: `engine_schemac` and `engine_shader_meter` (`engine_host_tool()`;
+`modules.json`'s `host_tools`). Every target that compiles a schema or a shader is ordered behind
+them, so a build that made an app has made them, and a build for a tools test makes every app
+(`Apps`, above). A declaration that names one is true and writes nothing.
+
+`tools.affected`'s tree check reads these tests from the same CTest files and fails, by the test's
+name:
+
+- a test whose command names a built target it does not declare and that is no host tool (an
+  argument under the build directory, read through `-D<NAME>=<path>` too, whose file name is a
+  target or, by ninja's query, a target's alias);
+- **a test whose command is handed the build tree itself, or its `bin`, and has no row**: what its
+  script runs from there is on no command line, so the check asks for it to be said, with no
+  target when it starts nothing;
+- a declared start the command does not name (stale; a row of a test handed the tree is taken at
+  its word, since the check cannot look), a row for a test the tree does not have, and a row for
+  a module's test.
+
+What the check cannot see stays a reading: a script that finds a build tree without being handed
+one. An app named by its OUTPUT file is read here on Windows too, by its alias (`engine-view.exe`).
+
+The survey behind the rows, from `linux-clang-debug`'s 220 tests on 2026-12-23, 42 of them no
+module's. The widened check, before any row, failed on the first test below and on every test
+handed the tree, twelve lines:
+
+| Test | What it starts or reads of the build | What built that before | Its row |
+|---|---|---|---|
+| `schemac` | its own executable, `engine_schemac_tests` (which starts the compiler through its own `add_dependencies`) | T225's backstop, by the file's name | `engine_schemac_tests` |
+| `tools.game_sdk` | inside its script: engine-view, engine-content, engine-host, engine-cli, the `walk_poc` game module and schemac, exported and run (it skips off Windows and without the hotload capability) | the apps, by "every app when a tools test runs"; the module, only through engine-view's own dependencies | the four apps and `engine_game_walk_poc`; schemac is a host tool |
+| `tools.e10_harness` | inside its script: asks engine-content, engine-view and engine-image for their build stamps when all three are there, and skips that part otherwise | the same rule for apps | the three apps |
+| `tools.generate` | no program: reads the generated `provenance.schema.json`, and skips that part without it | nothing by name; an app's build wrote it on the way | `engine_schemas_impl`, whose build writes it |
+| `tools.shader_costs`, `tools.shader_cache` | `shader-meter`, through `-DMETER=`; the second runs slangc as well, which the configure fetches and no target builds | a host tool | none: the exception above |
+| `tools.affected`, `tools.no_driver`, `lint.licenses`, `build.test_paths`, `build.test_timeouts`, `build.chain_order`, `build.shader_pool`, `build.cpu_baseline` | handed the tree; they read what the configure wrote (`build.shader_pool` also the cost files beside what is built, counting a shader not built yet) and start nothing | nothing to build | a row with no start |
+| the other 28 (`lint.banned_patterns`, `docs_check`, `structure_check`, the two self-tests, `tools.shader_opt_preset` with slangc alone, and the tools tests over fixtures and stand-ins in their own scratch directories) | nothing of the build, by their registrations' words and a search of each script for a build tree's path | nothing to build | none |
+| `tools.package_notices` (since the survey, T458) | handed the tree; it reads the licence texts in the sources the configure fetched and starts nothing built | nothing to build | a row with no start |
+| `tools.game_sdk_refusals` (since the survey, T489) | nothing of the build and not handed the tree, though its script's other part is `tools.game_sdk` | nothing to build | a row with no start, by choice: the check does not ask for it |
+
+So the build list changes little on this tree: for a tools-only change it gains
+`engine_schemas_impl` with `tools.generate` and `engine_game_walk_poc` with `tools.game_sdk`, both
+of which an app's build already brought, and no test was found that an affected build left without
+its binary today. What the row adds is that the next one cannot arrive unseen: the edge is said
+where the test is, and a test handed the tree with nothing said fails by name. The check first ran
+on `msvc-debug` on 2026-12-26: 50 tests that are no module's, 14 of them with a row, and it
+passed. With `tools.package_notices`'s row taken out it failed by that name. The two registrations
+that exist only on Windows, `tools.gate_scenarios` and `tools.check_no_listeners`, are neither
+handed the tree nor name a target.
+Recast's `Tests`, which the row named, is never registered (`RECASTNAVIGATION_TESTS` is off,
+`cmake/EngineNav.cmake`).
 
 ### An engine-view case in the minimal preset
 
@@ -562,7 +636,7 @@ state), which writes that state's set and leaves the other alone.
 
 **`msvc-asan`, first built and run** (2026-10-09, this desktop, `tools/dev.ps1 configure`, `build` and `test -Preset msvc-asan`, with the RTX 5090, so the GPU tests ran too, which on the hosted runner they skip). It had never been built. The build's first link of `engine_ruins_tests` died with 0xC000009A, insufficient resources, beside other agents' builds with 15 GB of commit free; repeated once with 20 GB free, it built clean. MSVC 14.51 compiled the C dependencies (SQLite, miniaudio, SDL, flecs, volk) with `/RTC1` and `/fsanitize=address` together without a word, though its documentation calls the two incompatible, so `cmake/EngineOptions.cmake` now strips `/RTC1` from the C flags as it did from the C++ ones. The suite ran **95 of 96**, and the one was a finding: `systems/renderer/tests/vertex_id_tests.cpp` looped over `Quads{}.ids`, the member of a temporary, which standard C++ keeps alive for the loop and MSVC's code did not — ASan reported a stack use after scope of the compiler's temporary. GPU-only, so no Linux job could have seen it; the test names the object now, and the renderer's tests then passed under `msvc-asan` (1,021 s): **96 of 96**. The whole suite took 115 minutes beside a concurrent `msvc-debug -Affected` run and other agents' work, so read it as an upper bound: `engine_cli` 1,895 s and `renderer` 1,022 s, against 356 s and 355 s for the same tests in `msvc-debug` in the run beside it. It is in ci.yml's Windows matrix, blocking, since that run (T66, done); without a GPU there the renderer's cases skip, and `engine_cli` and the build are most of the job.
 
-**`linux-clang-tsan`, races** (2026-11-17, batch 68). `linux-clang-debug` with ThreadSanitizer (`ENGINE_TSAN`, `cmake/EngineOptions.cmake`; refused with `ENGINE_ASAN`, whose shadow memory it would share, and on MSVC, which has none): a data race between two threads, reported with both accesses and both stacks, which no other build here sees. It exists because batch 67's row that made the scene generators' `tile` reentrant (a generator declaring `tile_reentrant`, built on workers ahead of the walker's ring) could run no race check. It is not in ci.yml or in `tools/linux-build.ps1 -Preset all`: TSan costs a test five to fifteen times its time and the modules worth it are few, so it is run by hand with a filter, `tools/linux-build.ps1 -Preset linux-clang-tsan -Test -Filter '^(jobs|scene_gen|scene_collision|store)(\.|$)'` — the job system (`core/jobs`, its pools and their queues), the generators' tiles (`scene_gen`), the walker's collision built ahead on workers (`scene_collision`), and the persistent store (`foundation/store`, whose writer and readers are on different threads) — after a change to any of them. Its test preset's `TSAN_OPTIONS` keep TSan's defaults otherwise: every report printed, and the process's exit 66 when there was any, so a test with a race fails. The container needs nothing the ASan preset did not: the sanitizer runtime is `libclang-rt-18-dev`, already in the image. The platform module's fault probe already treats a TSan build as it does an ASan one (`ENGINE_FAULT_UNDER_SANITIZER` names `__SANITIZE_THREAD__`), so a whole-suite run would not stop there.
+**`linux-clang-tsan`, races** (2026-11-17, batch 68). `linux-clang-debug` with ThreadSanitizer (`ENGINE_TSAN`, `cmake/EngineOptions.cmake`; refused with `ENGINE_ASAN`, whose shadow memory it would share, and on MSVC, which has none): a data race between two threads, reported with both accesses and both stacks, which no other build here sees. It exists because batch 67's row that made the scene generators' `tile` reentrant (a generator declaring `tile_reentrant`, built on workers ahead of the walker's ring) could run no race check. It is not in ci.yml or in `tools/linux-build.ps1 -Preset all`: TSan costs a test five to fifteen times its time and the modules worth it are few, so it is run by hand with a filter, `tools/linux-build.ps1 -Preset linux-clang-tsan -Test -Filter '^(jobs|scene_gen|scene_collision|store|physics)(\.|$)'` — the job system (`core/jobs`, its pools and their queues), the generators' tiles (`scene_gen`), the walker's collision built ahead on workers (`scene_collision`), the persistent store (`foundation/store`, whose writer and readers are on different threads), and the physics world stepped on the job system (`physics`, since T436) — after a change to any of them. Its test preset's `TSAN_OPTIONS` set three things (a second stack for a lock-order report, and the history length and the suppressions file of T436, below) and keep TSan's defaults otherwise: every report printed, and the process's exit 66 when there was any, so a test with a race fails. The container needs nothing the ASan preset did not: the sanitizer runtime is `libclang-rt-18-dev`, already in the image. The platform module's fault probe already treats a TSan build as it does an ASan one (`ENGINE_FAULT_UNDER_SANITIZER` names `__SANITIZE_THREAD__`), so a whole-suite run would not stop there.
 
 **What its first run found** (2026-11-17, the local container, `-Filter '^(jobs|scene_gen|scene_collision|store|audio)(\.|$)'`; the build 28 minutes cold, every object compiled anew since TSan's flags share nothing with the cache, which stood at its 30 GB limit). The first build stopped at one link: `domain/audio`'s `realtime_tests.cpp` replaces the global allocation functions to count the audio thread's, and TSan's runtime links its own whole, so the two collide, the whole set replaced or not. Under TSan the test leaves them alone, says it cannot count `operator new`, and counts the engine's allocations and the log's records as before. Then **`store` and `scene_gen` passed clean** — the generators' reentrant tiles reported nothing — and `jobs`, `audio` and `scene_collision` failed on reports (the cases passed, `scene_collision` 47 of 47 in 739 s, all but `audio`'s probe count, unguarded until T462), 138 in `jobs`, all the job system's:
 
@@ -571,22 +645,34 @@ state), which writes that state's set and leaves the other alone.
 
 Both mended by T186 (2026-11-18; [jobs](../subsystems/jobs.md#what-a-job-may-assume)).
 
+**One suppression, by name** (T436, 2026-12-23). `physics` failed under the preset on reports alone, one race in two of its cases: `JPH::Mutex::try_lock` reads the owner's id for a debug assert before it holds the mutex, while the thread that holds it writes the id. It is Jolt's own (`Jolt/Core/Mutex.h`), its source is not edited here, and turning its asserts off would take them from the build that runs under TSan; so `tools/ci/tsan-suppressions.txt` names that one function with the reason above the line, and the test preset passes the file by an absolute path (`suppressions='${sourceDir}/…'`, quoted, since an unquoted value ends at a colon or a space). What is said here and below of how TSan works, where no run is named, is from the source of its runtime, the LLVM project's compiler-rt at tag `llvmorg-18.1.3` (Apache-2.0 with the LLVM exception), read in part on 2026-12-23. What to know of it:
+
+- **A line in the file is a wide thing**: TSan drops a race when *either* access's stack holds the named function. This one is safe to name because it touches the id and the mutex and calls nothing of the engine's. A side check that is not committed, two threads on one `JPH::Mutex`: the assert's race is reported without the file and not with it, and a race beside the lock, or under two different locks, is reported with it too. **It hides two more things.** One is a lock taken on a mutex inside an object already freed, whether the free and the lock were ordered or not. Run on 2026-12-24, one thread locking and unlocking a `JPH::Mutex` in an object that another then deletes, with nothing to order the two: reported without the file (exit 66), silent with it (exit 0, one suppression matched). And the same day, with the two ordered, a thread that locks, unlocks and is joined, the object then deleted and `try_lock` called on the freed mutex: a heap use after free reported without the file (exit 66) and silent with it (exit 0), three runs of three each way, which shows that a `race:` line hides that kind of report too. So a world freed before or while another thread locks in it would not be reported by this preset. The other is an unordered access to the mutex's own bytes where the access it meets is `try_lock`'s: a stray write to the owner's id while another thread's `try_lock` fails was reported without the file and silent with it (three of three each way), while a stray read of the mutex's bytes that also met `unlock`'s write of the id was reported with the file too (three of three). `JPH::SharedMutex` has the same assert and is not covered; no test here has reported it. **When the line goes**: when the pin of Jolt (`ENGINE_JOLT_TAG`, 5.6.0) moves to 5.7.0 or later. Read on 2026-12-24 at Jolt's own repository (MIT; its `LICENSE` read first), `Jolt/Core/Mutex.h` at the tags `v5.6.0` and `v5.7.0`: at 5.6.0 the owner's id is a plain `thread::id`, and at 5.7.0 an atomic of one, read and written with relaxed loads and stores, in `Mutex` and in `SharedMutex` alike, which is no race to TSan. The release notes at `v5.7.0` (`Docs/ReleaseNotes.md`) name no mutex, so the header is what says it; 5.7.0 was not built or run here.
+- **The file reaches a test only through the preset** (`ctest --preset linux-clang-tsan`, which `tools/linux-build.ps1` runs). A test binary started by hand has TSan's defaults and reports the race. A path that names no file ends the process with exit 66 and `failed to read suppressions file`, so a moved file fails every test and hides nothing.
+- **One green run of `physics` is weak evidence**, since the race comes and goes with the timing: of "600 steps give bit-identical transforms" run without the file, three runs of five reported it at a history of 4 and two of five at 7. `print_suppressions=1` in `TSAN_OPTIONS` prints what was matched, which is how a green run shows that the race happened and was the one named.
+
+**`history_size=7`** (T436; it was 4, and TSan's own default is 0, as `TSAN_OPTIONS=help=1` prints). To report a race TSan rebuilds the earlier access's stack from a record it keeps per thread, and says nothing when that access has left the record (compiler-rt, as above), so a short history misses races and does not say so; the runs show the reach. A side check, one plain integer written by one thread and then by another, with calls in between on the first (a call, a store and a return each; three runs a cell, all three alike): reported up to 40,000 calls and missed from 60,000 at 0; up to 100,000 and missed from 120,000 at 4; up to 160,000 and missed from 180,000 at 7. So it reaches about half as far again as before. A race whose two accesses lie further apart is still missed, and a clean run is a statement about the runs made. Clang 18's runtime takes larger numbers too, and they reach further (180,000 calls at 12, 300,000 at 100, in the same check); what they cost was not measured. **What it costs: nothing that shows** (a pair on one Linux machine with four cores and no graphics card, Clang 18, never quiet, so a comparison and not a cost). The suite was the five modules of the filter above with `audio`, `tissue`, `ecs`, `sim`, `nav`, `events`, `animation`, `npc`, `muscle_sim` and `world`, not the whole tree. Each test but `tissue` and `npc` was run at 4 and at 7 at the same moment, so both met the same load (32 to 51): twelve tests, twice each, 1,274 s at 4 and 1,273 s at 7, processor time 810 s and 817 s; `scene_collision` once, 1,454 s and 1,448 s, 931 s and 926 s. Memory rose by under 10 MB a test. Three whole runs one after the other under `ctest -j 2` met different loads and say less: 2,061 s at 4 (one-minute load 4.63 at its start, 15.65 at its end), then 1,848 s at 7 (15.65 to 45.94), then 1,729 s at 4 (45.94 to 45.12), with `scene_collision` stopped by its time limit in the last two.
+
+**What is red among these fifteen modules' sixteen tests on 2026-12-23**, before T435, and is not this suppression's to hide; no other module was run, so this is not a list for the whole preset, and it has not been read again since that day. From the runs the cost was read from (seven of each test, `scene_collision` five, `tissue` and `npc` three):
+
+- `ecs`, `animation` and, in some runs, `muscle_sim`: races inside flecs. Most are its counters, plain integers that several workers add to (T435's); two are not counters, the world's flags written at `frame.c:148` while a starting worker reads them at `worker.c:50`, and a query cache's `prev_match_count` written by several workers at `cache_iter.c:33`.
+- `scene_collision`, in four runs of five: one race in its own test. "a tile activated with its build pending waits for that tile alone" writes `SlowSource::tick`, a plain thread id, after the builds are queued, and a worker inside `slow_heights` reads it. The test also takes longer than CTest's 1,500 s on a busy machine under TSan.
+- `store`, in one run of seven: SQLite's write-ahead-log index header, read without a lock and proved by reading it twice and by its checksum; the comment in `walIndexTryHdr` says TSan can report it falsely.
+- `audio`: no race. The case that counts allocations leaves `operator new` alone under TSan and then checks, unguarded, that its counter saw one (`realtime_tests.cpp:239`).
+- `jobs`, in one run of seven: no race. "a raised waiter on its signaller's CPU does not hold the signal up" has a 50 ms bound, which a loaded machine missed.
+- Clean in every run: `physics`, `tissue`, `sim`, `nav`, `events`, `scene_gen`, `npc`, `world`.
+
 ### The hostile-input cases
 
 Roadmap T13 ([the harness](fuzzing.md)). A reader's fuzz target is a CPU-only doctest case, `fuzz: <target>`, in its own test executable, bounded by counts, never a time, so `-Affected` selects it with its module and nothing new is scheduled. **Budget: 10 s a target, 60 s for all, serial `msvc-debug`**, measured in the commit that sets a target's counts; beside the GPU chain on three jobs that adds about nothing to the gate's wall clock ([the design](../experiments/fuzzing-design.md#3-what-the-gate-pays)). Under `linux-clang-asan` the same cases are a sanitized fuzz run on every push. The libFuzzer preset, `linux-clang-fuzz`, is no gate step.
 
 ### Licences
 
-`tools/license-check.ps1` holds `third_party/LICENSES.md` to ADR-0014's list, to every
-`FetchContent_Declare` under `cmake/` and in the `CMakeLists.txt` files, to every directory vendored
-under `third_party/`, and, given a configured build tree, to each fetched dependency's own licence
-file. It is cheap (a second or two), so it runs everywhere: in `tools/dev.ps1 lint`, as the CTest
-test `lint.licenses` in every preset (which `-Affected` always selects), and in CI's documentation
-job, with no build. **Its first run found one dependency nobody had recorded**: Jolt Physics
-(v5.6.0, MIT), downloaded by `cmake/EnginePhysics.cmake` since the physics capability landed and
-absent from the record; its row is in now. Every other dependency's licence file agreed with its
-row, and SQLite's amalgamation carries no licence file (the record says public domain, which its
-source header states).
+`tools/license-check.ps1` holds `third_party/LICENSES.md` to ADR-0014's list, to what a configure
+downloads, to what is vendored or ported, and to the routines that follow a source; what it refuses
+and what it cannot see are on [its page](licences.md). It takes seconds and needs no build, so it runs
+everywhere: in `tools/dev.ps1 lint`, as the CTest test `lint.licenses` in every preset (which
+`-Affected` always selects), and in CI's documentation job.
 
 ## Waiting costs more than it looks
 
@@ -611,8 +697,10 @@ experiment were still polling six hours later. None of that was work. So:
   that end and the command's completion each wake the coordinator with the coordinator's whole
   context, the largest on the machine (2026-10-20: a night of such "interim" wakes cost a few
   percent of a day's budget). It starts the run detached (`Start-Process … -PassThru`, output to
-  a log) and waits in the foreground with `Wait-Process -Id <id> -Timeout 570` a call, re-issued
-  until the process is gone: a poll with a ten-minute period, the cheapest wait a sub-agent has.
+  a log) and waits in the foreground with `Wait-Process -Id <id> -Timeout 170` a call, re-issued
+  until the process is gone: a poll with a three-minute period, the cheapest wait a sub-agent has
+  (the harness moves a foreground call to its own background at about 180 s; 2026-11-14: a night
+  of 570 s waits were every one moved to the background).
 - **One wait at a time, a minute or more between looks, and none left behind.** Before handing
   back, nothing the agent started is still running.
 - **One line at the end.** A watch on a gate reports once, when every part of it has finished or
@@ -661,6 +749,7 @@ not quiet figures; CTest's own "Total Test time" in each case, builds not includ
 | The whole merge gate on gate b58 (2026-11-10; the first with three CTest jobs a Windows suite, eight in a container, the parts, and the off-configurations skipping the renderer's and `gfx`'s GPU cases; 145 tests in `msvc-debug`, 143 in a container): the Windows half (14 minutes of incremental builds, the suites side by side, the listener check, the budgets) / the three containers | 1 h 30 (64 min of suites, which is `msvc-debug`'s chain of GPU-labelled tests, 3,834 s of CTest; `msvc-release`'s app tests 31 min, `msvc-no-ecs` 27, `msvc-minimal` 9; 7 min of listener check and 6 of budgets) / 37 min ([measured](#gate-b58-measured)) |
 | The frame budgets (`tools/frame-budget.ps1`, five runs, `msvc-release`, warm cache; 2026-10-07) | 13 min, plus lock and quiet waits |
 | `engine_view.frame_loop` alone (2026-10-07) | 220 s in `msvc-debug`, 60 s in `msvc-release` |
+| `tools.game_sdk_refusals` by itself, on Windows and outside CTest, beside other work (2026-12-25; it reads no build, so no preset changes it) | 6 min |
 | A fresh worktree's first three containers (`linux-clang-debug`, `linux-gcc-release`, `linux-clang-minimal`, build only), compiler cache warm (2026-10-20) | 3 min (1 m 33 s, 0 m 48 s, 0 m 38 s; 100% hits); half an hour or more cold, which is now the first run on the machine after a toolchain or flag change ([local Linux](local-linux.md#with-the-compiler-cache-2026-10-20)) |
 | A fresh worktree's first `msvc-debug` build, no compiler cache (2026-10-20, host CPU 96–100%) | 9 min: about 4 configuring and fetching, 5 compiling and linking (1,542 compiles, 128 links). With ccache installed and warm: not yet measured, pending the install ([the Windows half](local-linux.md#the-windows-half)) |
 
@@ -754,8 +843,8 @@ water, and the terrain variants without it peak at 805 MiB and under.
 
 **Since F31 (2026-11-29) the figures above are history.** The resolve's sixteen modules compile
 with the `large-function` optimizer, Slang's `-O2` with its global redundancy elimination made
-block-local, which was the peak: the largest module measures 2,384 MiB (29,982 before), two modules
-are heavy, and `build.shader_pool` fails any shader measured over the ceiling,
+block-local, which was the peak: the largest module measured 2,384 MiB (29,982 before) with two
+heavy, 2,781 with seven on 2026-12-26 (T495), and `build.shader_pool` fails any shader measured over the ceiling,
 `ENGINE_SHADER_PEAK_CEILING_MB` = 4,096, chosen from the smallest machine that builds the tree
 ([the measurement](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)).
 
@@ -1028,7 +1117,7 @@ so a test registered anywhere — by a module, an app, a tool, or a file added s
   half-hour budget of its own deadline, and a wait that ran out is a skip, which at the gate is a
   failure. With two, a test waits in the lock for at most the other chain's current hold, as two
   suites side by side already did. `tools.game_sdk`, which starts `engine-view`, carries the label
-  since T77.
+  since T77; the part of its script that needs no build is a test without it since T489 ([below](#two-gpu-chains)).
 - **End-to-end tests that can open a window keep `RESOURCE_LOCK e2e_apps`** (windows and input
   devices; the label `desktop`, which `engine_app` gives a test whose app reaches `window`), parts
   included. A headless app's end-to-end test (`engine_cli`, `engine_content`, `engine_host`,
@@ -1075,7 +1164,7 @@ Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTes
 
 `engine_module_tests(... PARTS <n>)` and `engine_app(... E2E_PARTS <n>)` register an executable
 as `<name>.1` to `<name>.<n>`, each running its own files' cases through doctest's
-`--source-file=` filter. `engine_view` has eight parts (T399), `gfx` two, `renderer` ten (T476) and `water` six
+`--source-file=` filter. `engine_view` has eight parts (T399), `engine_content` five (T499), `gfx` two, `renderer` ten (T476) and `water` six
 (T454; five since T416, four since T386). `resolve_class_water_tests.cpp` cost 741 s on 2026-12-23
 and 9 s the gate before, for pipelines only its cases compile, met cold: it is three files since
 ([T454](parts-and-the-line.md#the-waters-three-long-files-split-t454)).
@@ -1337,7 +1426,8 @@ landed in the same batch, holds over every module of a fixture. Each row's test 
 branch. The fixtures carry a table now, the test was rerun alone on both platforms, and the
 listener check and the budgets, which the failure had cut off, ran after it. **A stack's pre-gate
 check runs `tools/dev.ps1 test -Filter '^tools\.'`** beside the lint, the documentation check and
-the debug build (about six minutes, no GPU): rows that change the tools meet in the tools' own
+the debug build (about six minutes, and about six more since `tools.game_sdk_refusals`; no GPU but
+`tools.game_sdk`'s, whose `engine-view` waits for the lock): rows that change the tools meet in the tools' own
 tests, and a gate is a slow place to learn it.
 
 **And once in a container, when a row changed a tool or its test**:
@@ -1433,6 +1523,25 @@ a test `desktop` when its app reaches `window`, and only that label takes the lo
 starts an app with a window adds the label beside the line that names it, as `tools.game_sdk`
 does. It is what lets the release app tests, all end-to-end, run as two chains at all: on gate b66
 they were 2,384 s one after another, `engine_content` 504 s and `engine_cli` 353 s of it headless.
+
+**A script that needs the card only at its end is two tests** (T489, 2026-12-25). CTest holds a test's
+resource locks from its start to its end, whatever the test does in between. `tools.game_sdk` ran
+what the SDK's exporter refuses to write over first, with no build, no device and no window, and held a
+GPU chain and the desktop's lock through it, where the whole test had been 71 s
+on gate b86 (`cmake/test-costs.txt`). That part is now `tools.game_sdk_refusals` (`-Part refusals` of the same script), labelled
+`tools` alone, in the CPU pool of every configuration, under the 1,500 s every such test has;
+`tools.game_sdk` (`-Part build`) keeps its labels, its locks and its 600 s of work, all of them for the
+build's part. A run of the script by hand with no `-Part` still does both. Neither lock is the machine-wide
+GPU lock, which the refusals never held. **Measured** on the desktop, 2026-12-25, the new test's own command
+outside CTest, one run after another: 352, 366 and 371 s from start to exit, beside other work (the processors
+9 to 37 % busy before each), so upper bounds on what the part costs alone, and no bound on what it takes
+beside a gate's suites. About 3 s of the middle one are the script's start and the new test's own cases, so
+**a run gives back about 363 s of a chain and of the desktop's lock** (349 to 368 s over the three). A merge gate
+runs it in `msvc-debug`, `msvc-minimal` and `msvc-no-ecs`, each with locks of its own: three times that, 1,089 s of
+each lock, by multiplying and not timed in a gate. No gate had run the test with the refusals in it, which are of
+the same day: these are seconds the next gates do not hold the locks for, not a gain on an earlier gate. The three
+containers run it as well, not timed; `msvc-release`'s set does not hold it. How much sooner a
+suite ends is not measured: the part still takes a job slot for as long.
 
 **What it gives back, replayed.** A replay of gate b66's two Windows suites that have the chain
 (each test's measured seconds as its holds, one after another with its CPU work between them,

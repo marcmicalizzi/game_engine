@@ -50,8 +50,10 @@ JsonValue summary_of(const std::string& output) {
 
 u64 field_u64(const JsonValue& object, const char* name) {
   const JsonValue* v = object.find(name);
+  // And never zero, which the case checks for.
+  REQUIRE_MESSAGE(view_test::is_number(v), "no number at " << name);
   u64 out = 0;
-  if (v != nullptr) v->get_u64(out);
+  v->get_u64(out);
   return out;
 }
 

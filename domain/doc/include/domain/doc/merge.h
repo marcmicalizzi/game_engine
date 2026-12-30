@@ -99,9 +99,11 @@ struct MergeResult {
 // merged layer never keeps an empty override-only record (no type, no parent, not deleted, no
 // properties), the same normalization `ClearProperty` does.
 //
-// Returns false only when `base` is not a sound ancestor: its own records already form a parent
-// cycle, so "keeps base's parent" would mean nothing. Conflicts are not failures; they are
-// reported in `out.conflicts` and the merged layer is complete either way.
+// Returns false, with `out` not to be read, when `base` is not a sound ancestor — its own records
+// already form a parent cycle, so "keeps base's parent" would mean nothing — and when any of the
+// three is loaded in part (`Layer::partly_loaded`): a record in a tile that was not opened would
+// read as one that side deleted. Conflicts are not failures; they are reported in `out.conflicts`
+// and the merged layer is complete either way.
 bool merge_layers(const Layer& base, const Layer& ours, const Layer& theirs, MergeResult& out,
                   std::string* error);
 bool merge_layers(const Layer& base, const Layer& ours, const Layer& theirs,

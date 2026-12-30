@@ -433,7 +433,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-five in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-seven in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -441,7 +441,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
-          "renderer.ambient.highlight=false");
+          "renderer.ambient.highlight=off,renderer.textures.hit_floor=false");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -474,7 +474,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_sward_shade);
   REQUIRE(tunables::apply_overrides("renderer.sward.card_law=true"));
   adds(gfx::k_spec_sward_card_law);
-  REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+  REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=along_lobe"));
   adds(gfx::k_spec_highlight_occlusion);
   // A live body's water: W365's and R274's switches (off).
   REQUIRE(tunables::apply_overrides("renderer.water.live_flume_slope=true"));
@@ -488,6 +488,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_scene_vertex_color);
   full.tint = true;
   adds(gfx::k_spec_scene_tint);
+  full.unshadowed_lamps = true;  // R464: a lamp of the scene casts no shadow
+  adds(gfx::k_spec_scene_unshadowed_lamps);
   full.whitecaps = true;  // W133: an open body of the scene carries whitecaps
   adds(gfx::k_spec_water_whitecaps);
   full.pane_share = true;  // R270: a transmitting material, loaded with its share given up
@@ -500,6 +502,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // W387's switch (off), on every water module.
   REQUIRE(tunables::apply_overrides("renderer.water.channel_flume=true"));
   adds(gfx::k_spec_water_channel_flume);
-  CHECK(fullest.count == 25u);
+  // W445's switch (off), on every traced module.
+  REQUIRE(tunables::apply_overrides("renderer.textures.hit_floor=true"));
+  adds(gfx::k_spec_hit_density_floor);
+  CHECK(fullest.count == 27u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

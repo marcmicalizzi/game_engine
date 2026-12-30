@@ -195,9 +195,18 @@ struct ResolveLight {
   float4 direction_type;   // xyz spot direction (towards the lit surface), w 0 point, 1 spot,
                            // 2 directional (position_radius.xyz then points towards the light)
   float4 spot;             // x cos inner, y cos outer, z the emitter's radius (shadow rays
-                           // stop that far short of the light: a lamp's globe, R86), w 0 or a
+                           // stop that far short of the light: a lamp's globe, R86) or negative
+                           // for a light that casts no shadow (R464, `light_casts`), w 0 or a
                            // photometric web's word (R389, `light_web`)
 };
+
+// **A light that casts no shadow** (R464; gfx::k_light_unshadowed): whether a shadow ray may be
+// asked toward the light whose `spot.z` this is. Every reader that traces toward a light of the
+// array asks it first: the resolve's walk and its cap's ranking, `hit_lamps`, the path tracer's
+// `lamp_seen`. The constant (gfx::k_spec_scene_unshadowed_lamps) is set true only where a lamp the
+// frame lights is such a one, so a pipeline made for any other scene folds this to true.
+[vk::constant_id(464)] const bool k_scene_unshadowed_lamps = false;
+bool light_casts(float spot_z) { return !k_scene_unshadowed_lamps || spot_z >= 0.0; }
 
 // **A lamp's photometric web** (R389; renderer.md, "A lamp's photometric web";
 // gfx::k_spec_scene_webs): set true by the renderer where the scene's lamps name a profile, so a

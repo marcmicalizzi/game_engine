@@ -231,6 +231,30 @@ TEST_CASE("tunables: overrides apply every valid entry and report the first prob
   CHECK(tunables::apply_overrides("", &error));
 }
 
+// Red where naming a default reads as naming nothing, or a value code set reads as the run's.
+TEST_CASE("tunables: a run that names a default has named it, and code that sets one has not") {
+  ResetAll guard;
+  CHECK_FALSE(t_batch.named());
+  (void)t_batch.set(512);
+  CHECK_FALSE(t_batch.named());
+  t_batch.reset();
+  const u32 version = t_batch.version();
+  CHECK(tunables::apply_overrides("test.tunables.batch=256"));
+  CHECK(t_batch.named());
+  CHECK(t_batch.version() == version);  // the default again: no change of value
+  CHECK_FALSE(tunables::apply_overrides("test.tunables.scale=99"));
+  CHECK_FALSE(t_scale.named());  // refused, so nothing was named
+  JsonValue file = JsonValue::object();
+  file.set("test.tunables.flag", JsonValue(false));
+  file.set("test.tunables.variant", JsonValue("none"));
+  CHECK_FALSE(tunables::load_json(file));
+  CHECK(t_flag.named());
+  CHECK_FALSE(t_variant.named());
+  tunables::reset_all();
+  CHECK_FALSE(t_batch.named());
+  CHECK_FALSE(t_flag.named());
+}
+
 TEST_CASE("tunables: JSON round trip saves only modified values by default") {
   ResetAll guard;
   CHECK(tunables::save_json().size() == 0);

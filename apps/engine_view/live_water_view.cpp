@@ -786,6 +786,8 @@ JsonValue look_summary(const State& s) {
   out.set("tiles_bodied", u64{s.bodies.bodied()});
   out.set("bodies_stray", u64{s.look_stray});
   out.set("tiles_awake", u64{tiles.awake_count()});
+  // W405: the tiles no coarse range can take to twice the cell, whether or not one is set.
+  out.set("tiles_ground_fine", u64{tiles.ground_fine_count()});
   out.set("bodies_drawn", u64{s.bodies.drawn_count()});
   out.set("most_bodies_drawn", u64{s.bodies.most_drawn()});
   out.set("bodies_appeared", s.bodies.appeared());

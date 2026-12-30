@@ -426,6 +426,7 @@ class Parser {
           f.since = static_cast<uint16_t>(std::strtoul(a.args[0].c_str(), nullptr, 0));
         if (a.name == "transient") f.transient = true;
         if (a.name == "deprecated") f.deprecated = true;
+        if (a.name == "path") f.path = true;
         if (a.name == "doc" && !a.args.empty()) f.doc = a.args[0];
         if (a.name == "unit" && !a.args.empty()) f.unit = a.args[0];
         if (a.name == "alias")

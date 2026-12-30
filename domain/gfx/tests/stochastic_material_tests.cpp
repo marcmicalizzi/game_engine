@@ -40,6 +40,7 @@ constexpr f32 k_repeats = 8.0f;
 
 // lowbias32 (Chris Wellons, hash-prospector, The Unlicense): the credit is at `hex_hash` in
 // domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 u32 noise_hash(u32 x) {
   x ^= x >> 16;
   x *= 0x7feb352du;

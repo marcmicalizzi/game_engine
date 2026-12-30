@@ -62,6 +62,14 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
                                 facts.projection);
 }
 
+const char* scene_gi_sample_module(bool terrain, bool split) noexcept {
+  if (split) return terrain ? "gi_split_terrain" : "gi_split";
+  return terrain ? "gi_update_terrain" : "gi_update";
+}
+const char* scene_gi_sample_entry(bool split) noexcept {
+  return split ? "gi_trace_main" : "gi_sample_main";
+}
+
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept {
   const u32 lamps = (diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u
@@ -71,6 +79,8 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   vertex_color_specialize(out, facts.vertex_color);  // R244: the bounce's hits, as the resolve's
   // R261: the sampling pass alone shades a hit's colour; the fold and the half pass read none.
   scene_tint_specialize(out, facts.tint);
+  // R464: at the bounce's hits, where they are lit by the lamps at all.
+  scene_unshadowed_specialize(out, lamps != 0u && facts.unshadowed_lamps);
   if (facts.pane_share) out.set(gfx::k_spec_transmit_share, 1u);  // R270: at the bounce's hits
   scene_coat_specialize(out, facts.coat);                         // R469: the same
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
@@ -214,11 +224,17 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
     ScenePipelineDesc sample =
-        compute(Slot::gi_sample, gi, "gi_sample_main", sizeof(gfx::GiStepPush));
+        compute(Slot::gi_sample, scene_gi_sample_module(facts.terrain, resolved.gi_split),
+                scene_gi_sample_entry(resolved.gi_split), sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
     sample.specialization =
-        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_diagnose);
+        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_sample_word());
     out.push_back(sample);
+    if (resolved.gi_split) {  // R564, the hits' light: the same module, facts and block
+      sample.slot = Slot::gi_shade;
+      sample.entry = "gi_shade_main";
+      out.push_back(sample);
+    }
     ScenePipelineDesc fold = compute(Slot::gi_fold, gi, "gi_fold_main", sizeof(gfx::GiStepPush));
     fold.bindless_set = true;
     out.push_back(fold);

@@ -34,6 +34,7 @@
 #include <core/math/math.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/gpu_timer.h>
+#include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/shader_library.h>
@@ -115,6 +116,20 @@ using ReferenceProgress = bool (*)(u32 done, u32 total, void* user);
 // guessing between the two it needs.
 bool reference_available(const ResolvedSettings& resolved, const gfx::Device& device,
                          std::string* why = nullptr);
+
+// **The block a path traced against the frame just drawn reads** (the tracer below, and the reach
+// census's rays, reach_rays.h): that frame's structures, lists, lights, sky, water and ground, at
+// `camera` and `settings`' clocks, at the renderer's size. `block` is host-visible, a
+// `gfx::PathTraceParams` with a `gfx::GroundDetailParams` behind it, and `lights` host-visible with
+// room for `k_frame_lights`: the lights and the ground's detail are written here, and the block
+// itself is the caller's to write once it has named what its module writes (`accum`, `output`,
+// `coverage`, all zero here) and the samples (`spp`, `sample_base`).
+gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer,
+                                        const Camera& camera, const ReferenceSettings& settings,
+                                        const gfx::BufferResource& block,
+                                        const gfx::BufferResource& lights);
+// The constants a path tracing pipeline over this scene is made with; `wet` for the wet module.
+gfx::Specialization trace_specialization(GpuScene& scene, SceneRenderer& renderer, bool wet);
 
 class ReferenceRenderer {
  public:

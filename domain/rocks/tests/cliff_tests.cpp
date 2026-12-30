@@ -340,7 +340,7 @@ TEST_CASE("cliffs: a cliff's container is built like any rock's, and samples its
   REQUIRE(packed.materials.size() == 1);
   REQUIRE(packed.materials[0].base_color_image >= 0);
   CHECK(packed.image_paths[static_cast<u32>(packed.materials[0].base_color_image)] ==
-        "C:/stand-in/l/c.png");
+        "pack:l/c.png");
   CHECK(packed.materials[0].normal_scale == doctest::Approx(0.7f));
   CHECK(packed.build_key != plain.build_key);
   CHECK(packed.source_hash == plain.source_hash);

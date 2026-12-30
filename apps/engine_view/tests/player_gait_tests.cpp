@@ -215,6 +215,7 @@ TEST_CASE("engine-view: --player walks and runs RiggedFigure on the procedural g
   CHECK(walk_pose != text(animated_instance(r)->find("pose_hash")));
   CHECK(walk_pose != text(animated_instance(s)->find("pose_hash")));
   // The walker's own walk is the same with or without the gait: the trajectory is untouched.
+  REQUIRE_FALSE(text(at(w, {"interactive", "trajectory", "hash"})).empty());
   CHECK(text(at(w, {"interactive", "trajectory", "hash"})) ==
         text(at(r, {"interactive", "trajectory", "hash"})));
 
@@ -277,6 +278,11 @@ TEST_CASE("engine-view: --player walks and runs RiggedFigure on the procedural g
   REQUIRE(summary_of(inert_again, i2));
   CHECK(text(at(i1, {"interactive", "player", "gait", "graph_sampled"})) == "inertialize");
   CHECK(at(f, {"interactive", "player", "gait", "graph_sampled"}) == nullptr);
+  // Two missing keys would compare equal below.
+  REQUIRE(view_test::is_number(at(i1, {"interactive", "player", "gait_changes"})));
+  REQUIRE(view_test::is_number(at(i1, {"interactive", "player", "gait", "cycles"})));
+  REQUIRE_FALSE(text(at(i1, {"interactive", "trajectory", "hash"})).empty());
+  REQUIRE_FALSE(text(at(i1, {"animation", "hash"})).empty());
   CHECK(number(at(i1, {"interactive", "player", "gait_changes"})) ==
         number(at(f, {"interactive", "player", "gait_changes"})));
   CHECK(number(at(i1, {"interactive", "player", "gait", "cycles"})) ==
@@ -304,6 +310,7 @@ TEST_CASE("engine-view: --player walks and runs RiggedFigure on the procedural g
   CHECK(text(at(p, {"interactive", "player", "walk_clip"})) == "RiggedFigure/animation0");
   CHECK(at(p, {"interactive", "player", "gait"}) == nullptr);
   CHECK(at(p, {"interactive", "player", "run_clip"}) == nullptr);
+  REQUIRE_FALSE(text(at(p, {"animation", "hash"})).empty());
   CHECK(text(at(p, {"animation", "hash"})) == text(at(q, {"animation", "hash"})));
   CHECK(text(at(p, {"animation", "hash"})) != text(at(w, {"animation", "hash"})));
 }

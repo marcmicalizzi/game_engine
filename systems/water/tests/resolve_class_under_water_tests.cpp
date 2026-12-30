@@ -20,6 +20,7 @@
 #include <systems/renderer/water_eye.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <fstream>

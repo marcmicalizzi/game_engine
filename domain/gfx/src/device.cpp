@@ -1,5 +1,6 @@
 #include "device_waits.h"
 #include "pipeline_recorder.h"
+#include "validation.h"
 #include "volk_instance.h"
 
 #include <core/base/assert.h>
@@ -13,6 +14,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/image_chunks.h>
+#include <domain/gfx/memory_refusal.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_keep.h>
 #include <domain/gfx/resources.h>
@@ -54,8 +56,6 @@ namespace {
 ENGINE_LOG_CATEGORY_DEFINE(log_device, "gfx.device");
 ENGINE_LOG_CATEGORY_DEFINE(log_validation, "gfx.validation");
 
-constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
-
 struct ExtensionSet {
   Vector<VkExtensionProperties> available;
   Vector<const char*> enabled;
@@ -85,17 +85,42 @@ bool has_layer(const char* name) {
   return false;
 }
 
+// Whether an installed layer brings the instance extension `extension` itself. The loader's own
+// list (a null layer name) does not show what a layer brings.
+bool layer_offers(const char* layer, const char* extension) {
+  u32 count = 0;
+  vkEnumerateInstanceExtensionProperties(layer, &count, nullptr);
+  Vector<VkExtensionProperties> offered(count);
+  vkEnumerateInstanceExtensionProperties(layer, &count, offered.data());
+  for (const VkExtensionProperties& e : offered) {
+    if (std::strcmp(e.extensionName, extension) == 0) return true;
+  }
+  return false;
+}
+
+detail::MessageSeverity severity_of(VkDebugUtilsMessageSeverityFlagBitsEXT severity) noexcept {
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0)
+    return detail::MessageSeverity::error;
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0)
+    return detail::MessageSeverity::warning;
+  return detail::MessageSeverity::other;
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                               VkDebugUtilsMessageTypeFlagsEXT,
                                               const VkDebugUtilsMessengerCallbackDataEXT* data,
-                                              void*) {
+                                              void* user) {
   const std::string_view message = data->pMessage != nullptr ? data->pMessage : "";
   const std::string_view id = data->pMessageIdName != nullptr ? data->pMessageIdName : "";
+  // The device's count (R536), handed over only where the validation layer is active.
+  if (user != nullptr) {
+    static_cast<detail::ValidationCounter*>(user)->note(severity_of(severity), id);
+  }
   if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
     ENGINE_LOG_ERROR(log_validation, "validation error", log::field("id", id),
                      log::field("message", message));
   } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0 &&
-             id != "Loader Message") {
+             id != detail::k_loader_message) {
     ENGINE_LOG_WARN(log_validation, "validation warning", log::field("id", id),
                     log::field("message", message));
   } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0) {
@@ -144,6 +169,22 @@ std::string shader_salt_switch() {
   return out;
 #else
   const char* value = std::getenv("ENGINE_SHADER_SALT");
+  return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
+// ENGINE_PIPELINE_RECORD's value (T417; pipeline_record.h): the directory this run records its
+// pipeline requests in; empty when unset, and nothing is recorded.
+std::string pipeline_record_switch() {
+#if ENGINE_COMPILER_MSVC
+  char* value = nullptr;
+  size_t size = 0;
+  if (_dupenv_s(&value, &size, k_pipeline_record_env) != 0 || value == nullptr) return {};
+  std::string out(value);
+  std::free(value);
+  return out;
+#else
+  const char* value = std::getenv(k_pipeline_record_env);
   return value != nullptr ? std::string(value) : std::string();
 #endif
 }
@@ -624,6 +665,9 @@ struct Device::Impl {
   DeviceLostHandler lost_handler = nullptr;
   void* lost_context = nullptr;
   std::atomic<bool> lost{false};
+  // The validation layer's messages (R536). The messenger holds its address, and the instance,
+  // which may still speak while it is destroyed, goes before this does.
+  detail::ValidationCounter validation_messages;
 };
 
 Device::~Device() { destroy(); }
@@ -665,16 +709,39 @@ bool Device::memory_budget(MemoryBudget& out) const noexcept {
   out = MemoryBudget{};
   out.valid = impl_->features.memory_budget;
   const VkPhysicalDeviceMemoryProperties& mem = properties.memoryProperties;
-  // Device-local heaps only: host memory is the system's and is reported elsewhere. On an
-  // integrated GPU every heap is device-local and the totals are the shared pool, which is the
-  // honest answer there.
+  // The device-local heaps in the totals, the host's apart from them (R550). On an integrated GPU
+  // every heap is device-local and the totals are the shared pool, which is the honest answer
+  // there.
+  u32 largest = VK_MAX_MEMORY_HEAPS;
   for (u32 i = 0; i < mem.memoryHeapCount; ++i) {
-    if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
+    if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+      if (out.valid) {
+        out.host_budget_bytes += budget.heapBudget[i];
+        out.host_used_bytes += budget.heapUsage[i];
+      }
+      continue;
+    }
     out.device_local_bytes += mem.memoryHeaps[i].size;
     if (out.valid) {
       out.budget_bytes += budget.heapBudget[i];
       out.used_bytes += budget.heapUsage[i];
     }
+    if (largest == VK_MAX_MEMORY_HEAPS || mem.memoryHeaps[i].size > mem.memoryHeaps[largest].size)
+      largest = i;
+  }
+  if (largest == VK_MAX_MEMORY_HEAPS) return true;
+  if (out.valid) {
+    out.heap_budget_bytes = budget.heapBudget[largest];
+    out.heap_used_bytes = budget.heapUsage[largest];
+  }
+  if (impl_->handles.allocator != nullptr) {
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS] = {};
+    vmaGetHeapBudgets(impl_->handles.allocator, heaps);
+    // Two counts read one after the other, while a worker may be making or freeing a buffer: the
+    // second can be the larger, and then nothing is known to be free.
+    const VmaStatistics& held = heaps[largest].statistics;
+    if (held.blockBytes > held.allocationBytes)
+      out.heap_free_bytes = held.blockBytes - held.allocationBytes;
   }
   return true;
 }
@@ -879,6 +946,22 @@ bool Device::lost() const noexcept {
   return impl_ != nullptr && impl_->lost.load(std::memory_order_acquire);
 }
 
+// The messenger is what counts: a layer with no messenger (DeviceOptions::debug_messenger off, or a
+// loader without debug utils) is active and unheard.
+ValidationMessages Device::validation_messages() const noexcept {
+  if (impl_ == nullptr) return {};
+  ValidationMessages out = impl_->validation_messages.read();
+  out.counted = impl_->features.validation && impl_->handles.messenger != VK_NULL_HANDLE;
+  return out;
+}
+
+ValidationMessages Device::take_validation_messages() noexcept {
+  if (impl_ == nullptr) return {};
+  ValidationMessages out = impl_->validation_messages.take();
+  out.counted = impl_->features.validation && impl_->handles.messenger != VK_NULL_HANDLE;
+  return out;
+}
+
 void Device::report_lost(DeviceLostAt at, u64 value, u64 last_submitted, u64 last_completed,
                          bool simulated) const noexcept {
   if (impl_ == nullptr) return;
@@ -953,15 +1036,27 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   };
 
   // ---- instance ----
-  Vector<const char*> layers;
+  // Nothing is asked of the loader about the layer unless validation is on, nor about what the
+  // layer brings unless its synchronization checks are (validation.h, R536).
+  detail::ValidationOffer offer;
   if (options.validation) {
-    if (has_layer(k_validation_layer)) {
-      layers.push_back(k_validation_layer);
-      impl->features.validation = true;
-    } else {
-      ENGINE_LOG_WARN(log_device,
-                      "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+    offer.layer = has_layer(detail::k_validation_layer);
+    if (offer.layer && options.synchronization_validation) {
+      offer.validation_features =
+          layer_offers(detail::k_validation_layer, detail::k_validation_features_extension);
     }
+  }
+  const detail::ValidationPlan validation =
+      detail::plan_validation(options.validation, options.synchronization_validation, offer);
+  const Vector<const char*>& layers = validation.layers;
+  impl->features.validation = !layers.empty();
+  if (options.validation && layers.empty()) {
+    ENGINE_LOG_WARN(log_device,
+                    "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+  }
+  if (validation.sync == detail::SyncChecks::not_offered) {
+    ENGINE_LOG_WARN(log_device,
+                    "synchronization validation requested but the layer does not offer it");
   }
   u32 instance_extension_count = 0;
   vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
@@ -992,6 +1087,10 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // instance without it presents exactly as before, sRGB non-linear only.
   h.swapchain_colorspace = options.instance_extension_count > 0 &&
                            instance_extensions.enable_if_available("VK_EXT_swapchain_colorspace");
+  // The layer's own, so not looked for in the loader's list; empty unless its checks are asked for.
+  for (const char* name : validation.extensions) {
+    instance_extensions.enabled.push_back(name);
+  }
 
   VkApplicationInfo app{};
   app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -1006,6 +1105,8 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
                                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
   messenger_info.pfnUserCallback = &debug_callback;
+  // With no layer there is nothing to count, and the messenger is made exactly as it always was.
+  if (impl->features.validation) messenger_info.pUserData = &impl->validation_messages;
   VkInstanceCreateInfo instance_info{};
   instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   instance_info.pApplicationInfo = &app;
@@ -1014,9 +1115,21 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   instance_info.enabledExtensionCount = instance_extensions.enabled.size();
   instance_info.ppEnabledExtensionNames = instance_extensions.enabled.data();
   if (debug_utils) instance_info.pNext = &messenger_info;  // covers create/destroy too
+  // The layer's synchronization checks, asked for in the instance's own chain.
+  const VkValidationFeatureEnableEXT sync_checks =
+      VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+  VkValidationFeaturesEXT validation_features{};
+  if (validation.sync == detail::SyncChecks::enable) {
+    validation_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+    validation_features.pNext = instance_info.pNext;
+    validation_features.enabledValidationFeatureCount = 1;
+    validation_features.pEnabledValidationFeatures = &sync_checks;
+    instance_info.pNext = &validation_features;
+  }
   if (const VkResult r = vkCreateInstance(&instance_info, nullptr, &h.instance); r != VK_SUCCESS) {
     return fail("vkCreateInstance", r);
   }
+  impl->features.synchronization_validation = validation.sync == detail::SyncChecks::enable;
   volkLoadInstanceOnly(h.instance);
   detail::set_device_instance(h.instance);
   if (debug_utils) {
@@ -1472,6 +1585,10 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   if (impl->features.opacity_micromap) impl->pipelines->key_bits |= detail::k_key_micromaps;
   if (h.pipeline_statistics) impl->pipelines->key_bits |= detail::k_key_statistics;
   impl->pipelines->slow_record = gpu_lock::log_beside(gpu_lock::hold_log_path(), "pipelines");
+  // T417 (pipeline_record.h): the run's record of requests, one more read of the environment and a
+  // null pointer without it. A salted device records nothing: its shaders are no build's.
+  if (impl->pipelines->shader_salt.empty())
+    impl->pipelines->record = detail::pipeline_record_file(pipeline_record_switch());
   h.pipelines = impl->pipelines.get();
 
   impl_ = impl;
@@ -1551,6 +1668,12 @@ void count_device_wait() noexcept { ++t_device_waits; }
 bool create_buffer(const Device& device, u64 size, BufferUsage usage, bool host_visible,
                    BufferResource& out, std::string* error) {
   ++t_buffers_created;
+  MemoryAsk ask;
+  ask.bytes = size;
+  if (detail::memory_refused(ask)) {  // a test's scope (memory_refusal.h, R495); false without one
+    set_error(error, "vmaCreateBuffer", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    return false;
+  }
   const Handles& h = device.handles();
   VkBufferCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1612,6 +1735,13 @@ bool create_image_2d(const Device& device, u32 width, u32 height, Format format,
                      ImageResource& out, std::string* error) {
   if (!image_extent_fits(width, height, device.caps().max_image_dimension_2d, error)) {
     out = ImageResource{};
+    return false;
+  }
+  MemoryAsk ask;
+  ask.width = width;
+  ask.height = height;
+  if (detail::memory_refused(ask)) {  // as `create_buffer`'s
+    set_error(error, "vmaCreateImage", VK_ERROR_OUT_OF_DEVICE_MEMORY);
     return false;
   }
   const Handles& h = device.handles();
@@ -1942,8 +2072,10 @@ bool create_compute_pipeline(const Device& device, ShaderModuleHandle module, co
   request.layout = out.layout;
   request.entries[0] = entry;
   request.specialization = specialization;
-  if (h.pipelines != nullptr)
-    request.layout_hash = detail::set_layouts_hash(*h.pipelines, set_layouts);
+  if (h.pipelines != nullptr) {
+    request.layout_hash =
+        detail::set_layouts_hash(*h.pipelines, set_layouts, &request.layout_facts);
+  }
   request.push_constant_bytes = push_constant_bytes;
   request.compute_out = &out;
   return create_or_record(device, request, error);

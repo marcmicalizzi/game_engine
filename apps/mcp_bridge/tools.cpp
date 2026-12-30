@@ -1280,6 +1280,9 @@ void run_capture(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   out.data.set("width", JsonValue(width));
   out.data.set("height", JsonValue(height));
   out.data.set("covered", JsonValue(covered));
+  // The f64 position the frame was drawn from, as the host wrote it (T242): what the points of
+  // `position_from_eye` are added to, so an agent that reads them needs no second file.
+  if (const JsonValue* eye = r.find("eye"); eye != nullptr) out.data.set("eye", *eye);
   out.data.set("integrator", JsonValue(text_of(r, "integrator", "realtime")));
   if (stats != nullptr) {
     out.data.set("visible_pairs", JsonValue(uint_of(*stats, "visible_pairs")));
@@ -2204,8 +2207,20 @@ bool schema_run_tests(Bridge& b, JsonValue& s, std::string& e) {
 void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
   JsonValue r;
   if (!b.call("engine.run_tests", args, r, out)) return;
-  out.summary = std::string(bool_of(r, "ok") ? "OK" : "FAILED") + ": " +
-                std::to_string(uint_of(r, "passed")) + " passed, " +
+  // A host at version 1 of the result sends no outcome, and its `ok` says only that no error check
+  // failed: that is not "OK" here. Nor is an `ok` beside any outcome but "pass".
+  const std::string outcome = text_of(r, "outcome");
+  std::string verdict = "FAILED";
+  if (!bool_of(r, "ok")) {
+    if (outcome == "not_checked") verdict = "NOT CHECKED";
+  } else if (outcome == "pass") {
+    verdict = "OK";
+  } else if (outcome.empty()) {
+    verdict = "OUTCOME NOT REPORTED";
+  } else {
+    verdict = "OUTCOME NOT UNDERSTOOD (" + outcome + ")";
+  }
+  out.summary = verdict + ": " + std::to_string(uint_of(r, "passed")) + " passed, " +
                 std::to_string(uint_of(r, "failed")) + " failed (" +
                 std::to_string(uint_of(r, "errors")) + " errors, " +
                 std::to_string(uint_of(r, "warnings")) + " warnings), " +
@@ -2216,6 +2231,26 @@ void run_run_tests(Bridge& b, const JsonValue& args, ToolOutcome& out) {
       if (text_of(c, "verdict") != "fail") continue;
       out.summary += "\n  " + text_of(c, "id") + " (" + text_of(c, "severity") + ") " +
                      text_of(c, "subject") + ": " + text_of(c, "message");
+    }
+  }
+  // Said beside a failure too: a body that failed one check may also not be checked whole.
+  if (outcome.empty()) {
+    out.summary += "\n  the host is an older one and reported no outcome: a tissue body it was "
+                   "given may not have been checked whole";
+  }
+  const JsonValue* part = r.find("not_checked");
+  if (part != nullptr && uint_of(*part, "regions") > 0) {
+    out.summary += "\n  not checked, so neither passed nor failed: the thickness of " +
+                   std::to_string(uint_of(*part, "regions")) + " of " +
+                   std::to_string(uint_of(*part, "regions_total")) + " regions, " +
+                   std::to_string(uint_of(*part, "nodes")) + " of " +
+                   std::to_string(uint_of(*part, "nodes_total")) + " nodes:";
+    const JsonValue* names = part->find("names");
+    const JsonValue* reasons = part->find("reasons");
+    for (usize i = 0; names != nullptr && reasons != nullptr && i < names->size(); ++i) {
+      if (i >= reasons->size()) break;
+      out.summary += (i == 0 ? " " : ", ") + std::string((*names)[i].as_string()) + " (" +
+                     std::string((*reasons)[i].as_string()) + ")";
     }
   }
   out.data = r;
@@ -3111,10 +3146,11 @@ constexpr ToolDef k_tools[] = {
      "schema.types engine.methods", true, false, true, &schema_list_schema, &run_list_schema},
     {"capture", "Capture a frame",
      "Render one frame offscreen into the workspace: color as PNG, and any of ids (the entity-ID "
-     "buffer: instance, cluster and triangle per pixel), depth and normals. Give load (a mesh, a "
-     "scene file or a procedural scene, with render settings) or the scene id an earlier render "
-     "call returned; the same load twice is loaded once. Returns file:// URIs to read with your "
-     "own tools, never pixels.",
+     "buffer: instance, cluster and triangle per pixel), depth and normals, and to measure with, "
+     "as raw f32: depth_m (metres along the view's axis) and position_from_eye (the point under "
+     "the pixel from the result's eye). Give load (a mesh, a scene file or a procedural scene, "
+     "with render settings) or the scene id an earlier render call returned; the same load twice "
+     "is loaded once. Returns file:// URIs to read with your own tools, never pixels.",
      "render.load render.capture", false, false, true, &schema_capture, &run_capture},
     {"benchmark", "Benchmark a scene",
      "Render a scene for a number of frames with the camera still, or fly a camera path, and "
@@ -3211,7 +3247,10 @@ constexpr ToolDef k_tools[] = {
      "session.load_game", false, false, false, &schema_load_game, &run_load_game},
     {"run_tests", "Run the engine's checks",
      "Run the document, tissue and content validators that are safe inside the host and get one "
-     "structured report.",
+     "structured report. It is OK, FAILED or NOT CHECKED: the last means no error check failed but "
+     "a part of the tissue could not be checked, which is not a pass; not_checked names each "
+     "region and why. An outcome an older host did not report, or one this tool does not "
+     "understand, is said and is not a pass either.",
      "engine.run_tests", true, false, true, &schema_run_tests, &run_run_tests},
     {"acquire_lease", "Acquire a lease",
      "Claim tiles (or object types) of a layer for a time before editing them. Refused at once, "

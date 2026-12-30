@@ -1,3 +1,5 @@
+#include "neighbours.h"
+
 #include <domain/placement_check/placement_check.h>
 
 #include <algorithm>
@@ -337,91 +339,23 @@ CheckConfig usable(const CheckConfig& given) noexcept {
 
 // ---- neighbours ---------------------------------------------------------------------------------
 
-// A box's upright bounds as the sweep reads them, in the order of the axis it runs along.
-struct Swept {
-  f64 lo[3]{};
-  f64 hi[3]{};
-  u32 solid = 0;
-};
-
-// How far apart the ends of the middle half of `values` are: of N sorted, (N - 1) / 4 are left out
-// at each end, so of four or fewer none is. It is a function of the values alone, whatever order
-// they came in, and leaves them in another. There is one at the least, and all are finite.
-f64 middle_half(Vector<f64>& values) noexcept {
-  const u32 last = values.size() - 1u;
-  const u32 first_kept = last / 4u;
-  const u32 last_kept = last - first_kept;
-  std::nth_element(values.begin(), values.begin() + first_kept, values.end());
-  // Read before the second search, which may move it: that is of the values from there on, since
-  // none of them is less.
-  const f64 least_kept = values[first_kept];
-  std::nth_element(values.begin() + first_kept, values.begin() + last_kept, values.end());
-  return values[last_kept] - least_kept;
-}
-
-// The world axis to sort along: the one the middle half of the solids' middles is spread along the
-// furthest. Not all of them: one box far above the rest, as a record with a wrong scale is, would
-// turn the sort upright, where boxes on level ground all overlap. Of equal spreads x comes first,
-// then z.
-u32 sweep_axis(const Vector<Solid>& solids) {
-  Vector<f64> values;
-  values.resize(solids.size());
-  f64 spread[3]{};
-  for (u32 axis = 0; axis < 3; ++axis) {
-    for (u32 i = 0; i < solids.size(); ++i) {
-      const WorldPos& centre = solids[i].centre;
-      values[i] = axis == 0 ? centre.x : (axis == 1 ? centre.y : centre.z);
-    }
-    spread[axis] = middle_half(values);
-  }
-  u32 along = 0;
-  if (spread[2] > spread[0]) along = 2;
-  if (spread[1] > spread[along]) along = 1;
-  return along;
-}
-
-// Calls `visit(i, j)` for every pair of solids whose upright bounds meet, or come within `float_m`
-// of it up and down (a box a finger over another still rests on it). The solids are sorted along
-// one world axis, and each is compared with those that begin before it ends: a pair apart on that
-// axis is never looked at. That is all it spares: boxes that all overlap along that axis are all
-// compared, bounds to bounds (`pairs_swept`). Which pairs are visited does not depend on the axis:
-// a pair that meets on all three meets on the one sorted along, and no other is visited.
-template <class Visit>
-void sweep(const Vector<Solid>& solids, f64 float_m, CheckReport& report, Visit&& visit) {
-  if (solids.empty()) return;
-  Vector<Swept> swept;
-  swept.reserve(solids.size());
+// The solids' upright bounds, reaching `float_m` farther up than they do: two that come within it
+// of each other up and down meet, since a box a finger over another still rests on it.
+Vector<UprightBounds> bounds_of(const Vector<Solid>& solids, f64 float_m) {
+  Vector<UprightBounds> bounds;
+  bounds.reserve(solids.size());
   for (u32 i = 0; i < solids.size(); ++i) {
     const Solid& solid = solids[i];
-    Swept& row = swept.emplace_back();
+    UprightBounds& row = bounds.emplace_back();
     row.lo[0] = solid.lo.x;
     row.lo[1] = solid.lo.y;
     row.lo[2] = solid.lo.z;
     row.hi[0] = solid.hi.x;
-    row.hi[1] = solid.hi.y;
+    row.hi[1] = solid.hi.y + float_m;
     row.hi[2] = solid.hi.z;
     row.solid = i;
   }
-  const u32 along = sweep_axis(solids);
-  std::sort(swept.begin(), swept.end(),
-            [along](const Swept& a, const Swept& b) { return a.lo[along] < b.lo[along]; });
-
-  const f64 slack[3] = {0.0, float_m, 0.0};
-  for (u32 i = 0; i < swept.size(); ++i) {
-    const Swept& a = swept[i];
-    const f64 end = a.hi[along] + slack[along];
-    for (u32 j = i + 1; j < swept.size() && swept[j].lo[along] <= end; ++j) {
-      const Swept& b = swept[j];
-      ++report.pairs_swept;
-      bool meet = true;
-      for (u32 k = 0; k < 3; ++k) {
-        if (a.lo[k] > b.hi[k] + slack[k] || b.lo[k] > a.hi[k] + slack[k]) meet = false;
-      }
-      if (!meet) continue;
-      ++report.pairs_tested;
-      visit(a.solid, b.solid);
-    }
-  }
+  return bounds;
 }
 
 struct Support {
@@ -582,8 +516,7 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
     } else {
       solid.stands = under.gap <= used.float_m || (box.flags & k_may_float) != 0;
       if (solid.hi.y < under.lowest) {
-        out.add(make_finding(Rule::Buried, Detail::None, box.id, Id128{},
-                             under.lowest - solid.hi.y,
+        out.add(make_finding(Rule::Buried, Detail::None, box.id, Id128{}, under.lowest - solid.hi.y,
                              WorldPos{solid.centre.x, solid.hi.y, solid.centre.z}));
       }
     }
@@ -592,7 +525,7 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
 
   // Each pair of neighbours once: do they stand in one another, and would one hold the other up.
   Vector<Support> supports;
-  sweep(solids, used.float_m, report, [&](u32 first, u32 second) {
+  const auto check_pair = [&](u32 first, u32 second) {
     // The smaller id first, so that neither the arithmetic nor the finding knows the order the
     // boxes came in.
     if (boxes[solids[second].box].id < boxes[solids[first].box].id) std::swap(first, second);
@@ -609,7 +542,11 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
     }
     if (!a.stands && rests_on(a, b, used.float_m)) supports.push_back(Support{first, second});
     if (!b.stands && rests_on(b, a, used.float_m)) supports.push_back(Support{second, first});
-  });
+  };
+  Vector<UprightBounds> bounds = bounds_of(solids, used.float_m);
+  const NeighbourCost cost = meeting_pairs(bounds.begin(), bounds.end(), check_pair);
+  report.pairs_swept = cost.swept;
+  report.pairs_tested = cost.met;
 
   // What stands on something that stands. From the lowest upper box up: the lower box of a pair
   // begins below its upper one (`rests_on`), so by the time a pair is read every pair that could
@@ -639,8 +576,8 @@ CheckReport check(std::span<const PlacedBox> boxes, const CheckConfig& config,
   }
   // Once for the table, and not for each box that would have asked it: the fault is the table's.
   if (report.access_unasked > 0u) {
-    out.add(make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0,
-                         WorldPos{}));
+    out.add(
+        make_finding(Rule::Unreachable, Detail::NoWalkerWidth, Id128{}, Id128{}, 0.0, WorldPos{}));
   }
 
   out.finish(report);

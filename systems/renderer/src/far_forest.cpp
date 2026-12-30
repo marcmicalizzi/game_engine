@@ -21,6 +21,7 @@
 #include <cstring>
 #include <iterator>
 #include <renderer_log.h>
+#include <string_view>
 
 namespace engine::renderer {
 namespace {
@@ -31,8 +32,18 @@ tunables::Float far_min_height{
     "draws no far form past the world's ring: the understory (renderer.md, \"The far forest\")"};
 tunables::Int far_max_triangles{
     "renderer.far_forest.max_triangles", static_cast<i64>(k_far_max_triangles), 1, 1 << 20,
-    "A mesh whose coarsest form has more triangles than this draws no far form (renderer.md, "
-    "\"The far forest\")"};
+    "A mesh whose coarsest form has more triangles than this is never merged into a far tile, and "
+    "draws nothing past the ring unless unfit_as_ring_form draws it there (renderer.md, \"The far "
+    "forest\")"};
+// R537 (renderer.md, "A mesh its coarsest form does not stand for").
+tunables::Bool far_unfit_as_ring_form{
+    "renderer.far_forest.unfit_as_ring_form", false,
+    "Past the world's ring, draw each instance of a mesh whose coarsest form's error is too large "
+    "for the distance, or that is over max_triangles, as its outermost ring form; a mesh whose "
+    "ring form carries motion stays as it was, merged or not drawn. Read at the load. Each one "
+    "drawn so also takes pairs of the cap, parked or not, a second collision body, a second crown "
+    "sound where it has leaves and a place on the overhead map (renderer.md, \"A mesh its coarsest "
+    "form does not stand for\")"};
 // R412 (renderer.md, "How it casts"): indexed by `FarStandLight`.
 constexpr const char* k_stand_light_choices[] = {"off", "untraced", "statistics"};
 static_assert(std::size(k_stand_light_choices) ==
@@ -66,6 +77,10 @@ struct FarForm {
   f32 cross_error = 0.0f;  // mesh space
   f32 height = 0.0f;       // the whole mesh's vertical extent, mesh space
   u64 hash = 0;            // over every field above: the tile entry's key takes it
+  // R537, and in no hash: what the form is, not what it holds. Whether a root fails the LOD test
+  // at the hand-off's distance, and the largest geometric error of those that do, mesh space.
+  bool unfit = false;
+  f32 unfit_error = 0.0f;
 };
 
 Vec3 face_normal(const Vec3& a, const Vec3& b, const Vec3& c) noexcept {
@@ -74,7 +89,12 @@ Vec3 face_normal(const Vec3& a, const Vec3& b, const Vec3& c) noexcept {
   return len > 0.0f ? n * (1.0f / len) : Vec3{};
 }
 
-void make_form(const geometry::ClusterLodMesh& dag, const SourceMesh& source, FarForm& out) {
+// `cut` is the hand-off's, in the mesh's own units: every root is held to it by the rule the ring
+// forms are cut by (`lod_acceptable_from`, `lod_selects`'s and the cull pass's formula at the worst
+// camera), its coverage error included. A root it refuses is one a cull pass that had something
+// finer would not draw.
+void make_form(const geometry::ClusterLodMesh& dag, const SourceMesh& source,
+               const geometry::LodFormCut& cut, FarForm& out) {
   out = FarForm{};
   const geometry::ClusterMesh& mesh = dag.mesh;
   if (mesh.vertices.empty() || dag.lod.size() != mesh.clusters.size()) return;
@@ -86,7 +106,15 @@ void make_form(const geometry::ClusterLodMesh& dag, const SourceMesh& source, Fa
   out.height = hi - lo;
   const bool attributes = mesh.attributes.size() == mesh.vertices.size();
   for (u32 c = 0; c < mesh.clusters.size(); ++c) {
-    if (dag.lod[c].parent_error < geometry::k_lod_terminal_error) continue;
+    const geometry::ClusterLodDesc& lod = dag.lod[c];
+    if (lod.parent_error < geometry::k_lod_terminal_error) continue;
+    const f32 coverage = c < source.lod_coverage.size()
+                             ? geometry::lod_coverage_own(source.lod_coverage[c])
+                             : geometry::k_lod_terminal_error;
+    if (!geometry::lod_acceptable_from(lod.own, lod.own_error, coverage, cut)) {
+      out.unfit = true;
+      out.unfit_error = std::max(out.unfit_error, lod.own_error);
+    }
     const geometry::ClusterDesc& cluster = mesh.clusters[c];
     i32 material = -1;
     if (c < source.part_of_cluster.size()) {
@@ -415,7 +443,9 @@ bool read_entry(const std::string& path, u64 key, geometry::ClusterLodMesh& mesh
 // One part of a tile — one material of one mesh, over every tree of the tile that has it and the
 // part's tint — as a DAG: with a cross level when the mesh's form is a star (an element a tree, the
 // cross held to the largest of its trees' measured errors), else one level of clusters that never
-// coarsen, which is what the mesh itself draws from that far.
+// coarsen, their error 0: **the finest the tile has**, not what the form is off the mesh by. That
+// is what the mesh itself draws from the hand-off's distance only when its roots pass there
+// (`FarForm::unfit`, R537).
 bool build_part(const TileJob& job, const FarPart& part, geometry::ClusterLodMesh& out,
                 u32& triangles, std::string& error) {
   const u32 mesh_index = part.mesh();
@@ -626,10 +656,9 @@ void make_source(const TileJob& job, std::span<const SourceMesh> sources, Source
       assets::ImageRef carried;
       carried.name = ref.name;
       carried.mime_type = ref.mime_type;
-      // A path is relative to its own mesh's directory, which the composite does not have.
-      carried.uri = ref.uri.empty() || source.image_dir.empty() || io::is_absolute_path(ref.uri)
-                        ? ref.uri
-                        : io::join_path(source.image_dir, ref.uri);
+      // A path is relative to its own mesh's directory or its pack's root, which the composite, a
+      // mesh of this load alone and never written, does not have.
+      carried.uri = source_image_file(source, ref);
       if (!records || source.texture_ddc.empty()) carried.bytes = ref.bytes;
       *image = static_cast<i32>(out.data.images.size());
       out.data.images.push_back(std::move(carried));
@@ -639,12 +668,87 @@ void make_source(const TileJob& job, std::span<const SourceMesh> sources, Source
   }
 }
 
+// ---- which instances, and the ones that stand for themselves (R537) ----------------------------
+
+// An instance the far forest draws, and the key of the world tile it stands on.
+struct Taken {
+  u64 key = 0;
+  u32 instance = 0;
+  f32 height = 0.0f;  // metres, as placed (W158: the tile's lean weighs its trees by it)
+};
+
+u64 tile_of(const FarForestInstance& instance, f32 tile_size) noexcept {
+  const f64 x = instance.origin.x + static_cast<f64>(instance.transform.position.x);
+  const f64 z = instance.origin.z + static_cast<f64>(instance.transform.position.z);
+  const f64 tile = static_cast<f64>(tile_size);
+  return far_tile_key(static_cast<i32>(std::floor(x / tile)),
+                      static_cast<i32>(std::floor(z / tile)));
+}
+
+// Whether the outermost ring's form `form` may be an instance of the prefix. Not one that carries
+// the motion contract, whatever its ring says of it: `form_rigid` is the tail's word, and the
+// prefix poses every instance of a mesh with motion (`GpuScene`'s records at the load), so each
+// would hold a deform record and its padding for the whole run.
+bool stands_in(const FarForestScene& scene, u32 form) noexcept {
+  return form < scene.dags.size() && form < scene.sources.size() &&
+         !scene.sources[form].has_motion();
+}
+
+// The stand-ins after the tiles' instances: one a streamed instance, its form placed exactly as the
+// scene placed its mesh (a form is fitted as its source is), in tile order and the scene's within
+// one, and each tile's run.
+void append_stand_ins(Vector<Taken>& standing, std::span<const FarForestInstance> instances,
+                      std::span<const FarForestFit> fits, const FarForestScene& scene,
+                      FarForestData& out) {
+  if (standing.empty()) return;
+  std::stable_sort(standing.begin(), standing.end(),
+                   [](const Taken& a, const Taken& b) { return a.key < b.key; });
+  out.stand_ins.reserve(standing.size());
+  for (const Taken& t : standing) {
+    const FarForestInstance& instance = instances[t.instance];
+    FarStandIn stand;
+    stand.instance = scene.prefix.size();
+    stand.mesh = fits[instance.mesh].ring_form;
+    stand.tint = instance.tint;
+    stand.transform = instance.transform;
+    stand.origin = instance.origin;
+    if (out.stand_in_tiles.empty() || out.stand_in_tiles.back().key != t.key)
+      out.stand_in_tiles.push_back(FarStandInTile{t.key, out.stand_ins.size(), 0});
+    ++out.stand_in_tiles.back().count;
+    scene.prefix.push_back(far_stand_in_placement(stand, true));
+    out.stand_ins.push_back(stand);
+  }
+}
+
+// What the coarsest forms are worth at the hand-off, said once a load (R537): with the setting off
+// too, so a scene's figures are in its log before anyone turns it on.
+void log_fitness(const FarForestOptions& options, const FarForestScene& scene,
+                 const FarForestStats& stats) {
+  std::string_view worst;
+  if (stats.worst_mesh < scene.mesh_info.size()) worst = scene.mesh_info[stats.worst_mesh].name;
+  ENGINE_LOG_INFO(log_renderer, "far forest coarsest forms held to the hand-off",
+                  log::field("distance_m", options.hand_off.distance),
+                  log::field("proj_scale", options.hand_off.proj_scale),
+                  log::field("threshold_px", options.hand_off.threshold_px),
+                  log::field("unfit_meshes", stats.unfit_meshes),
+                  log::field("unfit_instances", stats.unfit_instances),
+                  log::field("worst_error_m", stats.worst_error_m), log::field("worst_mesh", worst),
+                  log::field("heavy_meshes", stats.heavy_meshes),
+                  log::field("heavy_instances", stats.skipped_heavy),
+                  log::field("skipped_textures", stats.skipped_textures),
+                  log::field("stand_ins", stats.stand_ins),
+                  log::field("left_merged", stats.left_merged),
+                  log::field("left_undrawn", stats.left_undrawn),
+                  log::field("unfit_as_ring_form", options.unfit_as_ring_form));
+}
+
 }  // namespace
 
 bool far_forest_tunables(FarForestOptions& out, std::string& error) {
   out.min_height_m = static_cast<f32>(far_min_height.get());
   out.max_triangles = static_cast<u32>(far_max_triangles.get());
   out.stand_light = far_stand_light.get();
+  out.unfit_as_ring_form = far_unfit_as_ring_form.get();
   if (out.stand_light == FarStandLight::Statistics) {
     // Refused by name, never read as `untraced` (R412): the stand's term in the resolve is not
     // built, and a far stand with neither rays nor that term would be lit as if nothing stood
@@ -694,19 +798,20 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
   Vector<FarForm> forms(mesh_count);
   Vector<u8> made(mesh_count, u8{0});
   Vector<u8> textured(mesh_count, u8{1});
-  struct Taken {
-    u64 key = 0;
-    u32 instance = 0;
-    f32 height = 0.0f;  // metres, as placed (W158: the tile's lean weighs its trees by it)
-  };
   Vector<Taken> taken;
+  Vector<Taken> standing;  // R537: the stand-ins; empty, and no allocation, with the setting off
   for (u32 i = 0; i < instances.size(); ++i) {
     const FarForestInstance& instance = instances[i];
     const u32 m = instance.mesh;
     if (m >= mesh_count || m >= fits.size() || m >= scene.sources.size()) continue;
     if (made[m] == 0) {
       made[m] = 1;
-      make_form(scene.dags[m], scene.sources[m], forms[m]);
+      // The hand-off's cut in the mesh's own units, as `stream_authored` takes a ring's (R537).
+      geometry::LodFormCut cut = options.hand_off;
+      cut.origin = fits[m].anchor;
+      const f32 units = fits[m].scale * fits[m].scale_max;
+      cut.distance = units > 0.0f ? options.hand_off.distance / units : 0.0f;
+      make_form(scene.dags[m], scene.sources[m], cut, forms[m]);
       // The built textures a composite needs (`make_source`): every image the form's materials
       // sample has a record, or the load reads no cache and the bytes go along.
       const SourceMesh& source = scene.sources[m];
@@ -723,22 +828,45 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
       ++out.stats.skipped_small;
       continue;
     }
-    if (form.indices.size() / 3 > options.max_triangles) {
-      ++out.stats.skipped_heavy;
-      continue;
+    // R537: what the coarsest form does not stand for, counted whatever the setting says; a mesh
+    // once, by the first instance of it that is tall enough.
+    const bool heavy = form.indices.size() / 3 > options.max_triangles;
+    if (made[m] == 1) {
+      made[m] = 2;
+      out.stats.heavy_meshes += heavy ? 1u : 0u;
+      out.stats.unfit_meshes += form.unfit ? 1u : 0u;
+      const f32 metres = form.unfit_error * fits[m].scale * fits[m].scale_max;
+      if (form.unfit && form.unfit_error < geometry::k_lod_terminal_error &&
+          (out.stats.worst_mesh == ~0u || metres > out.stats.worst_error_m)) {
+        out.stats.worst_error_m = metres;
+        out.stats.worst_mesh = m;
+      }
     }
+    out.stats.unfit_instances += form.unfit ? 1u : 0u;
+    out.stats.skipped_heavy += heavy ? 1u : 0u;
+    if (options.unfit_as_ring_form && (heavy || form.unfit)) {
+      if (stands_in(scene, fits[m].ring_form)) {
+        standing.push_back(Taken{tile_of(instance, options.tile_size), i, height});
+        continue;
+      }
+      if (heavy || textured[m] == 0)
+        ++out.stats.left_undrawn;
+      else
+        ++out.stats.left_merged;
+    }
+    if (heavy) continue;
     if (textured[m] == 0) {
       ++out.stats.skipped_textures;
       continue;
     }
-    const f64 x = instance.origin.x + static_cast<f64>(instance.transform.position.x);
-    const f64 z = instance.origin.z + static_cast<f64>(instance.transform.position.z);
-    const f64 tile = static_cast<f64>(options.tile_size);
-    const i32 tx = static_cast<i32>(std::floor(x / tile));
-    const i32 tz = static_cast<i32>(std::floor(z / tile));
-    taken.push_back(Taken{far_tile_key(tx, tz), i, height});
+    taken.push_back(Taken{tile_of(instance, options.tile_size), i, height});
   }
-  if (taken.empty()) return true;
+  out.stats.stand_ins = standing.size();
+  log_fitness(options, scene, out.stats);
+  if (taken.empty()) {
+    append_stand_ins(standing, instances, fits, scene, out);
+    return true;
+  }
   // By tile, in the scene's order within one: a tile's mesh is a function of its trees in order.
   std::stable_sort(taken.begin(), taken.end(),
                    [](const Taken& a, const Taken& b) { return a.key < b.key; });
@@ -821,6 +949,7 @@ bool build_far_forest(std::span<const FarForestInstance> instances,
     scene.prefix.push_back(instance);
     out.tiles.push_back(tile);
   }
+  append_stand_ins(standing, instances, fits, scene, out);
   for (const u8 u : used)
     out.stats.meshes += u;
   out.stats.tiles = out.tiles.size();
@@ -847,15 +976,28 @@ SceneInstance far_tile_placement(const FarForestTile& tile, bool drawn) noexcept
   return out;
 }
 
+SceneInstance far_stand_in_placement(const FarStandIn& stand, bool drawn) noexcept {
+  SceneInstance out;
+  out.mesh = stand.mesh;
+  out.transform = stand.transform;
+  out.origin = stand.origin;
+  if (!drawn) out.origin.y = k_far_park_depth_m;
+  return out;
+}
+
 void FarForestHandOff::reset(const FarForestData* data) {
   data_ = data;
   const u32 n = data != nullptr ? data->tiles.size() : 0u;
+  const u32 runs = data != nullptr ? data->stand_in_tiles.size() : 0u;
+  const u32 stand_ins = data != nullptr ? data->stand_ins.size() : 0u;
   drawn_.assign(n, u8{1});
   wanted_.assign(n, u8{1});
+  run_drawn_.assign(runs, u8{1});
+  run_wanted_.assign(runs, u8{1});
   indices_.clear();
-  indices_.reserve(n);
+  indices_.reserve(n + stand_ins);
   placements_.clear();
-  placements_.reserve(n);
+  placements_.reserve(n + stand_ins);
   drawn_count_ = n;
 }
 
@@ -884,7 +1026,32 @@ u32 FarForestHandOff::hand_over(std::span<const DynamicBlock> blocks) {
     indices_.push_back(tiles[t].instance);
     placements_.push_back(far_tile_placement(tiles[t], wanted_[t] != 0));
   }
+  if (!data_->stand_in_tiles.empty()) hand_over_stand_ins(blocks);
   return indices_.size();
+}
+
+// R537: a tile's stand-ins move with it, by the same rule over the same blocks. Their runs are
+// looked up apart from the tiles, since a tile may have either without the other.
+void FarForestHandOff::hand_over_stand_ins(std::span<const DynamicBlock> blocks) {
+  const Vector<FarStandInTile>& runs = data_->stand_in_tiles;
+  for (u32 r = 0; r < runs.size(); ++r)
+    run_wanted_[r] = 1;
+  for (const DynamicBlock& block : blocks) {
+    if (block.count == 0) continue;
+    const FarStandInTile* at =
+        std::lower_bound(runs.begin(), runs.end(), block.key,
+                         [](const FarStandInTile& run, u64 key) { return run.key < key; });
+    if (at == runs.end() || at->key != block.key) continue;
+    run_wanted_[static_cast<u32>(at - runs.begin())] = 0;
+  }
+  for (u32 r = 0; r < runs.size(); ++r) {
+    if (run_wanted_[r] == run_drawn_[r]) continue;
+    for (u32 k = runs[r].first; k < runs[r].first + runs[r].count; ++k) {
+      const FarStandIn& stand = data_->stand_ins[k];
+      indices_.push_back(stand.instance);
+      placements_.push_back(far_stand_in_placement(stand, run_wanted_[r] != 0));
+    }
+  }
 }
 
 void FarForestHandOff::commit() noexcept {
@@ -893,6 +1060,8 @@ void FarForestHandOff::commit() noexcept {
     drawn_[t] = wanted_[t];
     drawn_count_ += drawn_[t];
   }
+  for (u32 r = 0; r < run_drawn_.size(); ++r)
+    run_drawn_[r] = run_wanted_[r];
 }
 
 }  // namespace engine::renderer

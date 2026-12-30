@@ -140,6 +140,15 @@ usize JsonValue::size() const noexcept {
   }
 }
 
+usize JsonValue::capacity() const noexcept {
+  switch (kind_) {
+    case Kind::String: return str_.capacity();
+    case Kind::Array: return arr_.capacity();
+    case Kind::Object: return obj_.capacity();
+    default: return 0;
+  }
+}
+
 const JsonValue* JsonValue::find(std::string_view key) const noexcept {
   if (kind_ != Kind::Object) return nullptr;
   return obj_.find_value(key);

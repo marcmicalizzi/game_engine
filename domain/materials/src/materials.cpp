@@ -158,9 +158,40 @@ bool stays_in_pack(std::string_view path) noexcept {
   return true;
 }
 
+// A map's file as a container records it (G360): from the material root, `/` between its names on
+// every platform, so the string is a function of the manifest and never of the machine.
+std::string pack_image(std::string_view within, std::string_view file) {
+  std::string named(k_pack_image_prefix);
+  if (!within.empty()) {
+    named += within;
+    named += '/';
+  }
+  for (const char c : file)
+    named += c == '\\' ? '/' : c;
+  return named;
+}
+
 }  // namespace
 
-bool parse_pack(std::string_view text, std::string_view dir, Pack& out, std::string& error) {
+bool is_pack_image(std::string_view recorded) noexcept {
+  return recorded.substr(0, k_pack_image_prefix.size()) == k_pack_image_prefix;
+}
+
+std::string image_file(std::string_view recorded, std::string_view source_dir,
+                       std::string_view pack_root) {
+  if (is_pack_image(recorded)) {
+    // The rule the manifest's own files are held to, again here: a container is bytes from
+    // anywhere, and a name that leaves the root is no pack's image.
+    const std::string_view file = recorded.substr(k_pack_image_prefix.size());
+    if (pack_root.empty() || !stays_in_pack(file)) return std::string(recorded);
+    return io::join_path(pack_root, file);
+  }
+  if (source_dir.empty()) return std::string(recorded);
+  return io::join_path(source_dir, recorded);
+}
+
+bool parse_pack(std::string_view text, std::string_view material_root, Pack& out,
+                std::string& error, std::string_view within) {
   out = Pack{};
   JsonValue root;
   const JsonParseResult parsed = parse_json(text, root);
@@ -173,7 +204,8 @@ bool parse_pack(std::string_view text, std::string_view dir, Pack& out, std::str
     error = std::string("pack.json is not an ") + k_pack_format;
     return false;
   }
-  out.dir = std::string(dir);
+  out.root = std::string(material_root);
+  out.dir = within.empty() ? out.root : io::join_path(material_root, within);
   string_of(root.find("name"), out.name);
   string_of(root.find("version"), out.version);
   const JsonValue* roles = root.find("roles");
@@ -260,14 +292,17 @@ bool parse_pack(std::string_view text, std::string_view dir, Pack& out, std::str
         error = where + ".maps." + slot.name + " names no file in the pack";
         return false;
       }
-      *slot.path = io::join_path(dir, file);
+      *slot.path = pack_image(within, file);
     }
     if (!set_in_range(held.set, where, error)) return false;
     out.roles.push_back(std::move(held));
   }
   std::sort(out.roles.begin(), out.roles.end(),
             [](const PackRole& a, const PackRole& b) { return a.role < b.role; });
-  out.hash = hash_combine(hash_bytes(text.data(), text.size()), hash_bytes(dir.data(), dir.size()));
+  // What the recorded names are made of and nothing else: the text, and the folder under the root
+  // where the manifest stands in one. Never the root, which is the machine's.
+  out.hash = hash_bytes(text.data(), text.size());
+  if (!within.empty()) out.hash = hash_combine(hash_bytes(within.data(), within.size()), out.hash);
   return true;
 }
 
@@ -295,9 +330,10 @@ std::string absolute_dir(std::string_view dir) {
 
 namespace {
 
-// The pack whose manifest is `<dir>/pack.json`: null, with `found` false, where there is none;
-// null, said in the log, when it is there and refused.
-std::unique_ptr<Pack> read_pack(const std::string& dir, bool& found) {
+// The pack whose manifest is in `root`, or in its folder `within`: null, with `found` false, where
+// there is none; null, said in the log, when it is there and refused.
+std::unique_ptr<Pack> read_pack(const std::string& root, std::string_view within, bool& found) {
+  const std::string dir = within.empty() ? root : io::join_path(root, within);
   const std::string manifest = io::join_path(dir, "pack.json");
   found = io::exists(manifest);
   if (!found) return nullptr;
@@ -308,7 +344,7 @@ std::unique_ptr<Pack> read_pack(const std::string& dir, bool& found) {
   if (status != io::Status::Ok) {
     error = std::string("cannot read pack.json: ") + io::status_name(status);
   } else {
-    parse_pack(text, dir, *pack, error);  // `error` says why when it refuses
+    parse_pack(text, root, *pack, error, within);  // `error` says why when it refuses
   }
   if (!error.empty()) {
     ENGINE_LOG_WARN(log_materials, "material pack refused", log::field("dir", dir),
@@ -359,9 +395,8 @@ const Pack* pack_at(std::string_view dir_in) {
   // "The default"): a role the fetched pack has is the fetched pack's, every other role the
   // generated one's, so a checkout with no fetched pack still has a set for each default role.
   bool found = false, generated_found = false;
-  std::unique_ptr<Pack> pack = read_pack(dir, found);
-  std::unique_ptr<Pack> generated =
-      read_pack(io::join_path(dir, k_generated_pack_dir), generated_found);
+  std::unique_ptr<Pack> pack = read_pack(dir, {}, found);
+  std::unique_ptr<Pack> generated = read_pack(dir, k_generated_pack_dir, generated_found);
   usize generated_roles = 0;
   if (generated != nullptr) {
     generated_roles = generated->roles.size();
@@ -396,6 +431,10 @@ std::string repository_pack_dir(std::string_view start) {
 std::string default_pack_dir(std::string_view start) {
   if (default_lookup_switched_off()) return std::string();
   return repository_pack_dir(start);
+}
+
+std::string_view root_of(const Pack* pack) noexcept {
+  return pack != nullptr ? std::string_view(pack->root) : std::string_view();
 }
 
 const MaterialSet* find_role(const Pack* pack, std::string_view role) noexcept {

@@ -83,6 +83,12 @@ if(TARGET engine_game_walk_poc AND TARGET engine_engine_view_tests)
   engine_game_module(NAME walk_poc_white OUTPUT_DIRECTORY "${_tests}"
     SOURCES white_probe.cpp SCHEMAS white_probe.schema)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_white)
+  # And walk_poc_accumulation for ABI 15's frame accumulation (roadmap R496; apps.md "The
+  # accumulation, switched by a game"): an options screen's switch thrown on fixed ticks, held with
+  # no device (game_accumulation_tests.cpp) and in a live window (game_accumulation_view_tests.cpp).
+  engine_game_module(NAME walk_poc_accumulation OUTPUT_DIRECTORY "${_tests}"
+    SOURCES accumulation_probe.cpp SCHEMAS accumulation_probe.schema)
+  add_dependencies(engine_engine_view_tests engine_game_walk_poc_accumulation)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_world)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_wind)
   add_dependencies(engine_engine_view_tests engine_game_walk_poc_level engine_game_walk_poc_shape)
@@ -106,6 +112,7 @@ if(TARGET engine_game_walk_poc AND TARGET engine_engine_view_tests)
     WALK_POC_WORLD_PATH="$<TARGET_FILE:engine_game_walk_poc_world>"
     WALK_POC_WIND_PATH="$<TARGET_FILE:engine_game_walk_poc_wind>"
     WALK_POC_WHITE_PATH="$<TARGET_FILE:engine_game_walk_poc_white>"
+    WALK_POC_ACCUMULATION_PATH="$<TARGET_FILE:engine_game_walk_poc_accumulation>"
     WALK_POC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   # The hot-reload case compiles a second build of the fixture, a field added, into its own
   # scratch directory with the exported command, as foundation/hotload's tests do.

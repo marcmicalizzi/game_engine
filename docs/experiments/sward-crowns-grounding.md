@@ -95,8 +95,8 @@ sign-in.
 
 | Quantity | Source, and how far it was read | Value | Licence |
 |---|---|---|---|
-| Regular at a tussock's reach | Hovanes, Harms, Gagnon, Myers and Elderd 2018, "Overdispersed spatial patterning of dominant bunchgrasses in southeastern pine savannas", *Am. Nat.* 191 (pages 658–667 as an index gave them); **the abstract**, as the authors' university repository and the dataset's record give it (the repository marks its entry withdrawn; the journal's record stands) | Three bunch-grass species at six sites in Louisiana and Florida, every tussock over **5 cm** basal diameter mapped in three **3 × 3 m** plots a site, each tussock kept as its own outline. Tussocks were more evenly spaced than random **for every species and site at under 0.3 m**; the authors read it as a mechanism centred on each tussock and set by distance, such as competition between neighbours | Text © 2018 the University of Chicago; numbers cited from the abstract. The plots' maps are a dataset under CC0 1.0 (Zenodo record 4958978), **not opened**: no number here comes from it |
-| Regular near, clumped farther, and not consistently | Dickinson and Norton 2011, "Divergent small-scale spatial patterns in New Zealand's short tussock grasslands", *N. Z. J. Ecol.* 35(1):76–82; **the abstract** (the PDF could not be read as text) | *Festuca* tussocks mapped in **15 plots of 56 to 400 m²** at four sites, analysed to **300 cm**. Ripley's `K` read regular at about **20 cm** and clumped **past 40 cm**; the inhomogeneous `K` and the inhomogeneous pair correlation did not confirm either, and gave no consistent pattern within or between sites | © New Zealand Ecological Society; numbers cited from the abstract |
+| Regular at a tussock's reach | Hovanes, Harms, Gagnon, Myers and Elderd 2018, "Overdispersed spatial patterning of dominant bunchgrasses in southeastern pine savannas", *Am. Nat.* 191(5):658–667; **read** 2026-12-24 in an author's copy on the university's faculty pages: methods, Table 1, results | Three bunch-grass species at six sites in Louisiana and Florida, every tussock over **5 cm** basal diameter mapped in three **3 × 3 m** plots a site, each tussock kept as its own outline. Tussocks were more evenly spaced than random **for every species and site at under 0.3 m**; the authors read it as a mechanism centred on each tussock and set by distance, such as competition between neighbours. Table 1, the dominant species alone: mean tussock diameter 0.12 to 0.19 m, the O-ring statistic regular out to **0.1 to 0.3 m**, which is 0.67 to 2.0 mean diameters, and **clumped in a narrow band past that in 3 of the 18 plots**, at 1.1, 0.6 and 0.8 m | Text © 2018 the University of Chicago, CC BY-NC 4.0; numbers cited from the text. The plots' maps are a dataset under CC0 1.0 (Zenodo record 4958978), **not opened**: no number here comes from it |
+| Regular near, clumped farther, and not consistently | Dickinson and Norton 2011, "Divergent small-scale spatial patterns in New Zealand's short tussock grasslands", *N. Z. J. Ecol.* 35(1):76–82; **read** 2026-12-24, the journal's own PDF | *Festuca* tussocks mapped in **15 plots of 56 to 400 m²** at four sites, analysed to **300 cm**. Ripley's `K` read regular at about **20 cm** and clumped **past 40 cm**; the inhomogeneous `K` and the inhomogeneous pair correlation gave no consistent pattern within or between sites. The inhomogeneous `K` was clumped in 3 of the 15 plots and regular under 40 cm in 10; the pair correlation was regular under 20 cm in 9 and **clumped at some scale in 8**, all four Mt John plots among them | © New Zealand Ecological Society; numbers cited from the text |
 | A tussock graminoid's density and spacing | USDA Forest Service, Fire Effects Information System, *Eriophorum vaginatum* species review; **read in part** (the first 100,000 of 258,000 characters: "Stand structure" and "Vegetative regeneration"); FEIS cites its originals by number and none of them was read | **1.25 to 11.25 tussocks/m²** over 34 plots in central and northern Alaska; usually **2 to 4/m²** on the Seward Peninsula; **5 to 8/m²** in the western Canadian low Arctic; over 3/m² in a Québec peat field. Tussocks usually **under 50 cm** apart near Fairbanks, and roughly evenly spaced at a few inches to **61 cm** at Imuruk Lake; tussocks "closely spaced at approximately regular intervals". Older tussocks 5 to 80 cm tall, with under 100 to over 600 tillers; daughter tillers form beside their parents and push them to the tussock's edge | A U.S. federal agency's publication; numbers cited from its text |
 | Tufted hair-grass's own stand | Same system, *Deschampsia cespitosa* species review (Walsh 1995); **read whole** | Densely caespitose; on a wet meadow its root crowns form hummocks with low troughs between; on favourable moist sites in nearly pure stands. No tussock density, diameter or spacing | As above |
 | The meadow's height mosaic | Olofsson, de Mazancourt and Crawley 2008, already grounded on [grass sward](grass-sward.md#where-two-forms-meet-the-transition-band-g138-2026-11-09) (the abstract) | Vegetation height decorrelates over about **2.1 m** in grazed grassland | As recorded there |
@@ -123,8 +123,11 @@ is derived here and is the engine's.
   1.25 times the width), which is Hovanes's scale; the short tussock's crowns are 0.10 m wide and take
   0.125 m by the same factor, a choice that no source read sets for mat-grass.
 - **Past that reach a stand is random or clumped, and the clumping is not a fixed law.** Dickinson and
-  Norton's clumping past 40 cm vanished when the analysis allowed the density itself to vary over the plot:
-  what read as clumps was a density that changes from place to place. The design therefore means to draw
+  Norton's clumping past 40 cm mostly went when the analysis allowed the density itself to vary over the
+  plot: by `K`, 3 of 15 plots kept any, and the authors take the difference as a sign that the
+  density itself changes from place to place. **It did not vanish**, as this page said from the abstract: by the pair correlation 8 of 15
+  plots are clumped at some scale, and 3 of Hovanes's 18. The recipe's default is unchanged
+  (`crown_clump_share` 0). The design means to draw
   the stand **random past the inhibition distance** (as built at stage 1 it is random within a cell and
   repeated exactly at the cell's vectors, section 3.9), and leaves the larger variation to what already varies the
   sward's density from place to place (the paint, G272's share, the stature mosaic at 20 m). A clump field
@@ -405,10 +408,11 @@ its crowns in corners' patterns stand on half-full 1 m lattices, the rows the ro
 another pitch. On the short tussock `T` = 1.61 but `λ` = 16, so `g` is 1.16 at 1 m. This is section
 3.6's residual read as pair distances, and the field case now counts it (3.7).
 
-**The peak held.** No source read gives a tussock stand's own `g` near 1 m. Dickinson and Norton (2011)
-and Hovanes and others (2018) were read in their abstracts only; their papers' text could not be read
-here and is **not read**. Neither abstract reports a peak at any distance, and Dickinson and Norton's
-patterns to 3 m did not hold from plot to plot; a real stand has no exact repeat at all. The bound is
+**The peak held.** No source read states a value of a tussock stand's own `g` near 1 m. Hovanes and others
+(2018) and Dickinson and Norton (2011), both read on 2026-12-24, say only where a stand is clumped beyond
+chance: a narrow band at 0.6, 0.8 or 1.1 m in 3 of 18 plots, and some scale to 3 m in 8 of 15, with no
+height given in the text and no pattern that held from plot to plot. So a real stand can carry a peak
+near 1 m, of a height not read; it has no exact repeat at all. The bound is
 therefore worked from what one view could tell from chance: a standing view takes in about a 10 × 10 m
 stand, 400 tall-tussock crowns, whose own estimate of `g` in a 0.1 m bin at 1 m rests on about
 400 × 2.51 / 2 = 500 pairs and wanders by `1/√500` = 0.045. **`g − 1` at most 0.1 at the cell and at

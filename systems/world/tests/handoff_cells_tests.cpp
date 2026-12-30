@@ -498,8 +498,11 @@ struct ThreeRocks {
 // the mend its hand-off state outlived the yield, and `tile_own` listed the tile with
 // `0 - handoff.count` instances — about four billion — which the sound's table walked off the end
 // of mapped memory. Every step of a walk holds `tile_own` to its contract, and the stats and the
-// tail to the runs.
-TEST_CASE("handoff cells: a tile the mesh room yields lists nothing of its own and holds no cell") {
+// tail to the runs. **Since W449 a yielded tile keeps what the load's meshes draw**, here its
+// patches, near and far, and gives up its rocks alone: so its cells are those of the patches, and
+// the same contract holds with them there. (A tile with nothing left is fresh and holds no cell, as
+// before: no tile here is one, and the next case asks `own_run` of a fresh tile by hand.)
+TEST_CASE("handoff cells: a tile the mesh room yields keeps its patches and their cells") {
   const test::TempDir tmp("world_handoff_yield");
   REQUIRE(tmp.ok());
   renderer::SceneData scene;
@@ -543,9 +546,16 @@ TEST_CASE("handoff cells: a tile the mesh room yields lists nothing of its own a
   World world(ring);
   add_scene_consumers(world, nullptr, &placements);
 
-  // The tiles drawing near placements before a step, by key.
-  std::unordered_set<u64> drew_near;
-  u32 near_yields = 0;  // tiles that drew near placements, are still in the ring, and draw nothing
+  // The tiles drawing near placements and a rock of their own before a step, by key.
+  std::unordered_set<u64> drew_both;
+  u32 near_yields = 0;  // of those, still in the ring, the ones that draw the patches alone
+  const auto drawn_of = [&](TileCoord tile, u32& near_patches, u32& own_rocks) {
+    near_patches = own_rocks = 0;
+    for (const renderer::SceneInstance& instance : placements.tile_instances(tile)) {
+      near_patches += instance.handoff == scene_gen::k_handoff_near ? 1u : 0u;
+      own_rocks += instance.mesh >= scene.parts.size() ? 1u : 0u;
+    }
+  };
   u64 tick = 0;
   for (const f64 x : {0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0}) {
     for (u32 repeat = 0; repeat < 3; ++repeat) {
@@ -573,33 +583,38 @@ TEST_CASE("handoff cells: a tile the mesh room yields lists nothing of its own a
           CHECK(t.instances[i].handoff != scene_gen::k_handoff_near);
       }
       // The stats count what the runs hand, and the tail is what they hand: a yielded tile's cells
-      // are neither (it reserved and counted pairs for cells it no longer drew, and the tail of a
-      // commit with no run sink walked `0 - count` of its instances).
+      // are those of what it draws from then (kept from its last build, they reserved and counted
+      // pairs for what it no longer drew, and the tail of a commit with no run sink walked
+      // `0 - count` of its instances).
       u32 handed = 0;
       for (const PlacementTiles::TileRange& run : placements.runs())
         handed += run.count;
       REQUIRE(placements.stats().instances == handed);
       CHECK(placements.tail().size() == handed);
 
-      // Which yields took a tile that drew near placements.
+      // Which yields took a tile that drew both: it draws every patch it drew, both its forms, and
+      // no rock.
+      u32 near_patches = 0;
+      u32 own_rocks = 0;
       if (placements.stats().mesh_yielded != yielded) {
-        for (const u64 key : drew_near) {
+        for (const u64 key : drew_both) {
           const TileCoord t = tile_of_key(key);
           const f64 dx = static_cast<f64>(t.x) - x;
           const f64 dz = static_cast<f64>(t.z);
           if (dx * dx + dz * dz > 1.5 * 1.5) continue;  // let go by the ring, not yielded
-          near_yields += placements.tile_instances(t).empty() ? 1u : 0u;
+          drawn_of(t, near_patches, own_rocks);
+          if (own_rocks != 0u) continue;
+          INFO("tile " << t.x << " " << t.z << " at x " << x);
+          CHECK(near_patches == 1024u);
+          CHECK(placements.tile_instances(t).size() == 2u * 1024u);
+          ++near_yields;
         }
       }
-      drew_near.clear();
+      drew_both.clear();
       for (i32 z = -2; z <= 2; ++z) {
         for (i32 tx = -2; tx <= 6; ++tx) {
-          for (const renderer::SceneInstance& instance :
-               placements.tile_instances(TileCoord{tx, z})) {
-            if (instance.handoff != scene_gen::k_handoff_near) continue;
-            drew_near.insert(tile_key(TileCoord{tx, z}));
-            break;
-          }
+          drawn_of(TileCoord{tx, z}, near_patches, own_rocks);
+          if (near_patches != 0u && own_rocks != 0u) drew_both.insert(tile_key(TileCoord{tx, z}));
         }
       }
     }
@@ -608,7 +623,7 @@ TEST_CASE("handoff cells: a tile the mesh room yields lists nothing of its own a
   CHECK(near_yields > 0u);
   MESSAGE("a walk at a room of three rocks: " << placements.stats().mesh_yielded << " yields, "
                                               << near_yields
-                                              << " of them tiles that drew near placements");
+                                              << " of them tiles that kept their patches");
 }
 
 // T215: a tile's own run has one accessor, `PlacementTiles::own_run`, which every reader of it asks

@@ -4,6 +4,7 @@
 // authored instances it takes, the per-tile meshes it merges them into, the derived-data entries
 // those are kept in, and what it appends to the load. far_forest.h has what the load hands on.
 
+#include <domain/geometry/cluster_lod.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/scene.h>
 
@@ -21,7 +22,7 @@ namespace engine::renderer {
 inline constexpr u32 k_far_forest_version = 1;
 // The defaults of `renderer.far_forest.min_height_m` and `.max_triangles` (renderer.md, "The far
 // forest"): an instance shorter than this draws no far form (the understory), and a mesh whose
-// coarsest form is heavier than this many triangles an instance draws none either.
+// coarsest form is heavier than this many triangles an instance is never merged.
 inline constexpr f32 k_far_min_height_m = 4.0f;
 inline constexpr u32 k_far_max_triangles = 512;
 
@@ -35,11 +36,16 @@ struct FarForestInstance {
   WorldPos origin{};
 };
 
+// No scene mesh to stand in with. Not ring_forms.h's `k_no_ring_form`, which is a ring's answer.
+inline constexpr u32 k_no_stand_in_form = ~0u;
+
 // A mesh's fit as the load computes it (`fit_parts`): the uniform scale and the point that goes to
-// the origin. Identity for a mesh with no fit.
+// the origin. Identity for a mesh with no fit. And, R537, what its coarsest form is judged with.
 struct FarForestFit {
   f32 scale = 1.0f;
   Vec3 anchor{};
+  f32 scale_max = 1.0f;                // the largest scale a streamed instance of it has
+  u32 ring_form = k_no_stand_in_form;  // the scene mesh the outermost ring draws for it
 };
 
 struct FarForestOptions {
@@ -51,10 +57,18 @@ struct FarForestOptions {
   jobs::JobSystem* pool = nullptr;  // null: every tile on the calling thread
   // R412: how the tiles are lit, copied into `FarForestData::stand_light`; not in any cache key.
   FarStandLight stand_light = FarStandLight::Off;
+  // **What a mesh's roots are tested against** (R537): the cut the ring forms are made with
+  // (projection, thresholds and fade), at the nearest an observer comes to a tile past the
+  // outermost ring. `distance` is in metres here, taken into each mesh's own units by its fit and
+  // its largest scale; `origin` is not read (each mesh's anchor is). The default projection of 0
+  // passes every mesh. In no cache key: a tile's key is over what was merged into it.
+  geometry::LodFormCut hand_off;
+  bool unfit_as_ring_form = false;  // `renderer.far_forest.unfit_as_ring_form`
 };
-// The options' two numbers and the stand's light from their tunables, read once at the load.
-// False, with a sentence naming the setting, for `renderer.far_forest.stand_light=statistics`
-// until the stand's term exists (R412): never silently `untraced`.
+// The options' two numbers, R537's switch and the stand's light from their tunables, read once at
+// the load. False, with a sentence naming the setting, for
+// `renderer.far_forest.stand_light=statistics` until the stand's term exists (R412): never silently
+// `untraced`.
 bool far_forest_tunables(FarForestOptions& out, std::string& error);
 
 // What the load appends to: the far meshes after every mesh it has (a path, a description, a
@@ -73,7 +87,9 @@ struct FarForestScene {
 // `scene.dags`), appending one mesh and one prefix instance per world tile that has a far tree,
 // and fills `out`. The tile meshes are the same bytes whatever `options.pool` (each is built by
 // one job, in a fixed order). False, with a sentence, only for a builder failure; an instance the
-// rules leave out is counted, not refused.
+// rules leave out is counted, not refused. With `options.unfit_as_ring_form` the instances of a
+// mesh whose roots fail `options.hand_off`, or that is over `max_triangles`, follow the tiles'
+// in the prefix, one each, as `out.stand_ins` (R537); a tint of one is the caller's to carry on.
 bool build_far_forest(std::span<const FarForestInstance> instances,
                       std::span<const FarForestFit> fits, const FarForestOptions& options,
                       FarForestScene scene, FarForestData& out, std::string& error);

@@ -295,11 +295,17 @@ enum class ClusterSection : u32 {
   NamedParts = 56,
   ClusterNamedPart = 57,
   NamedPartStrings = 58,
+  // **Which materials ask for masks from the mesh's own shape** (G335; geometry.md, "Shape
+  // masks"): one `ClusterFileMaterialShape` per material, parallel to `Materials` — whether it
+  // asks, and the radii and rays it asks with. The masks themselves are not here: they are a
+  // derived node of their own beside the container (`shape_masks.h`), keyed by the container's
+  // content hash, which this section is part of. **Written only when some material asks**, so every
+  // other container is the bytes it was. Resident.
+  MaterialShape = 60,
 };
 
 // One past the highest kind this build knows, which is how wide a by-kind table has to be.
-inline constexpr u32 k_cluster_section_kinds =
-    static_cast<u32>(ClusterSection::NamedPartStrings) + 1;
+inline constexpr u32 k_cluster_section_kinds = static_cast<u32>(ClusterSection::MaterialShape) + 1;
 
 // Names the kinds this build knows, "unknown" for anything else; for diagnostics and for
 // `engine-content info`.
@@ -583,6 +589,32 @@ inline constexpr f32 clear_coat_roughness(u32 word) noexcept {
   return static_cast<f32>(word >> 16u) / 65535.0f;
 }
 
+// What a material asks of its mesh's shape (`ClusterSection::MaterialShape`; G335). 16 bytes,
+// parallel to `Materials`. `flags` is `k_material_shape_asks` or 0; a material that does not ask
+// holds zeros. The radii are metres in the mesh's own space, the lengths the masks are measured
+// over (shape_masks.h has the definitions), and `rays` the size of the openness's fixed set of
+// directions over the whole sphere, half of which are above any one face. A reader refuses an ask
+// outside the ranges: the radii decide how much of a mesh a point walks.
+struct ClusterFileMaterialShape {
+  u32 flags = 0;
+  f32 curvature_radius_m = 0.0f;
+  f32 openness_radius_m = 0.0f;
+  u32 rays = 0;
+};
+inline constexpr u32 k_material_shape_asks = 1u;
+inline constexpr f32 k_shape_radius_min_m = 0.001f;
+inline constexpr f32 k_shape_radius_max_m = 10.0f;
+inline constexpr u32 k_shape_rays_min = 8;
+inline constexpr u32 k_shape_rays_max = 1024;
+// What a material that says only that it asks gets: the bevel of a worn edge, the cover's own
+// crevice radius (`CoverGrowth::crevice_radius_m`), and twice the cover's rays, a vertex being read
+// by itself where the cover smooths its mask. Choices, not measurements (geometry.md).
+inline constexpr f32 k_shape_curvature_radius_m = 0.02f;
+inline constexpr f32 k_shape_openness_radius_m = 0.6f;
+inline constexpr u32 k_shape_rays = 64;
+// Whether a record is one a build can solve: it does not ask, or asks within the ranges above.
+bool material_shape_valid(const ClusterFileMaterialShape& shape) noexcept;
+
 // A punctual light the glTF declares (`KHR_lights_punctual`), as section 51 records it (G2). 80
 // bytes. In the mesh's space, like the positions: `position` the node's world translation,
 // `direction` its world -z normalized (where a spot or directional light points). `type` is
@@ -702,6 +734,10 @@ static_assert(sizeof(ClusterFileDoor) == 48, "a cluster file door is 48 bytes");
 static_assert(sizeof(ClusterFileUv1Slots) == 24, "a material's second-UV slots are 24 bytes");
 static_assert(sizeof(ClusterFileMaterialSpecular) == 32,
               "a material's reflectance record is 32 bytes");
+static_assert(sizeof(ClusterFileMaterialShape) == 16, "a material's shape record is 16 bytes");
+static_assert(static_cast<u32>(ClusterSection::MaterialShape) >
+                  static_cast<u32>(ClusterSection::NamedPartStrings),
+              "the kinds are append-only, and k_cluster_section_kinds counts from the highest");
 static_assert(sizeof(ClusterFileLight) == 80, "a cluster file light is 80 bytes");
 static_assert(sizeof(ClusterFileCamera) == 80, "a cluster file camera is 80 bytes");
 static_assert(sizeof(ClusterFileSection) == 24, "a cluster file section record is 24 bytes");
@@ -720,7 +756,9 @@ struct ClusterImage {
 
 // Everything one file holds. `cluster_material` is empty or one entry per cluster; the image
 // paths are as the source named them (relative to the source file), and an image the source
-// embedded has an empty path and its bytes in `images` instead.
+// embedded has an empty path and its bytes in `images` instead. One of a material pack is
+// `pack:<path>`, under whatever folder the reading host's pack is in and never beside the source
+// (`materials::image_file`).
 //
 // `images` is empty or parallel to `image_paths`: entry *i* carries image *i*'s encoded bytes
 // when the source embedded them, and is empty when the image is the file `image_paths[i]` names.
@@ -798,6 +836,9 @@ struct ClusterFileData {
   // Section 55 (R234): each material's stated reflectance, parallel to `materials`; empty when no
   // material states KHR_materials_ior or KHR_materials_specular.
   Vector<ClusterFileMaterialSpecular> material_specular;
+  // What each material asks of the mesh's shape (`ClusterSection::MaterialShape`, G335), parallel
+  // to `materials`; empty when none asks. An importer or a generator fills it alike.
+  Vector<ClusterFileMaterialShape> material_shape;
   Vector<ClusterFileLight> lights;
   Vector<ClusterFileCamera> cameras;
   // The leaves the mesh declares (section 53, S91), in the mesh's space; empty for most. Written
@@ -1045,7 +1086,27 @@ bool read_cluster_file_identity(std::string_view path, u64& source_hash, u64& bu
 //    stating KHR_materials_ior or KHR_materials_specular takes a tag in its source hash
 //    (`assets::source_mesh_hash`, "KHRSPEC1"), so its entry from before, which has no records and
 //    would draw every dielectric at 4 %, is rebuilt; every other file keeps its key.)
-inline constexpr u32 k_cluster_cache_version = 16;
+// (2026-12-25, G346: holding the borders an import's parts share moved no version, as T147 moved
+//    none. `ClusterLodOptions::part_borders` is in the key when it is on, and it is off unless it
+//    is asked for, so an import that does not ask keeps its key, its entry and its bytes.)
+// (2026-12-25, G348: nor did holding the open borders a file asks for. Such a file takes a tag in
+//    `assets::source_mesh_hash`, "G348HOLD", so its entry from before is rebuilt; every other
+//    file keeps its key and its bytes.)
+// (2026-12-27, G351: a closed part held to its group's box moved no version either.
+//    `ClusterLodOptions::bound_closed_parts` is in the key when it is on, beside the loose-island
+//    rule it bounds, and it is off unless it is asked for, so an import that does not ask keeps its
+//    key, its entry and its bytes.)
+// (2026-12-27, G355: a grown island kept inside its source's box moved no version. The rule's own
+//    constant in the key moved, from "loose02" to "loose03", so every mesh built with the rule,
+//    which is every import, is rebuilt once, to the same bytes where no part had left the box; a
+//    mesh built without it keeps its key.)
+// 17: a group whose simplification came back empty is kept, terminal (2026-12-27, G353; geometry.md
+//    "A group simplified to nothing"). An entry built at 16 from a mesh with such a group gives it a
+//    parent error and nothing above it, so past that error it is drawn by nothing, and never where
+//    it is alone on a page of a streamed mesh. Which meshes have one is known only by building
+//    them, so no tag in a source hash can name them. A mesh with none builds the same bytes as
+//    before and merely moves to a new cache path.
+inline constexpr u32 k_cluster_cache_version = 17;
 
 // The cache key: the source's content hash (`assets::source_mesh_hash`) mixed with the build
 // options and the version above. `page_bytes` is the streaming page target the container was

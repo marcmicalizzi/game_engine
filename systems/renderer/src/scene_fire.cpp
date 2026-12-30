@@ -79,6 +79,17 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
   if (!in_range(in.color.x, 0.0f, 1000.0f) || !in_range(in.color.y, 0.0f, 1000.0f) ||
       !in_range(in.color.z, 0.0f, 1000.0f))
     return fail("color is not three numbers in [0, 1000]");
+  // A temperature in the colour's place (R464), 0 for none. Each refusal says which way it is
+  // wrong, and the range is the fit's own, so nothing is clamped (fire.h, `k_lamp_min_kelvin`).
+  const bool warmed = in.color_k != 0.0f;  // true of a value that is not a number
+  if (warmed) {
+    if (!std::isfinite(in.color_k)) return fail("color_k is not a number");
+    if (in.color_k < k_lamp_min_kelvin)
+      return fail("color_k is below 1667 kelvin (0, or absent, for no temperature)");
+    if (in.color_k > k_lamp_max_kelvin) return fail("color_k is above 25000 kelvin");
+    if (in.color.x != 0.0f || in.color.y != 0.0f || in.color.z != 0.0f)
+      return fail("color and color_k are both given: a lamp's colour is one of the two");
+  }
   if (!in_range(in.intensity, 0.0f, 1.0e7f)) return fail("intensity is not in [0, 1e7]");
   if (!in_range(in.reach_m, 0.0f, k_fire_max_reach_m)) return fail("reach_m is not in [0, 400]");
   if (!in_range(in.radius_m, 0.0f, 5.0f)) return fail("radius_m is not in [0, 5]");
@@ -170,6 +181,8 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
                   ? Vec3{static_cast<f32>(r / luminance), static_cast<f32>(g / luminance),
                          static_cast<f32>(b / luminance)}
                   : Vec3{1.0f, 1.0f, 1.0f};
+  if (warmed) out.color = blackbody_rgb(in.color_k);  // of luminance 1 too
+  out.shadow = in.shadow;
   return true;
 }
 
@@ -367,6 +380,7 @@ FrameFire burn_lamp(const FireDesc& desc, const WorldPos& base, f32 scale, f32 u
   // A web (R389): its slot as bound, and its C0 axis, turned by the caller with the direction.
   out.web = desc.web;
   out.c0_axis = desc.c0_axis;
+  out.shadow = desc.shadow;  // R464: a placed prop's lamp comes through here too
   return out;
 }
 
@@ -420,6 +434,8 @@ u32 add_lamp_lights(std::span<const FrameFire> lamps, const WorldPos& eye,
       light.direction_type = Vec4{0.0f, 0.0f, 0.0f, gfx::k_light_point};
       light.spot = Vec4{0.0f, 0.0f, l.radius_m, 0.0f};  // the globe: shadow rays stop at its glass
     }
+    // R464: a lamp that casts no shadow has no ray to stop, so the radius's place says so.
+    if (!l.shadow) light.spot.z = gfx::k_light_unshadowed;
     ++added;
   }
   return added;

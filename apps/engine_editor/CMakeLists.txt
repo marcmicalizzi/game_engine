@@ -44,7 +44,8 @@ set(_editor_sources editor_document.cpp editor_viewport.cpp editor_ui.cpp editor
 engine_app(NAME engine_editor OUTPUT engine-editor
   SOURCES main.cpp ${_editor_sources} ${_editor_camera}
   DEPS ${_editor_deps}
-  E2E_TESTS tests/editor_tests.cpp tests/editor_generators_tests.cpp ${_editor_sources})
+  E2E_TESTS tests/editor_tests.cpp tests/editor_generators_tests.cpp tests/tunable_flag_tests.cpp
+            ${_editor_sources})
 if(_editor_defs)
   target_compile_definitions(engine_engine_editor PRIVATE ${_editor_defs})
 endif()

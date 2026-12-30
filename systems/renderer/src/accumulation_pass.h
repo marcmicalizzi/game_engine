@@ -18,6 +18,7 @@
 //
 // A renderer without the switch holds a null pointer: no image, no pipeline, no pass.
 
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/frame_pass.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -123,6 +124,9 @@ inline constexpr u32 k_accumulate_witness_view = 32u;
 // How a history is read between its texels (`renderer.reconstruction.history_filter`).
 inline constexpr u32 k_accumulate_filter_bilinear = 0u;
 inline constexpr u32 k_accumulate_filter_catmull_rom = 1u;
+// The census's words (accumulate.slang): a header of eight, then 64 buckets of four counters.
+inline constexpr u32 k_accumulate_census_buckets = 64;
+inline constexpr u32 k_accumulate_census_words = 8 + 4 * k_accumulate_census_buckets;
 
 class AccumulationPass {
  public:
@@ -145,6 +149,21 @@ class AccumulationPass {
     // 0, one dispatch a view and one zone.
     u32 head_rows = 0;
   };
+  // Whether the light's witnesses keep anything (R272, R317): never under `mean`.
+  static constexpr bool keeps_samples(u32 light_follow, bool mean) noexcept {
+    return light_follow != k_accumulate_light_off && !mean;
+  }
+  static constexpr bool keeps_moments(f32 light_moments, bool mean) noexcept {
+    return light_moments > 0.0f && !mean;
+  }
+
+  // The pass's module in the library, and its pipeline from it, into an empty `out`: `create` makes
+  // it unless `take_pipeline` gave it one made before, on another thread (R496).
+  static void embed(gfx::ShaderLibrary& shaders);
+  static bool make_pipeline(const gfx::Device& device, const GpuScene& scene,
+                            const gfx::Shader& shader, gfx::ComputePipeline& out,
+                            std::string* error);
+  void take_pipeline(gfx::ComputePipeline& made) noexcept;
 
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
               gfx::ShaderLibrary& shaders, u32 width, u32 height, u32 frames_in_flight,
@@ -153,6 +172,12 @@ class AccumulationPass {
   void destroy() noexcept;
   // The two images at the target's new size; the history does not survive it.
   bool resize(u32 width, u32 height, std::string* error);
+  // The images and the screen-sized buffers given back ahead of a `resize`, so that what is made
+  // between the two asks the device for its memory with these gone (R495).
+  void release_screen() noexcept { destroy_images(); }
+  // What the device would not give the last `create` or `resize` that returned false (R495); empty
+  // where it failed for another reason, a shader or a pipeline.
+  const MemoryRefusal& refusal() const noexcept { return refusal_; }
 
   // The frame pass: `user` is the pass.
   static bool record_thunk(const FramePassContext& context, void* user, std::string* error);
@@ -189,6 +214,7 @@ class AccumulationPass {
   GpuScene* scene_ = nullptr;
   const MotionPass* motion_ = nullptr;
   Options options_;
+  MemoryRefusal refusal_;  // `refusal`
   gfx::ComputePipeline pipeline_;
   gfx::ImageResource images_[2];
   gfx::ImageViewHandle image_views_[2];

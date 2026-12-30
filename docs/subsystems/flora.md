@@ -1099,7 +1099,8 @@ the bounded analogue from a species measurement. `cover` remains `none`, with ze
 At a mean wind a 6 m palm trunk's top leans 6.6 cm and its 3 m fronds' tips move 0.24 m downwind on
 average over ten seconds (the renderer's test), the flutter swinging them either side of that; at
 twice the mean day (10 m/s) a palm's 2.1 times that, and in a storm what [the law](#motion-in-a-storm) gives. They are chosen by eye against how a palm, an
-oak and a willow move in a breeze, not measured, and the table is the one place to change them. The
+oak and a willow move in a breeze, not measured, and the table is the one place to change them; [what a tree's size and shape would
+give instead](../experiments/tree-sway-grounding.md) is worked out beside them (T148). The
 understory is compliant (G75): its part 0 is a root with no geometry, a shrub's stems are
 its limbs and sway like a tree's twigs, and a fern's fronds, a tuft's blades and a herb's leaves and
 flowers have no wood and take the leaf class — a tuft's blade leans 0.26 rad at a mean wind, the
@@ -1665,10 +1666,10 @@ there, a seeded azimuth each). The model is a Norway spruce's shoots (G80; the s
 numbers are [conifer shoots](../experiments/conifer-shoots.md)):
 
 - **A branch is thin and needled on its outer years.** Its base radius is Colin and Houllier's
-  largest branch of a whorl (15.9 mm + 0.978 mm per cm of breast-height diameter, halved) times its
-  length over the crown's reach to the 0.8 — 3.2 cm at the default's crown foot. Its needles are on
-  its outer `needle_years` × `shoot_growth_m` (6 years of 0.2 m: 1.2 m), so a long branch's inner part
-  is bare wood, as a real spruce's is.
+  largest whorl branch (second-hand, not opened: 15.9 mm + 0.978 mm per cm of breast-height diameter,
+  halved) times its length over the crown's reach to the 0.8: 3.2 cm at the default's crown foot. Needles
+  are on its outer `needle_years` × `shoot_growth_m` (6 years of 0.2 m: 1.2 m), so a long one's
+  base is bare wood, as a spruce's is.
 - **Second-order laterals**, `laterals_per_m` a metre (10) alternating sides along the branch's outer
   two needled reaches, each as long as its age allows (`lateral_length_m`, 0.7 m, a needled reach in
   from the tip; 0.3 of it at the tip; never past 0.4 of the branch), leave at 55° in the branch's
@@ -2641,9 +2642,10 @@ parameters** (the schema's JSON of the file, defaults filled in, compact and in 
 files that say the same thing are one key whatever their spacing, order or spelled-out defaults),
 mixed with the species and `k_flora_version` — under the LOD options, no weld, and the page target,
 and combined with the **material pack's key** when the build was given a pack with roles
-(`assets::generated_mesh_build_key`): a palm drawn with a pack's defaults and one drawn flat are two
-entries, and a build with no pack keys exactly as before packs existed. The source hash stays the
-file's alone, so a scene that names a palm by its hash still finds it.
+(`assets::generated_mesh_build_key`; the pack's manifest and never its place, G360): a palm drawn
+with a pack's defaults and one drawn flat are two entries, and a build with no pack keys exactly as
+before packs existed. The source hash stays the file's alone, so a scene that names a palm by its
+hash still finds it.
 
 `engine-content flora <params.flora.json> <out.clusters> | --cache [--ddc <dir>] [--force]
 [--materials <dir> | --no-materials]` is the command line over it ([apps](apps.md)): a named output,

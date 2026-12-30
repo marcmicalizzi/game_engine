@@ -24,9 +24,14 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/resolve_classify.slang shaders/resolve_classify_water.slang
                              # R69: the world-space radiance cache's sample and fold passes.
                              shaders/gi_update.slang shaders/gi_update_terrain.slang
+                             # R564: the sample pass as a tracing and a shading program (renderer.gi.split).
+                             shaders/gi_split.slang shaders/gi_split_terrain.slang
                              shaders/path_trace_terrain.slang
                              # R344: the reference path tracer of a scene whose ground water wets.
                              shaders/path_trace_water.slang
+                             # W430 (measurement only): the clusters a frame's rays hit, run by
+                             # the census under renderer.rt.census_reach.
+                             shaders/path_trace_reach.slang
                              shaders/hiz_build.slang shaders/cluster_vertex.slang
                              shaders/cluster_vertex_indexed.slang shaders/vertex_expand.slang
                              shaders/ray_visibility.slang shaders/clas_records.slang
@@ -92,7 +97,11 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
-          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp)
+          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp
+          # R495: a buffer or an image refused its memory, for a test (memory_refusal.h).
+          src/memory_refusal.cpp
+          # T417: the record of a run's pipeline requests (pipeline_record.h).
+          src/pipeline_record.cpp)
 target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
@@ -164,9 +173,19 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # highlight_occlusion_reference.h, R458): the f32 form the shader runs against the lobe
           # summed over its half vectors; no device.
           tests/highlight_occlusion_tests.cpp
+          # The share of a highlight from above the world's horizon (highlight_horizon_reference.h,
+          # R539): the lobe summed, and each closed form that could stand for it printed beside it;
+          # no device.
+          tests/highlight_horizon_tests.cpp
+          # That share as the shader runs it (highlight_horizon.h, R539): the f32 form against the
+          # chosen one in double, its guards and its ends; no device.
+          tests/highlight_horizon_twin_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
+          # The sky mirror's luminance straight overhead against the standard clear sky of low
+          # turbidity (sky_reference.h, R529); no device.
+          tests/sky_zenith_tests.cpp
           # A lit region's glow in the sky mirror: thin air's closed form, linearity, a city's dome
           # and the 16 lux switch (sky_reference.h, W350); no device.
           tests/sky_glow_tests.cpp
@@ -206,6 +225,7 @@ engine_shaders(NAME gfx_tests
           shaders/formation_probe.slang shaders/exact_probe.slang
           # R462: the depth march over a made-up buffer.
           shaders/depth_march_probe.slang
+          shaders/gi_key_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -220,12 +240,19 @@ if(TARGET engine_gfx_tests)
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp
                                           tests/pipeline_cache_tests.cpp
                                           # T417: a creation's key with no device, and on one the
-                                          # log's line and the record of slow creations.
+                                          # log's line and the record of slow creations; the record
+                                          # of requests, mostly without a device.
                                           tests/pipeline_key_tests.cpp tests/pipeline_log_tests.cpp
+                                          tests/pipeline_record_tests.cpp
                                           # R501: the constants a pipeline may set, and one more.
                                           tests/specialization_tests.cpp
                                           # T448: a full timer counts the zones it drops.
                                           tests/gpu_timer_tests.cpp
+                                          # R495: an allocation refused on asking.
+                                          tests/memory_refusal_tests.cpp
+                                          # R536: the validation layer's synchronization checks and
+                                          # the count of its messages; two cases need a device.
+                                          tests/validation_tests.cpp
                                           tests/render_graph_tests.cpp tests/bindless_tests.cpp
                                           tests/raster_tests.cpp tests/mesh_shader_tests.cpp
                                           tests/capture_tests.cpp tests/swapchain_tests.cpp
@@ -234,6 +261,8 @@ if(TARGET engine_gfx_tests)
                                           tests/shading_tests.cpp tests/attributes_tests.cpp
                                           tests/highlight_resolve_tests.cpp
                                           tests/highlight_fade_tests.cpp
+                                          # R539: the horizon in it, a wall's and a level floor's.
+                                          tests/highlight_horizon_resolve_tests.cpp
                                           tests/dielectric_specular_tests.cpp
                                           tests/transmission_tests.cpp
                                           # R469: a clear coat; its last case alone needs a device.
@@ -250,6 +279,9 @@ if(TARGET engine_gfx_tests)
                                           tests/ground_detail_preview_tests.cpp
                                           tests/sky_tests.cpp tests/reconstruct_tests.cpp
                                           tests/world_eye_tests.cpp
+                                          # R463: the bounce cache's key, the shader's against
+                                          # gi_cache.h's by value.
+                                          tests/gi_key_probe_tests.cpp
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
                                           tests/water_live_ground_tests.cpp
                                           tests/wet_ground_tests.cpp

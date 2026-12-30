@@ -287,7 +287,7 @@ TEST_CASE(
   // ABI 4 to 11 appended to the table and moved nothing (module_abi.h, `k_abi_oldest`): a build
   // that declares 3 to 8 is what a module compiled against that header hands the host. It loads,
   // its exports run, it reads through a view, and a rebuild against `k_abi_version` takes over
-  // from it with its state.
+  // from it with its state. And one of 14, the last before the accumulation (R496).
   if (in_bundle()) return;
   struct Old {
     const char* path;
@@ -295,7 +295,8 @@ TEST_CASE(
   };
   for (const Old old : {Old{HOTLOAD_MODULE_COUNTER_ABI3, 3}, Old{HOTLOAD_MODULE_COUNTER_ABI4, 4},
                         Old{HOTLOAD_MODULE_COUNTER_ABI5, 5}, Old{HOTLOAD_MODULE_COUNTER_ABI6, 6},
-                        Old{HOTLOAD_MODULE_COUNTER_ABI7, 7}, Old{HOTLOAD_MODULE_COUNTER_ABI8, 8}}) {
+                        Old{HOTLOAD_MODULE_COUNTER_ABI7, 7}, Old{HOTLOAD_MODULE_COUNTER_ABI8, 8},
+                        Old{HOTLOAD_MODULE_COUNTER_ABI14, 14}}) {
     INFO("ABI " << old.abi);
     engine::test::TempDir dir("hotload-old-abi");
     const std::string live = place(dir, old.path, "live");
@@ -1201,6 +1202,75 @@ TEST_CASE("hotload: ABI 14's white forwards, and an older module's structs are n
   CHECK(api->graphics_state(api->host, &older) == Result::InvalidArgument);
   old_ask.size = k_graphics_request_v4_size - 4;
   CHECK(api->request_graphics(api->host, &old_ask) == Result::InvalidArgument);
+  CHECK(seen.calls == 2);
+}
+
+// R496: the same two structs grown once more. Fails with either copied whole, with a field of 15
+// read past a 14 module's request, and with 14's own fields lost on the way.
+TEST_CASE("hotload: ABI 15's accumulation forwards, and a module of 14's structs is not overrun") {
+  ModuleHost host;
+  ModuleContext context{host.context()->api, nullptr};
+  const HostApi* api = host.context()->api;
+  CHECK(api->abi_version == k_abi_version);
+  CHECK(api->size == sizeof(HostApi));  // the table did not grow
+  struct Seen {
+    GraphicsRequest request;
+    u32 calls = 0;
+  } seen;
+  GameServices services;
+  services.user = &seen;
+  services.graphics_state = [](void*, GraphicsState& out) {
+    std::memcpy(out.white, "d55", 4);
+    out.white_movable = 1;
+    std::memcpy(out.accumulation, "on", 3);
+    out.accumulation_movable = 1;
+    std::memcpy(out.accumulation_reason, "no memory", 10);
+    return Result::Ok;
+  };
+  services.request_graphics = [](void* user, const GraphicsRequest& r) {
+    static_cast<Seen*>(user)->request = r;
+    ++static_cast<Seen*>(user)->calls;
+    return Result::Ok;
+  };
+  host.set_game_services(services);
+
+  GraphicsState state;
+  CHECK(graphics_state(&context, state) == Result::Ok);
+  CHECK(state.size == sizeof(GraphicsState));
+  CHECK(std::string_view(state.accumulation) == "on");
+  CHECK(state.accumulation_movable == 1);
+  CHECK(std::string_view(state.accumulation_reason) == "no memory");
+  GraphicsRequest ask;
+  CHECK(ask.accumulation[0] == '\0');  // a request that names nothing asks nothing
+  std::memcpy(ask.white, "a", 2);
+  std::memcpy(ask.accumulation, "off", 4);
+  CHECK(request_graphics(&context, ask) == Result::Ok);
+  CHECK(std::string_view(seen.request.accumulation) == "off");
+  CHECK(std::string_view(seen.request.white) == "a");
+
+  // 14's state: its own 560 bytes written, its white among them, and nothing behind them.
+  GraphicsState older;
+  older.size = k_graphics_state_v14_size;
+  std::memset(older.accumulation, 0x5A, sizeof(older.accumulation));
+  older.accumulation_movable = 9;
+  std::memset(older.accumulation_reason, 0x5A, sizeof(older.accumulation_reason));
+  CHECK(api->graphics_state(api->host, &older) == Result::Ok);
+  CHECK(older.size == k_graphics_state_v14_size);
+  CHECK(std::string_view(older.white) == "d55");
+  CHECK(older.white_movable == 1);  // the last bytes it has
+  for (const char c : older.accumulation)
+    CHECK(c == 0x5A);
+  CHECK(older.accumulation_movable == 9);
+  for (const char c : older.accumulation_reason)
+    CHECK(c == 0x5A);
+
+  // 14's request: what lies behind it is not read, so it leaves the accumulation alone.
+  GraphicsRequest old_ask = ask;
+  old_ask.size = k_graphics_request_v14_size;
+  CHECK(api->request_graphics(api->host, &old_ask) == Result::Ok);
+  CHECK(seen.request.size == k_graphics_request_v14_size);
+  CHECK(std::string_view(seen.request.white) == "a");
+  CHECK(seen.request.accumulation[0] == '\0');
   CHECK(seen.calls == 2);
 }
 

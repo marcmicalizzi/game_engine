@@ -171,6 +171,151 @@ void begin(Accumulator& acc, std::span<const geometry::ClusterFileMaterial> mate
   acc.density.assign(image_count, ImageDensity{});
 }
 
+// ---- LeastDensity::anisotropic ------------------------------------------------------------------
+// A path of its own beside `add_triangle`, whose figures a cap and a cache key hold to the bit.
+
+struct F3 {
+  f64 x = 0.0;
+  f64 y = 0.0;
+  f64 z = 0.0;
+};
+
+f64 squared_length(const F3& a) noexcept { return a.x * a.x + a.y * a.y + a.z * a.z; }
+
+F3 cross_of(const F3& a, const F3& b) noexcept {
+  return F3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+F3 float_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
+  const Vec3 p = mesh.vertices[from];
+  const Vec3 q = mesh.vertices[to];
+  return F3{static_cast<f64>(q.x) - static_cast<f64>(p.x),
+            static_cast<f64>(q.y) - static_cast<f64>(p.y),
+            static_cast<f64>(q.z) - static_cast<f64>(p.z)};
+}
+
+// In steps of the mesh's grid: whole numbers under 2^16, so their products are exact and a triangle
+// has an area here exactly when it has one on the grid.
+F3 grid_edge(const geometry::ClusterMesh& mesh, u32 from, u32 to) noexcept {
+  const u16* p = &mesh.quantized[from * 3];
+  const u16* q = &mesh.quantized[to * 3];
+  return F3{static_cast<f64>(q[0]) - static_cast<f64>(p[0]),
+            static_cast<f64>(q[1]) - static_cast<f64>(p[1]),
+            static_cast<f64>(q[2]) - static_cast<f64>(p[2])};
+}
+
+// The squared stretch of one edge, its UV length over its length: 0 for one of no length.
+f64 edge_stretch2(const F3& edge, f64 u, f64 v) noexcept {
+  const f64 length2 = squared_length(edge);
+  return length2 > 0.0 ? (u * u + v * v) / length2 : 0.0;
+}
+
+// The density of one triangle for one slot, per unit of its edges a and b, `area2` the squared
+// length of their cross product, (u1, v1) and (u2, v2) their scaled UV edges: max(lesser singular
+// value, D / 16), D the root mean square of the two. `add_triangle`'s terms, but each taken as the
+// squares it is made of, so none cancels: B is |u1 b - u2 a|^2 + |v1 b - v2 a|^2, and over `area2`
+// is the sum of the squared singular values, `mean2`.
+//
+// **That sum is no less than any edge's own stretch squared**, since no direction is stretched by
+// more than the larger singular value. For a triangle with an area the three edges add nothing;
+// for one the grid closes they are all there is. They are in the expression because the hit's
+// floor needs them: in 32 bits a closed triangle's area is a rounding, over 0 or not as it falls,
+// and only the edges bound what the quotient above says of it. **The floor is this expression, term
+// for term** (hit_shade.slang, `hit_density_floor`), less the lesser singular value, which a hit's
+// own width is never under.
+//
+// **The same terms, not the same numbers**: the area here is exact, and the shader's is not. A
+// triangle whose height is under about a hundredth of a step on an edge of hundreds of steps has an
+// area here and can have none there, so it counts at its quotient, far over the edges' stretch its
+// hit falls to, and that hit can ask finer than is kept (texture.md, item 6's limits).
+f64 anisotropic_density(const F3& a, const F3& b, f64 area2, f64 u1, f64 v1, f64 u2,
+                        f64 v2) noexcept {
+  const F3 along_u{u1 * b.x - u2 * a.x, u1 * b.y - u2 * a.y, u1 * b.z - u2 * a.z};
+  const F3 along_v{v1 * b.x - v2 * a.x, v1 * b.y - v2 * a.y, v1 * b.z - v2 * a.z};
+  const f64 sum = squared_length(along_u) + squared_length(along_v);
+  f64 mean2 = area2 > 0.0 ? sum / area2 : 0.0;
+  mean2 = std::max(mean2, edge_stretch2(a, u1, v1));
+  mean2 = std::max(mean2, edge_stretch2(b, u2, v2));
+  mean2 = std::max(mean2, edge_stretch2(F3{b.x - a.x, b.y - a.y, b.z - a.z}, u2 - u1, v2 - v1));
+  const f64 share = mean2 / (2.0 * k_sampler_max_anisotropy * k_sampler_max_anisotropy);
+  f64 lesser = 0.0;
+  if (area2 > 0.0) {
+    const f64 uv_area = u1 * v2 - v1 * u2;
+    const f64 uv_area2 = uv_area * uv_area;
+    f64 disc = sum * sum - 4.0 * area2 * uv_area2;
+    disc = disc > 0.0 ? disc : 0.0;
+    const f64 denominator = sum + std::sqrt(disc);
+    lesser = denominator > 0.0 ? 2.0 * uv_area2 / denominator : 0.0;
+  }
+  return std::sqrt(share > lesser ? share : lesser);
+}
+
+// **On the 16-bit grid** where the mesh has one, which is where a pixel and a ray's hit read a
+// triangle's corners. A triangle with no area there is drawn by no rasterizer, but a ray meets the
+// float one. **Under traced primaries a pixel's own ray does**, and it is not covered: the resolve
+// takes that pixel's derivatives on the grid's plane, which such a triangle has not got, so they
+// are 0 and it reads level 0 whatever is counted here. It is a sliver under a step or so of the
+// grid wide, a speck where it is seen at all (texture.md, item 6's limits). What follows is of the
+// ray that brings a hit back.
+//
+// With its UVs on a point it reads level 0, so it counts, at 0; with its UVs apart it counts at its
+// edges' stretch, the finest its hit can ask for; and with all three corners on one place it has no
+// edge, its hit reads a whole repeat of the texture (`hit_density_floor`), a level the bound always
+// keeps, and it is left out.
+void least_anisotropic(const geometry::ClusterLodMesh& lod, std::span<const u32> cluster_material,
+                       std::span<const MaterialSlots> materials, Vector<f64>& out) {
+  Vector<u8> sampled;
+  sampled.assign(out.size(), u8{0});
+  const geometry::ClusterMesh& mesh = lod.mesh;
+  if (mesh.attributes.size() != mesh.vertices.size()) return;
+  const bool on_grid = u64{mesh.quantized.size()} >= u64{mesh.vertices.size()} * 3;
+  const f64 step = on_grid ? static_cast<f64>(mesh.quant_scale) : 1.0;
+  for (u32 c = 0; c < mesh.clusters.size(); ++c) {
+    const geometry::ClusterDesc& cluster = mesh.clusters[c];
+    const u32 material = c < cluster_material.size() ? cluster_material[c] : 0u;
+    if (material >= materials.size()) continue;
+    const MaterialSlots& slots = materials[material];
+    for (u32 t = 0; t < cluster.triangle_count; ++t) {
+      const u32 packed = mesh.triangles[cluster.triangle_offset + t];
+      u32 v[3];
+      bool inside = true;
+      for (u32 k = 0; k < 3; ++k) {
+        v[k] = cluster.vertex_offset + geometry::ClusterMesh::unpack(packed, k);
+        inside = inside && v[k] < mesh.vertices.size();
+      }
+      if (!inside) continue;
+      const Vec2 t0 = geometry::decode_half2(mesh.attributes[v[0]].uv_half2);
+      const Vec2 t1 = geometry::decode_half2(mesh.attributes[v[1]].uv_half2);
+      const Vec2 t2 = geometry::decode_half2(mesh.attributes[v[2]].uv_half2);
+      const Vec2 e1{t1.x - t0.x, t1.y - t0.y};
+      const Vec2 e2{t2.x - t0.x, t2.y - t0.y};
+      const F3 a = on_grid ? grid_edge(mesh, v[0], v[1]) : float_edge(mesh, v[0], v[1]);
+      const F3 b = on_grid ? grid_edge(mesh, v[0], v[2]) : float_edge(mesh, v[0], v[2]);
+      const f64 area2 = squared_length(cross_of(a, b));
+      const bool closed = !(area2 > 0.0);
+      if (closed && !on_grid) continue;  // no area at all: nothing draws it or meets it
+      const bool one_place = closed && !(squared_length(a) > 0.0) && !(squared_length(b) > 0.0);
+      const bool met = !closed || squared_length(cross_of(float_edge(mesh, v[0], v[1]),
+                                                          float_edge(mesh, v[0], v[2]))) > 0.0;
+      for (u32 s = 0; s < geometry::k_material_slots; ++s) {
+        const i32 image = slots.image[s];
+        if (image < 0 || static_cast<u32>(image) >= out.size()) continue;
+        const u32 i = static_cast<u32>(image);
+        // The UV edges as the slot scales them: a scale of 0 makes a point of any of them.
+        const f64 u1 = static_cast<f64>(e1.x) * slots.scale_u[s];
+        const f64 v1 = static_cast<f64>(e1.y) * slots.scale_v[s];
+        const f64 u2 = static_cast<f64>(e2.x) * slots.scale_u[s];
+        const f64 v2 = static_cast<f64>(e2.y) * slots.scale_v[s];
+        const bool point = u1 == 0.0 && v1 == 0.0 && u2 == 0.0 && v2 == 0.0;
+        if (point ? !met : one_place) continue;
+        const f64 density = anisotropic_density(a, b, area2, u1, v1, u2, v2) / step;
+        if (sampled[i] == 0 || density < out[i]) out[i] = density;
+        sampled[i] = 1;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 void measure_image_density(std::span<const Vec3> positions, std::span<const Vec2> uvs,
@@ -233,7 +378,14 @@ void least_cluster_density(const geometry::ClusterLodMesh& lod,
                            std::span<const u32> cluster_material,
                            std::span<const geometry::ClusterFileMaterial> materials,
                            std::span<const geometry::ClusterFileMaterialSampling> sampling,
-                           u32 image_count, Vector<f64>& out) {
+                           u32 image_count, Vector<f64>& out, LeastDensity rule) {
+  if (rule == LeastDensity::anisotropic) {
+    Vector<MaterialSlots> slots;
+    material_slots(materials, sampling, slots);
+    out.assign(image_count, 0.0);
+    least_anisotropic(lod, cluster_material, {slots.data(), slots.size()}, out);
+    return;
+  }
   // The triangles go through the quantile's own accumulator, one triangle at a time, so the
   // singular value is the measure's to the bit; only the reduction differs (a minimum, every
   // level).

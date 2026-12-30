@@ -121,6 +121,8 @@ An environment agent proposes a change to `founding_war`. On acceptance the subs
 - Tiles are columns (full vertical extent). Interiors are either in the column or in **interior cells** reached through portals and streamed independently.
 - Per-tile spatial index (BVH or grid) for queries below tile granularity. Cross-tile queries go through the level hierarchy.
 
+**Status (2026-12-21): a document opens by tile.** The grid was the document's file layout and the unit of leases and of the runtime world's streaming, and a partitioned layer still loaded whole. `DocumentStore::load` now takes the tiles a caller names per layer and `load_tiles` brings more into the open document; a record in a tile that was not opened is known by id from the layer's index and answers "not loaded", never "absent"; every write that names one, or would file a record in such a tile, is refused by name; and no save deletes, rewrites or drops from the index a tile it did not open, which two independent checks hold ([doc](../subsystems/doc.md#a-layer-loaded-in-part), roadmap D9). Opening one tile of the npc capability's 64 reads 1.5 % of its 130,500 records in a twentieth of the whole load's time; the floor is the index, which names every record. Not yet: nothing closes a tile again, the session and the world's streaming still load whole (a later row's), and an index that does not name every record is a change of the format.
+
 ## 3.8 Schema evolution
 
 - Every schema type carries a version. The generator emits migrators for additive changes automatically; removals and semantic changes require a hand-written (or agent-written) migration function checked in next to the schema.

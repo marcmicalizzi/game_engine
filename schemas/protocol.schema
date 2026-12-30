@@ -883,7 +883,9 @@ struct RenderLoadParams @version(7) {
   /// "rotation":[x,y,z,w],"scale":[x,y,z]}]}, with paths relative to the file.
   scene: string
   settings: RenderSettings
-  /// n: place the one mesh n x n times with varied rotation and scale.
+  /// n: place the one mesh n x n times with varied rotation and scale; over a `scene` file, its first
+  /// mesh in place of the file's instances. Above 1 it is refused for a `scene` file whose `world`
+  /// streams instances of its own, which the copies would replace: load such a scene without a grid.
   grid_instances: u32 = 0
   /// Heightfield resolution, n x n vertices, when no mesh is named.
   grid: u32 = 257
@@ -1055,7 +1057,13 @@ struct RenderCaptureParams @version(4) {
   width: u32 = 1280
   height: u32 = 720
   /// Any of "color", "ids", "depth", "normals"; empty means ["color"]. `ids` and `depth` come
-  /// out of the visibility buffer, which `"raster":"direct"` does not write.
+  /// out of the visibility buffer, which `"raster":"direct"` does not write. And the two a tool
+  /// measures with (roadmap T242), out of the same buffer: "depth_m", the distance in metres along
+  /// the view's axis (not along the pixel's ray), one f32 a pixel; and "position_from_eye", the
+  /// point under the pixel less the result's `eye`, along the world's axes, three f32. Raw
+  /// little-endian files with a JSON header each; +infinity where the scene covers nothing. A
+  /// channel's name is a value and not a field, so a new one is no version of this type: a host
+  /// older than a name refuses it by name.
   channels: string[]
   /// Directory the files go in, created when absent.
   out_dir: string
@@ -1082,7 +1090,7 @@ struct RenderCaptureParams @version(4) {
   /// Keep the colour PNG and the id buffer in the host's memory, under `RenderCaptureResult.capture`,
   /// for a client of the host's listener to fetch (`GET /capture/<id>`, docs/subsystems/net.md)
   /// without a file path. The host keeps the last eight. With an empty `out_dir` nothing is written
-  /// to disk.
+  /// to disk, so the other channels, which are files, need one.
   keep: bool = false @since(4)
 }
 
@@ -1252,7 +1260,7 @@ struct RenderCapturePart @version(1) {
   clusters: u32[]
 }
 
-struct RenderCaptureResult @version(4) {
+struct RenderCaptureResult @version(5) @additive(5) {
   width: u32 = 0
   height: u32 = 0
   /// Pixels the scene covered. Zero for a reference capture, which has no visibility buffer to
@@ -1261,7 +1269,8 @@ struct RenderCaptureResult @version(4) {
   /// The covered depth range the depth PNG is normalized over (reversed-Z clip depth).
   depth_min: f32 = 0
   depth_max: f32 = 0
-  /// Channel name to file URI: "color", "ids", "ids_header", "depth", "normals".
+  /// Channel name to file URI: "color", "ids", "ids_header", "depth", "normals", "depth_m",
+  /// "depth_m_header", "position_from_eye", "position_from_eye_header".
   files: map<string, string>
   /// The id buffer's header, so a client that has the bytes needs no second read.
   ids_header: string
@@ -1285,6 +1294,10 @@ struct RenderCaptureResult @version(4) {
   /// With the `ids` channel: the named parts the frame shows, by instance and part (see
   /// `RenderCapturePart`); empty for a scene whose meshes name none.
   parts: RenderCapturePart[] @since(4)
+  /// The world position the frame was drawn from, in f64 (roadmap T242): `camera.position`, said
+  /// again as what a `position_from_eye` is added to. The point under a pixel is `eye` plus its
+  /// three floats, added in f64.
+  eye: worldpos @since(5) @unit(m)
 }
 
 /// Parameters of `render.benchmark`. Without `camera_path` the camera is held still for every
@@ -1932,7 +1945,8 @@ struct MaterializeTypeReport @version(1) {
   skipped: u32 = 0
   /// Why the first skipped record was skipped: "no mapping" (document-only by design), "unknown
   /// type" (not in this build's schema registry), "tier", "missing component" (with the
-  /// component in `detail`), "no entity store" (a build without the ECS), or "no hook".
+  /// component in `detail`), "no entity store" (a build without the ECS), "no hook", or "switched
+  /// off" (its layer is hidden for now).
   reason: string
   detail: string
 }
@@ -2457,13 +2471,46 @@ struct TestCheck @version(1) {
   message: string
   /// Pathed findings: the document validator's `<layer>/<id>/<property>` paths.
   diagnostics: Diagnostic[]
-  /// A tissue row's measured value; null elsewhere.
+  /// A tissue row's measured value; for `content.images`, `{"unresolved_pack_images": n}`, how many
+  /// of a material pack's images this host has no file for; null elsewhere.
   value: json
 }
 
-struct RunTestsResult @version(1) {
-  /// No error-severity check failed.
+/// How much of a tissue body its validators did not check, and why: the regions a thickness field
+/// names whose thickness could not be measured. The same object as `not_checked` in the line
+/// `engine-content tissue validate` prints. `regions` and `nodes` are zero and the lists empty when
+/// every such region was checked; the totals count checked regions too, and are zero only when the
+/// call named no tissue, one that could not be read, or one with no such region.
+struct TissueNotChecked @version(1) {
+  /// Regions not checked, of those whose thickness was to be measured.
+  regions: u32 = 0
+  regions_total: u32 = 0
+  /// Their nodes, of all those regions' nodes.
+  nodes: u64 = 0
+  nodes_total: u64 = 0
+  /// Each region not checked by name, and beside it in `reasons` why: "position error" (a node too
+  /// far from the origin), "curved reference surface", "no node off the rim" (nowhere on the
+  /// reference surface to measure at) or "law not evaluated".
+  names: string[]
+  reasons: string[]
+}
+
+// Version 2 (C85) adds `outcome` and `not_checked`, and `ok` is no longer true over a body part of
+// which was not checked. A version-1 answer reads with `outcome` empty and `not_checked` all zero,
+// and its `ok` says only that no error check failed: an empty `outcome` is an outcome nobody
+// reported, which a reader says, and never a pass. A version-1 reader sees `ok` false whenever
+// anything was unchecked, so each direction fails safe and the step is additive.
+struct RunTestsResult @version(2) @additive(2) {
+  /// No error-severity check failed, and `not_checked` names no region: a check that did not check
+  /// is not a pass. `outcome` says which of the two it was when false.
   ok: bool = false
+  /// "pass" (`ok`), "fail" (an error-severity check failed, whatever else was not checked) or
+  /// "not_checked" (none failed, and a part of the tissue was not checked, so it is neither).
+  /// Empty only from a host at version 1, which did not say: not a pass, whatever its `ok`.
+  outcome: string @since(2)
+  /// What the tissue validators did not check. A check skipped for any other reason is counted in
+  /// `skipped` alone.
+  not_checked: TissueNotChecked @since(2)
   checks: TestCheck[]
   passed: u32 = 0
   /// Checks whose verdict is "fail": `errors` of them error-severity, `warnings` warning-severity.
@@ -2977,16 +3024,19 @@ struct SubjectState @version(1) {
   /// Files the subject names that are outside this host's roots (a root it does not have, or a
   /// place its roots do not admit), as they were spelled: never opened.
   outside: string[]
-  /// The digest compares with another host's: every file the subject names was read and hashed
-  /// here, or is honestly not there. False when `not_comparable` is not empty, and then `same` is
-  /// false and a close carrying a digest is refused (`subject not readable here`), never called
-  /// "subject moved".
+  /// The digest compares with another host's: this host has registered the type of every record it
+  /// covers, so it knows which files they name, and every file the subject names was read and
+  /// hashed here, or is honestly not there. False when `not_comparable` is not empty, and then
+  /// `same` is false and a close carrying a digest is refused (`subject not readable here`), never
+  /// called "subject moved".
   comparable: bool = false
   /// What keeps this host from comparing, as answered: every entry of `outside`, every name a glTF
   /// of the subject names that was not followed (its URI's rule, the stored path's text rules or
-  /// the roots refused it; never opened), every glTF whose names could not be followed, and every
+  /// the roots refused it; never opened), every glTF whose names could not be followed, every
   /// file the roots admit that is there and could not be read (not a regular file, an open the
-  /// system could not confirm, a read that failed).
+  /// system could not confirm, a read that failed), and each type of the subject's records and
+  /// their ancestors that this host has not registered, with the first record of it: `record <id>
+  /// of type <type> (not registered on this host)`.
   not_comparable: string[]
   /// What the stream covered: the subject's records with their ancestors each once, the blobs and
   /// the assets they and the subject name, and the bytes of the assets read and hashed.
@@ -3047,11 +3097,10 @@ struct ReviewInfo @version(3) @additive(2, 3) {
   /// host's roots, whether there or not: the subject's listed ones and the ones its records name,
   /// never one a glTF names (which follows from the glTF) — each `<root>://<relative>` or relative
   /// to the document as the subject or the record spells it, never absolute, at most the files
-  /// bound of them (protocol.md, "Which strings are files"). A host whose roots do not admit one of
-  /// them cannot compute the raiser's digest: it is `outside` there, whatever names the host's
-  /// roots have, since a root's name is portable and its place is not. On an item with no
-  /// `raised_digest` (raised before digests) nothing is recorded, and every string a host cannot
-  /// admit is `outside`.
+  /// bound of them (protocol.md, "Which strings are files"). A record of what the raise read, and
+  /// no longer what decides (roadmap T206): which of a record's strings are files is what its
+  /// type's `@path` fields say, on every host, so a file a host's roots do not admit is `outside`
+  /// there whether or not it is listed here. Empty on an item raised before digests.
   raised_files: string[] @since(3)
 }
 

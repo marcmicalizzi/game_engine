@@ -166,6 +166,9 @@ class ViewWorld {
   renderer::TileStats tiles_before_;
   f64 last_update_ms_ = 0.0;
   bool whole_builds_ = false;  // the handover pass: every tile built in its event (W82)
+  // The most a budgeted update waits for the job in flight (`world.placements.build_wait_ms`,
+  // T530), read by `create`; 0: never.
+  u32 build_wait_ms_ = 0;
   // The world's consumer indices (~0: not registered) and the update's own sums (W155).
   u16 drawn_consumer_ = 0xffff;
   u16 placements_consumer_ = 0xffff;

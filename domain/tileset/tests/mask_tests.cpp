@@ -1044,6 +1044,21 @@ bool load_terrain(const scene::Terrain& entry, const std::string& dir, std::stri
 
 }  // namespace
 
+TEST_CASE("tileset masks: naming the terrain's root moves no mask level's key") {
+  // The root is a field of the palette and not of the masks for this (W438; renderer.md, "The root
+  // by a layer's name"): the key hashes the whole masks block, and a level holds no root.
+  scene::Terrain entry = cut_masks_terrain(false);
+  std::string error;
+  u64 keys[2] = {};
+  for (u32 i = 0; i < 2; ++i) {
+    if (i == 1) entry.materials->root = "soil";
+    MaskInputs inputs;
+    REQUIRE_MESSAGE(mask_inputs(entry, std::string(), inputs, error), error);
+    REQUIRE_MESSAGE(mask_key(TileSetManifest{}, inputs, keys[i], error), error);
+  }
+  CHECK(keys[0] == keys[1]);
+}
+
 TEST_CASE("tileset masks: the check composes the cut ground a load composes") {
   test::TempDir tmp{"engine_tileset_masks_cut"};
   std::string error;

@@ -4,8 +4,9 @@
 // embedded in the buffer (emissive), and one no slot names — builds into a scratch derived-data
 // root: one `.tex` per sampled image in the format its slot asks for, the keys recorded in the
 // container, `info` reading both, a second build finding every texture up to date by identity, a
-// repainted image rebuilt and nothing else, the same bytes for one thread and for four, and
-// `engine-content texture` refusing what it cannot build. Nothing binary lives in the tree.
+// repainted image rebuilt and nothing else, the same bytes for one thread and for four, `info`
+// naming the images one triangle holds whole (W445), and `engine-content texture` refusing what it
+// cannot build. Nothing binary lives in the tree.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <domain/texture/texture_file.h>
@@ -193,6 +194,68 @@ bool write_fixture(const std::filesystem::path& dir) {
   return write_file(at("quad.gltf"), json.data(), json.size());
 }
 
+// Two materials with an image each over the same 2 m quad, and on the second a triangle standing
+// apart, an eighth of a hundredth of the quad's surface, whose three UVs lie on one line. Nothing
+// is beside it, so the build's repair of such triangles leaves it as it is (geometry.md,
+// "UV-degenerate triangles: the repair").
+bool write_line_fixture(const std::filesystem::path& dir) {
+  auto at = [&](const char* name) { return (dir / name).string(); };
+  if (!write_png(at("sound.png"), 64, 48, pattern(5))) return false;
+  if (!write_png(at("line.png"), 64, 48, pattern(6))) return false;
+  std::vector<u8> bin;
+  const f32 positions[21] = {-1, -1, 0, 1,    -1,   0, 1,    1,    0,    -1,  1,
+                             0,  3,  0, 0.0f, 3.1f, 0, 0.0f, 3.0f, 0.1f, 0.0f};
+  const f32 uvs[14] = {0, 1, 1, 1, 1, 0, 0, 0, 0.0f, 0.5f, 0.5f, 0.5f, 1.0f, 0.5f};
+  for (const f32 v : positions)
+    put_f32(bin, v);
+  for (u32 v = 0; v < 7; ++v) {
+    put_f32(bin, 0.0f);
+    put_f32(bin, 0.0f);
+    put_f32(bin, 1.0f);
+  }
+  for (const f32 v : uvs)
+    put_f32(bin, v);
+  const u8 indices[9] = {0, 1, 2, 0, 2, 3, 4, 5, 6};
+  for (const u8 i : indices) {
+    bin.push_back(i);
+    bin.push_back(0);
+  }
+  if (!write_file(at("line.bin"), bin.data(), bin.size())) return false;
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],"
+      "\"meshes\":[{\"primitives\":["
+      "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,"
+      "\"material\":0},"
+      "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":4,"
+      "\"material\":1}]}],"
+      "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}},"
+      "{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":1}}}],"
+      "\"textures\":[{\"source\":0},{\"source\":1}],"
+      "\"images\":[{\"uri\":\"sound.png\"},{\"uri\":\"line.png\"}],"
+      "\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":7,\"type\":\"VEC3\","
+      "\"min\":[-1,-1,0],\"max\":[3.1,1,0]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":7,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":7,\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":9,\"type\":\"SCALAR\"}],"
+      "\"bufferViews\":["
+      "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":84},"
+      "{\"buffer\":0,\"byteOffset\":84,\"byteLength\":84},"
+      "{\"buffer\":0,\"byteOffset\":168,\"byteLength\":56},"
+      "{\"buffer\":0,\"byteOffset\":224,\"byteLength\":18}],"
+      "\"buffers\":[{\"uri\":\"line.bin\",\"byteLength\":" +
+      std::to_string(bin.size()) + "}]}";
+  return write_file(at("line.gltf"), json.data(), json.size());
+}
+
+f64 real(const JsonValue& object, const char* key) {
+  const JsonValue* value = object.find(key);
+  f64 out = 0.0;
+  return value != nullptr && value->get_f64(out) ? out : -1.0;
+}
+
 const JsonValue* textures_of(const JsonValue& line) { return line.find("textures"); }
 
 std::string slashes(const std::filesystem::path& p) {
@@ -281,8 +344,31 @@ TEST_CASE("engine-content: a mesh's images build into the derived-data cache, ke
     CHECK(number((*images)[i], "built_bytes") > 0);
     CHECK(number((*images)[i], "texels_per_m") > 0);
     sum += number((*images)[i], "built_bytes");
+    // The least over every triangle, which no share of the surface is let off (W445).
+    CHECK(real((*images)[i], "uv_per_m_least") > 0.0);
+    CHECK(real((*images)[i], "uv_per_m_least") <= real((*images)[i], "uv_per_m"));
   }
   CHECK(number(*cost, "texture_bytes") == sum);
+  CHECK(number(*cost, "images_at_zero_density") == 0);
+
+  // With no image file opened: the three in files of their own, which are there to be read, have no
+  // size, the carried one has, and the densities are the same.
+  const Run closed = content({"info", "--no-image-files", container});
+  REQUIRE_MESSAGE(closed.exit_code == 0, closed.output);
+  REQUIRE(closed.lines.size() == 1);
+  const JsonValue* closed_images = closed.lines[0].find("cost")->find("images");
+  REQUIRE(closed_images != nullptr);
+  REQUIRE(closed_images->size() == 4);
+  for (u32 i = 0; i < 4; ++i) {
+    const JsonValue& row = (*closed_images)[i];
+    CAPTURE(i);
+    CHECK((row.find("width") != nullptr) == (i == 3));
+    CHECK((row.find("built_bytes") != nullptr) == (i == 3));
+    CHECK((row.find("texels_per_m") != nullptr) == (i == 3));
+    for (const char* key : {"uv_per_m", "uv_per_m_mean", "uv_per_m_least"})
+      CHECK(real(row, key) == real((*images)[i], key));
+  }
+  CHECK(content({"stats", "--no-image-files", container}).exit_code == 2);  // `info` alone takes it
 
   // `info` on a texture is the texture's.
   const Run tex_info = content({"info", tex_paths[1]});
@@ -341,6 +427,34 @@ TEST_CASE("engine-content: a mesh's images build into the derived-data cache, ke
   }
   const std::string container4 = text_of(four.lines[0], "path");
   CHECK(file_bytes(container4) == file_bytes(container));
+}
+
+// The texture bound holds a texture by its least density over every triangle of every level
+// (texture.md, "Stage 1: the bound, built"), so one triangle with no texture extent along a
+// direction holds the whole image at any distance: `info` says which images those are (W445).
+TEST_CASE("engine-content: info counts the images one triangle holds whole") {
+  const test::TempDir tmp("engine_content_least_density");
+  const std::filesystem::path dir = tmp.native();
+  REQUIRE(write_line_fixture(dir));
+  const std::string container = slashes(dir / "line.clusters");
+  const Run built = content({"build", slashes(dir / "line.gltf"), container});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.output);
+  const Run described = content({"info", container});
+  REQUIRE_MESSAGE(described.exit_code == 0, described.output);
+  REQUIRE(described.lines.size() == 1);
+  const JsonValue* cost = described.lines[0].find("cost");
+  REQUIRE(cost != nullptr);
+  const JsonValue* images = cost->find("images");
+  REQUIRE(images != nullptr);
+  REQUIRE(images->size() == 2);
+  const JsonValue& sound = (*images)[0];
+  const JsonValue& line = (*images)[1];
+  REQUIRE_MESSAGE(number(line, "triangles") == 3, "the build kept the triangle on a line");
+  REQUIRE_MESSAGE(real(line, "uv_per_m") > 0.0, "the share of the surface lets the triangle off");
+  CHECK(real(sound, "uv_per_m_least") == doctest::Approx(0.5));  // one repeat over 2 m
+  CHECK(real(line, "uv_per_m") == doctest::Approx(0.5));
+  CHECK(real(line, "uv_per_m_least") == 0.0);
+  CHECK(number(*cost, "images_at_zero_density") == 1);
 }
 
 TEST_CASE("engine-content: texture builds one image and refuses what it cannot build") {

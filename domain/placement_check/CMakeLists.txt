@@ -12,7 +12,8 @@ engine_module(NAME placement_check LAYER domain
 # scene_gen for the one case that holds `HeightFn` to its type. The navigation mesh behind the table
 # is asked where the configuration has it; the rule itself is tested in every one, against a floor
 # the tests make.
-set(_placement_check_tests tests/placement_check_tests.cpp tests/size_table.cpp)
+set(_placement_check_tests tests/placement_check_tests.cpp tests/neighbours_tests.cpp
+  tests/size_table.cpp)
 set(_placement_check_test_deps scene_gen)
 if(TARGET engine::nav)
   list(APPEND _placement_check_tests tests/nav_access_tests.cpp)
@@ -23,6 +24,6 @@ engine_module_tests(NAME placement_check NO_DEVICE
   SOURCES ${_placement_check_tests}
   DEPS ${_placement_check_test_deps})
 
-# What a square scatter of 10,000 and of 100,000 boxes costs (placement_check.md, "Performance
-# notes").
+# What a check costs over a scatter and the shapes a sort along one axis was worst at, and its search
+# for neighbours against that sort (placement_check.md, "Performance notes").
 engine_module_bench(NAME placement_check SOURCES bench/placement_check_bench.cpp)

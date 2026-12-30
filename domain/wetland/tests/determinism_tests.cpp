@@ -32,23 +32,27 @@ TEST_CASE("wetland: version four section identities") {
   // 0x063d9c518bf172bc/0xa4a43d7bb01c0843, 0xa327762addb4e112/0x2ea7806da4db3a89,
   // 0x7ff98e2af1e1c7c0/0x7e24fcc7b06d6437, 0xa4d93dd2b636e620/0x368a1c23a5139e94,
   // 0x482754e31b7481db/0xb1ec81e9d389a0ca, 0x155aac8d67963f4b/0xb2624ff47c0d3d77.
+  // G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moved every container by its build
+  // key alone; at 16 the same builder gave the pins before it, in the rows' order:
+  // 0x58eaab06d2f8fe1a, 0x8d13c881cec9799d, 0x028012a51fc98ccb, 0x4ff143dd301a29e6,
+  // 0xe66e1a25d24fa3c4, 0xfa2d88c6ad4062ee, 0x1b2f132904ec78bb, 0x42ca7ad87b0f5826.
   const u64 pins[][4] = {
       {0xbb2fcc9539affb08ull, 0x7e2997cc51775284ull, 0x94b7237e535201d4ull,
-       0x58eaab06d2f8fe1aull},  // sedge
+       0x25a7257fe94bb88dull},  // sedge
       {0xbc29d8cf81f24c0full, 0x5868d36a64c48dc9ull, 0x9fd3d655c39d3dd3ull,
-       0x8d13c881cec9799dull},  // tussock
+       0x24cea2f9e9ae0728ull},  // tussock
       {0x8cdae721b68a23e1ull, 0x962c212790681572ull, 0x4799cde624d1a103ull,
-       0x028012a51fc98ccbull},  // rush
+       0x8ca45bc2f8ba5b14ull},  // rush
       {0x5d2eaf988d3c426cull, 0xfabd4931b7c3ccecull, 0x1181fb0c3e37bb74ull,
-       0x4ff143dd301a29e6ull},  // reed
+       0x90e2e4da956a2f5dull},  // reed
       {0x86a49f30af38b08bull, 0x90c4e550e20bdbf0ull, 0x1245e11c8ec206bcull,
-       0xe66e1a25d24fa3c4ull},  // cattail
+       0x9b880139e188c5d3ull},  // cattail
       {0xacad63824177dd20ull, 0xcb644ddd58dbb646ull, 0x72905cffc9f7fceeull,
-       0xfa2d88c6ad4062eeull},  // arrowhead
+       0xa383685832e76180ull},  // arrowhead
       {0x460d4f2f814b936bull, 0x341d750a135e82cfull, 0xc15736f1805d2878ull,
-       0x1b2f132904ec78bbull},  // water_lily
+       0x8868e6554107c506ull},  // water_lily
       {0xa48e217ddcb862c6ull, 0x7e912816f57b348eull, 0xc15736f1805d2878ull,
-       0x42ca7ad87b0f5826ull},  // pond_lily
+       0x2b9e64a72661c9e3ull},  // pond_lily
   };
   u32 index = 0;
   for (const auto& p : wetland::profiles()) {

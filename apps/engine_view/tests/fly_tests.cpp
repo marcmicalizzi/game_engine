@@ -470,6 +470,172 @@ TEST_CASE("fly camera: the synthetic session flies the committed trajectory, how
   }
 }
 
+namespace {
+
+// A game that ends its run on one tick, from the tick observer as the game runner's module does.
+struct EndsRun {
+  u64 at = 0;
+  bool ended = false;
+};
+void end_the_run(void* user, const view::FlySession& session, const input::InputState&) {
+  EndsRun& game = *static_cast<EndsRun*>(user);
+  if (session.tick().value == game.at) game.ended = true;
+}
+
+struct Flown {
+  u64 ticks = 0;
+  u64 hash = 0;
+  bool whole = true;  // every frame the session went on after ran all of its ticks
+};
+
+constexpr u64 k_injected_ticks = 1920;  // where the injected log ends, past every run's end below
+
+// The live loop (`run_view`, main.cpp): `frame` ticks a frame to the injected log's end, over after
+// the frame `run_leaves` came true in; recorded as `stamp_recording` does. **The first frame is one
+// tick**: 1680 is a multiple of every frame length below and of the replay's four, so frames cut
+// from tick 0 would end where the replay's do and an overshoot would show in no hash.
+Flown fly_live(EndsRun game, bool failed, bool panel, u64 frame, input::InputLog& recording) {
+  const input::RawEvent events[] = {key(10, k_key_w, true),
+                                    pointer(1678, input::MouseAxisCode::X, 40.0f),
+                                    key(1700, k_key_w, false)};
+  const input::ActionMap map = view::default_fly_map();
+  view::SessionHeader header = synthetic_header();
+  header.ticks = 0;
+  view::FlySession session;
+  session.set_tick_observer(&end_the_run, &game);
+  std::string error;
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+  const auto leaves = [&] { return view::run_leaves(game.ended, failed, panel); };
+  Flown out;
+  u32 cursor = 0;
+  // Bounded, so that a cut that runs no tick is a red case and not a hung one.
+  for (u64 f = 0; f < k_injected_ticks && session.tick().value < k_injected_ticks; ++f) {
+    const u64 due = session.tick().value + (f == 0 ? u64{1} : frame);
+    const u64 to = due < k_injected_ticks ? due : k_injected_ticks;
+    cursor = view::run_until(session, events, cursor, SimTick{to}, leaves);
+    if (leaves()) break;
+    if (session.tick().value != to) out.whole = false;
+  }
+  recording.set_map(map);
+  for (u32 e = 0; e < cursor; ++e)
+    recording.record(events[e]);
+  header.ticks = session.tick().value;
+  recording.set_session(view::session_to_json(header));
+  out.ticks = session.trajectory().ticks;
+  out.hash = session.trajectory().hash;
+  return out;
+}
+
+// **A copy of the offscreen replay loop's arithmetic** (`run_offscreen`, main.cpp) over the real
+// `FlySession::run`: four ticks a frame, never past the header's count, over after the frame the
+// game ended its run in. So it pins this file's idea of the replay and not `run_offscreen`, which
+// a change there leaves green; the case with a device (game_accumulation_view_tests.cpp) flies the
+// real loop.
+Flown fly_replay(EndsRun game, const input::InputLog& recording) {
+  const input::ActionMap map = view::default_fly_map();
+  view::SessionHeader header;
+  std::string error;
+  REQUIRE_MESSAGE(view::session_from_json(recording.session(), header, &error), error);
+  view::FlySession session;
+  session.set_tick_observer(&end_the_run, &game);
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+  u32 cursor = 0;
+  while (session.tick().value < header.ticks && !game.ended) {
+    const u64 due = session.tick().value + 4;
+    cursor =
+        session.run(recording.events(), cursor, SimTick{due < header.ticks ? due : header.ticks});
+  }
+  Flown out;
+  out.ticks = session.trajectory().ticks;
+  out.hash = session.trajectory().hash;
+  return out;
+}
+
+}  // namespace
+
+// **A run its game ends is as long in the replay as it was live** (W442; docs/subsystems/apps.md,
+// "The replay guarantee"): a live frame holds the ticks the wall clock gave it, so a session that
+// ran its frame out went past the tick that ended the run by an amount no replay repeats, and each
+// tick is a link of the trajectory's hash. The case that found it needs a card
+// (game_accumulation_view_tests.cpp); this one flies the same function with none.
+TEST_CASE("fly camera: a session whose game ends its run is as long live as replayed") {
+  const u64 frames[] = {1, 2, 3, 7, 60};
+  const u64 ends[] = {1677, 1678, 1679, 1680};
+  SUBCASE("a session that does not stay on the panel stops at the tick that asked") {
+    for (const u64 frame : frames) {
+      for (const u64 end : ends) {
+        CAPTURE(frame);
+        CAPTURE(end);
+        input::InputLog recording;
+        const Flown live = fly_live(EndsRun{end}, false, false, frame, recording);
+        const Flown replay = fly_replay(EndsRun{end}, recording);
+        CHECK(live.whole);
+        CHECK(live.ticks == end);
+        CHECK(replay.ticks == end);
+        CHECK(replay.hash == live.hash);
+      }
+    }
+  }
+  SUBCASE("a run that failed stops there even where the panel was asked for") {
+    for (const u64 frame : frames) {
+      CAPTURE(frame);
+      input::InputLog recording;
+      const Flown live = fly_live(EndsRun{1678}, true, true, frame, recording);
+      const Flown replay = fly_replay(EndsRun{1678}, recording);
+      CHECK(live.ticks == 1678);
+      CHECK(replay.ticks == 1678);
+      CHECK(replay.hash == live.hash);
+    }
+  }
+  // **Somebody at the window, on the panel** (`--on-end panel`): the session ticks on and its
+  // recording holds those ticks, and its replay, which has no panel, stops after the frame the run
+  // ended in. So the two are not the same flight today. This pins that as it is and does not say it
+  // is right: roadmap W443 decides it, and changes this sub-case.
+  SUBCASE("a session that stays on the panel records the panel's ticks") {
+    for (const u64 frame : frames) {
+      CAPTURE(frame);
+      input::InputLog recording;
+      const Flown live = fly_live(EndsRun{1678}, false, true, frame, recording);
+      const Flown replay = fly_replay(EndsRun{1678}, recording);
+      CHECK(live.whole);
+      CHECK(live.ticks == k_injected_ticks);
+      CHECK(replay.ticks == 1680);
+      CHECK(replay.hash != live.hash);
+    }
+  }
+  SUBCASE("a session already over runs no tick") {
+    view::FlySession session;
+    std::string error;
+    const input::ActionMap map = view::default_fly_map();
+    REQUIRE_MESSAGE(session.start(map, synthetic_header(), &error), error);
+    CHECK(view::run_until(session, {}, 0, SimTick{60}, [] { return true; }) == 0);
+    CHECK(session.tick().value == 0);
+  }
+  // **A game may be over before its first tick** (a load that fails ends the run): the recording is
+  // a header with no events and `ticks` 0, written and read back here as the program does both.
+  SUBCASE("a game over before its first tick records none, and its replay runs none") {
+    const EndsRun over{0, true};
+    input::InputLog recording;
+    const Flown live = fly_live(over, false, false, 4, recording);
+    CHECK(live.ticks == 0);
+    const test::TempDir tmp("engine_view_no_ticks");
+    const std::string path = tmp.file("no-ticks.jsonl");
+    REQUIRE(recording.save(path) == io::Status::Ok);
+    input::InputLog loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loaded.load(path, &error) == io::Status::Ok, error);
+    CHECK(loaded.events().empty());
+    const input::ActionMap map = view::default_fly_map();
+    const input::InputState probe(map);
+    REQUIRE_MESSAGE(loaded.check_map(probe, &error), error);
+    // By a game that is not over, so the recording's count alone is what stops it: the program's
+    // loop too asks whether the game is over only after a frame.
+    const Flown replay = fly_replay(EndsRun{}, loaded);
+    CHECK(replay.ticks == 0);
+    CHECK(replay.hash == live.hash);
+  }
+}
+
 // **A session recorded before positions were f64** (fly_camera.h, `k_fly_version`): the committed
 // synthetic session as version 1 wrote it, float32 positions and all, kept beside the current one
 // with the trajectory version 1 flew. It is read — its numbers are the same JSON numbers — and

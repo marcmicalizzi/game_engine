@@ -2,7 +2,8 @@
 // ground sample"): a scene's drawn ground asked at points, through the reader's ground plan — a
 // hole on the renderer's own ground, in every configuration; and where the tile-set capability is,
 // a pad raised a metre on a flat heightfield, whose edge a tree's rim hangs over: the disc's drop,
-// its plane and the seat a skirt needs there, the same ground uncut, and the usage refusals.
+// its plane and the seat a skirt needs there, the same ground uncut, and the usage refusals. And
+// the tool's `--tunable` (F65), here because this answer is one a tunable changes with no device.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <foundation/io/vfs.h>
@@ -28,7 +29,7 @@ struct Output {
   std::string text;
 };
 
-Output run(std::vector<std::string> args) {
+Output run(std::vector<std::string> args, bool merge_stderr = false) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
   std::vector<std::string_view> argv;
   argv.push_back(exe);
@@ -37,7 +38,8 @@ Output run(std::vector<std::string> args) {
   platform::Process p;
   std::string error;
   Output out;
-  if (!p.spawn(std::span<const std::string_view>(argv.data(), argv.size()), &error)) {
+  if (!p.spawn(std::span<const std::string_view>(argv.data(), argv.size()), &error,
+               merge_stderr)) {
     FAIL("cannot spawn engine-content: " << error);
     return out;
   }
@@ -115,6 +117,75 @@ TEST_CASE("engine-content ground sample: a hole on the renderer's own ground, an
   CHECK(run({"ground", "probe", scene}).exit_code == 2);
   CHECK(run({"ground", "sample", scene, "--point", "1,2,x"}).exit_code == 2);
   CHECK(run({"ground", "sample", tmp.file("missing.json"), "--point", "0,0"}).exit_code == 1);
+}
+
+TEST_CASE("engine-content: --tunable is set before the command reads its scene") {
+  // `renderer.placement.exclusion` is read as the scene's ground is planned, a few lines before
+  // the plan's pool takes `renderer.load.workers`, and its answer is printed: false leaves the
+  // authored hole out of what covers a point. A pool's count is printed by no command.
+  const test::TempDir tmp("content_tunable_reaches");
+  REQUIRE(tmp.ok());
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(write(scene, R"({"format":"engine.scene.v1","name":"hole",
+    "terrain":{"size":33,"extent":16,"dune_height":0.5,
+               "holes":[{"name":"pit","center":[2,0,0],"radius_m":1.5}]}})"));
+  const Output without = run({"ground", "sample", scene, "--point", "2,0"});
+  REQUIRE_MESSAGE(without.exit_code == 0, without.text);
+  const std::vector<JsonValue> covered = lines(without.text);
+  REQUIRE(covered.size() == 2);
+  REQUIRE(flag(covered[1], "hole"));
+  const auto hole_with = [&](std::vector<std::string> args) {
+    const Output out = run(std::move(args));
+    REQUIRE_MESSAGE(out.exit_code == 0, out.text);
+    const std::vector<JsonValue> got = lines(out.text);
+    REQUIRE(got.size() == 2);
+    REQUIRE(got[1].find("hole") != nullptr);
+    return flag(got[1], "hole");
+  };
+  const std::string off = "renderer.placement.exclusion=false";
+  const std::string on = "renderer.placement.exclusion=true";
+  // After the command's own arguments, before the command, and between them.
+  CHECK_FALSE(hole_with({"ground", "sample", scene, "--point", "2,0", "--tunable", off}));
+  CHECK_FALSE(hole_with({"--tunable", off, "ground", "sample", scene, "--point", "2,0"}));
+  CHECK_FALSE(hole_with({"ground", "--tunable", off, "sample", scene, "--point", "2,0"}));
+  // Repeated, the later value wins.
+  CHECK(hole_with(
+      {"ground", "sample", scene, "--tunable", off, "--point", "2,0", "--tunable", on}));
+  // The load's cap changes no byte of the answer.
+  const Output capped =
+      run({"ground", "sample", scene, "--point", "2,0", "--tunable", "renderer.load.workers=1"});
+  CHECK(capped.exit_code == 0);
+  CHECK(capped.text == without.text);
+}
+
+TEST_CASE("engine-content: --tunable is refused by name on any command") {
+  const test::TempDir tmp("content_tunable_refused");
+  REQUIRE(tmp.ok());
+  const std::string absent = tmp.file("absent.clusters");
+  // `info` reads no tunable: a good one is taken in silence and the command answers as it did.
+  const Output without = run({"info", absent}, true);
+  REQUIRE(without.exit_code == 1);
+  const Output taken = run({"info", absent, "--tunable", "renderer.load.workers=1"}, true);
+  CHECK(taken.exit_code == 1);
+  CHECK(taken.text == without.text);
+  const Output unknown = run({"info", absent, "--tunable", "renderer.load.nothing=1"}, true);
+  CHECK(unknown.exit_code == 2);
+  CHECK_MESSAGE(
+      unknown.text.find("engine-content: --tunable: unknown tunable 'renderer.load.nothing'") !=
+          std::string::npos,
+      unknown.text);
+  const Output outside = run({"facts", absent, "--tunable", "renderer.load.workers=-1"}, true);
+  CHECK(outside.exit_code == 2);
+  CHECK_MESSAGE(outside.text.find("engine-content: --tunable: renderer.load.workers") !=
+                    std::string::npos,
+                outside.text);
+  const Output missing = run({"info", absent, "--tunable"}, true);
+  CHECK(missing.exit_code == 2);
+  CHECK_MESSAGE(missing.text.find("engine-content: --tunable needs a value") != std::string::npos,
+                missing.text);
+  // `--version` starts no command and answers before a list is applied, so a bad name in one is
+  // not refused; a flag with no value is, since the line is read whole first.
+  CHECK(run({"--version", "--tunable", "renderer.load.nothing=1"}).exit_code == 0);
 }
 
 #if ENGINE_CONTENT_TILESET

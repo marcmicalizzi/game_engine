@@ -91,3 +91,7 @@ how whole each line is drawn (roadmap W129, W130).
 [`turned-boxes/`](turned-boxes/README.md) is an L-shaped building collided as its two wings and a
 block turned 16 degrees off its mesh's axes whose declared box turns with it, by a yaw and by a
 rotation: the collision boxes a city's buildings declare (roadmap W220).
+
+[`streamed-bridges/`](streamed-bridges/README.md) is twelve small footbridges in a row, each a mesh
+its streamed tile hands over, beside a post of the scene's own mesh: the smallest committed scene
+whose tiles hand meshes, with a camera path along the row (roadmap T497).

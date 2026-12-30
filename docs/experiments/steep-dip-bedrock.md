@@ -24,10 +24,11 @@ a **hogback**; where streams cross a hogback at intervals the resistant bed's di
 | Landform | Dip | Source | How far read |
 |---|---|---|---|
 | cuesta | under 20 degrees ("escarpment slopes much steeper than the dip slopes") | MIT courseware, PGT 7.4.1 "Hogback" | opened |
-| homoclinal ridge | 10 to 30 degrees | Wikipedia "Homoclinal ridge", citing Simonett 1968, Huggett 2011, Thornbury 1954 | opened (a lead; the textbooks not opened) |
+| cuesta; hogback | under 10 degrees; over about 25 | Hawley and Parsons 1980, *Glossary of Selected Geomorphic and Geologic Terms*, USDA Soil Conservation Service, entries "cuesta" and "hogback" | opened 2026-12-23 (the scan's text; no notice found in it). It names no class between the two: "homoclinal" there is any strata dipping one way at one angle |
+| homoclinal ridge | 10 to 30 degrees | Wikipedia "Homoclinal ridge", citing Simonett 1968, Huggett 2011, Thornbury 1954 | opened (a lead; no open copy of the textbooks was found, 2026-12-23, so the range pins nothing) |
 | hogback | over 20 degrees; "the dip slope is approximately equal to the escarpment slope" | MIT PGT 7.4.1 | opened |
-| hogback | over 30 to 40 degrees, "steep slopes of nearly equal inclination on both flanks" | Wikipedia "Hogback", citing Huggett 2011, Cotton 1952, Fairbridge 1968 | opened (a lead) |
-| flatiron | caprock about 2 m thick, rarely 5 m; on a dip slope cut by regularly spaced streams | Wikipedia "Flatiron", citing Schmidt 1989, Ollier 1985 | opened (a lead; Schmidt not opened) |
+| hogback | over 30 to 40 degrees, both flanks steep and about equally so | Wikipedia "Hogback", citing Huggett 2011, Cotton 1952, Fairbridge 1968 | opened (a lead; no open copy of the textbooks was found, 2026-12-23, so the range pins nothing). **Differs from** the glossary's 25 above |
+| flatiron | caprock about 2 m thick, rarely 5 m; on a dip slope cut by regularly spaced streams | Wikipedia "Flatiron", citing Schmidt 1989 (doi 10.1002/esp.3290140202), Ollier 1985 | opened (a lead; Schmidt not opened: the publisher's host refused it on 2026-12-23, so the thickness pins nothing) |
 | Boulder's Flatirons | 50 to 60 degrees east | secondary pages | snippet |
 
 The thresholds disagree by 20 degrees between sources, and one says outright that they are
@@ -92,7 +93,9 @@ with their strike within about 10 to 30 degrees of the face's. Checked against Z
 `63 - (90 - 78)`. **For a ledge's riser, whose face is near vertical, and a friction angle of 30
 degrees, beds dipping more than 30 degrees into it topple.** What toppling makes: the beds lean
 out over their feet, bent or rotated about their bases (flexural and block toppling, Goodman and
-Bray's two primary classes; snippet), with tension cracks behind and blocks at the foot.
+Bray's two primary classes; snippet), with tension cracks behind and blocks at the foot. *2026-12-24*:
+no copy of Goodman and Bray was found at a host of its own, so **the condition rests on the *Dips*
+documentation and Zheng et al.**
 
 **A block on its base topples when it is narrower than the tangent of its base's dip is tall.**
 Hoek and Bray's chart, as Wyllie and Mah give it (the Itasca *3DEC* example "Sliding and Toppling
@@ -110,7 +113,7 @@ model a second joint set's wedges; see "What is not done".
 Where the strike runs up a slope, the resistant members stand as **ribs** along it and the weak
 members between them are cut into **strike valleys and gullies**: the main streams follow the weak
 beds and short tributaries drain the ribs at about right angles, a trellis (the UNT review,
-opened; Wikipedia "Flatiron", a lead). *Not reached in an opened source*: on near-vertical beds a
+opened). *Not reached in an opened source*: on near-vertical beds a
 rib narrows to the resistant member's outcrop width, `thickness / sin(dip)` across the strike, and
 its crest is serrated where cross-joints and gullies cut it. That is geometry and the engine takes
 it as such.
@@ -119,8 +122,8 @@ it as such.
 
 | Rule | Numbers | Source | How far read |
 |---|---|---|---|
-| spacing proportional to the bed's thickness | thickness over spacing about 1.3 (spacing 0.77 of the thickness) in the Monterey Formation; log-normal about the median | Narr and Suppe 1991, *J. Struct. Geol.* 13 | snippet (the abstract via an aggregator) |
-| saturation | spacing to thickness 0.8 to 1.2, critical about 1.0 | Bai and Pollard 2000, *J. Struct. Geol.* 22 | abstract |
+| spacing proportional to the bed's thickness | thickness over spacing about 1.3 (spacing 0.77 of the thickness) in the Monterey Formation; log-normal about the median | Narr and Suppe 1991, *J. Struct. Geol.* 13 | snippet (the abstract via an aggregator); the paper refused on 2026-12-24. The authors' 1990 AAPG abstract, read that day, has **about 1.25** on outcrops of four rock types |
+| saturation | spacing to thickness 0.8 to 1.2, critical about 1.0 | Bai and Pollard 2000, *J. Struct. Geol.* 22 | abstract; restated without the range in Tang et al. 2008, read 2026-12-24 |
 | proportional; Gamma-distributed | no ratio | Huang and Angelier 1989, *Geol. Mag.* 126 | abstract |
 | the field's spread | under 0.1 to over 10; past about 1.2 unsaturated | Tang et al. 2008 and others | snippet |
 

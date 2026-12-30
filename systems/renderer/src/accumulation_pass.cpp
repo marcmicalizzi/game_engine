@@ -1,17 +1,19 @@
+#include <accumulation_need.h>
 #include <accumulation_pass.h>
 #include <cstring>
 #include <motion_pass.h>
+#include <noted_buffer.h>
 #include <renderer_log.h>
 #include <shaders/accumulate.spv.h>
+#include <utility>
 
 namespace engine::renderer {
 
 namespace {
 
 constexpr u32 k_workgroup = 8;  // accumulate.slang's
-// The census's words (accumulate.slang): a header of eight, then 64 buckets of four counters.
-constexpr u32 k_census_buckets = 64;
-constexpr u32 k_census_words = 8 + 4 * k_census_buckets;
+constexpr u32 k_census_buckets = k_accumulate_census_buckets;
+constexpr u32 k_census_words = k_accumulate_census_words;
 
 // accumulate.slang's `AccumulatePush`: the view's block and the dispatch's first row of pixels.
 struct Push {
@@ -23,6 +25,23 @@ static_assert(sizeof(Push) == 16, "accumulate.slang's AccumulatePush");
 
 }  // namespace
 
+void AccumulationPass::embed(gfx::ShaderLibrary& shaders) {
+  shaders.add_embedded("accumulate", shaders::k_accumulate_spirv, shaders::k_accumulate_spirv_size);
+}
+
+bool AccumulationPass::make_pipeline(const gfx::Device& device, const GpuScene& scene,
+                                     const gfx::Shader& shader, gfx::ComputePipeline& out,
+                                     std::string* error) {
+  const gfx::DescriptorSetLayoutHandle set_layout = scene.bindless().layout();
+  const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
+  return gfx::create_compute_pipeline(device, shader.module, "accumulate_main", sets, sizeof(Push),
+                                      out, error);
+}
+
+void AccumulationPass::take_pipeline(gfx::ComputePipeline& made) noexcept {
+  std::swap(pipeline_, made);
+}
+
 bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
                               gfx::ShaderLibrary& shaders, u32 width, u32 height,
                               u32 frames_in_flight, const Options& options, std::string* error) {
@@ -32,20 +51,18 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   options_ = options;
   width_ = width;
   height_ = height;
-  shaders.add_embedded("accumulate", shaders::k_accumulate_spirv, shaders::k_accumulate_spirv_size);
-  const gfx::Shader* shader = shaders.get("accumulate", error);
-  if (shader == nullptr) return false;
-  const gfx::DescriptorSetLayoutHandle set_layout = scene.bindless().layout();
-  const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
-  if (!gfx::create_compute_pipeline(device, shader->module, "accumulate_main", sets, sizeof(Push),
-                                    pipeline_, error)) {
-    return false;
+  if (!pipeline_.pipeline.valid()) {
+    embed(shaders);
+    const gfx::Shader* shader = shaders.get("accumulate", error);
+    if (shader == nullptr || !make_pipeline(device, scene, *shader, pipeline_, error)) return false;
   }
+  AccumulationExtent extent;  // of the parts that are not the screen's
+  extent.frames_in_flight = frames_in_flight;
   params_.resize(frames_in_flight);
   for (gfx::BufferResource& block : params_) {
-    if (!gfx::create_buffer(device, sizeof(AccumulateParams) * k_max_views,
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
-                            block, error)) {
+    if (!make_noted_buffer(device, accumulation_memory(AccumulationPart::Blocks, extent),
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                           block, refusal_, error)) {
       return false;
     }
   }
@@ -53,9 +70,9 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   // CPU before the slot's frame counts.
   census_.resize(frames_in_flight);
   for (gfx::BufferResource& block : census_) {
-    if (!gfx::create_buffer(device, k_census_words * sizeof(u32),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
-                            block, error)) {
+    if (!make_noted_buffer(device, accumulation_memory(AccumulationPart::Census, extent),
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                           block, refusal_, error)) {
       return false;
     }
     std::memset(block.mapped, 0, k_census_words * sizeof(u32));
@@ -65,13 +82,21 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
 
 bool AccumulationPass::create_images(std::string* error) {
   gfx::BindlessSet& bindless = scene_->bindless();
+  refusal_ = MemoryRefusal{};
+  AccumulationExtent extent;
+  extent.width = width_;
+  extent.height = height_;
+  extent.light_samples = keeps_samples(options_.light_follow, options_.mean);
+  extent.light_moments = keeps_moments(options_.light_moments, options_.mean);
+  const AccumulationMemory image = accumulation_memory(AccumulationPart::Image, extent);
   for (u32 i = 0; i < 2; ++i) {
-    if (!gfx::create_image_2d(*device_, width_, height_, k_frame_pass_format,
+    if (!gfx::create_image_2d(*device_, image.width, image.height, image.format,
                               gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled, images_[i],
-                              error) ||
-        !gfx::create_image_view(*device_, images_[i], image_views_[i], error)) {
+                              error)) {
+      refusal_ = MemoryRefusal{image.name, image.bytes};
       return false;
     }
+    if (!gfx::create_image_view(*device_, images_[i], image_views_[i], error)) return false;
     storage_slots_[i] = bindless.add_storage_image(image_views_[i]);
     sampled_slots_[i] =
         bindless.add_sampled_image(image_views_[i], gfx::ImageLayout::ShaderReadOnly);
@@ -86,21 +111,25 @@ bool AccumulationPass::create_images(std::string* error) {
   light_written_ = false;
   // R272: the light's witness keeps each frame's samples as shown, one f32 a pixel, only when
   // asked.
-  if (options_.light_follow != k_accumulate_light_off && !options_.mean) {
+  if (const AccumulationMemory samples =
+          accumulation_memory(AccumulationPart::LightSamples, extent);
+      samples.count != 0) {
     for (gfx::BufferResource& block : light_) {
-      if (!gfx::create_buffer(*device_, u64{width_} * height_ * sizeof(f32),
-                              gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
-                              false, block, error)) {
+      if (!make_noted_buffer(*device_, samples,
+                             gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                             false, block, refusal_, error)) {
         return false;
       }
     }
   }
   // R317: the second witness keeps each pixel's samples' moments, a uint2 a pixel, only when asked.
   moments_written_ = false;
-  if (options_.light_moments > 0.0f && !options_.mean) {
-    if (!gfx::create_buffer(*device_, u64{width_} * height_ * 2 * sizeof(u32),
-                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
-                            false, moments_, error)) {
+  if (const AccumulationMemory moments =
+          accumulation_memory(AccumulationPart::LightMoments, extent);
+      moments.count != 0) {
+    if (!make_noted_buffer(*device_, moments,
+                           gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, false,
+                           moments_, refusal_, error)) {
       return false;
     }
   }

@@ -35,8 +35,8 @@ using namespace engine;
 using namespace engine::renderer;
 using namespace engine::reflect_bank;
 
-#if ENGINE_WATER_TESTS_DUNES
-
+// The glTF writers, outside the guard below: the cases after it use them in every configuration
+// (T472; water.md, "The water without the capabilities its tests link").
 namespace {
 
 std::string base64(const std::vector<u8>& bytes) {
@@ -117,6 +117,12 @@ std::string box_gltf() {
   return text;
 }
 
+}  // namespace
+
+#if ENGINE_WATER_TESTS_DUNES
+
+namespace {
+
 // A wide basin of the renderer's ground (no dunes: a bowl 6 m deep, 30 m in radius, in a plain), a
 // body that fills it from its middle at 2 m below the plain, and the box standing on the ground at
 // (14, 14), past the waterline on the far side. The shore's wet band `wet_m` wide (the schema's
@@ -142,6 +148,7 @@ std::string pool_scene(f32 wet_m) {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
+  // engine-lint: allow-test-device-profile the traced reflection is its cases' subject
   if (!probe.create(gfx::DeviceOptions{}, &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
@@ -262,6 +269,7 @@ TEST_CASE("water reflect: the far shore's box is in the water, and nothing else 
   Restore restore;
   gfx::Device device;
   std::string error;
+  // engine-lint: allow-test-device-profile the traced reflection is the case's subject
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
   // From the south-west shore, 1.5 m over the water, across the pool at the box.
   const WorldPos eye{-6.0, -0.5, -6.0};
@@ -339,6 +347,7 @@ TEST_CASE("water reflect: the mirrored caster volume puts what is above the fram
   Restore restore;
   gfx::Device device;
   std::string error;
+  // engine-lint: allow-test-device-profile the traced reflection is the case's subject
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
   // Half a metre over the water in the pool's middle, looking down 40 degrees towards the box: at a
   // 60-degree field of view the frame's top edge is 10 degrees under the horizon, so the box (its
@@ -380,7 +389,7 @@ TEST_CASE("water reflect: the mirrored caster volume puts what is above the fram
   CHECK(mirrored[0].stats.shadow_casters > cut[0].stats.shadow_casters);
 }
 
-#endif
+#endif  // ENGINE_WATER_TESTS_DUNES
 
 // ---- A bounce off the ground takes the ground's material too (R69 stage 5) ---------------------
 // The bank whose sand the water reflects as sand (reflect_bank.h, reflect_bank_tests.cpp), with a
@@ -450,6 +459,7 @@ TEST_CASE(
     if (data.instances[i].mesh == 0) box_instance = i;
   REQUIRE(box_instance != ~0u);
   gfx::Device device;
+  // engine-lint: allow-test-device-profile the traced reflection is the case's subject
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
   // From the pool's side of the box, a little west: its south and west faces, and the sand the
   // sun lights in front of them.

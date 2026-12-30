@@ -33,7 +33,10 @@ namespace {
 //    (ADR-0035). The same mesh can chart to different UVs than at 1.
 // 3: the rebake's tangent frame turns its bitangent over to -dP/dv, the renderer's (G2), so a
 //    converted normal map is different bytes wherever the new UVs turn against the old.
-constexpr u64 k_repack_version = 3;
+// 4: the rebake's sRGB tables are the texture module's, made with no C library call, where they
+//    were `std::pow`'s (roadmap G7). No entry moved against glibc 2.39's; a library whose `pow`
+//    rounded an entry the other way baked other bytes at 3, and its entries are not to be read.
+constexpr u64 k_repack_version = 4;
 
 // xatlas cuts charts with absolute epsilons (a face under FLT_EPSILON of area is refused, two
 // positions within 1e-4 are one in places), which makes its behaviour a function of the units a

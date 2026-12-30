@@ -593,7 +593,10 @@ struct LampRig {
   }
 };
 
-void lamp_on_the_floor(ShadowMode shadows, const char* name) {
+// With `casts` false (R464; renderer.md, "A lamp that casts no shadow") the lamp's rays are never
+// asked: the slab's shadow is the model with nothing removed, and the globe's radius, which only
+// stops a ray, moves no byte.
+void lamp_on_the_floor(ShadowMode shadows, const char* name, bool casts = true) {
   gfx::Device device;
   std::string error;
   if (!device.create(renderer_test::device_options(), &error) ||
@@ -615,6 +618,7 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
   lamp.color = Vec3{1.25f, 0.95f, 0.7f};
   lamp.color = lamp.color * (1.0f / luminance(lamp.color));
   lamp.radius_m = k_globe_radius;  // the cube round it is its globe
+  lamp.shadow = casts;
   const Vec3 eye{1.5f, 7.0f, 3.0f};
   const Vec3 target{1.5f, 0.0f, 0.0f};
   const f32 fov_y = 60.0f * k_pi / 180.0f;
@@ -632,6 +636,7 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
     MESSAGE("skipped: " << std::string(name) << " is not available here");
     return;
   }
+  CHECK(lit.renderer.unshadowed_lamps() == !casts);
   LampRig dark;
   REQUIRE_MESSAGE(dark.build(device, room, shadows, nullptr), dark.error);
   // An unlit lamp is no light at all: the same bytes as none.
@@ -661,7 +666,20 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
   REQUIRE_MESSAGE(enclosed.build(device, room, shadows, &bare), enclosed.error);
   CapturedFrame g;
   REQUIRE_MESSAGE(enclosed.renderer.capture(frame, channels, g, &enclosed.error), enclosed.error);
-  if (traced) {
+  if (!casts) {
+    CHECK(g.light == a.light);
+    if (!traced) {
+      // The maps shadow no point lamp, so there the word is nothing: the bytes of the lamp that
+      // casts. (A spot's map, R461, is lamp_shadow_map_tests.cpp's.)
+      FireDesc usual = lamp;
+      usual.shadow = true;
+      LampRig cast;
+      REQUIRE_MESSAGE(cast.build(device, room, shadows, &usual), cast.error);
+      CapturedFrame h;
+      REQUIRE_MESSAGE(cast.renderer.capture(frame, channels, h, &cast.error), cast.error);
+      CHECK(h.light == a.light);
+    }
+  } else if (traced) {
     // Dark but for what R115's faint-light rule adds untested (renderer.md, "A light too faint to
     // test"): at most 2^-12 of a pixel's other light, which a half's rounding may double.
     f64 most = 0.0;
@@ -736,7 +754,7 @@ void lamp_on_the_floor(ShadowMode shadows, const char* name) {
           brdf_ref::dvec3(lamp.color) *
           (static_cast<f64>(lamp.intensity) * brdf_ref::distance_attenuation(d2, reach));
       brdf_ref::Dvec3 expected = brdf_ref::direct(surface, brdf_ref::normalize(to_light), radiance);
-      if (traced && in_shadow) expected = brdf_ref::Dvec3{};
+      if (traced && in_shadow && casts) expected = brdf_ref::Dvec3{};
       const u32 i = (py * k_width + px) * 3;
       for (u32 ch = 0; ch < 3; ++ch) {
         const f64 got = static_cast<f64>(a.light[i + ch]) - static_cast<f64>(b.light[i + ch]);
@@ -1179,6 +1197,76 @@ void shadow_ray_cap(ShadowMode shadows, const char* name) {
   CHECK(classed.renderer.stats().light_cap_pixels == three_capped);
 }
 
+// **A lamp that casts no shadow takes none of the cap's rays** (R464; renderer.md, "A lamp that
+// casts no shadow"): two lamps that both reach the whole floor, drawn at one ray a pixel and at
+// every ray. Where both cast, the cap cuts one of them and pixels stop at it with the share unmet.
+// Where the stronger casts none, the weaker is the only candidate, so nothing is cut and one ray
+// draws every ray's bytes.
+void unshadowed_takes_no_ray() {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) ||
+      !device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: no device with 64-bit buffer atomics: " << error);
+    return;
+  }
+  const test::TempDir dir("renderer_unshadowed_cap");
+  std::string room;
+  REQUIRE(write_room(dir, room));
+  Vector<FireDesc> lamps;
+  for (u32 k = 0; k < 2; ++k) {
+    FireDesc lamp;
+    lamp.lamp = true;
+    lamp.name = "lamp";
+    lamp.position = WorldPos{k == 0 ? 3.0 : 1.3, 1.2, k == 0 ? 0.0 : 1.6};  // beside the slab
+    lamp.intensity = k == 0 ? 4.0f : 2.0f;
+    lamp.reach_m = 20.0f;
+    lamps.push_back(lamp);
+  }
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.light_rays=8"); }
+  } restore;
+  FrameDesc frame;
+  frame.camera.position = WorldPos{1.5, 7.0, 3.0};
+  frame.camera.target = WorldPos{1.5, 0.0, 0.0};
+  frame.camera.fov_y = 60.0f * k_pi / 180.0f;
+  frame.camera.znear = 0.05f;
+  CaptureChannels channels;
+  channels.color = false;
+  channels.light = true;
+  for (const bool casts : {true, false}) {
+    CAPTURE(casts);
+    lamps[0].shadow = casts;
+    // Made at one ray, so the capped walk is compiled in either way.
+    REQUIRE(tunables::apply_overrides("renderer.shadow.light_rays=1"));
+    CHECK(shadow_light_cap_compiled(0, lamps.size(), false));
+    LampRig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, nullptr,
+                   std::span<const FireDesc>(lamps.data(), lamps.size()))) {
+      REQUIRE_MESSAGE(rig.error == "unavailable", rig.error);
+      MESSAGE("skipped: traced shadows are not available here");
+      return;
+    }
+    CapturedFrame every, one;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.light_rays=0"));
+    // Twice: a renderer's first frame sizes its structures from nothing.
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, every, &rig.error), rig.error);
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, every, &rig.error), rig.error);
+    REQUIRE(tunables::apply_overrides("renderer.shadow.light_rays=1"));
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, one, &rig.error), rig.error);
+    const u32 capped = rig.renderer.stats().light_cap_pixels;
+    MESSAGE((casts ? "both cast: " : "the stronger casts none: ")
+            << capped << " pixels stopped at one ray");
+    REQUIRE(one.light.size() == size_t{k_width} * k_height * 3);
+    if (casts) {
+      CHECK(capped > 0);
+    } else {
+      CHECK(capped == 0);
+      CHECK(one.light == every.light);
+    }
+  }
+}
+
 // **A spot lamp** (R239; renderer.md, "A lamp that throws its light one way"): the globe of the
 // floor's case pointed straight down with a cone of 20 and 35 degrees. Inside the outer cone the
 // lamp's light (the frame with it less the frame without) is `brdf_reference.h`'s `direct` times
@@ -1415,6 +1503,21 @@ TEST_CASE("lamp: a lamp-lit floor is the model's, shadowed by a slab under trace
 
 TEST_CASE("lamp: a lamp-lit floor is the model's, unshadowed under the cascaded maps") {
   lamp_on_the_floor(ShadowMode::Cascaded, "--shadows csm");
+}
+
+// R464 (renderer.md, "A lamp that casts no shadow"). The traced case fails with `light_casts` left
+// out of the resolve's walk (the slab's shadow comes back), the last with it left out of the cap's
+// ranking; under the maps no ray goes toward a lamp, and that case holds the word to move nothing.
+TEST_CASE("lamp: one that casts no shadow is the model with nothing removed, traced") {
+  lamp_on_the_floor(ShadowMode::RayTraced, "--shadows rt, casting none", false);
+}
+
+TEST_CASE("lamp: one that casts no shadow is the lamp that casts, under the cascaded maps") {
+  lamp_on_the_floor(ShadowMode::Cascaded, "--shadows csm, casting none", false);
+}
+
+TEST_CASE("lamp: one that casts no shadow takes none of a pixel's shadow rays") {
+  unshadowed_takes_no_ray();
 }
 
 TEST_CASE("lamp: lights culled by reach draw the bytes of every light, under traced shadows") {

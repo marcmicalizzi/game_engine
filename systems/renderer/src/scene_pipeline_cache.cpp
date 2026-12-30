@@ -87,6 +87,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.tint = variant.tint;                                     // R261
   facts.whitecaps = variant.water && water_whitecaps_tunable();  // W133
   facts.live_fit = live_levels_fitted(desc, variant);            // W241
+  facts.unshadowed_lamps = variant.unshadowed;                   // R464
   return facts;
 }
 

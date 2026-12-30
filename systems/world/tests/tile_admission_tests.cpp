@@ -363,6 +363,79 @@ TEST_CASE(
   walking_thread().store(std::thread::id{});
 }
 
+// T530 (world.md, "Builds off the frame's thread"). The pool's one efficiency worker is held by a
+// job that ends when the test says, which is what a loaded machine does to a worker below normal
+// priority: an update takes only what is done, so any number of them build nothing meanwhile.
+TEST_CASE("tile admission: a budgeted update waits a bounded time for the job before it") {
+  struct Held {
+    std::atomic<bool> go{false};
+    static void run(void* p) {
+      while (!static_cast<Held*>(p)->go.load())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  } held;
+  jobs::Counter held_done;
+  const renderer::SceneData scene = field_scene(24);
+  jobs::JobSystem pool(jobs::JobSystemConfig{
+      .performance_workers = 1, .efficiency_workers = 1, .pin_threads = false});
+  PlacementTilesConfig config;
+  config.ring_count = 3;
+  PlacementTiles placements;
+  std::string error;
+  REQUIRE_MESSAGE(placements.create(scene, config, &error), error);
+  placements.set_build_jobs(&pool);
+  World world(field_rings());
+  add_scene_consumers(world, nullptr, &placements);
+  // Last, so a REQUIRE that throws lets the worker go before the consumer and the pool wait on it.
+  struct LetGo {
+    Held& held;
+    ~LetGo() { held.go.store(true); }
+  } let_go{held};
+
+  u64 tick = 0;
+  placements.begin_update(0);
+  world.update(at(0.5, 0.5), tick++, true);
+  (void)placements.end_update();
+  REQUIRE(placements.stats().pending == 0u);
+  CHECK(placements.settle_within(0));  // no job yet, so nothing to wait for
+
+  held_done.add(1);
+  pool.schedule(jobs::Pool::Efficiency, jobs::Job{&Held::run, &held, &held_done});
+  // The viewer's order: the wait, when there is one, stands before the update's events.
+  f64 x = 0.5;
+  const auto fly = [&](u32 updates, u32 wait_ms, u32* most) {
+    const u64 before = placements.stats().tiles_built;
+    for (u32 u = 0; u < updates; ++u) {
+      const u64 then = placements.stats().tiles_built;
+      placements.begin_update(1);
+      if (wait_ms != 0) CHECK(placements.settle_within(wait_ms));
+      world.update(at(x += 0.25, 0.5), tick++);
+      (void)placements.end_update();
+      *most = std::max(*most, static_cast<u32>(placements.stats().tiles_built - then));
+    }
+    return placements.stats().tiles_built - before;
+  };
+  u32 most = 0;
+  CHECK(fly(60, 0, &most) == 0u);  // sixty updates, none of them a build
+  CHECK(placements.stats().pending > 0u);
+  CHECK(placements.stats().jobs == 1u);
+  CHECK_FALSE(placements.settle_within(1));    // the worker is held yet: it gives up, and says so
+  CHECK(placements.stats().tiles_built > 0u);  // the first fill's, and no more
+  CHECK(placements.stats().discarded == 0u);
+
+  held.go.store(true);
+  pool.wait(held_done);
+  // The first one's job was asked for sixty updates ago, so its tile may have been asked for again
+  // since or let go. Every later one's job is an update old, and no event stands between the two.
+  (void)fly(1, 60'000, &most);
+  most = 0;
+  const u64 let_go_before = placements.stats().discarded;
+  CHECK(fly(20, 60'000, &most) == 20u);
+  CHECK(most == 1u);  // the budget still bounds an update
+  CHECK(placements.stats().discarded == let_go_before);
+  CHECK(placements.stats().pending > 0u);
+}
+
 // ---- W118: a tile that hands two meshes of its own, whose recipes are its ring's
 namespace {
 

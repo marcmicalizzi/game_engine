@@ -1,3 +1,5 @@
+#include "queued_reads_switch.h"
+
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -584,7 +586,8 @@ void note(void* context, u32 index) noexcept {
 // **A deep queue from one thread** (io.md, "Queued reads"): 128 scattered ranges of one handle
 // with up to `depth` in flight, each checked against the offset that produced it, completed in the
 // requests' order at every depth; a request naming no file fails alone.
-TEST_CASE("io: queued reads land every range at every depth, in order") {
+// (The body is a function so that the case below runs it again with `io.queued_reads` on.)
+static void queued_reads_land_in_order() {
   TempDir tmp("engine_io");
   const std::string path = join_path(tmp.path(), "queued.bin");
   const std::string data = range_fixture(1 << 20);
@@ -640,6 +643,9 @@ TEST_CASE("io: queued reads land every range at every depth, in order") {
   CHECK(tail[1].complete());
   CHECK(tail[1].read == 0);
 }
+TEST_CASE("io: queued reads land every range at every depth, in order") {
+  queued_reads_land_in_order();
+}
 
 namespace {
 
@@ -660,7 +666,7 @@ void copy_out(void* context, u32 index) noexcept {
 // **A ring of `depth` buffers serves any number of requests**: request i + depth is issued only
 // after request i's completion ran, so the completion may copy out of the buffer the next request
 // will read into.
-TEST_CASE("io: a queued read's buffer is reusable depth requests on") {
+static void queued_buffer_is_reusable() {
   TempDir tmp("engine_io");
   const std::string path = join_path(tmp.path(), "ring.bin");
   const std::string data = range_fixture(256 * 1024);
@@ -684,11 +690,14 @@ TEST_CASE("io: a queued read's buffer is reusable depth requests on") {
                     &copy_out, &ring));
   CHECK(ring.copied == std::string_view(data).substr(0, k_count * k_ring_span));
 }
+TEST_CASE("io: a queued read's buffer is reusable depth requests on") {
+  queued_buffer_is_reusable();
+}
 
 // **Unbuffered reads**: aligned ranges read through the device and not the cache, the same bytes;
 // a misaligned offset, length or destination is refused alone, never read wrong. A file system
 // that cannot read unbuffered (a container's overlay) refuses at open, and the case says so.
-TEST_CASE("io: an unbuffered handle reads aligned ranges and refuses misaligned ones") {
+static void unbuffered_reads_aligned_ranges() {
   TempDir tmp("engine_io");
   const std::string path = join_path(tmp.path(), "direct.bin");
   const std::string data = range_fixture(64 * 1024 + 300);
@@ -735,4 +744,19 @@ TEST_CASE("io: an unbuffered handle reads aligned ranges and refuses misaligned 
   CHECK(file.read_at(0, dst, a, got) == Status::Ok);
   CHECK(got == a);
   CHECK(std::string_view(dst, a) == std::string_view(data).substr(0, a));
+}
+TEST_CASE("io: an unbuffered handle reads aligned ranges and refuses misaligned ones") {
+  unbuffered_reads_aligned_ranges();
+}
+
+// **The switch changes no answer** (roadmap W54): the three cases above again with
+// `io.queued_reads` on, the same bodies and the same checks. On Linux with a kernel that gives a
+// ring they read through it; anywhere else the switch must leave the function as it was, so this
+// case runs everywhere and never skips. It fails when the ring path gives any range, status,
+// count or completion order the `pread` path does not.
+TEST_CASE("io: the queued read cases hold with io.queued_reads on") {
+  const test::QueuedReadsOn on;
+  SUBCASE("every range at every depth, in order") { queued_reads_land_in_order(); }
+  SUBCASE("a buffer is reusable depth requests on") { queued_buffer_is_reusable(); }
+  SUBCASE("an unbuffered handle") { unbuffered_reads_aligned_ranges(); }
 }

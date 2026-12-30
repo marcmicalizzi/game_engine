@@ -653,6 +653,131 @@ TEST_CASE("gltf T150: a material's extras.sampling asks for stochastic sampling"
   log::remove_sink(&lines);
 }
 
+namespace {
+
+// The import's lines about an `extras.shape_masks` it did not read (G335).
+struct ShapeLines final : log::Sink {
+  u32 count = 0;
+  std::string last_value;
+  void write(const log::Record& record) override {
+    if (record.message.find("shape_masks value not read") == std::string_view::npos) return;
+    ++count;
+    for (const log::Field& field : record.fields) {
+      if (field.key == "value" && field.kind == log::Field::Kind::String)
+        last_value = std::string(field.string());
+    }
+  }
+};
+
+}  // namespace
+
+// G335 (assets.md, "Masks an imported material asks for"): `extras.shape_masks` is `true` for the
+// engine's radii and rays or an object for the ones it names, reaches the container as one record a
+// material, and moves the source's key only for a file that asks. What the engine does not read is
+// ignored with one line.
+TEST_CASE("gltf G335: a material's extras.shape_masks asks for masks from the mesh's shape") {
+  const auto with_materials = [](const std::string& materials) {
+    std::string json = quad_with_extras(false);
+    const std::string at = "\"scene\":0,";
+    json.insert(json.find(at) + at.size(), "\"materials\":[" + materials + "],");
+    return json;
+  };
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(load(with_materials("{\"name\":\"plain\"},"
+                                      "{\"extras\":{\"shape_masks\":false}},"
+                                      "{\"extras\":{\"shape_masks\":true}},"
+                                      "{\"extras\":{\"shape_masks\":{\"curvature_radius_m\":0.001,"
+                                      "\"openness_radius_m\":2,\"rays\":128}}}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.materials.size() == 4);
+  CHECK(mesh.materials[0].shape.flags == 0u);
+  CHECK(mesh.materials[1].shape.flags == 0u);
+  CHECK(mesh.materials[2].shape.flags == geometry::k_material_shape_asks);
+  CHECK(mesh.materials[2].shape.curvature_radius_m == geometry::k_shape_curvature_radius_m);
+  CHECK(mesh.materials[2].shape.openness_radius_m == geometry::k_shape_openness_radius_m);
+  CHECK(mesh.materials[2].shape.rays == geometry::k_shape_rays);
+  CHECK(mesh.materials[3].shape.curvature_radius_m == 0.001f);  // the least there is
+  CHECK(mesh.materials[3].shape.openness_radius_m == 2.0f);
+  CHECK(mesh.materials[3].shape.rays == 128u);
+
+  // Into the container: a record a material when one asks, and no section at all when none does.
+  geometry::ClusterFileData data;
+  data.materials.resize(4, geometry::ClusterFileMaterial{});
+  write_import_sections(mesh, data);
+  REQUIRE(data.material_shape.size() == 4);
+  CHECK(data.material_shape[0].flags == 0u);
+  CHECK(data.material_shape[3].rays == 128u);
+  MeshData none;
+  const auto unasked = with_materials("{\"name\":\"plain\"},{\"extras\":{\"shape_masks\":false}}");
+  REQUIRE_MESSAGE(load(unasked, none, error), error);
+  data.materials.resize(2);
+  write_import_sections(none, data);
+  CHECK(data.material_shape.empty());
+
+  // The source's key: the bytes' own for a file that does not ask.
+  const test::TempDir tmp("assets_g335_shape");
+  REQUIRE(tmp.ok());
+  const auto key_is_bytes = [&](const char* stem, const std::string& materials) {
+    const std::string path = tmp.file(std::string(stem) + ".gltf");
+    const std::string json = with_materials(materials);
+    {
+      std::ofstream f(path, std::ios::binary);
+      f.write(json.data(), static_cast<std::streamsize>(json.size()));
+      REQUIRE(f.good());
+    }
+    u64 key = 0;
+    u64 bytes = 0;
+    std::string why;
+    REQUIRE_MESSAGE(source_mesh_hash(path, key, bytes, &why), why);
+    return key == bytes;
+  };
+  CHECK(key_is_bytes("plain", "{}"));
+  CHECK(key_is_bytes("off", "{\"extras\":{\"shape_masks\":false}}"));
+  CHECK_FALSE(key_is_bytes("asked", "{\"extras\":{\"shape_masks\":true}}"));
+
+  // What is not read: another kind of value asks for nothing, a number outside the ranges is the
+  // default's, and either way the file loads and one line says so.
+  ShapeLines lines;
+  log::add_sink(&lines);
+  struct Case {
+    const char* value;
+    bool asks;
+    const char* said;
+  };
+  const Case cases[] = {
+      {"true", true, ""},
+      {"\"yes\"", false, "yes"},
+      {"{\"openness_radius_m\":0}", true, "openness_radius_m"},
+      {"{\"rays\":4}", true, "rays"},
+      {"{\"curvature_radius_m\":\"wide\"}", true, "curvature_radius_m"},
+  };
+  for (const Case& c : cases) {
+    INFO(c.value);
+    lines.count = 0;
+    lines.last_value.clear();
+    MeshData loaded;
+    std::string why;
+    const std::string material = "{\"extras\":{\"shape_masks\":" + std::string(c.value) + "}}";
+    CHECK_MESSAGE(load(with_materials(material), loaded, why), why);
+    log::flush();
+    REQUIRE(loaded.materials.size() == 1);
+    const geometry::ClusterFileMaterialShape& shape = loaded.materials[0].shape;
+    CHECK((shape.flags != 0) == c.asks);
+    CHECK(geometry::material_shape_valid(shape));
+    const bool said = c.said[0] != '\0';
+    CHECK(lines.count == (said ? 1u : 0u));
+    CHECK_MESSAGE(lines.last_value.find(c.said) != std::string::npos, lines.last_value);
+    if (c.asks) {
+      CHECK(shape.openness_radius_m == geometry::k_shape_openness_radius_m);
+      CHECK(shape.curvature_radius_m == geometry::k_shape_curvature_radius_m);
+      CHECK(shape.rays == geometry::k_shape_rays);
+    }
+  }
+  log::remove_sink(&lines);
+}
+
 // R234 (assets.md, "Material extensions"; geometry.md, "A material's own reflectance"): four
 // materials on four triangles — an IOR alone, a specular factor and colour alone, both out of the
 // extensions' ranges, and neither — read, validated, and carried through section 55 of a container
@@ -906,4 +1031,183 @@ TEST_CASE("gltf R469: KHR_materials_clearcoat round-trips through the container"
   CHECK(key_is_bytes("plain", "{}"));
   CHECK(key_is_bytes("zero", coat("\"clearcoatRoughnessFactor\":0.5")));
   CHECK_FALSE(key_is_bytes("coated", coat("\"clearcoatFactor\":0.5")));
+}
+
+namespace {
+
+// `quad_with_extras(false)` with its nodes replaced: the scene is node 0.
+std::string quad_with_nodes(const std::string& nodes) {
+  std::string json = quad_with_extras(false);
+  const std::string was =
+      "\"nodes\":[{\"mesh\":0,\"scale\":[-2,1,1],\"translation\":[5,0,0]}]";
+  const usize at = json.find(was);
+  REQUIRE(at != std::string::npos);
+  json.replace(at, was.size(), "\"nodes\":[" + nodes + "]");
+  return json;
+}
+
+// The import's lines about an `extras.hold_borders` it ignored (G348).
+struct HoldLines final : log::Sink {
+  u32 count = 0;
+  std::string last_value;
+  std::string last_node;
+  void write(const log::Record& record) override {
+    if (record.message.find("extras.hold_borders") == std::string_view::npos) return;
+    ++count;
+    for (const log::Field& field : record.fields) {
+      if (field.kind != log::Field::Kind::String) continue;
+      if (field.key == "value") last_value = std::string(field.string());
+      if (field.key == "node") last_node = std::string(field.string());
+    }
+  }
+};
+
+}  // namespace
+
+// G348 (content_build.md, "Held borders"): a node's `extras.hold_borders` asks for the open borders
+// of the geometry it places, by `true` or the integer 1; it is the node's own word, not its
+// children's and not the glTF mesh's; and a value that is neither that nor `false` or 0 is said,
+// counted and ignored, with the file loaded.
+TEST_CASE("gltf G348: a node's extras.hold_borders asks for its open borders") {
+  MeshData mesh;
+  std::string error;
+  REQUIRE_MESSAGE(load(quad_with_nodes("{\"mesh\":0,\"extras\":{\"hold_borders\":true},"
+                                       "\"children\":[1]},{\"mesh\":0,\"translation\":[5,0,0]}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.primitives.size() == 4);  // the mesh's two, a node each time
+  CHECK(mesh.primitives[0].hold_borders);
+  CHECK(mesh.primitives[1].hold_borders);
+  CHECK_FALSE(mesh.primitives[2].hold_borders);
+  CHECK_FALSE(mesh.primitives[3].hold_borders);
+  CHECK(mesh.hold_borders_ignored == 0);
+
+  // On a node that places nothing the word has nothing to hold.
+  REQUIRE_MESSAGE(load(quad_with_nodes("{\"extras\":{\"hold_borders\":true},\"children\":[1]},"
+                                       "{\"mesh\":0}"),
+                       mesh, error),
+                  error);
+  REQUIRE(mesh.primitives.size() == 2);
+  CHECK_FALSE(mesh.primitives[0].hold_borders);
+
+  // On the glTF mesh it is not read, and not said either: two nodes may place one mesh.
+  std::string on_the_mesh = quad_with_nodes("{\"mesh\":0}");
+  const std::string meshes = "\"meshes\":[{";
+  const usize mesh_at = on_the_mesh.find(meshes);
+  REQUIRE(mesh_at != std::string::npos);
+  on_the_mesh.insert(mesh_at + meshes.size(), "\"extras\":{\"hold_borders\":true},");
+  REQUIRE_MESSAGE(load(on_the_mesh, mesh, error), error);
+  REQUIRE(mesh.primitives.size() == 2);
+  CHECK_FALSE(mesh.primitives[0].hold_borders);
+  CHECK(mesh.hold_borders_ignored == 0);
+
+  HoldLines lines;
+  log::add_sink(&lines);
+  struct Case {
+    const char* extras;
+    bool asked;
+    u32 ignored;
+    const char* value;
+  };
+  const Case cases[] = {
+      {"{\"hold_borders\":true}", true, 0, ""},
+      {"{\"hold_borders\":false}", false, 0, ""},
+      {"{\"note\":\"hold_borders\"}", false, 0, ""},
+      {"{\"hold_borders\":1}", true, 0, ""},
+      {"{\"hold_borders\":0}", false, 0, ""},
+      {"{\"hold_borders\":2}", false, 1, "2"},
+      {"{\"hold_borders\":-1}", false, 1, "-1"},
+      {"{\"hold_borders\":\"true\"}", false, 1, "true"},
+      {"{\"hold_borders\":null}", false, 1, "null"},
+      {"{\"hold_borders\":{\"edges\":true}}", false, 1, "edges"},
+  };
+  const test::TempDir tmp("assets_g348_hold");
+  REQUIRE(tmp.ok());
+  u32 number = 0;
+  for (const Case& c : cases) {
+    INFO(c.extras);
+    lines.count = 0;
+    lines.last_value.clear();
+    lines.last_node.clear();
+    const std::string json = quad_with_nodes(
+        std::string("{\"name\":\"kerb\",\"mesh\":0,\"extras\":") + c.extras + "}");
+    MeshData loaded;
+    std::string why;
+    REQUIRE_MESSAGE(load(json, loaded, why), why);
+    log::flush();
+    REQUIRE(loaded.primitives.size() == 2);
+    CHECK(loaded.primitives[0].hold_borders == c.asked);
+    CHECK(loaded.primitives[1].hold_borders == c.asked);
+    CHECK(loaded.hold_borders_ignored == c.ignored);
+    CHECK(lines.count == c.ignored);
+    if (c.ignored != 0) {
+      CHECK_MESSAGE(lines.last_value.find(c.value) != std::string::npos, lines.last_value);
+      CHECK(lines.last_node == "kerb");
+    }
+
+    // The key takes its tag exactly when the levels move: an entry built from the same bytes
+    // before the word was read is rebuilt, and every other file's stands.
+    const std::string path = tmp.file("hold" + std::to_string(number++) + ".gltf");
+    {
+      std::ofstream f(path, std::ios::binary);
+      f.write(json.data(), static_cast<std::streamsize>(json.size()));
+      REQUIRE(f.good());
+    }
+    u64 key = 0;
+    u64 bytes = 0;
+    REQUIRE_MESSAGE(source_mesh_hash(path, key, bytes, &why), why);
+    CHECK((key == bytes) == !c.asked);
+  }
+  log::remove_sink(&lines);
+}
+
+// G348 beside G346: an alpha-tested primitive takes no lock and closes no edge, unless its own node
+// asked.
+TEST_CASE("gltf G348: an alpha-tested primitive is held when it asks, and only then") {
+  MeshData mesh;
+  // Two unit quads side by side in the plane z = 0, four vertices each.
+  for (const f32 x : {0.0f, 1.0f}) {
+    const u32 first = mesh.positions.size();
+    mesh.positions.push_back(Vec3{x, 0.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x + 1.0f, 0.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x + 1.0f, 1.0f, 0.0f});
+    mesh.positions.push_back(Vec3{x, 1.0f, 0.0f});
+    mesh.primitives.push_back(Primitive{mesh.indices.size(), 6, first == 0 ? 0 : -1, -1});
+    for (const u32 corner : {0u, 1u, 2u, 0u, 2u, 3u})
+      mesh.indices.push_back(first + corner);
+  }
+  Material masked;
+  masked.alpha_mode = k_alpha_mask;
+  mesh.materials.push_back(masked);
+  const geometry::AttributeSource source = attribute_source(mesh);
+
+  // The opaque one asks: its side against the card is open, and the card is handed no lock.
+  mesh.primitives[1].hold_borders = true;
+  Vector<u8> locked;
+  geometry::PartBorderStats shared;
+  geometry::OpenBorderStats open;
+  part_border_locks(mesh, locked, shared);
+  CHECK(shared.positions == 0);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.parts == 1);
+  CHECK(open.edges == 4);
+  CHECK(open.vertices == 6);  // its four, and the card's copies of the two they share
+  CHECK(part_attribute_source(mesh, mesh.primitives[0], source, locked).locked.empty());
+  CHECK(part_attribute_source(mesh, mesh.primitives[1], source, locked).locked.size() == 8);
+
+  // The card asks: it is a part like any other, so the two share a border, and its outline is held.
+  mesh.primitives[0].hold_borders = true;
+  mesh.primitives[1].hold_borders = false;
+  part_border_locks(mesh, locked, shared);
+  CHECK(shared.positions == 2);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.edges == 3);
+  CHECK(part_attribute_source(mesh, mesh.primitives[0], source, locked).locked.size() == 8);
+
+  // Nobody asks: nothing is found and nothing is marked.
+  mesh.primitives[0].hold_borders = false;
+  part_border_locks(mesh, locked, shared);
+  open_border_locks(mesh, locked, open);
+  CHECK(open.parts == 0);
+  CHECK(locked.empty());
 }

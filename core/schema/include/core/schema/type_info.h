@@ -110,6 +110,12 @@ struct TypeRef {
 struct FieldFlag {
   static constexpr u16 transient = 1;   // never serialized
   static constexpr u16 deprecated = 2;  // still read and written; flagged for removal
+  // `@path`: the field's string names a file — or each string of its optional, array, fixed array
+  // or map does (schemas/README.md, "`@path`"). What reads a record's files asks this
+  // (`visit_path_fields`, json_reflect.h) and never guesses from how a string looks. A flag and
+  // not a member, because a field's descriptor is an element of an array a hot-reloaded module
+  // hands the host, whose stride must not change.
+  static constexpr u16 path = 4;
 };
 
 // Whole-type markings, from the struct's own attributes.

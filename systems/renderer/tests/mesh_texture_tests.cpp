@@ -1557,3 +1557,73 @@ TEST_CASE("mesh textures: with the bound on a tile mesh shares the load's held t
     CHECK(rig.scene.texture_bound_use().arrival_waits >= 1);
   }
 }
+
+// **The same rocks as the simplifier leaves them** (W445; texture.md, "Stage 1: the bound, built",
+// item 6): some of their triangles have their UVs on a line, which holds both maps whole at 40 km
+// without `renderer.textures.hit_floor`. With it they stay at the floor there: the case above needs
+// one repeat in 587 m for level 1, so one in 147 m is level 3, and every rock is asked for that
+// first. At 40 km a rock is under a tenth of a pixel, so its picture shows nothing: what is checked
+// there is the level held, and the picture from the rig's camera, where the maps are whole.
+TEST_CASE("mesh textures: with the hit floor on simplified rocks leave level 0 from far away") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const u32 look = test::k_tile_rock_textured;
+  test::TempDir tmp{"engine_renderer_mesh_textures_hit_floor"};
+  const Scope with("renderer.textures.hit_floor", "true");
+  Rig whole;
+  REQUIRE_MESSAGE(whole.build(gpu.device, describe(tmp, true, look, look), plain(), false, look),
+                  whole.error);
+  CapturedFrame w;
+  REQUIRE_MESSAGE(whole.shoot(w), whole.error);
+  const Scope on("renderer.textures.bound", "true");
+  const Scope floor("renderer.textures.floor", "4");
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, describe(tmp, false, look, look), plain(), true, look),
+                  rig.error);
+  REQUIRE(rig.scene.texture_bound_active());
+  REQUIRE(rig.scene.texture_bound_use().managed == 2);
+  for (u32 t = 0; t < k_tiles; ++t) {
+    PlacementMeshData built;
+    REQUIRE_MESSAGE(rig.make(t, built), rig.error);
+    REQUIRE(built.textures.size() == 2);
+    REQUIRE(built.source.texture_least_density.size() == built.source.data.images.size());
+    for (const PlacementTexture& texture : built.textures) {
+      const f64 density = built.source.texture_least_density[texture.image];
+      REQUIRE_MESSAGE(density > 1.0 / 147.0,
+                      "rock " << t << " has " << density << " repeats a metre at the least");
+    }
+  }
+  for (u32 t = 0; t < k_tiles; ++t)
+    REQUIRE_MESSAGE(rig.admit(t, t), rig.error);
+  REQUIRE_MESSAGE(rig.hand_over(k_in_order), rig.error);
+  // The finest level resident of the two held maps.
+  const auto finest = [&] {
+    Vector<GpuScene::TextureRecord> records;
+    rig.scene.texture_records(records);
+    u32 top = ~0u;
+    for (const GpuScene::TextureRecord& record : records)
+      if (!record.admitted) top = std::min(top, record.top);
+    return top;
+  };
+  FrameDesc frame;
+  frame.camera.position = WorldPos{0.0, 20'000.0, 34'641.0};
+  frame.camera.target = WorldPos{0.0, 0.0, 0.0};
+  CaptureChannels channels;
+  channels.color = true;
+  CapturedFrame scratch;
+  for (u32 f = 0; f < 3; ++f)
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, scratch, &rig.error), rig.error);
+  CHECK(finest() == 3);
+  CapturedFrame last;
+  REQUIRE_MESSAGE(rig.shoot(last), rig.error);
+  const Difference d = compare(w, whole, last, rig);
+  CHECK(d.rock_pixels > 3000);
+  CHECK(d.depth == 0);
+  CHECK(d.ids == 0);
+  CHECK(d.color == 0);
+  CHECK(finest() == 0);
+  CHECK(rig.scene.texture_bound_use().late == 0);
+}

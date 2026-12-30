@@ -70,7 +70,15 @@ namespace engine::view {
 // version 3 walk would wade elsewhere over a mesh, a placement, a prop or a door in a body on a
 // terrain, on a scene with no terrain that has water (version 3 did not ask there), and wherever
 // the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
-inline constexpr u32 k_walk_version = 4;
+// **6** (2026-12-25, W286): a triangle of a mesh cut to its tiles is one tile's
+// (`scene_collision::Config::own_reach_m`). A version 4 walk over such a mesh met a triangle at a
+// tile's edge in up to four bodies and meets one no larger than the reach (8 m) in one under this
+// rule (a larger one stays in every tile it reaches), so the solver would put its feet up to a
+// millimetre elsewhere and its hash would be another; so version 4 is refused, and 5, its held
+// twin (below), which is why 5 is no walk version of its own. The cut itself (W272, 2026-12-04)
+// had moved the same walks' bits under version 3 without moving the number, as it should have;
+// version 4 refuses what was recorded before it.
+inline constexpr u32 k_walk_version = 6;
 // **A walk that may hold is another version** (W200; scene_collision.md, "The walker held, not the
 // frame"): a reader that does not know `hold_s` and `holds` passes over both, steps on the ticks
 // the recording held, and ends somewhere else without saying so. So a block with a `hold_s` above 0
@@ -78,8 +86,8 @@ inline constexpr u32 k_walk_version = 4;
 // without one stays the bytes it always was. Never equal to a `k_walk_version`, past or to come,
 // and always above the one it stands beside: a change that moves that one changes a held walk too,
 // so it takes a new number for each, and the case in walk_tests.cpp fails where it took one.
-// 5 beside a `k_walk_version` of 4 (2026-12-22).
-inline constexpr u32 k_walk_version_held = 5;
+// 5 beside a `k_walk_version` of 4 (2026-12-22); 7 beside a `k_walk_version` of 6 (2026-12-25).
+inline constexpr u32 k_walk_version_held = 7;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.

@@ -32,7 +32,7 @@ engine_module(NAME audio LAYER domain OPTIONAL WHOLE_ARCHIVE
   SOURCES src/audio.cpp src/backend.cpp src/clip_store.cpp src/decoder.cpp src/device.cpp
           src/endpoint.cpp src/format.cpp src/limiter.cpp src/mixer.cpp src/protocol.cpp
           src/spatial.cpp src/stream.cpp src/clip_file.cpp src/clip_step.cpp
-          src/noise_voice.cpp src/vbap.cpp)
+          src/noise_voice.cpp src/vbap.cpp src/submix.cpp)
 
 # miniaudio is linked PRIVATE: its header, and the defines that shape its structs, reach
 # src/backend.cpp and nothing that includes a public header of this module (physics.md, "Why
@@ -52,7 +52,7 @@ engine_module_tests(NAME audio NO_DEVICE
           tests/vbap_tests.cpp
           tests/limiter_tests.cpp tests/determinism_tests.cpp tests/realtime_tests.cpp
           tests/stream_tests.cpp tests/eviction_tests.cpp tests/clip_file_tests.cpp
-          tests/noise_voice_tests.cpp tests/size_table.cpp
+          tests/noise_voice_tests.cpp tests/submix_tests.cpp tests/size_table.cpp
   DEPS json schema content_build)
 
 # The mix cost per voice per 10 ms block, by voice count and by voice kind (docs/subsystems/audio.md,

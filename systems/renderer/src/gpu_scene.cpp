@@ -1,3 +1,4 @@
+#include "mesh_mover.h"             // R222: what slides the mesh room's meshes together
 #include "texture_bound_reserve.h"  // W169: the staging ring's arithmetic
 #include "texture_bound_state.h"    // R172: the bound's state, which `texture_bound_` owns
 
@@ -26,6 +27,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/early_pipelines.h>  // R263: the record of what may reflect
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/page_pool.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/surface_reflect.h>
@@ -525,8 +527,7 @@ bool find_built_textures(const SourceMesh& mesh, const SceneTextures& known, boo
         why = image + " has neither bytes nor a path";
         return false;
       }
-      const std::string file =
-          mesh.image_dir.empty() ? ref.uri : io::join_path(mesh.image_dir, ref.uri);
+      const std::string file = source_image_file(mesh, ref);
       std::string bytes;
       if (io::read_file(file, bytes) != io::Status::Ok) {
         why = image + " ('" + file + "') cannot be read";
@@ -925,7 +926,7 @@ bool GpuScene::create(const gfx::Device& device, const SceneData& data,
   // W167: a scene whose textures are held by level stages its promotions through the ring too,
   // so a promotion makes no buffer in a steady frame.
   if ((!ring_slots_.empty() || mesh_room_.slots != 0 || texture_bound_ != nullptr) &&
-      !create_staging_ring(error)) {
+      !(create_staging_ring(error) && MeshMover::create(*this, error))) {  // R222: with the ring
     destroy();
     return false;
   }
@@ -1961,6 +1962,7 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
       push_run(grown_from_.pending,
                InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
     note_fresh(write.inst_begin, write.inst_begin + write.inst_count);  // R194
+    if (mesh_mover_ != nullptr) MeshMover::note_slots(*this, write.inst_begin, write.inst_count);
     written += write.inst_count;
   }
   return true;
@@ -2645,8 +2647,8 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
                    u64{cluster_count_} * sizeof(geometry::ClusterDesc), cluster_usage, clusters,
                    error) ||
       !upload_room(device, lod_data, scene_clusters * sizeof(geometry::ClusterLodDesc),
-                   u64{cluster_count_} * sizeof(geometry::ClusterLodDesc), k_storage, lods,
-                   error)) {
+                   u64{cluster_count_} * sizeof(geometry::ClusterLodDesc),
+                   k_storage | MeshMover::source(*this), lods, error)) {
     return false;
   }
   // Everything below this line is a *payload* stream: under streaming it is a page pool of
@@ -2654,11 +2656,12 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // ring vertex v's three u16 are at byte 6 v like the scene's, and the last one is read as two
   // words, so the arena's end keeps four bytes of room.
   const bool ring_room = vertex_capacity_ > scene_vertex_count_;  // rings' arenas, or the mesh room
+  const gfx::BufferUsage moved = k_storage | MeshMover::source(*this);  // R222
   if (!streamed_ &&
       (!upload_room(device, lod.mesh.quantized.data(), u64{lod.mesh.quantized.size()} * sizeof(u16),
-                    ring_room ? vertex_capacity_ * 6 + 4 : 0, k_storage, quantized, error) ||
+                    ring_room ? vertex_capacity_ * 6 + 4 : 0, moved, quantized, error) ||
        !upload_room(device, lod.mesh.triangles.data(), u64{lod.mesh.triangles.size()} * sizeof(u32),
-                    triangle_capacity_ * sizeof(u32), k_storage, triangles, error))) {
+                    triangle_capacity_ * sizeof(u32), moved, triangles, error))) {
     return false;
   }
   // The deformed-vertex pool, its per-instance table, and the per-entry allocation table. The
@@ -3093,7 +3096,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   // `vertices + vertex_offset * 12`, and `vertex_offset` is slot-relative.
   if (ray_tracing_ && !streamed_ &&
       !upload_room(device, lod.mesh.vertices.data(), float_position_bytes,
-                   vertex_capacity_ * sizeof(Vec3), k_storage | gfx::k_build_input_usage, vertices,
+                   vertex_capacity_ * sizeof(Vec3), moved | gfx::k_build_input_usage, vertices,
                    error)) {
     return false;
   }
@@ -3122,7 +3125,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
   }
   return upload_room(device, lod.mesh.attributes.data(),
                      u64{lod.mesh.attributes.size()} * sizeof(geometry::VertexAttributes),
-                     vertex_capacity_ * sizeof(geometry::VertexAttributes), k_storage, attributes,
+                     vertex_capacity_ * sizeof(geometry::VertexAttributes), moved, attributes,
                      error);
 }
 
@@ -3171,16 +3174,6 @@ u64 GpuScene::stream_params_address(u32 slot) const noexcept {
   return stream_params.address + u64{slot} * sizeof(gfx::StreamParams);
 }
 
-// The page pool and the tables the drawing rule reads. Runs before `upload_geometry`, because that
-// is where the payload streams either go up whole or do not go up at all.
-//
-// **How many slots.** The budget is in page bytes, the pool is in slots, and the two have to agree
-// on the worst case or a frame would admit a page with nowhere to put it. The bound is exact and
-// cheap: sort the pages by size and take them smallest first until the budget is spent — no set of
-// pages within the budget can be larger than that count. The pages of a real mesh are 85–95% full,
-// so the pool is about a tenth larger than the budget it serves, which is the price of a
-// fixed-size slot and is what makes an eviction a slot that can be reused without touching
-// anything else.
 // The morph stream and the chain's two morph stages (geometry.md, "Morph channels"; gfx.md, "The
 // deform chain"). Three things are created here and only here:
 //
@@ -4058,6 +4051,7 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
     transfer_.add(TransferPath::Streamed, out.geometry_bytes);
     pending_geometry_bytes_ = 0;
     if (staging_ring_.mapped != nullptr) ring_slot_end_[region] = ring_head_;
+    if (mesh_mover_ != nullptr) MeshMover::hand_over(*this);  // R222: staged in the ring
   };
   terrain_still_ = false;
   if (terrain_.empty() || terrain_table_.mapped == nullptr) {
@@ -4555,6 +4549,8 @@ void GpuScene::terrain_chunk_show(u32 level, u32 s, bool on) noexcept {
   }
 }
 
+// The page pool and the tables the drawing rule reads. Runs before `upload_geometry`, because that
+// is where the payload streams either go up whole or do not go up at all.
 bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* error) {
   if (!streamed_) return true;
   const gfx::Device& device = *device_;
@@ -4572,32 +4568,14 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
     }
     return false;
   }
-  u64 total_bytes = 0;
-  Vector<u32> sizes(page_count_);
-  for (u32 p = 0; p < page_count_; ++p) {
-    const geometry::ClusterPageDesc& desc = table.pages[p];
-    sizes[p] = desc.bytes;
-    total_bytes += desc.bytes;
-    slot_vertices_ = desc.vertex_count > slot_vertices_ ? desc.vertex_count : slot_vertices_;
-    slot_triangles_ = desc.triangle_count > slot_triangles_ ? desc.triangle_count : slot_triangles_;
-  }
-  page_budget_bytes_ = resolved.settings.page_budget_bytes;
-  if (page_budget_bytes_ == 0 || page_budget_bytes_ > total_bytes) page_budget_bytes_ = total_bytes;
-  std::sort(sizes.begin(), sizes.end());
-  u64 spent = 0;
-  page_slots_ = 0;
-  for (u32 p = 0; p < page_count_ && spent + sizes[p] <= page_budget_bytes_; ++p) {
-    spent += sizes[p];
-    ++page_slots_;
-  }
-  // The root pages are pinned whatever the budget says — a mesh missing one cannot be drawn at all
-  // — so the pool always has room for them ([geometry](geometry.md), "The residency model").
-  u32 roots = 0;
-  for (u32 p = 0; p < page_count_; ++p)
-    roots += (table.pages[p].flags & geometry::k_page_root) != 0 ? 1u : 0u;
-  if (page_slots_ < roots) page_slots_ = roots;
-  if (page_slots_ == 0) page_slots_ = 1;
-  if (page_slots_ > page_count_) page_slots_ = page_count_;
+  // How many slots and how large (page_pool.h): never fewer than the pinned root pages.
+  const PagePoolPlan plan =
+      plan_page_pool(std::span<const geometry::ClusterPageDesc>(table.pages.data(), page_count_),
+                     resolved.settings.page_budget_bytes);
+  page_slots_ = plan.slots;
+  slot_vertices_ = plan.slot_vertices;
+  slot_triangles_ = plan.slot_triangles;
+  page_budget_bytes_ = plan.budget_bytes;
 
   // Every tail of it, each from the last one's end (G313); before any page's layout is asked for.
   const u64 attribute_bytes = lay_out_page_sward(u64{page_slots_} * slot_vertices_ *
@@ -4678,11 +4656,11 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   }
   const u64 pool_bytes = quantized.size + attributes.size + triangles.size + vertices.size +
                          indices8.size + page_stage.size;
-  geometry_bytes_ = total_bytes;
+  geometry_bytes_ = plan.page_bytes;
   stream_bytes_ = pool_bytes + page_table.size + page_of_cluster.size + page_children.size;
   ENGINE_LOG_INFO(
       log_renderer, "geometry streaming", log::field("pages", page_count_),
-      log::field("slots", page_slots_), log::field("page_bytes", total_bytes),
+      log::field("slots", page_slots_), log::field("page_bytes", plan.page_bytes),
       log::field("budget_bytes", page_budget_bytes_), log::field("pool_bytes", pool_bytes),
       log::field("table_bytes", stream_bytes_ - pool_bytes),
       log::field("slot_vertices", slot_vertices_), log::field("slot_triangles", slot_triangles_),
@@ -4922,7 +4900,6 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       Vector<bool> image_tried(mesh_data.images.size(), false);
       Vector<SceneTexture> image_made(mesh_data.images.size());  // its mean, for R131
       bool variance_upload_failed = false;
-      const std::string& mesh_dir = source_mesh.image_dir;  // the glTF's or the container's
       auto texture_slot_of = [&](i32 image_index, gfx::Format format) -> u32 {
         if (image_index < 0 || static_cast<u32>(image_index) >= mesh_data.images.size())
           return gfx::k_no_texture;
@@ -4994,7 +4971,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
             encoded = std::span<const u8>(ref.bytes.data(), ref.bytes.size());
             ok = true;
           } else if (!ref.uri.empty()) {
-            const std::string path = mesh_dir.empty() ? ref.uri : io::join_path(mesh_dir, ref.uri);
+            const std::string path = source_image_file(source_mesh, ref);
             const io::Status status = io::read_file(path, file_bytes);
             ok = status == io::Status::Ok;
             if (ok) {
@@ -5664,7 +5641,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                             u64{material_count_} * sizeof(gfx::ResolveMaterial), k_storage,
                             materials, error) &&
          gfx::upload_buffer(device, cluster_material.data(), u64{cluster_count_} * sizeof(u32),
-                            k_storage, cluster_materials, error) &&
+                            k_storage | MeshMover::source(*this), cluster_materials, error) &&
          (dynamic_ || gfx::upload_buffer(device, instance_table_.data(),
                                          u64{instance_count_} * sizeof(gfx::InstanceDesc),
                                          k_storage, instances, error));
@@ -5860,7 +5837,7 @@ bool GpuScene::create_ray_tracing(const ResolvedSettings& resolved, std::string*
       (streamed_ ||
        upload_room(device, packed.data(), packed.size(),
                    triangle_capacity_ > scene_triangle_count_ ? triangle_capacity_ * 3 + 4 : 0,
-                   gfx::k_build_input_usage, indices8, error)) &&
+                   gfx::k_build_input_usage | MeshMover::source(*this), indices8, error)) &&
       gfx::create_buffer(device, sizeof(u32) * gfx::k_cluster_record_count_words,
                          k_record_usage | gfx::BufferUsage::TransferSrc, false, record_count,
                          error) &&
@@ -6503,12 +6480,16 @@ void GpuScene::destroy_ray_tracing_layout() noexcept {
   gfx::destroy_buffer(device, blas_records);
   gfx::destroy_buffer(device, blas_dense);
   gfx::destroy_buffer(device, blas_slots);
+  const u64 held = rt_frame_set_bytes();
   gfx::destroy_buffer(device, records);
   gfx::destroy_buffer(device, hit_entries);
   gfx::destroy_cluster_set(device, clas_set);
   destroy_rt_chunks();
   gfx::destroy_cluster_blas_set(device, blas_set);
   gfx::destroy_buffer(device, rt_scratch);
+  const u64 freed = held - rt_frame_set_bytes();  // all but the cache's references (R550)
+  rt_let_go_bytes_ += freed;
+  rt_freed_bytes_ += freed;
 }
 
 // The chain's half that is laid out by the instances and the pairs. For a scene read whole that is
@@ -7287,6 +7268,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, instances);
   gfx::destroy_buffer(device, quantized);
   gfx::destroy_buffer(device, clusters);
+  MeshMover::destroy(*this);  // R222
   destroy_texture_room();
   destroy_texture_bound();  // R172: the managed textures' images, which are not in `textures_`
   for (gfx::ImageViewHandle view : texture_views_)
@@ -7335,7 +7317,7 @@ void GpuScene::destroy() noexcept {
   max_joints_ = skinned_instances_ = deform_pool_vertices_ = 0;
   visible_run_bytes_ = deform_pool_bytes_ = deform_whole_mesh_bytes_ = 0;
   template_bytes_ = rt_bytes_ = rt_scene_bytes_ = rt_bytes_per_cluster_ = 0;
-  rt_bytes_per_cluster_plain_ = 0;
+  rt_bytes_per_cluster_plain_ = rt_made_bytes_ = rt_let_go_bytes_ = rt_freed_bytes_ = 0;
   rt_budget_mib_ = 0;
   rt_budget_source_ = RtBudgetSource::Device;
   rt_capacity_ = rt_capacity_limit_ = rt_union_clusters_ = rt_max_per_instance_ = 0;

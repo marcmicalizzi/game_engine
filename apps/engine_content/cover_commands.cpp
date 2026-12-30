@@ -227,8 +227,9 @@ int build(const char* command, bool is_vine, int argc, char** argv) {
   summary.set("lod_levels", JsonValue(data.mesh.level_cluster_counts.size()));
   summary.set("cover_mask", JsonValue(data.cover_mask.size()));
   u32 texture_failures = 0;
-  summary.set("textures", generated_textures(data, input, cache || ddc_named ? ddc : std::string(),
-                                             texture_failures));
+  summary.set("textures",
+              generated_textures(data, input, pack, cache || ddc_named ? ddc : std::string(),
+                                 texture_failures));
   if (!cached) {
     summary.set("host_triangles", JsonValue(host_triangles));
     summary.set("host_ms", JsonValue(host_ms));

@@ -10,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
@@ -57,6 +58,13 @@ DomainDesc area_of(u32 nx, u32 ny, i32 cx) {
 void make(TiledArea& tiles, const DomainDesc& d, const TileRanges& ranges = {}) {
   std::string error;
   REQUIRE_MESSAGE(tiles.create(d, ranges, &error), error);
+}
+
+// The default ranges with the ground's rule lifted (W405): a tile may be coarse over any bed.
+TileRanges any_ground() {
+  TileRanges r;
+  r.coarse_rise_m = std::numeric_limits<f64>::infinity();
+  return r;
 }
 
 void wake_all(TiledArea& tiles) {
@@ -165,6 +173,8 @@ TEST_CASE("water_live: a lake at rest through a seam stays at rest to the bit") 
   // reconstruction takes is exact, and at each face the two sides stand at the same level over the
   // higher bed: one state twice, whose flux is its pressure and cancels the correction to the bit.
   // The bound is zero, as on one grid.
+  // The bed's lumps are far over what the ground's rule allows a coarse tile (W405), so the rule is
+  // lifted here: what is held is the seam's arithmetic, whatever the bed.
   DomainDesc d = area_of(192, 32, 0);
   u32 dry = 0;
   for (u32 y = 0; y < 32; ++y) {
@@ -178,7 +188,7 @@ TEST_CASE("water_live: a lake at rest through a seam stays at rest to the bit") 
   }
   REQUIRE(dry > 8u);  // of the 128 cells along the two seams, a fifth
   TiledArea tiles;
-  make(tiles, d);
+  make(tiles, d, any_ground());
   REQUIRE(tiles.tile_count() == 3u);
   wake_all(tiles);
   REQUIRE(tiles.set_coarse(1, true));
@@ -199,7 +209,8 @@ TEST_CASE("water_live: a lake at rest through a seam stays at rest to the bit") 
 TEST_CASE("water_live: a lake at rest over an inexact bed keeps its level through a seam") {
   // The same over heights no binary fraction holds: the two sides of a face differ by an ulp or two
   // of the level and that is the only force. The reference's own bounds for one grid
-  // (water_state_tests.cpp): 1e-13 m of level and 1e-11 m/s, a thousand times what starts it.
+  // (water_state_tests.cpp): 1e-13 m of level and 1e-11 m/s, a thousand times what starts it. The
+  // ground's rule (W405) is lifted, as above.
   DomainDesc d = area_of(192, 32, 0);
   constexpr f64 k_level = 0.9;
   for (u32 y = 0; y < 32; ++y) {
@@ -210,7 +221,7 @@ TEST_CASE("water_live: a lake at rest over an inexact bed keeps its level throug
     }
   }
   TiledArea tiles;
-  make(tiles, d);
+  make(tiles, d, any_ground());
   wake_all(tiles);
   REQUIRE(tiles.set_coarse(1, true));
   for (u32 k = 0; k < 120; ++k)
@@ -545,9 +556,9 @@ TEST_CASE("water_live: a coarse tile on a flux edge takes its part of the declar
   // so a coarse tile is declared the same part as a fine one. The floor above, 96 cells across in
   // tiles of 64 and 32, its baked momenta 0.9 of what its west side declares: two thirds and one
   // third of the declared discharge, whichever is coarse. The momenta's own sum would be a tenth
-  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the cell's
-  // own outgoing wave gives it, so the face between the two passes the part itself but for the
-  // square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
+  // short. The first cell starts a tenth slow. Its ghost carries the part in at the depth the
+  // cell's own outgoing wave gives it, so the face between the two passes the part itself but for
+  // the square of the step between them, 0.04 of 2.2 m/s: 3 in 10,000. A thousandth is allowed.
   constexpr f64 k_h = 0.5;
   constexpr f64 k_q = 0.2;
   const f64 whole = k_q * 96.0 * k_cell;
@@ -856,6 +867,171 @@ TEST_CASE("water_live: a tile cut at an odd cell or asleep and an area with feet
   CHECK_FALSE(tiles.set_coarse(1, true));
 }
 
+namespace {
+
+// Two tiles, 32 m by 4 m, walls round them and an observer at the west end: the second tile's near
+// side is 16 m from it, past the coarse range of 8 m and its 4 m more.
+constexpr TileObserver k_west_end{0.0, 2.0};
+
+TileRanges second_tile_far(f64 rise_m) { return TileRanges{64.0, 4.0, 8.0, rise_m}; }
+
+void tick_at(TiledArea& tiles, u64 tick, const TileObserver& o) {
+  TileTick t;
+  t.tick = tick;
+  t.length_s = k_tick_s;
+  t.observers = {&o, 1};
+  tiles.tick(t);
+}
+
+// Water standing east of column `from`, m^3.
+f64 held_east_of(const TiledArea& tiles, u32 from) {
+  f64 sum = 0.0;
+  for (u32 y = 0; y < 16; ++y)
+    for (u32 x = from; x < 128; ++x)
+      sum += tiles.depth(x, y) * k_cell * k_cell;
+  return sum;
+}
+
+// The furthest any cell's depth is from the one it was laid with.
+f64 most_moved(const TiledArea& tiles, const DomainDesc& d) {
+  f64 most = 0.0;
+  for (u32 y = 0; y < 16; ++y)
+    for (u32 x = 0; x < 128; ++x)
+      most = std::fmax(most, std::fabs(tiles.depth(x, y) - d.depth_m[y * 128 + x]));
+  return most;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: a lake against a steep bank past the range rests at its own level") {
+  // W405. A lake a metre deep and a bank 2 m over its floor that begins in the middle of a coarse
+  // cell of the far tile, at fine cell 97 of 96 and 97. As one cell the two hold half a metre of
+  // water on a bed of a metre: half a metre over the lake. The cell's rise is 1 m, so the ground
+  // keeps the tile fine and counts it, and the lake is the fine cells' own, at rest to the bit
+  // (heights of whole metres: each face's two sides are one state). With the rule lifted the same
+  // tile goes coarse and the shore cell empties into the lake, whose rest is under its bed.
+  DomainDesc d = area_of(128, 16, 0);
+  for (u32 i = 0; i < d.bed_m.size(); ++i) {
+    d.bed_m[i] = i % 128 < 97 ? 0.0 : 2.0;
+    d.depth_m[i] = i % 128 < 97 ? 1.0 : 0.0;
+  }
+  TiledArea fine;
+  TiledArea ruled;
+  TiledArea lifted;
+  make(fine, d);
+  make(ruled, d, second_tile_far(TileRanges{}.coarse_rise_m));
+  make(lifted, d, second_tile_far(std::numeric_limits<f64>::infinity()));
+  REQUIRE(ruled.tile_count() == 2u);
+  CHECK(ruled.coarse_rise_m(0) == 0.0);
+  CHECK(ruled.coarse_rise_m(1) == 1.0);
+  for (u64 k = 1; k <= 120; ++k) {
+    tick_at(fine, k, k_west_end);
+    tick_at(ruled, k, k_west_end);
+    tick_at(lifted, k, k_west_end);
+  }
+  REQUIRE(ruled.awake_count() == 2u);
+  CHECK(ruled.coarse_count() == 0u);
+  CHECK(ruled.kept_fine_count() == 1u);
+  CHECK(ruled.ground_fine_count() == 1u);
+  CHECK(most_moved(ruled, d) == 0.0);
+  CHECK(cells_that_differ(fine, ruled, 128, 16) == 0u);
+  // The fault the rule is for, so that the case is known to see it.
+  REQUIRE(lifted.coarse(1));
+  CHECK(lifted.kept_fine_count() == 0u);
+  const f64 moved = most_moved(lifted, d);
+  MESSAGE("with the rule lifted a cell stands " << moved << " m from the lake's depth");
+  CHECK(moved > 0.1);
+}
+
+TEST_CASE("water_live: a dyke one cell wide past the range holds its lake back") {
+  // W405. A dyke a metre high, one fine cell wide, at cell 97 of the far tile, and a lake 0.75 m
+  // deep west of it: over half its height and under its crest. As one cell of 96 and 97 it stands
+  // half a metre high, a quarter of a metre under the lake, and passes some 1.7 * 0.25^(3/2) m^3/s
+  // a metre at first, 0.85 m^3/s over its 4 m. The cell's rise is half a metre: the tile stays fine
+  // and the far side stays dry, to the bit, for 10 s. With the rule lifted the far side floods, and
+  // what crossed is there still once the observer comes near and the tile is fine again.
+  DomainDesc d = area_of(128, 16, 0);
+  for (u32 i = 0; i < d.bed_m.size(); ++i) {
+    d.bed_m[i] = i % 128 == 97 ? 1.0 : 0.0;
+    d.depth_m[i] = i % 128 < 97 ? 0.75 : 0.0;
+  }
+  TiledArea fine;
+  TiledArea ruled;
+  TiledArea lifted;
+  make(fine, d);
+  make(ruled, d, second_tile_far(TileRanges{}.coarse_rise_m));
+  make(lifted, d, second_tile_far(std::numeric_limits<f64>::infinity()));
+  CHECK(ruled.coarse_rise_m(1) == 0.5);
+  for (u64 k = 1; k <= 600; ++k) {
+    tick_at(fine, k, k_west_end);
+    tick_at(ruled, k, k_west_end);
+    tick_at(lifted, k, k_west_end);
+  }
+  CHECK(ruled.coarse_count() == 0u);
+  CHECK(ruled.kept_fine_count() == 1u);
+  CHECK(held_east_of(ruled, 98) == 0.0);
+  CHECK(most_moved(ruled, d) == 0.0);
+  CHECK(cells_that_differ(fine, ruled, 128, 16) == 0u);
+  REQUIRE(lifted.coarse(1));
+  const f64 crossed = held_east_of(lifted, 98);
+  tick_at(lifted, 601, TileObserver{16.0, 2.0});
+  REQUIRE_FALSE(lifted.coarse(1));
+  MESSAGE("with the rule lifted " << crossed << " m3 crossed the dyke, " << held_east_of(lifted, 98)
+                                  << " m3 of it there with the tile fine again");
+  CHECK(crossed > 0.1);
+  CHECK(held_east_of(lifted, 98) > 0.1);
+}
+
+TEST_CASE("water_live: the ground keeps fine the tiles whose banks are steep across their cells") {
+  // W405: what the rule costs, counted. A plane bank of slope S along the cells rises S dx / 2 over
+  // a coarse cell, so at 0.25 m cells and the bound's 5 cm it keeps its tile fine past 1 in 2.5.
+  // First the generated stream's reach (mixed_stream.h: 400 by 34 cells in seven tiles, 14 cells
+  // wide between vertical banks of half a metre, falling 2.8e-4 along the run). Its banks stand
+  // between coarse cells, on rows 10 and 24, and no tile is kept; one row over they stand inside
+  // them, and every tile is.
+  const auto stream = [](u32 first_row) {
+    DomainDesc d = area_of(400, 34, 0);
+    for (u32 i = 0; i < d.bed_m.size(); ++i) {
+      const u32 row = i / 400;
+      const f64 run_bed = 2.8e-4 * (100.0 - (static_cast<f64>(i % 400) + 0.5) * k_cell);
+      d.bed_m[i] = run_bed + (row >= first_row && row < first_row + 14 ? 0.0 : 0.5);
+    }
+    return d;
+  };
+  TiledArea on_the_cells;
+  make(on_the_cells, stream(10));
+  REQUIRE(on_the_cells.tile_count() == 7u);
+  CHECK(on_the_cells.ground_fine_count() == 0u);
+  TiledArea between_them;
+  make(between_them, stream(11));
+  CHECK(between_them.ground_fine_count() == 7u);
+  // Then a lake of 256 m square, 256 tiles, its shore the outer 4 m on every side. At 1 in 4 no
+  // tile is kept: the most is where two sides meet, three cells of four on one contour and the
+  // fourth one cell's fall lower, three quarters of 6.25 cm. At 1 in 2 the 60 tiles round the rim
+  // are, and the 196 inside them are not.
+  const auto lake = [](f64 slope) {
+    DomainDesc d = area_of(1024, 1024, 0);
+    for (u32 y = 0; y < 1024; ++y) {
+      for (u32 x = 0; x < 1024; ++x) {
+        const u32 dx = x < 512 ? x : 1023 - x;
+        const u32 dy = y < 512 ? y : 1023 - y;
+        const u32 in = dx < dy ? dx : dy;
+        d.bed_m[y * 1024 + x] = in < 16 ? slope * k_cell * static_cast<f64>(16 - in) : 0.0;
+      }
+    }
+    return d;
+  };
+  TiledArea gentle;
+  make(gentle, lake(0.25));
+  REQUIRE(gentle.tile_count() == 256u);
+  CHECK(gentle.ground_fine_count() == 0u);
+  TiledArea steep;
+  make(steep, lake(0.5));
+  CHECK(steep.ground_fine_count() == 60u);
+  CHECK(steep.ground_keeps_fine(0));
+  CHECK_FALSE(steep.ground_keeps_fine(17));  // the second tile of the second row
+}
+
 TEST_CASE("water_live: with the coarse range at 0 no tile is coarse and no byte moves") {
   // A dam over three tiles with an observer at one end, 40 m from the last: ticked with the ranges'
   // defaults, and beside it the same area told of a coarse range no tile is past, which walks the
@@ -865,6 +1041,7 @@ TEST_CASE("water_live: with the coarse range at 0 no tile is coarse and no byte 
   CHECK(water_live::tile_ranges().coarse_m == 0.0);
   CHECK(water_live::tile_ranges().wake_m == TileRanges{}.wake_m);
   CHECK(water_live::tile_ranges().hysteresis_m == TileRanges{}.hysteresis_m);
+  CHECK(water_live::tile_ranges().coarse_rise_m == TileRanges{}.coarse_rise_m);
   DomainDesc d = area_of(192, 8, 0);
   d.manning = 0.03;
   for (u32 i = 0; i < d.bed_m.size(); ++i)

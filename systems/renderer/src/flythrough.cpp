@@ -8,6 +8,8 @@
 #include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flythrough.h>
+#include <systems/renderer/page_pool.h>
+#include <systems/renderer/page_source.h>
 
 #include <algorithm>
 #include <cmath>
@@ -216,6 +218,38 @@ scene::FrameTransfer transfer_block(const FrameTransferCounts& counts) {
 }
 
 }  // namespace
+
+scene::FrameRtMemory frame_rt_memory(const RtMemorySample& sample) {
+  scene::FrameRtMemory out;
+  out.steps = sample.steps;
+  out.capacity_from = sample.capacity_from;
+  out.capacity_to = sample.capacity_to;
+  out.references_from = sample.references_from;
+  out.references_to = sample.references_to;
+  out.fell_back = sample.fell_back;
+  out.made_bytes = sample.made_bytes;
+  out.let_go_bytes = sample.let_go_bytes;
+  out.freed_bytes = sample.freed_bytes;
+  out.used_before_bytes = sample.used_before_bytes;
+  const gfx::MemoryBudget& memory = sample.memory;
+  out.valid = memory.valid;
+  out.budget_bytes = memory.budget_bytes;
+  out.used_bytes = memory.used_bytes;
+  out.heap_budget_bytes = memory.heap_budget_bytes;
+  out.heap_used_bytes = memory.heap_used_bytes;
+  out.heap_free_bytes = memory.heap_free_bytes;
+  out.host_budget_bytes = memory.host_budget_bytes;
+  out.host_used_bytes = memory.host_used_bytes;
+  out.query_ms = sample.query_ms;
+  return out;
+}
+
+void append_record_line(const scene::FrameRecord& record, const scene::FrameRtMemory* sample,
+                        std::string& text) {
+  JsonValue line = schema::to_json(record);
+  if (sample != nullptr) line.set("rt_memory", schema::to_json(*sample));
+  write_json(line, text, JsonWriteOptions{.pretty = false});
+}
 
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
                                 ZoneNames* zone_names) {
@@ -475,6 +509,56 @@ void summarize_textures(const GpuScene& scene, scene::FlythroughTextures& out) {
   out.residency_worst_demote_ms = bound.worst_demote_ms;
 }
 
+void summarize_geometry(const GpuScene& scene, const GeometryStreamer& streamer,
+                        scene::FlythroughGeometry& out) {
+  out = scene::FlythroughGeometry{};
+  const SceneData& data = scene.data();
+  const geometry::ClusterMesh& mesh = data.lod.mesh;
+  const bool ray_tracing = scene.indices8.buffer.valid();
+  out.streamed = scene.streamed();
+  out.meshes = static_cast<u32>(data.parts.size());
+  out.table_bytes = scene.clusters.size + scene.lods.size + scene.meshes.size;
+  out.payload_bytes = scene.quantized.size + scene.attributes.size + scene.triangles.size +
+                      scene.vertices.size + scene.indices8.size;
+  out.arena_bytes = scene.mesh_room().bytes + scene.terrain_ring_bytes();
+  u64 vertices = 0;
+  u64 triangles = 0;
+  for (const geometry::ClusterDesc& cluster : mesh.clusters) {
+    vertices += cluster.vertex_count;
+    triangles += cluster.triangle_count;
+  }
+  out.payload_whole_bytes = pool_payload_bytes(vertices, triangles, ray_tracing);
+  out.payload_used_bytes = out.payload_whole_bytes;
+  out.host_table_bytes = u64{mesh.clusters.capacity()} * sizeof(geometry::ClusterDesc) +
+                         u64{data.lod.lod.capacity()} * sizeof(geometry::ClusterLodDesc);
+  out.host_payload_bytes = paged_stream_bytes(data);
+  if (!scene.streamed()) return;
+
+  out.pages = scene.page_count();
+  out.slots = scene.page_slots();
+  // Off the buffers and not by the plan's formula, so a stream added to the pool is in it: a paged
+  // scene has no arenas, and every stream of its pool is so many bytes a slot.
+  out.slot_bytes = out.slots > 0 ? out.payload_bytes / out.slots : 0u;
+  u64 held_vertices = 0;
+  u64 held_triangles = 0;
+  for (u32 p = 0; p < scene.page_count(); ++p) {
+    const geometry::ClusterPageDesc& page = data.pages.pages[p];
+    out.pinned_pages += (page.flags & geometry::k_page_root) != 0 ? 1u : 0u;
+    if (streamer.slot_of_page(p) == GeometryStreamer::k_no_page_slot) continue;
+    held_vertices += page.vertex_count;
+    held_triangles += page.triangle_count;
+  }
+  out.payload_used_bytes = pool_payload_bytes(held_vertices, held_triangles, ray_tracing);
+  out.page_table_bytes = scene.page_table.size + scene.page_of_cluster.size +
+                         scene.page_children.size + scene.residency.size + scene.page_used.size +
+                         scene.page_requests.size + scene.request_count.size +
+                         scene.request_mask.size + scene.stream_params.size;
+  out.staging_bytes = scene.page_stage.size;
+  for (u32 slot = 0; slot < streamer.feedback_slots(); ++slot)
+    out.staging_bytes += streamer.feedback(slot).size;
+  out.host_source_bytes = streamer.source_bytes();
+}
+
 bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const FlightOptions& options,
                      Flight& out, std::string* error) {
   out = Flight{};
@@ -520,6 +604,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   Vector<Submission> submissions;
   submissions.reserve(static_cast<u32>(flight_frames));
   out.records.reserve(frames * repeats);
+  // R550: at most a sample a record, and none with the sample off.
+  if (rt_memory_sample_tunable() != RtMemorySampling::Off) out.rt_memory.reserve(frames * repeats);
   // The flight's one table of zone names (R289): its records, in their order, name each zone once.
   ZoneNames zone_names;
   // What building each repeat's records allocated on this thread (R289): outside the frame-loop
@@ -616,6 +702,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
           // The frame's own interval (FrameRecord version 25, W155): until then the interval
           // before it, so a long frame's parts sat in the record before the one that showed it.
           record.frame_ms = record.sections->wall_ms;
+          if (const RtMemorySample* sample = renderer.rt_memory_sample())
+            out.rt_memory.push_back(RtMemoryLine{out.records.size(), frame_rt_memory(*sample)});
           out.records.push_back(std::move(record));
         }
       }
@@ -948,6 +1036,7 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
   }
   summarize_slow(records, k_slow_frame_ms, out);
   summarize_ground_waits(records, k_ground_wait_frame_ms, out);
+  summarize_refused(records, out);
   summarize_transfer(records, frames, repeats, out);
   // R327: the bounce's counts over the path's frames, each frame's median across its repeats, and
   // null when no record carries them.
@@ -1046,6 +1135,30 @@ void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 thr
     waits.max_ms = std::max(waits.max_ms, ms);
   }
   if (any) out.ground_waits = std::move(waits);
+}
+
+void summarize_refused(std::span<const scene::FrameRecord> records, scene::FlythroughSummary& out) {
+  out.refused.reset();
+  scene::FlythroughRefused block;
+  // The first frame of the worst: a later equal one does not move it.
+  const auto worst = [](u32 count, u32 frame, u32& most, u32& at) {
+    if (count <= most) return;
+    most = count;
+    at = frame;
+  };
+  for (const scene::FrameRecord& r : records) {
+    if (!r.world.has_value()) continue;
+    const scene::FrameWorld& w = *r.world;
+    ++block.records;
+    block.tile_frames += w.refused_tiles > 0 ? 1u : 0u;
+    worst(w.refused_tiles, r.frame, block.worst_tiles, block.worst_tiles_frame);
+    worst(w.refused_drawn, r.frame, block.worst_drawn, block.worst_drawn_frame);
+    worst(w.refused_left_out, r.frame, block.worst_left_out, block.worst_left_out_frame);
+    if (w.refused_left_out == 0) continue;
+    ++block.left_out_frames;
+    block.last_left_out_frame = static_cast<i32>(r.frame);
+  }
+  if (block.records > 0) out.refused = std::move(block);
 }
 
 namespace {
@@ -1200,6 +1313,8 @@ void VisibleCensus::destroy() noexcept {
   if (device_ != nullptr && slots_.buffer.valid()) gfx::destroy_buffer(*device_, slots_);
   staging_ = gfx::BufferResource{};
   slots_ = gfx::BufferResource{};
+  reach_rays_.destroy();
+  reach_ = ReachCounter{};  // the next scene's tables are its own (W430)
   device_ = nullptr;
 }
 
@@ -1512,14 +1627,14 @@ void VisibleCensus::log_deform() const {
 }
 
 bool VisibleCensus::pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
-                          std::string* error) {
+                          std::string* error, bool casters) {
   out.clear();
   if (device_ == nullptr || !staging_.buffer.valid() || scene.visible.size > staging_.size) {
     if (error != nullptr) *error = "the census was not created for this visible list";
     return false;
   }
   u64 entry_count = 0;
-  if (!copy_runs(scene, stats, false, entry_count, error)) return false;
+  if (!copy_runs(scene, stats, casters, entry_count, error)) return false;
   const auto* entries = static_cast<const u32*>(staging_.mapped);
   out.resize(static_cast<u32>(entry_count));
   for (u64 e = 0; e < entry_count; ++e)

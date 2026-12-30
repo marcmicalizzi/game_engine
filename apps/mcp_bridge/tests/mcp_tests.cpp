@@ -10,6 +10,10 @@
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <foundation/net/server.h>
+#if defined(ENGINE_MCP_TESTS_TISSUE)
+#include <domain/tissue/synthetic.h>
+#include <domain/tissue/tissue_file.h>
+#endif
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -1312,6 +1316,52 @@ TEST_CASE("mcp: diff says what changed in words, the same on every page of comma
   CHECK(text_of(posed).find(line) == 0);
 }
 
+#if defined(ENGINE_MCP_TESTS_TISSUE)
+TEST_CASE("mcp: run_tests says NOT CHECKED for a tissue body it did not check whole") {
+  const test::TempDir tmp("mcp_bridge_run_tests");
+  tissue::TissueFile slab = tissue::make_layered_slab();
+  std::string error;
+  const std::string whole = tmp.file("whole.tissue");
+  REQUIRE_MESSAGE(tissue::write_tissue_file(whole, slab, &error), error);
+  // The same body under a law no build evaluates. The fixture requires a row that skips with it,
+  // which would be a failed requirement, so this body does not ask for that row.
+  REQUIRE(slab.definition.thickness_fields.size() == 1);
+  slab.definition.thickness_fields[0].law = "sampled-v1";
+  auto& rows = slab.definition.requirements.rows;
+  const auto kept = std::remove(rows.begin(), rows.end(), std::string("fat.thickness_positive"));
+  REQUIRE(kept != rows.end());
+  rows.erase(kept, rows.end());
+  const std::string unknown = tmp.file("unknown-law.tissue");
+  REQUIRE_MESSAGE(tissue::write_tissue_file(unknown, slab, &error), error);
+
+  Mcp mcp(tmp.file("ws"));
+  REQUIRE(mcp.ok);
+  mcp.initialize();
+  const auto run = [&](const std::string& file) {
+    return mcp.tool("run_tests", "{\"tissue\":\"" + file + "\",\"tissue_modes\":false}");
+  };
+  const JsonValue passed = run(whole);
+  const std::string passed_text = text_of(passed);
+  INFO(passed_text);
+  CHECK(at(ok(passed), "ok") == JsonValue(true));
+  CHECK(passed_text.starts_with("OK: "));
+  CHECK(passed_text.find("not checked, so neither") == std::string::npos);
+
+  // An answer and not a tool error: the call did what it was asked, and says what it could not.
+  const JsonValue partial = run(unknown);
+  const std::string partial_text = text_of(partial);
+  INFO(partial_text);
+  const JsonValue data = ok(partial);
+  REQUIRE(num(data, "errors") == 0);
+  CHECK(at(data, "ok") == JsonValue(false));
+  CHECK(str(data, "outcome") == "not_checked");
+  CHECK(partial_text.starts_with("NOT CHECKED: "));
+  CHECK(partial_text.find("not checked, so neither passed nor failed: the thickness of 1 of 1 "
+                          "regions") != std::string::npos);
+  CHECK(partial_text.find("fat (law not evaluated)") != std::string::npos);
+}
+#endif
+
 TEST_CASE("mcp: a mutation with no rationale is refused, with what to add") {
   const test::TempDir tmp("mcp_bridge_rationale");
   Mcp mcp(tmp.file("ws"));
@@ -1660,10 +1710,27 @@ TEST_CASE("mcp: capture and benchmark and compare renders into the workspace or 
   CHECK(str(again, "scene") == scene);
   CHECK(at(at(again, "loaded"), "reused") == JsonValue(true));
   CHECK(str(again, "name") == "capture-002");
-  // And by id.
+  // And by id, from a camera of the call's own. The answer names the frame's eye as the result
+  // file does (T242): three numbers, f64 to the last bit, which a tenth through a float is not.
   const JsonValue& by_id = ok(mcp.tool(
-      "capture", "{\"scene\":\"" + scene + "\",\"width\":64,\"height\":48,\"name\":\"by-id\"}"));
+      "capture", "{\"scene\":\"" + scene +
+                     "\",\"width\":64,\"height\":48,\"name\":\"by-id\","
+                     "\"camera\":{\"position\":[0.1,9.5,14.0625],\"target\":[0,0,0]}}"));
   CHECK(str(by_id, "name") == "by-id");
+  const JsonValue& eye = at(by_id, "eye");
+  REQUIRE((eye.is_array() && eye.size() == 3));
+  const f64 position[3] = {0.1, 9.5, 14.0625};
+  for (usize a = 0; a < 3; ++a) {
+    f64 said = 0.0;
+    REQUIRE(eye[a].get_f64(said));
+    CHECK(said == position[a]);
+  }
+  std::ifstream result_file(path_of_uri(str(at(by_id, "files"), "result")), std::ios::binary);
+  const std::string result_text((std::istreambuf_iterator<char>(result_file)),
+                                std::istreambuf_iterator<char>());
+  JsonValue whole;
+  REQUIRE_MESSAGE(parse_json(result_text, whole).ok, result_text);
+  CHECK(at(whole, "eye") == eye);
 
   // compare takes the URIs capture returned.
   const JsonValue& compared =
@@ -1751,31 +1818,33 @@ TEST_CASE("mcp: a host that stops answering is stopped at the deadline and repla
   const auto seconds_since = [](clock::time_point start) {
     return std::chrono::duration<f64>(clock::now() - start).count();
   };
+  // Only the hung methods are held to the deadlines under test; every other call waits for the
+  // event it needs, a host that answers (docs/ci/what-to-run.md, "Checks on events, not seconds").
+  // The short deadline binds every quick call, a fresh debug host's first `engine.info` included,
+  // which at 100 % CPU took longer than 1 s: it replaced the host before the case began (roadmap
+  // T184), and failed the long class's block after its hung call (T506, 2026-12-27). So a quick
+  // call the deadline stopped is asked again, and each stop is counted: each is a replacement too,
+  // and the generations below add them in.
+  const auto answered = [](Mcp& mcp, u64& stopped, std::string_view name,
+                           std::string_view arguments) {
+    for (int attempt = 0; attempt < 30; ++attempt) {
+      const JsonValue r = mcp.tool(name, arguments);
+      if (!is_error(r)) return JsonValue(data_of(r));
+      const JsonValue* error = data_of(r).find("error");
+      const JsonValue* timed_out = error != nullptr ? error->find("timed_out") : nullptr;
+      REQUIRE_MESSAGE((timed_out != nullptr && *timed_out == JsonValue(true)), text_of(r));
+      ++stopped;
+    }
+    FAIL("no answer to " << std::string(name) << " in 30 tries");
+    return JsonValue();
+  };
   {
     Mcp mcp(tmp.file("ws"), {"--call-timeout", "1", "--long-call-timeout", "60", "--host-arg",
                              "--debug-hang", "--host-arg", "session.list"});
     REQUIRE(mcp.ok);
     mcp.initialize();
-    // Only the hung method is held to the deadline under test; every other call waits for the event
-    // it needs, a host that answers (docs/ci/what-to-run.md, "Checks on events, not seconds"). The
-    // short deadline binds every quick call, a fresh debug host's first `engine.info` included,
-    // which at 100 % CPU took longer than 1 s and replaced the host before the case began (T184).
-    // So a quick call the deadline stopped is asked again, and each stop is counted: each is a
-    // replacement too, and the generations below add them in.
     u64 stopped = 0;
-    const auto answered = [&](std::string_view name, std::string_view arguments) {
-      for (int attempt = 0; attempt < 30; ++attempt) {
-        const JsonValue r = mcp.tool(name, arguments);
-        if (!is_error(r)) return JsonValue(data_of(r));
-        const JsonValue* error = data_of(r).find("error");
-        const JsonValue* timed_out = error != nullptr ? error->find("timed_out") : nullptr;
-        REQUIRE_MESSAGE((timed_out != nullptr && *timed_out == JsonValue(true)), text_of(r));
-        ++stopped;
-      }
-      FAIL("no answer to " << std::string(name) << " in 30 tries");
-      return JsonValue();
-    };
-    const JsonValue before = answered("host_info", "{}");
+    const JsonValue before = answered(mcp, stopped, "host_info", "{}");
     const u64 pid = num(at(before, "host"), "pid");
     const u64 generation = num(at(before, "bridge"), "host_generation");
     CHECK(generation == 1 + stopped);
@@ -1795,13 +1864,13 @@ TEST_CASE("mcp: a host that stops answering is stopped at the deadline and repla
 
     // The next call starts another host: a new pid, the next generation, and it answers.
     const u64 stopped_before = stopped;
-    const JsonValue after = answered("host_info", "{}");
+    const JsonValue after = answered(mcp, stopped, "host_info", "{}");
     CHECK(num(at(after, "host"), "pid") != pid);
     CHECK(num(at(after, "bridge"), "host_generation") ==
           generation + 1 + (stopped - stopped_before));
     CHECK(at(at(after, "host"), "uptime_seconds").is_number());
-    const JsonValue opened =
-        answered("open_session", "{\"path\":\"" + tmp.file("doc") + "\",\"create\":true}");
+    const JsonValue opened = answered(mcp, stopped, "open_session",
+                                      "{\"path\":\"" + tmp.file("doc") + "\",\"create\":true}");
     CHECK_FALSE(str(opened, "session").empty());
     MESSAGE("quick calls the 1 s deadline stopped on a host still starting: " << stopped);
   }
@@ -1820,7 +1889,12 @@ TEST_CASE("mcp: a host that stops answering is stopped at the deadline and repla
     CHECK(str(at(data_of(hung), "error"), "hint").find("--long-call-timeout") != std::string::npos);
     CHECK(waited >= 2.9);
     CHECK(waited < 60.0);
-    CHECK(num(at(ok(mcp.tool("host_info", "{}")), "bridge"), "host_generation") == 2);
+    // The tool sends nothing before `content.build`, and its host has answered the bridge's start,
+    // so no stop comes before the hung call; the host that replaces it is under the short deadline.
+    u64 stopped = 0;
+    const JsonValue after = answered(mcp, stopped, "host_info", "{}");
+    CHECK(num(at(after, "bridge"), "host_generation") == 2 + stopped);
+    MESSAGE("quick calls the 1 s deadline stopped after the hung content.build: " << stopped);
   }
   {
     // A deadline that is not a number of seconds is a usage error, before any host starts.

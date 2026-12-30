@@ -49,9 +49,9 @@ inline constexpr f32 k_gait_key_hz = 60.0f;
 // condition). Neither the book nor the paper was opened.
 inline constexpr f32 k_gait_walk_reference_mps = 1.37f;
 inline constexpr f32 k_gait_run_reference_mps = 3.2f;
-// The walk-to-run transition (Thorstensson & Roberthson 1987: 1.88-2.2 m/s with leg length; a
-// mean near 2.0). A caller choosing a band by speed uses it; engine-view's player uses the sprint
-// flag instead, whose speed (5 m/s by default) is well past it.
+// The walk-to-run transition (Thorstensson & Roberthson 1987, not opened: 1.88-2.2 m/s with leg
+// length; a mean near 2.0). A caller choosing by speed uses it; engine-view's player uses
+// the sprint flag instead, whose speed (5 m/s by default) is past it.
 inline constexpr f32 k_gait_transition_mps = 2.0f;
 
 struct GaitParams {

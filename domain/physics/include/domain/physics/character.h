@@ -150,6 +150,18 @@ class CharacterBody {
   u64 stand_refusals() const noexcept;
   // The chain over the state after `create`, every `step` and every `teleport`, in order.
   u64 hash() const noexcept;
+  // **What the last step met, counted** (W286; physics.md, "A step's contacts"). The contacts the
+  // backend holds for the character where the last `step` (or `create`, or `teleport`) left it: one
+  // for every triangle or convex piece of every body within its reach — the capsule's padding and
+  // the backend's predictive distance, about a decimetre — so one surface held by two bodies is
+  // counted twice. The backend sorts a step's contacts by body and then by the piece within it, so
+  // their order is a function of the bodies; **past its cap on hits (`contact_cap()`, 256) it stops
+  // collecting, and which contacts it kept is then the broad phase's order, not the world's**.
+  // `contacts_capped()` says the last collection reached the cap. Reads only: neither is part of
+  // the state or the hash.
+  u32 contact_count() const noexcept;
+  bool contacts_capped() const noexcept;
+  u32 contact_cap() const noexcept;
 
  private:
   struct Impl;

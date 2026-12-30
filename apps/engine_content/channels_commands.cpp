@@ -15,6 +15,7 @@
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <domain/channels/channels.h>
+#include <domain/channels/discharge.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/io/vfs.h>
 
@@ -213,6 +214,11 @@ int channels_command(int argc, char** argv) {
   // fit codes (how many points the ribbon fit narrowed, and lowered under the downhill ground).
   channels::SeatStats seat;
   u64 fit_narrowed = 0, fit_lowered = 0;
+  // W450: the courses inside a larger stream's flood bed, every entry's in the placements' order,
+  // and the entries whose `flow` gives no discharge to tell the larger by.
+  channels::CoursesInBeds in_beds;
+  u32 in_beds_uncounted = 0;
+  f64 in_beds_seconds = 0;
   // W122: the plan's bodies (for the scene's `water`), every hollow that is not simply breached,
   // and whether any bed rises.
   JsonValue plan_bodies = JsonValue::array();
@@ -304,6 +310,30 @@ int channels_command(int argc, char** argv) {
         }
         seat.seat_max_m = std::max(seat.seat_max_m, here.seat_max_m);
         seat.seated_line_m += here.seated_line_m;
+      }
+      // W450: the courses inside a larger stream's flood bed, counted and named; nothing written
+      // reads them. The larger of two is the one with more discharge, and an entry whose `flow` the
+      // solve would refuse still plans here: its courses are not counted, and that is said.
+      {
+        const auto counting = std::chrono::steady_clock::now();
+        const std::string entry_name = scene_path + ": placements " + std::to_string(k);
+        channels::NetworkFlow flow;
+        std::string why;
+        if (channels::network_flow(layer, network, flow, why)) {
+          const channels::CoursesInBeds inside = channels::courses_in_beds(layer, network, flow);
+          for (const channels::CourseInBed& course : inside.courses)
+            std::fprintf(stderr, "channels: %s: %s\n", entry_name.c_str(),
+                         channels::course_in_bed_text(course).c_str());
+          in_beds.add(inside);
+        } else {
+          ++in_beds_uncounted;
+          std::fprintf(stderr,
+                       "channels: %s: its courses inside a larger stream's flood bed are not "
+                       "counted: %s\n",
+                       entry_name.c_str(), why.c_str());
+        }
+        in_beds_seconds +=
+            std::chrono::duration<f64>(std::chrono::steady_clock::now() - counting).count();
       }
       // W122: the plan's standing bodies, the hollows' table and the rule's measure.
       {
@@ -632,6 +662,13 @@ int channels_command(int argc, char** argv) {
     s["water_narrowed_points"] = JsonValue(fit_narrowed);
     s["water_lowered_points"] = JsonValue(fit_lowered);
     line["seat"] = std::move(s);
+  }
+  // W450 (channels.md, "A small stream inside a larger one's flood bed").
+  {
+    JsonValue courses = channels::courses_in_beds_json(in_beds);
+    courses["entries_uncounted"] = JsonValue(in_beds_uncounted);
+    courses["seconds"] = JsonValue(std::round(in_beds_seconds * 1000) / 1000);
+    line["in_beds"] = std::move(courses);
   }
   line["ribbon_edges"] = JsonValue(stats.edges);
   line["edges_above_005"] = JsonValue(stats.edges_above_005);

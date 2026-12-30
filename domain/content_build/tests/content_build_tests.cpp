@@ -160,6 +160,31 @@ TEST_CASE("content_build: the build key moves with --no-morph and --atlas repack
                                            plain.weld, plain.page_bytes));
   CHECK(content_build::import_lod_options_of(plain).loose_islands);
   CHECK(!content_build::lod_options_of(plain).loose_islands);
+  // The borders its parts share are not held (G346) unless `--part-borders` asks, and only then
+  // does the key take a word for it.
+  CHECK(!content_build::import_lod_options_of(plain).part_borders);
+  geometry::ClusterLodOptions loose_only = content_build::lod_options_of(plain);
+  CHECK(!loose_only.part_borders);
+  loose_only.loose_islands = true;
+  CHECK(key == geometry::cluster_cache_key(source, loose_only, plain.weld, plain.page_bytes));
+  content_build::MeshOptions borders = plain;
+  borders.part_borders = true;
+  CHECK(content_build::import_lod_options_of(borders).part_borders);
+  CHECK(content_build::build_key_of(source, borders) != key);
+  // Nor are its closed parts bounded (G351) unless `--bound-closed-parts` asks; and without the
+  // loose-island rule, which it bounds, asking is the build that did not ask.
+  CHECK(!content_build::import_lod_options_of(plain).bound_closed_parts);
+  content_build::MeshOptions bound = plain;
+  bound.bound_closed_parts = true;
+  CHECK(content_build::import_lod_options_of(bound).bound_closed_parts);
+  CHECK(!content_build::lod_options_of(bound).bound_closed_parts);
+  CHECK(content_build::build_key_of(source, bound) != key);
+  CHECK(content_build::build_key_of(source, bound) != content_build::build_key_of(source, borders));
+  content_build::MeshOptions no_loose = plain;
+  no_loose.loose_islands = false;
+  bound.loose_islands = false;
+  CHECK(content_build::build_key_of(source, bound) ==
+        content_build::build_key_of(source, no_loose));
   content_build::MeshOptions no_morph = plain;
   no_morph.morph = false;
   content_build::MeshOptions repack = plain;

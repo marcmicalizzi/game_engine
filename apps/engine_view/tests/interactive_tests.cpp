@@ -164,6 +164,13 @@ TEST_CASE("engine-view: interactive flags that cannot work together exit 2") {
   CHECK(run_view({"--replay-input", log, "--walk"}).exit_code == 2);
   // `--capture-channels`: offscreen only, known names, and something to capture.
   CHECK(run_view({"--capture-channels", "ids", "--capture", "x.png"}).exit_code == 2);
+  // T242's two are known names, refused for the window and not as unknown ones, which is 2 as well.
+  for (const char* channel : {"depth_m", "position_from_eye"}) {
+    const Run measured = run_view({"--capture-channels", channel, "--capture", "x.png"});
+    CHECK(measured.exit_code == 2);
+    CHECK_MESSAGE(measured.output.find("needs an offscreen run") != std::string::npos,
+                  measured.output);
+  }
   CHECK(run_view({"--offscreen", "--capture-channels", "albedo", "--capture", "x.png"}).exit_code ==
         2);
   CHECK(run_view({"--offscreen", "--capture-channels", "ids"}).exit_code == 2);
@@ -774,6 +781,7 @@ TEST_CASE("engine-view: a live session fed through its window replays to its own
   const JsonValue* replay_trajectory = trajectory_of(replay_summary);
   REQUIRE(replay_trajectory != nullptr);
   CHECK(write_json(*replay_trajectory) == write_json(*live_trajectory));
+  REQUIRE_FALSE(text_of(live_trajectory, "hash").empty());
   CHECK(text_of(live_trajectory, "hash") == text_of(replay_trajectory, "hash"));
   const JsonValue* markers = live_trajectory->find("markers");
   REQUIRE(markers != nullptr);
@@ -838,6 +846,7 @@ TEST_CASE("engine-view: a replay flown in the window measures its presentation")
   }
   JsonValue expected;
   REQUIRE(parse_json(committed, expected).ok);
+  REQUIRE_FALSE(text_of(&expected, "hash").empty());
   const std::string jsonl = tmp.file("windowed.jsonl");
   const Run run =
       run_view({"--replay-input", log, "--windowed", "--benchmark", jsonl, "--pace", "display",
@@ -940,6 +949,7 @@ TEST_CASE("engine-view: an offscreen time-lapse and sun's day carry both summary
   CHECK(number_of(sun, "time_s") == doctest::Approx(3'600.0 * 11.0 / 60.0));  // the last frame's
   CHECK(number_of(sun, "tilt_deg") == 40.0);
   CHECK(number_of(sun, "intensity") == 1.0);  // eleven game minutes into an April morning
+  REQUIRE(view_test::is_number(sun->find("start_elevation_deg")));
   CHECK(number_of(sun, "elevation_deg") > number_of(sun, "start_elevation_deg"));  // climbing
 
   // A still day is the sun it always was, and the tunable is the default rate.
@@ -953,6 +963,7 @@ TEST_CASE("engine-view: an offscreen time-lapse and sun's day carry both summary
   const JsonValue* still_sun = still_summary.find("sun");
   REQUIRE(still_sun != nullptr);
   CHECK(number_of(still_sun, "time_s") == 0.0);
+  REQUIRE(view_test::is_number(still_sun->find("start_elevation_deg")));
   CHECK(number_of(still_sun, "elevation_deg") ==
         doctest::Approx(number_of(still_sun, "start_elevation_deg")).epsilon(1e-5));
   // Without --time-rate, offscreen, nothing moves the sand and there is no time-lapse.

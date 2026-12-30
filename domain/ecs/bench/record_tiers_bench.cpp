@@ -90,13 +90,15 @@ ENGINE_BENCH_ARGS(record_tiers_arrival, "ecs.record_tiers.arrival", 100000) {
   const sim::EntityRecord visitor = world.make(2u * (records / 2u) + 1u, 0);
   const sim::EntityHandle entity = ecs::handle_for(world.store.world(), visitor.entity);
   bench::keep(world.tiers.members());
-  world.scheduler.dematerialize(std::span<const sim::EntityHandle>(&entity, 1));
+  world.scheduler.dematerialize(std::span<const sim::EntityHandle>(&entity, 1),
+                                sim::LeaveReason::Unloaded);
   bench::keep(world.tiers.members());
   while (state.keep_running()) {
     (void)world.scheduler.materialize(visitor, 0);
     bench::keep(world.tiers.members());
     state.pause_timing();
-    world.scheduler.dematerialize(std::span<const sim::EntityHandle>(&entity, 1));
+    world.scheduler.dematerialize(std::span<const sim::EntityHandle>(&entity, 1),
+                                  sim::LeaveReason::Unloaded);
     bench::keep(world.tiers.members());
     state.resume_timing();
   }

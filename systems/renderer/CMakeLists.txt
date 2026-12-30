@@ -31,15 +31,19 @@ set(_renderer_deps base containers hash math time jobs log platform io image geo
                    gfx json texture tunables content_build content_class schema schemas scene_gen profiling)
 engine_module(NAME renderer LAYER systems
   DEPS ${_renderer_deps}
-  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp src/scene_renderer_water_reflect.cpp
+  SOURCES src/settings.cpp src/view_set.cpp src/motion_pass.cpp src/accumulation_pass.cpp src/reconstruction.cpp src/reconstruction_pass.cpp src/scene.cpp src/gpu_scene.cpp src/gpu_scene_meshes.cpp src/gpu_scene_place.cpp src/gpu_scene_textures.cpp src/gpu_scene_texture_bound.cpp src/gpu_scene_rt_step.cpp src/gpu_scene_rt_cache.cpp src/gpu_scene_relayout.cpp src/gpu_scene_runs.cpp src/scene_renderer_runs.cpp src/scene_renderer_ties.cpp src/scene_renderer_drawn_only.cpp src/scene_renderer_queue.cpp src/scene_renderer_water_reflect.cpp src/scene_renderer_gi_split.cpp
           src/lighting.cpp
           src/settings_swap.cpp src/scene_renderer_swap.cpp
           src/page_source.cpp src/page_sward.cpp src/streaming.cpp src/scene_renderer.cpp src/cull_instances.cpp src/cull_nodes.cpp src/node_layout.cpp src/reference.cpp
           src/capture.cpp src/named_parts.cpp src/coverage_census.cpp src/terrain.cpp src/terrain_materials.cpp src/camera_path.cpp src/flythrough.cpp
           src/rt_capacity.cpp src/shadow_cascades.cpp src/lamp_shadow_maps.cpp src/caster_volume.cpp src/eye_shell.cpp src/crown_priors.cpp src/tile_layout.cpp src/pair_shift.cpp
           src/pair_account.cpp src/ground_sample.cpp src/ring_forms.cpp src/scene_admission.cpp
+          # W430: what a frame reaches, by mesh and by page, and the census's own rays for it.
+          src/reach_census.cpp src/reach_rays.cpp
           # R268: when the cluster structure cache grows and how far (rt_cache_growth.h).
           src/rt_cache_growth.cpp
+          # R550: the device's memory at a step of the ray tracing chain (rt_memory_sample.h).
+          src/rt_memory_sample.cpp
           src/terrain_time.cpp
           # R440: a frame's geometry copies, one command a pair of buffers (geometry_copies.h).
           src/geometry_copies.cpp
@@ -62,16 +66,26 @@ engine_module(NAME renderer LAYER systems
           # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
           src/water_channel_flume.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
+          # W216: a wind field's built tiles, kept under the derived-data root and read back.
+          src/wind_tile_cache.cpp
           # W365: a live body's lobe by a flume's runs, its switch and its constant.
           src/water_live_slope.cpp
           # R274: a live body's flow drawn, its switch and its constant.
           src/water_live_detail.cpp
           # R458: the indirect highlight's own occlusion, its switch and its constant.
           src/highlight_occlusion.cpp
+          # W445: the least width a ray's hit samples at, and the density the bound takes with it.
+          src/texture_hit_floor.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
           src/sun_alternate.cpp
+          # R495: what the accumulation falls to where the device has no memory for it.
+          src/accumulation_fallback.cpp
+          # R495: what it takes of the device, part by part, and whether the card's budget has it.
+          src/accumulation_need.cpp
+          # R496: the accumulation switched in a running session.
+          src/accumulation_switch.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
@@ -94,6 +108,10 @@ engine_module(NAME renderer LAYER systems
           src/handoff_band.cpp
           # W407: what stands overhead round the eye, made by whoever reads it (overhead_map.h).
           src/overhead_map.cpp
+          # W202: how large a streamed scene's page pool is, arithmetic only (page_pool.h).
+          src/page_pool.cpp
+          # R222: the mesh room's arena compacts: the plan's arithmetic, and the move and its passes.
+          src/mesh_moves.cpp src/gpu_scene_mesh_moves.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp
           # R425: the static morph weights, told to a frame place when its turn comes.
@@ -117,10 +135,14 @@ target_include_directories(engine_renderer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/streaming_tests.cpp
                     # T187: counts a scene or a camera path states, refused past their bounds.
                     tests/hostile_scene_tests.cpp
+                    # W202: what a page pool over thousands of small meshes holds, counted.
+                    tests/page_pool_tests.cpp
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp
                     tests/visibility_tie_tests.cpp tests/rt_capacity_tests.cpp
+                    # R577: the memory sample on the chain's routes beside the worker's.
+                    tests/rt_memory_path_tests.cpp
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
@@ -129,6 +151,12 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # R25: a morphing instance's spheres hold every vertex its weights move, and the
                     # nearest hold the static shape caches.
                     tests/morph_bound_tests.cpp tests/shape_cache_tests.cpp
+                    # R495: each of the accumulation's allocations refused, at the load and at a resize.
+                    tests/accumulation_memory_tests.cpp
+                    # R495: the card's budget asked before any of them is, and the rule on the CPU.
+                    tests/accumulation_budget_tests.cpp
+                    # R496: the accumulation switched on and off in a running renderer.
+                    tests/accumulation_switch_tests.cpp
                     # R194: the trail a mover leaves under the accumulation, by kind of motion.
                     tests/trail_tests.cpp
                     # R272: light that moves over a still surface under the accumulation.
@@ -140,6 +168,10 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/vertex_color_tests.cpp
                     # R417: what the chain builds for what owns no pixel, counted with no device.
                     tests/coverage_census_tests.cpp
+                    # W430: what a frame reaches, counted with no device.
+                    tests/reach_census_tests.cpp
+                    # T242: a capture's metres and eye-relative points against a wall that is known.
+                    tests/measured_capture_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.
@@ -147,10 +179,14 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp
+                    # R464: a lamp's temperature, and one that casts no shadow; no device.
+                    tests/lamp_kelvin_shadow_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.
                     tests/reference_lamps_tests.cpp
+                    # R463: a lamp's light kept out of the room beside it and the one above it.
+                    tests/gi_leak_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
                     # R253: the mirror cut's switch, and the least of an image; no device.
@@ -233,6 +269,11 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # C64: content classes decided at the load, on the CPU, over neutral fixtures
                     # of the test's own (a made-up category on a grid and a box).
                     tests/content_class_load_tests.cpp
+                    # G346: a glTF in parts loads into the container the content build writes; no device.
+                    tests/part_borders_load_tests.cpp
+                    # G348: strips laid edge to edge over a floor, their joints drawn on every
+                    # rasterizer and the ray path.
+                    tests/open_borders_gpu_tests.cpp
                     # C72: what the class read at the load reads, counted by kind, on a scene of
                     # many recipes over a pack; no device.
                     tests/class_read_cost_tests.cpp
@@ -244,6 +285,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # G201 stage 2: trees seated by their footprints over a bank of the test's
                     # own, at one thread and many, and the drawn ground asked (ground_sample.h).
                     tests/seat_scene_tests.cpp
+                    # F64: the host's cap on a load's workers reaches the read's pool and the
+                    # load's, and moves nothing of the scene; no device, in every configuration.
+                    tests/load_workers_tests.cpp
                     # The sand's detail on the renderer's own ground, the waves.
                     tests/ground_detail_tests.cpp
                     # R384: the layered ground's parts reach the resolve's word, and are compiled
@@ -267,6 +311,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The far forest (R111): the load's per-tile meshes, their cache entries and
                     # their bytes at any job count, the hand-off, and on a GPU the trees past the ring.
                     tests/far_forest_tests.cpp
+                    # R537: a coarsest form held to the hand-off's distance, counted, and the ring
+                    # form that stands in for one that fails; no device.
+                    tests/far_forest_fit_tests.cpp
                     # The far tile (G198): an imported mesh's far forms as one rigid mesh, CPU only.
                     tests/far_tile_tests.cpp
                     # A tree's impostor chain drawn, against the full tree from a baked view (R89).
@@ -280,12 +327,17 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The trees posed on a pool: every worker count the serial loop's bytes.
                     tests/flora_poser_tests.cpp
                     tests/wind_places_tests.cpp
+                    # W216: a wind field's built tiles kept and read back, on the CPU; no device.
+                    tests/wind_tile_cache_tests.cpp
                     # The streamed trees' budget: records counted once, the nearest tiles first (R137).
                     tests/tail_budget_tests.cpp
                     # What a frame poses and builds by mover and ring: the arithmetic, no device (R413).
                     tests/motion_census_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
-                    # R69: indirect light from the world-space cache.
-                    tests/gi_cache_tests.cpp
+                    # The mesh room's compaction, planned: arithmetic, no device (R222).
+                    tests/mesh_moves_tests.cpp
+                    # R69: indirect light from the world-space cache; three files over one rig (T476).
+                    tests/gi_cache_tests.cpp tests/gi_cache_grain_tests.cpp
+                    tests/gi_cache_fill_tests.cpp
                     # R431: the sample pass's terms out reach its pipeline alone; no device.
                     tests/gi_diagnose_tests.cpp
                     # R171 leg 4: the change between displayed frames, by luma band, on the CPU.
@@ -301,6 +353,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/scene_pipeline_list_tests.cpp tests/settings_swap_tests.cpp
                     # R381: the list as the name of its pipeline cache's file.
                     tests/scene_pipeline_cache_tests.cpp
+                    # R527: a shader reload waits for the runners that compile from its modules.
+                    tests/shader_reload_tests.cpp
                     # R378: the scene's facts record: its bytes, its key, a load that opens no mesh
                     # file with it, and a tile's undeclared fact counted and made the next load.
                     tests/scene_facts_tests.cpp
@@ -399,6 +453,25 @@ engine_module_bench(NAME renderer SOURCES bench/flora_bench.cpp bench/scene_read
                                           bench/authored_params_bench.cpp bench/lamps_bench.cpp
                                           bench/wind_places_bench.cpp  # W231: a turn of the wind
                                           bench/terrain_tiles_bench.cpp)
+# R404: what a live pipeline holds, by entry (docs/experiments/pipelines-before-the-first-frame.md,
+# "What a live pipeline holds"). It opens a device, so its smoke run is a test of its own,
+# bench.renderer.gpu, labelled `gpu` and taking the GPU lock per device as bench.gfx does; the
+# module's other rows open none and stay in bench.renderer, outside the GPU chains, where this
+# bench's cases say so and return. The modules are read through the build's manifest, as the shader
+# library's test does.
+if(TARGET engine_renderer_bench)
+  target_sources(engine_renderer_bench PRIVATE bench/pipeline_hold_bench.cpp)
+  target_compile_definitions(engine_renderer_bench PRIVATE
+    ENGINE_SHADER_MANIFEST="${CMAKE_BINARY_DIR}/shaders/manifest.json")
+  add_test(NAME bench.renderer.gpu
+    COMMAND engine_renderer_bench --smoke --quiet --no-pin --filter=renderer.pipeline_hold)
+  set_tests_properties(bench.renderer.gpu PROPERTIES LABELS "bench")
+  # Its name is no module's bench, so what it runs is said here (T279; tools.affected checks it).
+  engine_test_starts(bench.renderer.gpu engine_renderer_bench)
+  engine_test_waits_for_gpu(bench.renderer.gpu)
+  set_property(TEST bench.renderer.gpu APPEND PROPERTY ENVIRONMENT "ENGINE_GPU_LOCK_ON_DEVICE=1"
+                                                                   "ENGINE_PIPELINE_CACHE=0")
+endif()
 if(TARGET engine_renderer_tests AND TARGET engine::sky AND TARGET engine::terrain)
   target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SKY_TESTS_TERRAIN=1)
 endif()
@@ -441,3 +514,6 @@ endif()
 # tools/fetch-samples.ps1 fetches into content/samples (through tests/support/test_paths.h). That
 # case is skipped by default, and says so for a sample that is not there.
 target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# R527: the build's manifest, for the path of the compiler shader_reload_tests.cpp recompiles with.
+target_compile_definitions(engine_renderer_tests PRIVATE
+  ENGINE_SHADER_MANIFEST="${CMAKE_BINARY_DIR}/shaders/manifest.json")

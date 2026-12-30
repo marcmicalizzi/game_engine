@@ -9,7 +9,10 @@
 #include <core/time/time.h>
 #include <domain/doc/blob_store.h>
 #include <domain/doc/checkpoint.h>
+#include <domain/protocol/paths.h>
 #include <domain/protocol/session.h>
+
+#include <utility>
 
 namespace engine::protocol {
 
@@ -51,9 +54,23 @@ bool Session::blobs_held(const doc::Command& command, ApplyResult& result) const
   return held;
 }
 
+// Where a blob's class is kept: beside the blob, under a name that is not a blob's, so the store's
+// listing and its collection never take it for one, and a checkpoint, which commits `blobs/`
+// whole, carries it. The bytes are `content_class::encode_classes`'s record, ladders included, so
+// a host that opens the document later orders the class without being told the game's categories.
+static std::string blob_classes_path(std::string_view dir, std::string_view name) {
+  return BlobStore::path_of(dir, name) + ".classes";
+}
+
 bool Session::put_blob(std::string_view bytes, std::string_view media, BlobResult& out,
-                       RpcError& error) {
+                       RpcError& error, const content_class::ContentClasses& classes) {
   if (!check_writable(error)) return false;
+  // The class before the bytes, so a put that fails between the two never leaves bytes stored with
+  // less than they were declared. A put that says nothing takes no lock, reads nothing and writes
+  // nothing, which is every put there was.
+  if (!content_class::is_none(classes) &&
+      !raise_blob_class(BlobStore::name_of(bytes), classes, error))
+    return false;
   std::string message;
   if (!BlobStore::put(*vfs_, dir_, bytes, media, out.ref, &out.created, &message)) {
     error = make_error(codes::k_io_error, std::move(message));
@@ -61,6 +78,74 @@ bool Session::put_blob(std::string_view bytes, std::string_view media, BlobResul
   }
   out.path = BlobStore::path_of(dir_, out.ref.blob);
   return true;
+}
+
+bool Session::raise_blob_class(const std::string& name,
+                               const content_class::ContentClasses& classes, RpcError& error) {
+  // One lock for the whole store: a classified put is rare and holds it for one small read and
+  // write. It is beside the document and not in `blobs/`, which a checkpoint commits whole.
+  SideFileLock lock;
+  if (!lock_side_file(*vfs_, doc::DocumentStore::path_of(dir_, "blob_classes"), lock, error,
+                      blob_class_wait_ms_)) {
+    // The lock names its file by the host's own path, which no client is told.
+    std::string native;
+    (void)vfs_->resolve(dir_, native);
+    const std::string shown = shown_path_.empty() ? std::string("the document") : shown_path_;
+    const ShownPath named[] = {{std::move(native), shown}, {dir_, shown}};
+    error.message = "blob " + name + "'s content class could not be kept: " +
+                    shown_message(std::move(error.message), named, nullptr);
+    return false;
+  }
+  content_class::ContentClasses kept;
+  if (!blob_classes(name, kept, error)) return false;
+  if (const BlobClassHook hook = std::exchange(test_blob_class_hook_, nullptr); hook != nullptr)
+    hook(test_blob_class_context_);
+  const content_class::ContentClasses joined = content_class::join(kept, classes);
+  if (joined == kept) return true;
+  Vector<u8> record;
+  content_class::encode_classes(categories_, joined, nullptr, record);
+  const io::Status written =
+      vfs_->write(blob_classes_path(dir_, name),
+                  std::string_view(reinterpret_cast<const char*>(record.data()), record.size()));
+  if (written == io::Status::Ok) return true;
+  error = make_error(codes::k_io_error, "blob " + name + "'s content class could not be kept: " +
+                                            std::string(io::status_name(written)));
+  return false;
+}
+
+bool Session::blob_classes(std::string_view name, content_class::ContentClasses& out,
+                           RpcError& error) {
+  out = content_class::ContentClasses{};
+  std::string bytes;
+  std::string why;
+  std::string native;
+  bool present = false;
+  if (const io::Status s = vfs_->resolve(blob_classes_path(dir_, name), native);
+      s != io::Status::Ok) {
+    why = io::status_name(s);
+  } else if (read_class_file(native, bytes, present, why)) {
+    if (!present) {
+      // Nothing of that name is no class only while the document's directory answers: a volume or a
+      // share that is gone says "not found" of every path on it.
+      io::FileInfo info;
+      if (vfs_->stat(dir_, info) == io::Status::Ok && info.is_directory) return true;
+      why = "the document's directory cannot be looked at";
+    } else if (bytes.empty()) {
+      // The decoder takes no bytes for no class, as a container without the section has none; a
+      // file that is there and empty was cut short, since a put never writes an empty one.
+      why = "the file is empty";
+    } else if (content_class::decode_classes(
+                   categories_,
+                   std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()),
+                   out, why)) {
+      return true;
+    }
+  }
+  // A class that cannot be looked at, read or decoded is never `none`.
+  out = content_class::unreadable(categories_);
+  error = make_error(codes::k_io_error,
+                     "blob " + std::string(name) + "'s kept content class cannot be read: " + why);
+  return false;
 }
 
 bool Session::collect_blobs(const CollectBlobsParams& params, CollectBlobsResult& out,
@@ -248,12 +333,14 @@ bool Session::rollback_to(const RollbackParams& params, const Caller& caller, Ro
 
   // From here the rollback changes the document, and it lands whole or not at all (b68 review
   // B10): the checks above passed for every layer, so what can still refuse a layer is a save that
-  // fails, and then everything this rollback changed is taken back — the layers that had landed
-  // undone newest first, as `doc.undo` would (they stand in the redo tail, which the next commit
-  // drops, as a commit whose save died does), the storage forms put back and the added layers taken
-  // off — and the refusal is answered. Only if that fails too does part of it stand, and then the
-  // error's `data` is the RollbackResult of exactly what stands: `doc.undo` with its `patches`
-  // steps takes those back. Blobs written back from the checkpoint stay; a collection decides.
+  // fails, or a placement's class that no layer's step lowers alone and all of them together do
+  // (each was checked against the stack as it stood), and then everything this rollback changed is
+  // taken back — the layers that had landed undone newest first, as `doc.undo` would (they stand in
+  // the redo tail, which the next commit drops, as a commit whose save died does), the storage
+  // forms put back and the added layers taken off — and the refusal is answered with its own
+  // `data`. Only if that fails too does part of it stand, and then the error's `data` is the
+  // RollbackResult of exactly what stands: `doc.undo` with its `patches` steps takes those back.
+  // Blobs written back from the checkpoint stay; a collection decides.
   const u32 start = manifest_.undo_position;
   Vector<u32> landed;    // the steps whose patch landed, in order
   Vector<u32> reformed;  // the steps whose storage form was changed, in order
@@ -287,9 +374,10 @@ bool Session::rollback_to(const RollbackParams& params, const Caller& caller, Ro
       if (!persist(save_error)) why = save_error.message;
     }
     if (why.empty()) {
-      error = make_error(cause.code, cause.message +
-                                         "; nothing of the rollback stands: what had landed was "
-                                         "taken back");
+      error = make_error(cause.code,
+                         cause.message +
+                             "; nothing of the rollback stands: what had landed was taken back",
+                         std::move(cause.data));
       return false;
     }
     RollbackResult stands;

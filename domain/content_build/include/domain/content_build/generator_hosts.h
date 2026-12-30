@@ -52,6 +52,9 @@ class GeneratorHosts {
 
   // The host path as a native path: absolute as written, else beside the dependant.
   std::string resolve(std::string_view path) const;
+  // A material image's native path: a pack's under the pack's root, any other as `resolve`
+  // (`materials::image_file`).
+  std::string resolve_image(std::string_view path) const;
 
   bool identify(std::string_view path, u64& out, std::string& error) const;
   bool load(std::string_view path, assets::GeneratorHostMesh& out, std::string& error) const;

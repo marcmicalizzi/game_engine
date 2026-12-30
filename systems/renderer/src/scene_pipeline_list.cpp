@@ -10,8 +10,10 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_channel_flume.h>
@@ -47,6 +49,10 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
   if (coated) spec.set(gfx::k_spec_scene_coat, 1u);
 }
 
+void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept {
+  if (unshadowed) spec.set(gfx::k_spec_scene_unshadowed_lamps, 1u);
+}
+
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
@@ -74,11 +80,15 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   water_shore_fade_specialize(out.specialization, facts.water);
   // R462 (`renderer.water.march_steps`, 0): the untraced water modules' `_march` twin with the
   // walk's constant; off, the module and the word are the ones above.
-  if (const char* march =
-          water_march_module(facts.water, shadows, facts.terrain, facts.stochastic)) {
+  const char* const march =
+      water_march_module(facts.water, shadows, facts.terrain, facts.stochastic);
+  if (march != nullptr) {
     out.module = march;
     water_march_specialize(out.specialization, facts.water, shadows);
   }
+  // W445 (`renderer.textures.hit_floor`, off): the modules that shade what a ray met, traced or
+  // walked; off, nothing is set.
+  texture_hit_floor_specialize(out.specialization, shadows || march != nullptr);
   // R330: on every water module's pipeline too, where the scene holds the table that
   // `renderer.water.wet_reach` (off) builds, so no pipeline reads a table that is not there.
   water_wet_reach_specialize(out.specialization, facts.water && facts.wet_reach);
@@ -99,6 +109,8 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // R244: on every module, where the scene holds colours (`renderer.material.vertex_color`, off).
   vertex_color_specialize(out.specialization, facts.vertex_color);
   scene_tint_specialize(out.specialization, facts.tint);  // R261
+  // R464: a lamp that casts no shadow; the maps and the unshadowed tier ask no ray toward one.
+  scene_unshadowed_specialize(out.specialization, shadows && facts.unshadowed_lamps);
   // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
   water_channel_flume_specialize(out.specialization, facts.water);
   scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
@@ -208,7 +220,9 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (resolved.gi_mode != GiMode::Off) {
     const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
-    add(out, gi, "gi_sample_main");
+    const char* sample = scene_gi_sample_module(facts.terrain, resolved.gi_split);
+    add(out, sample, scene_gi_sample_entry(resolved.gi_split));
+    if (resolved.gi_split) add(out, sample, "gi_shade_main");
     add(out, gi, "gi_fold_main");
   }
   // The rasterizers. The vertex path's indexed draw has its own module, a fallback whose fragment

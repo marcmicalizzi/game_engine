@@ -47,7 +47,8 @@ void SceneRenderer::FactPipelines::destroy(const gfx::Device& device) noexcept {
   if (sun_pass.pipeline.valid()) gfx::destroy_compute_pipeline(device, sun_pass);
   if (gi_sample.pipeline.valid()) gfx::destroy_compute_pipeline(device, gi_sample);
   if (water_reflect.pipeline.valid()) gfx::destroy_compute_pipeline(device, water_reflect);
-  half_sun = sun_pass = gi_sample = water_reflect = {};
+  if (gi_shade.pipeline.valid()) gfx::destroy_compute_pipeline(device, gi_shade);
+  half_sun = sun_pass = gi_sample = gi_shade = water_reflect = {};
 }
 
 // The resolve's pipeline as every maker of it describes it: the frame's own, its linear twin and
@@ -81,7 +82,7 @@ gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts&
 gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
   ScenePipelineFacts capped = facts;
   capped.light_cap = light_cap_;
-  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_.gi_diagnose);
+  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_.gi_sample_word());
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
@@ -161,8 +162,8 @@ void SceneRenderer::request_fact_set(u32 lack) {
   if (set.half != nullptr && sun_alternates)
     set.sun_alternate = shaders_.get("sun_alternate", &why);
   if (set.resolve != nullptr && resolved_.gi_mode != GiMode::Off)
-    set.gi =
-        shaders_.get(scene_->has_terrain_materials() ? "gi_update_terrain" : "gi_update", &why);
+    set.gi = shaders_.get(
+        scene_gi_sample_module(scene_->has_terrain_materials(), resolved_.gi_split), &why);
   const bool reflect_pass = water_reflect_pass_made(facts, resolved_.shadows) && !resolved_.direct;
   if (set.resolve != nullptr && reflect_pass)  // R380: a stochastic fact picks its module too
     set.water_reflect =
@@ -264,10 +265,16 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
           set.made.water_reflect, error)) {
     return false;
   }
-  return set.gi == nullptr ||
-         gfx::create_compute_pipeline(
-             device, set.gi->module, "gi_sample_main", layouts, sizeof(gfx::GiStepPush),
-             gi_sample_specialization(set.pipeline_facts), set.made.gi_sample, error);
+  if (set.gi == nullptr) return true;
+  const gfx::Specialization gi = gi_sample_specialization(set.pipeline_facts);
+  if (!gfx::create_compute_pipeline(device, set.gi->module,
+                                    scene_gi_sample_entry(resolved_.gi_split), layouts,
+                                    sizeof(gfx::GiStepPush), gi, set.made.gi_sample, error)) {
+    return false;
+  }
+  return !resolved_.gi_split ||
+         gfx::create_compute_pipeline(device, set.gi->module, "gi_shade_main", layouts,
+                                      sizeof(gfx::GiStepPush), gi, set.made.gi_shade, error);
 }
 
 // At a frame's start, after its slot's wait and before anything is recorded: the pipelines a swap
@@ -309,7 +316,10 @@ void SceneRenderer::adopt_fact_set() {
     std::swap(pipelines_.half_sun, made.half_sun);
     std::swap(pipelines_.sun_pass, made.sun_pass);
   }
-  if (pending_.gi != nullptr) std::swap(pipelines_.gi_sample, made.gi_sample);
+  if (pending_.gi != nullptr) {
+    std::swap(pipelines_.gi_sample, made.gi_sample);
+    std::swap(pipelines_.gi_shade, made.gi_shade);
+  }
   if (pending_.water_reflect != nullptr) std::swap(pipelines_.water_reflect, made.water_reflect);
   retired_set_ = made;
   made = FactPipelines{};

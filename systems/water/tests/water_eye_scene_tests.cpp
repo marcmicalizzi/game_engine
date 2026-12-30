@@ -1,3 +1,5 @@
+// engine-lint: allow-test-device-profile every shot has traced shadows, on any rasterizer (T440)
+//
 // An eye under the water, on a GPU (roadmap W370; docs/subsystems/water.md, "An eye under the
 // water"): the host's answer at the eye, the open sea's plane gone from under a closed body, the
 // medium's switch, Snell's window, the water's own light outside it, and a thing in the water with

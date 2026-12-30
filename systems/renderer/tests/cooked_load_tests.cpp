@@ -92,6 +92,8 @@ SceneDesc scene_of(const test::TempDir& tmp, std::initializer_list<const char*> 
   SceneDesc desc;
   for (const char* mesh : meshes)
     desc.meshes.push_back(tmp.file(mesh));
+  // The first mesh alone is placed: these cases read the load's tables and draw nothing.
+  desc.instances.push_back(SceneInstance{0, Transform3::identity()});
   desc.ddc = tmp.file("ddc");
   desc.cache = true;
   desc.materials = tmp.file("pack");
@@ -190,6 +192,46 @@ TEST_CASE("cooked load: a scene whose textures are built reads no source image")
   SceneData torn;
   REQUIRE_MESSAGE(load_scene(scene_of(tmp, {"a.flora.json", "b.flora.json"}), torn, error), error);
   CHECK(torn.load.built == 1);
+}
+
+// G360 (materials.md, "A pack's image is named from its root"): one derived-data root, and the pack
+// somewhere else at the second load. Its containers, its textures and its pack's index are all
+// found, and every image it names is a file of the pack that is there now.
+TEST_CASE("cooked load: a pack that moved is read from the entries its first place built") {
+  const test::TempDir tmp("renderer_cooked_moved_pack");
+  REQUIRE(tmp.ok());
+  make_pack(tmp);
+  REQUIRE(write_text(tmp.file("a.flora.json"), palm_recipe(9)));
+  std::string error;
+  SceneDesc desc = scene_of(tmp, {"a.flora.json"});
+  SceneData first;
+  REQUIRE_MESSAGE(load_scene(desc, first, error), error);
+  REQUIRE(std::string(first.sources[0].cache) == "miss");
+
+  std::filesystem::create_directories(tmp.native_file("moved"));
+  std::filesystem::rename(tmp.native_file("pack"), tmp.native_file("moved/pack"));
+  desc.materials = tmp.file("moved/pack");
+  SceneData second;
+  REQUIRE_MESSAGE(load_scene(desc, second, error), error);
+  CHECK(std::string(second.sources[0].cache) == "hit");
+  CHECK(second.sources[0].container == first.sources[0].container);
+  CHECK(second.load.built == 0);
+  CHECK(second.load.source_image_reads == 0);
+  CHECK(second.load.images_from_index == second.load.textures);
+  CHECK(tables_hash(second) == tables_hash(first));  // the records and the names, the same
+
+  u32 named = 0;
+  for (const assets::ImageRef& image : second.sources[0].data.images) {
+    if (image.uri.empty()) continue;
+    ++named;
+    CAPTURE(image.uri);
+    CHECK(materials::is_pack_image(image.uri));
+    const std::string file = source_image_file(second.sources[0], image);
+    CHECK_MESSAGE(io::exists(file), file);
+    CHECK(file.find("moved/pack/palm/") != std::string::npos);
+    CHECK_FALSE(io::exists(source_image_file(first.sources[0], image)));  // where it was
+  }
+  CHECK(named == 9);
 }
 
 TEST_CASE("cooked load: a recipe's own image is hashed each load, so a repainted one is rebuilt") {
@@ -331,6 +373,7 @@ TEST_CASE("cooked load: a scene of more meshes than the job queues hold runs not
   desc.cache = false;  // named outright; nothing goes near a cache
   for (u32 i = 0; i < 10000; ++i)
     desc.meshes.push_back(container);
+  desc.instances.push_back(SceneInstance{0, Transform3::identity()});
   SceneData every;
   REQUIRE_MESSAGE(load_scene(desc, every, error), error);
   CHECK(every.load.meshes == 10000);
@@ -344,6 +387,64 @@ TEST_CASE("cooked load: a scene of more meshes than the job queues hold runs not
                    one.lod.mesh.clusters.size() * sizeof(*one.lod.mesh.clusters.data())) ==
         hash_bytes(every.lod.mesh.clusters.data(),
                    every.lod.mesh.clusters.size() * sizeof(*every.lod.mesh.clusters.data())));
+}
+
+// **A description of several meshes names its instances** (W444; renderer.md, "What the load
+// reads"): with none named the load placed mesh 0 alone and drew nothing of the rest, and a case
+// that compared two such pictures held nothing of its second mesh. Refused, with both counts; one
+// mesh with no instance is still placed once, named instances are the caller's, and a streamed
+// world's list may be empty, since the entries in `streamed` place its meshes by tile. No device.
+TEST_CASE("load: several meshes with no instance are refused unless a streamed world places them") {
+  const test::TempDir tmp("load_no_instance");
+  REQUIRE(tmp.ok());
+  std::string error;
+  SceneDesc one;
+  one.meshes.push_back("");
+  one.heightfield_grid = 9;
+  one.cache = false;
+  SceneData alone;
+  REQUIRE_MESSAGE(load_scene(one, alone, error), error);
+  REQUIRE(alone.instances.size() == 1u);
+  CHECK(alone.instances[0].mesh == 0u);
+
+  geometry::ClusterFileData file;
+  file.mesh = std::move(alone.lod);
+  const std::string container = tmp.file("tile.clusters");
+  REQUIRE_MESSAGE(geometry::write_cluster_file(container, file, &error), error);
+  SceneDesc two;
+  two.cache = false;
+  two.meshes.push_back(container);
+  two.meshes.push_back(container);
+  SceneData refused;
+  CHECK_FALSE(load_scene(two, refused, error));
+  CHECK(error ==
+        "SceneDesc::instances must name every instance of a scene of more than one mesh: "
+        "2 meshes and 0 instances");
+  SceneDesc grid = two;
+  grid.grid_instances = 2;  // copies of mesh 0 alone
+  CHECK_FALSE(load_scene(grid, refused, error));
+
+  SceneDesc named = two;
+  named.instances.push_back(SceneInstance{0, Transform3::identity()});
+  named.instances.push_back(SceneInstance{1, Transform3::identity()});
+  SceneData placed;
+  REQUIRE_MESSAGE(load_scene(named, placed, error), error);
+  REQUIRE(placed.instances.size() == 2u);
+  CHECK(placed.instances[0].mesh == 0u);
+  CHECK(placed.instances[1].mesh == 1u);
+
+  // As a scene file's reader leaves a streamed entry, as far as the list goes: its meshes loaded,
+  // none of its instances.
+  SceneDesc world = two;
+  StreamedPlacements entry;
+  entry.generator = "test";
+  entry.meshes.push_back(0);
+  entry.meshes.push_back(1);
+  world.streamed.push_back(std::move(entry));
+  SceneData streamed;
+  REQUIRE_MESSAGE(load_scene(world, streamed, error), error);
+  CHECK(streamed.parts.size() == 2u);
+  CHECK(streamed.instances.size() == 1u);  // mesh 0's, the load's own, as before
 }
 
 // T103 (materials.md, "Where the hosts find it"): the load resolves its material pack whatever the

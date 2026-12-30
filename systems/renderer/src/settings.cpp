@@ -6,6 +6,7 @@
 #include <domain/gfx/requirements.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/rt_capacity.h>
@@ -677,7 +678,7 @@ tunables::Int gi_rays_per_frame{
     "keeps and the rest for young cells (renderer.md, Indirect light: the world-space cache; read "
     "at load)"};
 // A cell about ten pixels wide at 3840x2160 and 90 degrees (a pixel is 4.1e-4 radians), rounded up
-// to the level: 25 mm to 6 m from the eye, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 1.6 km.
+// to the level: 25 mm to 6 m from the eye, 10 cm at 20 m, 40 cm at 100 m, 6.4 m past 800 m.
 tunables::Float gi_cell_scale{
     "renderer.gi.cell_scale", 0.004, 0.0001, 1.0,
     "The cache's cell size per metre of distance from the eye, rounded up to a level of 25 mm "
@@ -825,6 +826,13 @@ tunables::Int gi_diagnose{
     "everything after the ray, 2 the hit's material, 4 the sun's ray at the hit, 8 the hit's read "
     "of the cache, 16 the samples round the eye; 1 to 8 act under renderer.gi.mode=bounce; 0, the "
     "default, none (frame-waits-on-the-card.md section 20; read at load)"};
+tunables::Bool gi_hit_read_one{
+    "renderer.gi.hit_read_one", false,
+    "A bounce's hit reads the world-space cache by one probe a level, its cell and face drawn at "
+    "random by the weights the full read blends with, instead of eight cells a face a level: fewer "
+    "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
+    "more of its share to the coarser cells than the full read does; acts under "
+    "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -863,8 +871,20 @@ tunables::Enum<Accumulation> reconstruction_accumulation{
     "last frame's visibility buffer and clipped to the pixel's neighbourhood; mean, the plain mean "
     "of the frames since the last reset at the pixel's own place, which after one cycle of offsets "
     "is a function of the scene (a capture draws one cycle). Turns the inputs on; a frame drawn "
-    "with it is a reconstructed frame and its record has no cost (ADR-0064; renderer.md, Sampling "
-    "over time: the accumulation; read at load)"};
+    "with it is a reconstructed frame and its record has no cost. Where the device has no memory "
+    "for it, at the load or at a resize, on falls to off for the session with a warning in the "
+    "log, and mean fails (ADR-0064; renderer.md, Sampling over time: the accumulation; read at "
+    "load)"};
+// R495 (renderer.md, "The budget asked first"). Chosen, not measured: one block of the device
+// allocator's, which takes a large heap's memory 256 MiB at a time, so the next small buffer may
+// want that much at once.
+tunables::Int reconstruction_accumulation_reserve_mib{
+    "renderer.reconstruction.accumulation_reserve_mib", 256, 0, 65536,
+    "MiB of the card's memory budget that must be left beside the accumulation for it to be made, "
+    "at the load, at a resize to a larger target and at a switch on: with less, on falls to off as "
+    "where the device refuses it, with nothing made. A chosen number. 0 asks for the "
+    "accumulation's own bytes alone. Nothing where the device reports no budget (renderer.md, The "
+    "budget asked first; read at load)"};
 tunables::Int reconstruction_phases{
     "renderer.reconstruction.phases", 16, 1, 64,
     "The sub-pixel offsets a cycle holds under the accumulation, Halton(2,3)'s first of them (the "
@@ -994,6 +1014,19 @@ tunables::Bool gi_shell_clip{
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
     "that holds the geometry round the eye (false: they run to the scene's end) (renderer.md, "
     "Indirect light, Stage 8; read at load)"};
+tunables::Bool gi_tile_windows{
+    "renderer.gi.tile_windows", false,
+    "The bounce's sample pass takes the picture's windows in blocks of 4 by 8, a wave a block, "
+    "instead of along a row: the same samples, nearer each other, but for the ones the threads' "
+    "order picks where the young half of the rays runs out or a bucket or a guide's probe is full "
+    "(renderer.md, Indirect light, The windows in blocks; read at load)"};
+tunables::Bool gi_split{
+    "renderer.gi.split", false,
+    "The bounce's sample pass stops at each ray's hit and lists it, and a second pass, a thread a "
+    "hit, lights them, instead of one program that does both: less time where many rays escape and "
+    "more where nearly all hit; acts under renderer.gi.mode=bounce, and is refused above 4193216 "
+    "renderer.gi.rays_per_frame or 65536 renderer.gi.shell_rays (renderer.md, Indirect light, The "
+    "bounce in two passes; read at load)"};
 tunables::Bool gi_shell_first{
     "renderer.gi.shell_first", true,
     "The directions round the eye are the sample pass's first threads, so their long rays run "
@@ -1283,7 +1316,46 @@ void resolve_white(RasterMode raster, const SceneData* data, ResolvedSettings& o
   out.white_by_scene = true;
 }
 
+// R162: why `renderer.shadow.sun_alternate` is refused under `out`; null where it stands.
+const char* sun_alternate_refused(const ResolvedSettings& out, RasterMode raster) noexcept {
+  if (!out.shadows || raster == RasterMode::Direct) return "the resolve traces no sun ray";
+  if (!shadow_sun_pass.get()) return "renderer.shadow.sun_pass is off";
+  if (out.accumulation == Accumulation::Mean)
+    return "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
+  if (out.accumulation != Accumulation::On)
+    return "the accumulation is off, or a named provider stands in its place";
+  if (out.accumulation_light_moments > 0.0f)
+    return "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+  return nullptr;
+}
+
+// R564: why `renderer.gi.split` is refused under `out`, and the bounce drawn in its one pass; null
+// where it stands. A rule of who asks for a young ray that gi_split.slang does not implement is
+// refused here too, by a line of its own: today there is one rule, shared by both forms
+// (gi_update.slang, `gi_young_asks`).
+const char* gi_split_refused(const ResolvedSettings& out) noexcept {
+  if (out.gi_mode != GiMode::Bounce)
+    return "renderer.gi.mode is not bounce, so no hit brings light back";
+  if (out.gi_rays_per_frame > gfx::k_gi_split_max_rays)
+    return "renderer.gi.rays_per_frame is over 4193216, more hits than one dispatch may light";
+  if (out.gi_shell_rays > gfx::k_gi_split_max_shell)
+    return "renderer.gi.shell_rays is over 65536, more than a hit's record can number";
+  return nullptr;
+}
+
 }  // namespace
+
+// What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
+// "accumulation switch: on is what a load that asked resolves to" holds the two together.
+void accumulation_on(ResolvedSettings& resolved) noexcept {
+  if (resolved.direct || resolved.reconstruction_provider[0] != '\0') return;
+  resolved.accumulation = Accumulation::On;
+  resolved.reconstruction_inputs = true;
+  resolved.reconstruction_phases = static_cast<u32>(reconstruction_phases.get());
+  resolved.accumulation_fade_turn = reconstruction_fade_turn.get();
+  resolved.sun_alternate = shadow_sun_alternate.get() &&
+                           sun_alternate_refused(resolved, resolved.settings.raster) == nullptr;
+}
 
 void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures& features,
                       const SceneData* scene, ResolvedSettings& out, const PairAccount* account) {
@@ -1447,6 +1519,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
+  out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =
@@ -1468,10 +1541,14 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       out.accumulation = Accumulation::Off;
     }
   }
-  out.reconstruction_inputs =
-      (reconstruction_inputs.get() || out.accumulation != Accumulation::Off ||
-       out.reconstruction_provider[0] != '\0') &&
+  out.reconstruction_inputs_asked =  // without the accumulation: `accumulation_off` (R495)
+      (reconstruction_inputs.get() || out.reconstruction_provider[0] != '\0') &&
       s.raster != RasterMode::Direct;
+  out.reconstruction_inputs =
+      out.reconstruction_inputs_asked || out.accumulation != Accumulation::Off;
+  // Whichever side the load draws: a switch in play asks too (R496).
+  out.accumulation_reserve_bytes =
+      static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;
@@ -1495,17 +1572,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // pixel under the switch sees half the cycle's offsets; the second light witness restarts a pixel
   // whose sample strays two frames running, and a carried answer repeats every stray.
   if (shadow_sun_alternate.get()) {
-    const char* refused = nullptr;
-    if (!out.shadows || s.raster == RasterMode::Direct)
-      refused = "the resolve traces no sun ray";
-    else if (!shadow_sun_pass.get())
-      refused = "renderer.shadow.sun_pass is off";
-    else if (out.accumulation == Accumulation::Mean)
-      refused = "renderer.reconstruction.accumulation is mean, the reference: it has every ray";
-    else if (out.accumulation != Accumulation::On)
-      refused = "the accumulation is off, or a named provider stands in its place";
-    else if (out.accumulation_light_moments > 0.0f)
-      refused = "renderer.reconstruction.light_moments is on, and reads a carried answer as change";
+    const char* refused = sun_alternate_refused(out, s.raster);
     out.sun_alternate = refused == nullptr;
     if (refused != nullptr) {
       ENGINE_LOG_WARN(log_renderer, "the sun's ray not on alternating pixels",
@@ -1514,6 +1581,14 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   }
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
+  out.gi_tile_windows = gi_tile_windows.get();
+  if (gi_split.get() && out.gi_mode != GiMode::Off) {
+    const char* refused = gi_split_refused(out);
+    out.gi_split = refused == nullptr;
+    if (refused != nullptr) {
+      ENGINE_LOG_WARN(log_renderer, "the bounce not in two passes", log::field("reason", refused));
+    }
+  }
   out.gi_preroll = static_cast<u32>(gi_preroll.get());
   out.gi_cut_m = static_cast<f32>(gi_cut_m.get());
   // More than one view needs the cull pass: every view's draw reads its own run of the visible

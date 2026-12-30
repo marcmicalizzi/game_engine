@@ -18,6 +18,37 @@ i64 frame_started(PendingFrame (&pending)[k_pending_frames], u64 submissions, i6
   return cpu;
 }
 
+io::Status write_benchmark(const std::string& path, std::span<const scene::FrameRecord> records,
+                           const std::string& summary_line,
+                           std::span<const renderer::RtMemoryLine> samples) {
+  std::string text;
+  usize next = 0;
+  for (usize i = 0; i < records.size(); ++i) {
+    const bool sampled = next < samples.size() && samples[next].record == i;
+    renderer::append_record_line(records[i], sampled ? &samples[next].sample : nullptr, text);
+    if (sampled) ++next;
+    text.push_back('\n');
+  }
+  text += summary_line;
+  text.push_back('\n');
+  return io::write_file_atomic(path, text);  // whole or not at all (T212)
+}
+
+Vector<renderer::RtMemoryLine>& rt_memory_lines() {
+  static Vector<renderer::RtMemoryLine> lines;
+  return lines;
+}
+
+void reserve_rt_memory(u32 records) {
+  if (renderer::rt_memory_sample_tunable() != renderer::RtMemorySampling::Off)
+    rt_memory_lines().reserve(records);
+}
+
+void note_rt_memory(const renderer::SceneRenderer& renderer, u32 record) {
+  if (const renderer::RtMemorySample* sample = renderer.rt_memory_sample())
+    rt_memory_lines().push_back({record, renderer::frame_rt_memory(*sample)});
+}
+
 void fill_record(const PendingFrame& p, scene::FrameRecord& record) {
   record.cpu_ms = p.cpu_ms;
   record.ticks = p.ticks;

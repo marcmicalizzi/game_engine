@@ -403,6 +403,10 @@ class Solver {
   /// holds water). Reads the state only, so a step through a flux, stage or critical edge may be
   /// shorter: its ghosts' speeds join the limit (docs: "Edges").
   f64 stable_step(jobs::JobSystem* jobs = nullptr);
+  /// The same with the ghosts `inputs` puts on those edges, which is the length step() holds itself
+  /// to from this state (W436: a caller that must know it before it steps). 0 when the inputs do
+  /// not fit the grid. The state is not changed.
+  f64 stable_step(const Inputs& inputs, jobs::JobSystem* jobs = nullptr);
 
   /// One explicit step of min(stable_step(), max_dt) seconds; returns the length taken, or 0 when
   /// the inputs do not fit the grid (nothing is changed then).

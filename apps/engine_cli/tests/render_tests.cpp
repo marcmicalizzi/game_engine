@@ -1239,6 +1239,39 @@ TEST_CASE("render: the dunes three years on, as engine-view draws them, byte for
              moved);
 }
 
+// R544: a grid over a scene file whose world streams its own instances is the caller's mistake and
+// not the file's, so it answers as `grid_instances`' other refusals do. The file is read after the
+// device is open, so with none there is nothing to ask. The same file without a grid loads.
+TEST_CASE("render: a grid over a streamed scene's instances is refused as an argument") {
+  const test::TempDir tmp("engine_render_streamed_grid");
+  std::string post;
+  if (!read_bytes(
+          test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/turned-boxes/turned-block.gltf",
+                          "content/test-scenes/turned-boxes/turned-block.gltf"),
+          post)) {
+    MESSAGE("the post is not in this bundle");
+    return;
+  }
+  REQUIRE(write_text(tmp.file("post.gltf"), post));
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(write_text(scene, R"({"format":"engine.scene.v1","name":"streamed-grid",)"
+                            R"("terrain":{"size":17,"extent":64,"seed":3,"dune_height":0.0},)"
+                            R"("meshes":[{"name":"post","path":"post.gltf"}],)"
+                            R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+                            R"({"mesh":0,"translation":[-10,0,10]}],)"
+                            R"("world":{"tile_size":32,"rings":[{"radius":1.5},{"radius":3}]}})"));
+  const std::string named =
+      "{\"scene\":" + json_path(scene) + ",\"ddc\":" + json_path(tmp.file("ddc"));
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue refused = host.call("render.load", named + ",\"grid_instances\":2}");
+  if (skipped(refused)) return;
+  CHECK(error_code(refused) == k_invalid_argument);
+  CHECK(error_message(refused).find("without a grid") != std::string::npos);
+  const JsonValue loaded = host.call("render.load", named + "}");
+  CHECK_MESSAGE(error_code(loaded) == 0, error_message(loaded));
+}
+
 // ---- the translation suite from a file (ADR-0053 decision 6) ----------------------------------
 //
 // A scene file and its camera path written by the origin, and again 10,000 km out by their own
@@ -2133,6 +2166,98 @@ TEST_CASE("render: a capture's parts name the glTF nodes its pixels show") {
   }
   // The quad with no name covers pixels too, and they are no part's.
   CHECK(covered > named + 100);
+}
+
+// **The two channels a tool measures with** (roadmap T242; renderer.md, "The channels a tool
+// measures with"), as a client gets them: four files named in `files`, raw floats of the frame's
+// size, the header a reader needs, and the eye the points are from in the result as f64. What the
+// numbers are worth is the renderer's own cases (measured_capture_tests.cpp).
+TEST_CASE("render: a capture's metres and points come back as floats with the eye") {
+  const test::TempDir tmp("engine_render_measured");
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue loaded = host.call("render.load", R"({"grid":33,"settings":{"raster":"hw"}})");
+  if (error_code(loaded) == k_render_unavailable) {
+    MESSAGE("render.* unavailable here: " << error_message(loaded));
+    return;
+  }
+  const std::string id = text(result_of(loaded), "scene");
+  constexpr usize k_pixels = usize{160} * 120;
+  const std::string head = "{\"scene\":\"" + id +
+                           "\",\"camera\":{\"position\":[0.125,9.5,14.0625],\"target\":[0,0,0]},"
+                           "\"width\":160,\"height\":120,\"out_dir\":" +
+                           json_path(tmp.path());
+  const JsonValue captured = host.call(
+      "render.capture",
+      head + R"(,"name":"metres","channels":["ids","depth_m","position_from_eye"]})");
+  const JsonValue& shot = result_of(captured);
+  const JsonValue& files = member(shot, "files");
+  for (const char* key :
+       {"depth_m", "depth_m_header", "position_from_eye", "position_from_eye_header"}) {
+    REQUIRE_MESSAGE(!uri_at(files, key).empty(), key);
+  }
+  // The eye is the camera's, exactly as it was given.
+  const f64 eye[3] = {0.125, 9.5, 14.0625};
+  for (usize a = 0; a < 3; ++a) {
+    CHECK(coordinate(shot, "eye", a) == eye[a]);
+    CHECK(coordinate(member(shot, "camera"), "position", a) == eye[a]);
+  }
+  JsonValue header;
+  REQUIRE(read_json_file(uri_at(files, "depth_m_header"), header));
+  CHECK(text(header, "format") == "engine.renderer.depth_m.v1");
+  CHECK(number(header, "words_per_pixel") == 1);
+  CHECK(coordinate(header, "eye", 2) == eye[2]);
+  REQUIRE(read_json_file(uri_at(files, "position_from_eye_header"), header));
+  CHECK(text(header, "format") == "engine.renderer.position_from_eye.v1");
+  CHECK(number(header, "words_per_pixel") == 3);
+  CHECK(number(header, "covered") == number(shot, "covered"));
+
+  std::string ids;
+  std::string metres;
+  std::string points;
+  REQUIRE(read_bytes(uri_at(files, "ids"), ids));
+  REQUIRE(read_bytes(uri_at(files, "depth_m"), metres));
+  REQUIRE(read_bytes(uri_at(files, "position_from_eye"), points));
+  REQUIRE(ids.size() == k_pixels * 3 * 4);
+  REQUIRE(metres.size() == k_pixels * 4);
+  REQUIRE(points.size() == k_pixels * 3 * 4);
+  u32 covered = 0;
+  u32 wrong = 0;
+  for (usize p = 0; p < k_pixels; ++p) {
+    u32 instance = 0;
+    f32 depth_m = 0.0f;
+    f32 point[3] = {};
+    std::memcpy(&instance, ids.data() + p * 12, 4);
+    std::memcpy(&depth_m, metres.data() + p * 4, 4);
+    std::memcpy(point, points.data() + p * 12, 12);
+    if (instance == ~u32{0}) {
+      wrong += std::isinf(depth_m) && std::isinf(point[0]) && depth_m > 0.0f ? 0u : 1u;
+      continue;
+    }
+    ++covered;
+    // The axis is the shortest way to a plane across it, so no point is nearer than its depth.
+    const f64 reach = std::sqrt(static_cast<f64>(point[0]) * static_cast<f64>(point[0]) +
+                                static_cast<f64>(point[1]) * static_cast<f64>(point[1]) +
+                                static_cast<f64>(point[2]) * static_cast<f64>(point[2]));
+    const bool sound = depth_m > 0.0f && std::isfinite(reach) &&
+                       reach >= static_cast<f64>(depth_m) * (1.0 - 1.0e-5);
+    wrong += sound ? 0u : 1u;
+  }
+  CHECK(covered == number(shot, "covered"));
+  CHECK(covered > 0);
+  CHECK(wrong == 0);
+
+  // A capture that does not ask for them names none of their files, and still says its eye.
+  const JsonValue plain = host.call("render.capture", head + R"(,"name":"plain"})");
+  const JsonValue& picture = result_of(plain);
+  CHECK(uri_at(member(picture, "files"), "depth_m").empty());
+  CHECK(uri_at(member(picture, "files"), "position_from_eye").empty());
+  CHECK(coordinate(picture, "eye", 1) == eye[1]);
+  // The reference integrator has a colour channel alone, and says so of these as of the others.
+  CHECK(error_code(host.call(
+            "render.capture",
+            head + R"(,"name":"none","integrator":"reference","channels":["depth_m"]})")) ==
+        k_invalid_argument);
 }
 
 // A change of the shadow maps in a running host (roadmap R405, its second part; renderer.md, "A

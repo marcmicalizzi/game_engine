@@ -257,4 +257,58 @@ TEST_CASE("content build: a classified pack set classes the palm the same throug
   CHECK_MESSAGE(same, "the two hosts' classified containers differ");
 }
 
+// G360 (protocol.md, "The day-one operations"): a container built with a pack this host does not
+// look in keeps its images' names and loses their files, and `content.images` counts them as a
+// pack's, apart from an image that is missing beside its own source.
+TEST_CASE("content checks: a pack's image this host has no file for is counted as one") {
+  const test::TempDir tmp("cli_content_pack_images");
+  REQUIRE(tmp.ok());
+  const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
+  const std::filesystem::path repo = tmp.native() / "repo";
+  std::filesystem::create_directories(repo / "bin");
+  REQUIRE(write_text(repo / "AGENTS.md", "a repository of the test's own\n"));
+  write_pack(repo / "content" / "materials");
+  const std::filesystem::path content = repo / "bin" / exe_name("engine-content");
+  const std::filesystem::path host = repo / "bin" / exe_name("engine-host");
+  std::filesystem::copy_file(test::app_path(ENGINE_CONTENT_PATH), content);
+  std::filesystem::copy_file(test::app_path(ENGINE_HOST_PATH), host);
+  REQUIRE(write_text(repo / "palm.flora.json",
+                     R"({"species":"date_palm","palm":{"seed":9,"height_m":5,"frond_count":8,)"
+                     R"("leaflet_count":12,"dead_skirt_fronds":2,"triangle_budget":2000}})"));
+  const std::string container = (repo / "palm.clusters").generic_string();
+  const Run built =
+      run({content.string(), "build", (repo / "palm.flora.json").string(), container});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.out);
+
+  // Every image here, then the pack's folder empty of one role's images, then no pack at all.
+  const std::filesystem::path materials = repo / "content" / "materials";
+  const u64 expected[] = {0, 3, 9};
+  const char* said[] = {"each carried or found", "not in the pack this host reads",
+                        "this host found no pack"};
+  for (u32 step = 0; step < 3; ++step) {
+    CAPTURE(step);
+    if (step == 1) std::filesystem::rename(materials / "palm/bark", tmp.native() / "bark");
+    if (step == 2) std::filesystem::rename(materials, tmp.native() / "gone");
+    const Run checked =
+        run({test::app_path(ENGINE_APP_PATH), "--host", host.string(), "--compact",
+             "engine.run_tests", "{\"containers\":[" + json_string(container) + "]}"});
+    REQUIRE_MESSAGE(checked.exit_code == 0, checked.out);
+    JsonValue result;
+    REQUIRE_MESSAGE(parse_json(checked.out, result).ok, checked.out);
+    const JsonValue* checks = result.find("checks");
+    REQUIRE((checks != nullptr && checks->size() == 6));
+    const JsonValue& images = (*checks)[5];
+    REQUIRE(images.find("id")->as_string() == "content.images");
+    CHECK(images.find("verdict")->as_string() == (step == 0 ? "pass" : "fail"));
+    const std::string message(images.find("message")->as_string());
+    CHECK_MESSAGE(message.find(said[step]) != std::string::npos, message);
+    const JsonValue* value = images.find("value");
+    REQUIRE_MESSAGE((value != nullptr && value->find("unresolved_pack_images") != nullptr),
+                    checked.out);
+    u64 unresolved = ~u64{0};
+    REQUIRE(value->find("unresolved_pack_images")->get_u64(unresolved));
+    CHECK(unresolved == expected[step]);
+  }
+}
+
 #endif

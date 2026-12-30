@@ -101,6 +101,9 @@ constexpr f32 sqrt_fixed(f32 x) noexcept {
   return x * y;
 }
 
+// MurmurHash3's 32-bit finalizer (Austin Appleby, smhasher, public domain), as `finish32` in
+// domain/gfx/shaders/opacity_micromap_bake.slang has it.
+// engine-credit: smhasher
 constexpr u32 hash32(u32 h) noexcept {
   h ^= h >> 16;
   h *= 0x85ebca6bu;

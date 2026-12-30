@@ -36,7 +36,9 @@ namespace engine::city {
 
 // Bumped whenever a change makes a plan or a building the same parameters used to give come out
 // different: it is part of the plan's derived-data key and of every building's identity.
-inline constexpr u32 k_generator_version = 1;
+// 2 (P26): the grammar reads the span and the bed limits, so parameters that set them away from the
+// defaults give other buildings than version 1 did.
+inline constexpr u32 k_generator_version = 2;
 
 inline constexpr u32 k_no_id = 0xffffffffu;
 

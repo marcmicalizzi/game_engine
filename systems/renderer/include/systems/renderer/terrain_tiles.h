@@ -291,15 +291,15 @@ class TerrainTileSet final : public TerrainLevelSet {
   // rule and builds every tile of it from `source` at the terrain's own time, on `jobs` when given,
   // and sizes each level's slots and arenas. False, with a sentence, for a description
   // `validate_terrain_tiles` refuses, a terrain grid `terrain_uv_frame` refuses (its UV frame is
-  // the tiles' material's), or a source with no heights. `terrain` and whatever `source` points at
-  // must outlive the set: the set keeps `terrain`'s address and reads it at every rebuild, so a
-  // temporary is refused at compile time (roadmap T385: a test handed it one, and read it dead).
+  // the tiles' material's), or a source with no heights. **The set keeps `terrain`'s address and
+  // reads its holes at every later tile, so `terrain` must outlive the set**, and so must whatever
+  // `source` points at; `tiles` and `source` themselves are copied.
   bool build(const TerrainDesc& terrain, const TerrainTilesDesc& tiles,
              const scene_gen::TileSource& source, WorldPos camera, jobs::JobSystem* jobs,
              std::string* error = nullptr);
-  bool build(const TerrainDesc&& terrain, const TerrainTilesDesc& tiles,
-             const scene_gen::TileSource& source, WorldPos camera, jobs::JobSystem* jobs,
-             std::string* error = nullptr) = delete;
+  // Refused: a temporary terrain is gone when the call returns, and the set would read it after.
+  bool build(const TerrainDesc&&, const TerrainTilesDesc&, const scene_gen::TileSource&, WorldPos,
+             jobs::JobSystem*, std::string* = nullptr) = delete;
 
   // **The tiles the world holds**, and their rings, as its ring hands them over after an update:
   // what the next rebuild draws. Any order; a tile named twice keeps its first ring. True when it

@@ -32,6 +32,7 @@
 #include <doctest/doctest.h>
 #include <test_desktop.h>
 #include <test_environment.h>
+#include <test_gpu_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -53,14 +54,20 @@ using namespace engine;
 
 TEST_CASE(
     "engine-editor: an authored ground streams through the stock viewport at zero time rate") {
-  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) return;
+  if (scene_gen::GeneratorRegistry::global().find_ground("tiles") == nullptr) {
+    MESSAGE("skipped: no tiled ground in this build");
+    return;
+  }
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!test::open_device(device, error)) {
     MESSAGE(error);
     return;
   }
-  if (!device.features().buffer_int64_atomics) return;
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: no 64-bit buffer atomics here");
+    return;
+  }
   const test::TempDir tmp("editor_authored_terrain");
   REQUIRE(io::write_file(tmp.file("AGENTS.md"), "test cache root\n") == io::Status::Ok);
   Vector<f32> heights(65 * 65);
@@ -479,7 +486,7 @@ TEST_CASE("engine-editor: the panels' models come from the session and the schem
   // Every field of the type, in its order, by its kind; unset ones at the type's default.
   Vector<editor::PropertyRow> props;
   REQUIRE(document.properties(k_left, props));
-  REQUIRE(props.size() == 6);
+  REQUIRE(props.size() == 7);
   CHECK(props[0].name == "name");
   CHECK(props[0].kind == "string");
   CHECK(props[1].name == "mesh");
@@ -494,6 +501,11 @@ TEST_CASE("engine-editor: the panels' models come from the session and the schem
   CHECK(props[5].name == "scale");
   CHECK(props[5].kind == "vec3?");
   CHECK(props[5].set);
+  // The placement's own content class (version 2 of the type): one nobody classified shows none.
+  CHECK(props[6].name == "content_classes");
+  CHECK(props[6].kind == "ContentClasses?");
+  CHECK_FALSE(props[6].set);
+  CHECK(props[6].value == "null");
   CHECK_FALSE(document.properties(Id128{0x20, 99}, props));
 
   // The journal: the fixture's one transaction, attributed to the editor's caller.
@@ -621,7 +633,7 @@ TEST_CASE("engine-editor: a pick finds the record, and a moved translation moves
   const test::TempDir tmp("engine_editor_pick");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -724,7 +736,7 @@ TEST_CASE("engine-editor: the panels reach the picture through the renderer's ov
   const test::TempDir tmp("engine_editor_overlay");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -840,7 +852,7 @@ TEST_CASE(
   const test::TempDir tmp("engine_editor_gizmo");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -1874,7 +1886,7 @@ TEST_CASE("engine-editor: a rotate drag previews, then commits one turn; keys sw
   const test::TempDir tmp("engine_editor_rotate");
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }
@@ -2243,11 +2255,43 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
   CHECK(answer.find("result")->find("copied")->size() == 0);
   CHECK(answer.find("result")->find("reused")->size() == 2);
   CHECK(document.document().journal().size() == before + 2);
+  // Neither record carries a class: the crate declares none, and the record is what it was.
+  CHECK(document.document().property(created, "content_classes") == nullptr);
+  // A cube with a provenance sidecar beside it: the record carries what the sidecar declares
+  // (C63), and a sidecar that cannot be read imports nothing and leaves no file behind.
+  {
+    REQUIRE(write_cube_gltf(source_dir, "marked"));
+    REQUIRE(io::write_file(source_dir + "/marked.provenance.json",
+                           R"({"content_classes":{"violence":"mild"}})") == io::Status::Ok);
+    JsonValue marked = JsonValue::object();
+    marked.set("path", JsonValue(source_dir + "/marked.gltf"));
+    answer = call("editor.import_mesh", marked);
+    REQUIRE_MESSAGE(answer.find("result") != nullptr, write_json(answer));
+    Id128 placed;
+    REQUIRE(Id128::from_hex(std::string(answer.find("result")->find("id")->as_string()), placed));
+    const JsonValue* classes = document.document().property(placed, "content_classes");
+    REQUIRE(classes != nullptr);
+    REQUIRE(classes->find("levels") != nullptr);
+    REQUIRE(classes->find("levels")->find("violence") != nullptr);
+    CHECK(std::string(classes->find("levels")->find("violence")->as_string()) == "mild");
+    CHECK(document.session().holds_classes());
+    REQUIRE(write_cube_gltf(source_dir, "odd"));
+    REQUIRE(io::write_file(source_dir + "/odd.provenance.json", "{not json") == io::Status::Ok);
+    marked.set("path", JsonValue(source_dir + "/odd.gltf"));
+    const usize records = document.document().journal().size();
+    answer = call("editor.import_mesh", marked);
+    REQUIRE(answer.find("error") != nullptr);
+    CHECK(std::string(answer.find("error")->find("data")->find("reason")->as_string()) ==
+          "content class");
+    CHECK(document.document().journal().size() == records);
+    CHECK_FALSE(io::exists(tmp.path() + "/assets/odd/odd.gltf"));
+  }
+  const usize imported = document.document().journal().size();
   // Other bytes under the same name are refused, the document untouched.
   REQUIRE(io::write_file(source_dir + "/crate.bin", "not the cube") == io::Status::Ok);
   answer = call("editor.import_mesh", import);
   CHECK(answer.find("error") != nullptr);
-  CHECK(document.document().journal().size() == before + 2);
+  CHECK(document.document().journal().size() == imported);
   // A missing file, and a format the importer does not take, are refused the same way.
   import.set("path", JsonValue(source_dir + "/nothing.glb"));
   answer = call("editor.import_mesh", import);
@@ -2261,7 +2305,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
   import.set("path", JsonValue(source_dir + "/broken.glb"));
   CHECK(call("editor.import_mesh", import).find("error") != nullptr);
   CHECK_FALSE(io::exists(tmp.path() + "/assets/broken/broken.glb"));
-  CHECK(document.document().journal().size() == before + 2);
+  CHECK(document.document().journal().size() == imported);
 
   // A path outside every root is refused as any client path is, with nothing copied (before
   // 2026-11-18 any file the host could read was imported, and every role could read it back from
@@ -2275,7 +2319,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
     REQUIRE(answer.find("error") != nullptr);
     CHECK(answer.find("error")->find("code")->as_int() == protocol::codes::k_not_found);
     CHECK_FALSE(io::exists(tmp.path() + "/assets/barrel/barrel.gltf"));
-    CHECK(document.document().journal().size() == before + 2);
+    CHECK(document.document().journal().size() == imported);
     const std::string grant = editor::grant_file(state, elsewhere.path() + "/barrel.gltf");
     REQUIRE(grant.size() == 32);
     JsonValue granted = JsonValue::object();
@@ -2284,12 +2328,12 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
     REQUIRE_MESSAGE(answer.find("result") != nullptr, write_json(answer));
     CHECK(std::string(answer.find("result")->find("mesh")->as_string()) ==
           "assets/barrel/barrel.gltf");
-    CHECK(document.document().journal().size() == before + 3);
+    CHECK(document.document().journal().size() == imported + 1);
     // One import a grant: the second is refused, and so are both forms at once.
     CHECK(call("editor.import_mesh", granted).find("error") != nullptr);
     granted.set("path", JsonValue(source_dir + "/crate.gltf"));
     CHECK(call("editor.import_mesh", granted).find("error") != nullptr);
-    CHECK(document.document().journal().size() == before + 3);
+    CHECK(document.document().journal().size() == imported + 1);
 
     // **No answer names a directory of this machine** (T174): a .gltf whose buffer is missing is
     // refused naming the client's spelling and the buffer's own name — not the root's directory,
@@ -2346,7 +2390,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
     JsonValue gone = JsonValue::object();
     gone.set("path", JsonValue("doc://source/gone.gltf"));
     names_no_machine_path(call("editor.import_mesh", gone));
-    CHECK(document.document().journal().size() == before + 3);
+    CHECK(document.document().journal().size() == imported + 1);
   }
 
   // **A .gltf's files are held to its directory before the loader reads any of them** (T174): a
@@ -2391,7 +2435,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
   CHECK(journal[0].actor == "agent-1");
   CHECK(journal[0].task == "t-agent");
   CHECK(journal[0].role == "director");  // its hello named none: the host's, as on engine-host
-  CHECK(document.document().journal().size() == before + 4);
+  CHECK(document.document().journal().size() == imported + 2);
 
   // A sample from content/samples, when tools/fetch-samples.ps1 has fetched it: the viewport
   // rebuilds with one more instance, its pixel picks back to the new record, and undo removes it.
@@ -2407,7 +2451,7 @@ TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh")
   }
   gfx::Device device;
   std::string why;
-  if (!device.create(gfx::DeviceOptions{}, &why)) {
+  if (!test::open_device(device, why)) {
     MESSAGE("no Vulkan device here: " << why);
     return;
   }

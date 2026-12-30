@@ -233,6 +233,7 @@ TEST_CASE(
   REQUIRE(summary_of(second, b));
   REQUIRE(bar_of(b) != nullptr);
   CHECK(write_json(*bar_of(b)) == write_json(*bar));
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
 
   // The picture: the plain fixture leaves the bar where the scene stands it, so the two captures
@@ -303,6 +304,7 @@ TEST_CASE(
   REQUIRE(summary_of(second, b));
   REQUIRE(bar_of(b) != nullptr);
   CHECK(write_json(*bar_of(b)) == write_json(*bar));
+  REQUIRE_FALSE(text(at(a, {"animation", "hash"})).empty());
   CHECK(text(at(b, {"animation", "hash"})) == text(at(a, {"animation", "hash"})));
 
   // The picture: the plain fixture places the same can and leaves the bar where the scene stands
@@ -375,7 +377,7 @@ TEST_CASE(
   REQUIRE_MESSAGE(first.exit_code == 0, first.output);
   JsonValue a;
   REQUIRE_MESSAGE(summary_of(first, a), first.output);
-  CHECK(number(at(a, {"interactive", "game", "abi"})) == 14.0);  // built against the header's ABI
+  CHECK(number(at(a, {"interactive", "game", "abi"})) == 15.0);  // built against the header's ABI
   const JsonValue* bar = bar_of(a);
   REQUIRE_MESSAGE(bar != nullptr, first.output.substr(0, 2000));
   const JsonValue* path = bar->find("path");
@@ -564,7 +566,7 @@ TEST_CASE(
   }
   const JsonValue& old_run = summaries[0];
   CHECK(number(at(old_run, {"interactive", "game", "abi"})) == 7.0);
-  CHECK(number(at(summaries[1], {"interactive", "game", "abi"})) == 14.0);
+  CHECK(number(at(summaries[1], {"interactive", "game", "abi"})) == 15.0);
   // It circled the bar 240 ticks with `actor_place` and read its state each tick without the host
   // writing past the 136 bytes it owns (the guard behind the struct is counted in its state).
   CHECK(number(at(old_run, {"interactive", "game", "state", "actor_ticks"})) == 240.0);
@@ -578,6 +580,7 @@ TEST_CASE(
   // the older ABI changed nothing about where the actor stood or which pose it drew.
   REQUIRE(bar_of(summaries[1]) != nullptr);
   CHECK(write_json(*bar) == write_json(*bar_of(summaries[1])));
+  REQUIRE_FALSE(text(at(old_run, {"animation", "hash"})).empty());
   CHECK(text(at(old_run, {"animation", "hash"})) == text(at(summaries[1], {"animation", "hash"})));
 }
 #endif  // the ABI 8 builds
@@ -750,7 +753,7 @@ TEST_CASE(
     return;
   }
   REQUIRE_MESSAGE(first.exit_code == 0, first.output);
-  CHECK(number(at(a, {"interactive", "game", "abi"})) == 14.0);
+  CHECK(number(at(a, {"interactive", "game", "abi"})) == 15.0);
   // The first tick's five refused calls (four bits each): too many weights, a NaN weight, a scale
   // of 5, of 0.1 and NaN, all InvalidArgument (6); and the actor kept its scale through them.
   const JsonValue* state_a = at(a, {"interactive", "game", "state"});
@@ -917,6 +920,7 @@ TEST_CASE(
   // The same actor, to the bit: its place, clip, playhead, pose hash and path — and the same world.
   REQUIRE(bar_of(whole) != nullptr);
   CHECK(write_json(*bar) == write_json(*bar_of(whole)));
+  REQUIRE_FALSE(text(at(whole, {"animation", "hash"})).empty());
   CHECK(text(at(streamed, {"animation", "hash"})) == text(at(whole, {"animation", "hash"})));
   MESSAGE("the streamed bar: " << write_json(*bar).substr(0, 600));
 }
@@ -979,6 +983,7 @@ TEST_CASE("engine-view: a cold restore from --game-state stands the actor where 
   const JsonValue* bar = bar_of(b);
   REQUIRE(bar != nullptr);
   CHECK(write_json(*bar->find("position")) == write_json(*saved_at));
+  REQUIRE(view_test::is_number(entry.find("yaw")));
   CHECK(number(bar->find("yaw")) == number(entry.find("yaw")));
   CHECK(text(bar->find("clip")) == "bar/bend");
   CHECK(number(bar->find("speed")) == 2.0);

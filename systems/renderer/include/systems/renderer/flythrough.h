@@ -26,6 +26,8 @@
 #include <systems/renderer/coverage_census.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
+#include <systems/renderer/reach_census.h>
+#include <systems/renderer/reach_rays.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 
@@ -57,6 +59,18 @@ namespace engine::renderer {
 class ZoneNames;
 scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
                                 ZoneNames* zone_names = nullptr);
+
+// **A frame's memory sample beside its record** (R550; renderer.md, "What the card's memory does at
+// a step"): the record's place in the records, and the sample of the few frames that took one.
+struct RtMemoryLine {
+  u32 record = 0;
+  scene::FrameRtMemory sample;
+};
+scene::FrameRtMemory frame_rt_memory(const RtMemorySample& sample);
+// Appends to `text` the record as a benchmark's line has it, without the newline: `record`'s own
+// JSON, and with a sample the key `rt_memory` among its keys. With none, the record's JSON alone.
+void append_record_line(const scene::FrameRecord& record, const scene::FrameRtMemory* sample,
+                        std::string& text);
 
 // A file's table of zone names (above): at most `k_max_zone_names`, each a copy, so the table may
 // outlive the renderer whose timer named them. The table grows in the records' order, so a file's
@@ -141,6 +155,11 @@ void summarize_stats(const Stats& stats, scene::FlythroughSummary& out);
 // the images that shared another mesh's upload, and the bytes uploaded and saved
 // (docs/subsystems/renderer.md, "One upload per distinct image").
 void summarize_textures(const GpuScene& scene, scene::FlythroughTextures& out);
+// What the scene's geometry holds, streamed or whole, into the summary's `geometry` block (W202;
+// docs/subsystems/renderer.md, "What a streamed scene holds, counted"). Called once, after the run:
+// it walks the scene's clusters and pages and reads buffer sizes, so no frame does anything for it.
+void summarize_geometry(const GpuScene& scene, const GeometryStreamer& streamer,
+                        scene::FlythroughGeometry& out);
 
 // One submission of a flight, as the hook before it sees it (`FlightOptions::before_frame`).
 struct FlightStep {
@@ -229,6 +248,7 @@ struct Flight {
   // One per repeat: its recorded frames on the wall clock (T257, `scene::MeasuredWindow`), what a
   // sampler beside the flight reduces over so the load, the warm-up and the drain stay out.
   Vector<scene::MeasuredWindow> windows;
+  Vector<RtMemoryLine> rt_memory;  // in the records' order; empty with the sample off (R550)
 };
 
 // The timed pass: `repeats` flights of `path`, each after `warmup` frames at its first camera,
@@ -278,6 +298,14 @@ void summarize_slow(std::span<const scene::FrameRecord> records, f64 limit_ms,
 inline constexpr f64 k_ground_wait_frame_ms = 1.0;
 void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,
                             scene::FlythroughSummary& out);
+
+// **What the mesh room refused over a run** (W449; world.md, "A tile the room refuses draws what it
+// can"): every record's `world` counts, each repeat's first frame included, into `out.refused`: the
+// frames with a tile refused, the worst of each count and the first frame that had it, the frames
+// with a placement left out because the room refused its tile and the last of them (a thing missing
+// for another reason is in neither: apps.md); null when no record carries a `world`. The frame
+// numbers are the records' own, in the order they were flown. `summarize_frames` calls it.
+void summarize_refused(std::span<const scene::FrameRecord> records, scene::FlythroughSummary& out);
 
 // **The bytes written for the card, staged for it and copied back over a run** (R227; renderer.md,
 // "What a frame writes for the card and copies back"): over the path's frames that carry
@@ -332,9 +360,10 @@ class VisibleCensus {
   }
   // **The cut itself** (R206-L1): every view's drawn runs of the frame `stats` describes, each
   // entry as `instance << 32 | cluster`, sorted — what a test compares two frames' cuts by, to the
-  // pair rather than by their counts. Blocking, as `count`.
+  // pair rather than by their counts. With `casters`, the pairs kept only as shadow casters in
+  // their place. Blocking, as `count`.
   bool pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
-             std::string* error = nullptr);
+             std::string* error = nullptr, bool casters = false);
   // **What the pool passes are dispatched over** (R295; docs/experiments/deform-dispatch.md): the
   // drawn runs' entries and the casters', summed over the counted frames, by what their instance's
   // deform record runs (`k_deform_kinds`: rigid, terrain, a swaying tree, a field's blades, a skin,
@@ -364,6 +393,16 @@ class VisibleCensus {
     return coverage_counter_.instance_seen(instance);
   }
 
+  // **What the frame reached** (W430; reach_census.h): `frame`, the one `count` has just counted,
+  // its drawn runs, its casters' and its cascades', and the clusters its structures give the
+  // census's own rays (reach_rays.h) where it built any, into `reach()` and a log line a frame.
+  // With `census_reach_tunable()` off it does nothing and succeeds. On, the first call makes the
+  // scene's tables, the rays' pipeline and every buffer; the counter allocates nothing after it.
+  // Blocking.
+  bool count_reach(GpuScene& scene, SceneRenderer& renderer, const FrameDesc& frame,
+                   std::string* error = nullptr);
+  const ReachCounter& reach() const noexcept { return reach_; }
+
   // **What the frames built and posed, by mover and ring** (R413; motion_census.h), with
   // `renderer.flora.ring_census`: the drawn runs' entries and the casters', each by its instance's
   // mover and rank, with what the chain made of it and whether it has a pool block, over the
@@ -378,6 +417,7 @@ class VisibleCensus {
                    const u32* entries, const u32* slots, u64 count, u32 caster);
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
+  bool copy_cascades(const GpuScene& scene, const Stats& stats, u64& entries, std::string* error);
   bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
                     const u32* entries, u64 count, u32 caster, std::string* error);
   void count_motion(const GpuScene& scene, const u32* entries, u64 count, u32 caster);
@@ -403,6 +443,8 @@ class VisibleCensus {
   Vector<u8> coverage_kind_;
   Vector<u8> coverage_rank_;
   Vector<u32> coverage_triangles_;
+  ReachCounter reach_;  // the reach census's (W430), empty until `count_reach`
+  ReachRays reach_rays_;
 };
 
 }  // namespace engine::renderer

@@ -1,7 +1,8 @@
 // The world-space cache's key (gi_cache.h; R69; docs/subsystems/renderer.md, "Indirect light: the
 // world-space cache"): no device. The shader's key is the same functions operation for operation
-// (gi_cache.slang), and `gi cache: a scene moved by whole cells draws the same bytes with the cache
-// on` (systems/renderer) holds the two together on the GPU.
+// (gi_cache.slang), and gi_key_probe_tests.cpp holds the two together by value on the GPU. `gi
+// cache: a scene moved by whole cells draws the same bytes with the cache on` (systems/renderer)
+// compares the shader's pictures with each other.
 
 #include <domain/gfx/crown_prior.h>
 #include <domain/gfx/gi_cache.h>
@@ -94,6 +95,113 @@ TEST_CASE("gi cache key: faces, buckets and keys") {
   CHECK(gi_bucket_of(a, count) % k_gi_bucket == 0);
   CHECK(gi_bucket_of(a, count) < count);
   CHECK(gi_cell_count(100) == k_gi_bucket);
+}
+
+namespace {
+
+// **Two surfaces that face the same way and must share no light** (R463;
+// docs/subsystems/renderer.md, "R463: two rooms and one key"): the floors, the ceilings or the
+// walls square to a partition, either side of one `gap_mm` thick, and as well one floor over
+// another, `gap_mm` the rise between them. Along the axis that crosses the partition the lit
+// surface ends at `lit` and the dark one starts at `lit + gap_mm`; the two other coordinates can be
+// the same, and the face is.
+
+// Whether some place of the partition on the cells' grid puts the two edges in one cell of `level`.
+bool one_key(i64 gap_mm, u32 level) {
+  const i64 size = gi_cell_mm(level);
+  for (i64 lit = 0; lit < size; ++lit) {
+    if (gi_floor_div(lit, size) == gi_floor_div(lit + gap_mm, size)) return true;
+  }
+  return false;
+}
+
+// Whether some place of it lets a point of the dark surface read a cell the lit one is in: the read
+// is trilinear, so it takes the cell whose centre is next below the point too (`gi_read_level`:
+// base = floor((p - size / 2) / size), its weight never zero), and that cell holds lit surface
+// where it starts under the lit surface's end.
+bool read_reaches(i64 gap_mm, u32 level) {
+  const i64 size = gi_cell_mm(level);
+  for (i64 lit = 0; lit < size; ++lit) {
+    const i64 dark = lit + gap_mm;
+    if (gi_floor_div(dark - size / 2, size) * size < lit) return true;
+  }
+  return false;
+}
+
+// The first level at which `test` holds; `k_gi_levels` where none does.
+u32 first_level(bool (*test)(i64, u32), i64 gap_mm) {
+  u32 level = 0;
+  while (level < k_gi_levels && !test(gap_mm, level))
+    ++level;
+  return level;
+}
+
+// The farthest a surface of `level` stands from the eye, in metres, at the default cell scale: past
+// it the next level's cells begin.
+f32 level_ends_m(u32 level) { return static_cast<f32>(gi_cell_mm(level)) * 0.001f / 0.004f; }
+
+}  // namespace
+
+TEST_CASE("gi cache key: a partition's two sides are apart, the floors either side of it are not") {
+  // The partition's own two sides, and a slab's top against its underside: opposite normals are
+  // different faces, and the face is in the key, at every level and wherever they stand.
+  CHECK(gi_face(1.0f, 0.0f, 0.0f) != gi_face(-1.0f, 0.0f, 0.0f));
+  CHECK(gi_face(0.0f, 1.0f, 0.0f) != gi_face(0.0f, -1.0f, 0.0f));
+  for (u32 level = 0; level < k_gi_levels; ++level) {
+    CHECK(gi_hash(3, 1, -2, level, gi_face(1.0f, 0.0f, 0.0f)) !=
+          gi_hash(3, 1, -2, level, gi_face(-1.0f, 0.0f, 0.0f)));
+    CHECK(gi_hash(3, 1, -2, level, gi_face(0.0f, 1.0f, 0.0f)) !=
+          gi_hash(3, 1, -2, level, gi_face(0.0f, -1.0f, 0.0f)));
+  }
+
+  // What faces the same way on both sides is parted by the distance alone, so the cell's size
+  // decides, and the distance from the eye decides that. `key` and `read` are the first levels at
+  // which one key holds both and at which the read of one takes the other's cell; past `key_m` and
+  // `read_m` metres the surface's own level is that one. The sizes, the level's rule, the faces and
+  // the hash are gi_cache.h's own functions, so a change to them moves this table, and is meant to.
+  // Two things are restated here, because the header has no function for them, and are moved by
+  // hand: where the read's eight cells start (`read_reaches`; gi_cache.slang, `gi_read_level`) and
+  // the default of `renderer.gi.cell_scale`, 0.004, which is the renderer's.
+  struct Row {
+    i64 gap_mm;
+    u32 key;
+    f32 key_m;
+    u32 read;
+    f32 read_m;
+  };
+  const Row rows[] = {
+      {100, 3, 25.0f, 2, 12.5f},    // a partition of 0.1 m: 20 cm cells, and 10 cm ones by the read
+      {200, 4, 50.0f, 3, 25.0f},    // of 0.2 m: 40 cm, 20 cm
+      {300, 4, 50.0f, 4, 50.0f},    // of 0.3 m: 40 cm both ways
+      {320, 4, 50.0f, 4, 50.0f},    // the partition of gi_leak_tests.cpp (systems/renderer)
+      {1920, 7, 400.0f, 6, 200.0f}  // that file's two floors, one room's rise apart: 3.2 m, 1.6 m
+  };
+  for (const Row& row : rows) {
+    CAPTURE(row.gap_mm);
+    CHECK(first_level(one_key, row.gap_mm) == row.key);
+    CHECK(first_level(read_reaches, row.gap_mm) == row.read);
+    CHECK(level_ends_m(row.key - 1) == doctest::Approx(row.key_m));
+    CHECK(level_ends_m(row.read - 1) == doctest::Approx(row.read_m));
+    CHECK(gi_level(row.key_m * 0.999f, 0.004f) == row.key - 1);
+    CHECK(gi_level(row.key_m * 1.001f, 0.004f) == row.key);
+    CHECK(gi_level(row.read_m * 0.999f, 0.004f) == row.read - 1);
+    CHECK(gi_level(row.read_m * 1.001f, 0.004f) == row.read);
+    // Once wide enough, always: a coarser cell never parts what a finer one held together.
+    for (u32 level = 0; level < k_gi_levels; ++level) {
+      CHECK(one_key(row.gap_mm, level) == (level >= row.key));
+      CHECK(read_reaches(row.gap_mm, level) == (level >= row.read));
+    }
+  }
+
+  // The ladder reads up to three levels past the surface's own while its cells are young, so a
+  // partition of 0.1 or 0.2 m is reached over at any distance, and one of 0.3 m past 6.25 m. At
+  // 0.32 m, and under 6.25 m, no level the ladder reads reaches: gi_leak_tests.cpp's nearest view.
+  CHECK(read_reaches(100, k_gi_ladder - 1));
+  CHECK(read_reaches(200, k_gi_ladder - 1));
+  CHECK_FALSE(read_reaches(300, k_gi_ladder - 1));
+  CHECK(read_reaches(300, k_gi_ladder));
+  CHECK_FALSE(read_reaches(320, k_gi_ladder - 1));
+  CHECK(level_ends_m(0) == doctest::Approx(6.25f));
 }
 
 TEST_CASE("gi cache key: the stride keeps a frame inside its rays") {
@@ -1183,6 +1291,74 @@ TEST_CASE("gi cache key: the shell's word holds the reach in whole metres and th
   CHECK(gi_shell_base(0u) == 0u);
 }
 
+// R561: every window is taken by exactly one thread, whatever the size and the stride, and a wave's
+// 32 windows are 4 by 8 of the picture where the row is a whole number of them.
+TEST_CASE("gi cache key: the windows in blocks are the windows, each once") {
+  const struct {
+    u32 width, height;
+  } sizes[] = {{1920, 1080}, {960, 540}, {853, 479}, {128, 96}, {33, 17}, {7, 5}, {1, 1}};
+  for (const auto& size : sizes) {
+    for (const u32 stride : {1u, 2u, 3u, 5u, 8u, 64u}) {
+      const u32 windows = (size.width * size.height + stride - 1u) / stride;
+      std::vector<u8> taken(windows, 0);
+      u32 bad = 0;
+      for (u32 t = 0; t < windows; ++t) {
+        const u32 w = gi_window_tiled(t, size.width, size.height, stride);
+        if (w >= windows || taken[w] != 0) {
+          ++bad;
+        } else {
+          taken[w] = 1;
+        }
+      }
+      CHECK(bad == 0u);
+      // The dispatch's spare threads, up to a workgroup, stay past the last window.
+      for (u32 t = windows; t < windows + k_gi_workgroup; ++t) {
+        CHECK(gi_window_tiled(t, size.width, size.height, stride) >= windows);
+      }
+    }
+  }
+  const u32 pitch = 1920u / 3u;
+  for (u32 lane = 0; lane < 32u; ++lane) {
+    const u32 w = gi_window_tiled(32u * 5u + lane, 1920u, 1080u, 3u);
+    CHECK(w / pitch == lane / 4u);
+    CHECK(w % pitch == 5u * 4u + lane % 4u);
+  }
+}
+
+// R564: the split's list (gi_cache.h, "The bounce in two passes"). One view's block holds the most
+// hits that view can append in a step were every ray of it to hit. With young rays a half of the
+// budget strides over the views and the other half is the young pixels' and the shell's, a hit a
+// direction at most; without them the stride takes the budget less the shell's cost.
+TEST_CASE("gi cache key: the split's list holds every hit a step can append") {
+  const struct {
+    u32 width, height;
+  } sizes[] = {{1, 1}, {7, 3}, {640, 360}, {1920, 1080}, {3840, 2160}};
+  for (const auto& size : sizes) {
+    for (const u32 views : {1u, 2u, 4u}) {
+      for (const u32 rays : {1u, 2u, 3u, 1000u, 65537u, 2000000u, k_gi_split_max_rays}) {
+        for (const u32 wanted : {0u, 1u, 512u, 100000u}) {
+          const u64 pixels = u64{size.width} * size.height;
+          const u64 half = rays - rays / 2;
+          const u64 shell = std::min<u64>(wanted, half / 2 / (gi_shell_ray_cost(1) * views));
+          const u64 cost = gi_shell_ray_cost(static_cast<u32>(shell)) * views;
+          const u32 trickle = gi_trickle_stride(pixels * views, rays);
+          const u32 whole = gi_stride(pixels * views, rays - cost);
+          const u64 with_young = (pixels + trickle - 1) / trickle + (half - cost) + shell;
+          const u64 without = (pixels + whole - 1) / whole + shell;
+          CHECK(with_young <= gi_hit_capacity(rays));
+          CHECK(without <= gi_hit_capacity(rays));
+        }
+      }
+    }
+  }
+  CHECK(gi_hit_block_bytes(1000u) == 64u + 2024u * 80u);
+  // At the most rays the split takes, a full list is dispatched in the groups every device allows,
+  // and one ray more would not be.
+  const u32 full = gi_hit_capacity(k_gi_split_max_rays);
+  CHECK((full + k_gi_workgroup - 1u) / k_gi_workgroup == 65535u);
+  CHECK((full + 1u + k_gi_workgroup - 1u) / k_gi_workgroup == 65536u);
+}
+
 // R171's fifth leg: the guide (gi_cache.h, "the guide"; the shader's gi_guide.slang).
 TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles") {
   CHECK(k_gi_guide_bytes == 800u);
@@ -1211,6 +1387,7 @@ TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles"
   // The draw is `rng_next`'s of sampling.slang: it follows the code of Melissa O'Neill's pcg-c
   // (Apache-2.0 OR MIT, taken under MIT; licence read at raw.githubusercontent.com on 2026-12-24):
   // third_party/LICENSES.md, "Routines that follow a source".
+  // engine-credit: pcg-c
   u32 state = 12345u;
   const auto next = [&state]() {
     state = state * 747796405u + 2891336453u;
@@ -1256,6 +1433,7 @@ TEST_CASE("gi cache key: the guide's bins tile the sphere in equal solid angles"
 // hundredth of them carries a third or less of the share of the light it carried unguided.
 TEST_CASE("gi cache key: a guided sample keeps the mean and loses its heavy tail") {
   // pcg-c's generator again, credited at the draw of the case that fills every bin alike.
+  // engine-credit: pcg-c
   u32 state = 99u;
   const auto next = [&state]() {
     state = state * 747796405u + 2891336453u;

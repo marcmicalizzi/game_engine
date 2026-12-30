@@ -277,6 +277,9 @@ class ViewSet {
   // The vertical field of view the views' frusta are laid out from now: `desc().fov_y` after
   // `build`, and for a surround the last camera's after `update`.
   f32 fov_y() const noexcept { return fov_y_; }
+  // The world position the matrices of the last `update` are measured from: its camera's, in f64
+  // (T242). What a captured point relative to the eye is added to.
+  const WorldPos& eye() const noexcept { return eye_; }
 
   u32 size() const noexcept { return count_; }
   const View& operator[](u32 index) const noexcept { return views_[index]; }
@@ -308,6 +311,7 @@ class ViewSet {
   void lay_out_surround(f32 fov_y) noexcept;
 
   ViewSetDesc desc_;
+  WorldPos eye_{};
   View views_[k_max_views];
   u32 count_ = 1;
   u32 monitor_width_ = 0;  // a surround's monitor, in the target's pixels
@@ -330,6 +334,21 @@ class ViewSet {
 // source, which is a pixel the resolve left as sky. `set.resample()` must be true.
 bool panini_source_pixel(const ViewSet& set, const View& view, u32 x, u32 y, u32& source_x,
                          u32& source_y) noexcept;
+
+// What a visibility word's depth says of the point it was drawn at (T242; renderer.md, "The
+// channels a tool measures with"), in the scene's unit, a metre.
+struct SeenPoint {
+  f32 depth_m = 0.0f;  // along the **view's axis**, the way it faces: not along the pixel's ray
+  Vec3 from_eye{};     // the point, from the frame's eye, along the world's axes
+};
+
+// The point source pixel (x, y) of `view` was drawn at, from the reversed-Z depth its word holds
+// (above zero: a covered pixel's). The projection has no far plane, so its `w` is the distance
+// along the view's axis and depth is `znear / w`; the point is where the pixel's own ray
+// (`clip_to_ray`, the sub-pixel offset in it) reaches that `w`. Worked in f64 and rounded once.
+// **Nothing here is a world position**: the frame's space has its eye at the origin (ADR-0053),
+// and whoever wants the world adds `ViewSet::eye()` to it in f64.
+SeenPoint seen_point(const View& view, u32 x, u32 y, f32 depth) noexcept;
 
 // The largest source rectangle a Panini view may ask for, as a multiple of the target's width. A
 // Panini source is `(d + cos(theta_max)) / ((d + 1) cos(theta_max))` times as wide as the picture,

@@ -41,6 +41,7 @@
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
+#include <domain/gfx/test_profile.h>
 #include <foundation/bench/bench.h>
 
 #include <test_paths.h>
@@ -340,16 +341,10 @@ class Fixture {
   bool create() {
     sizes_ = run_sizes();
     gfx::DeviceOptions options;
-    // The tiers the device cases run on (ENGINE_GFX_TEST_DEVICE, domain/gfx/tests/raster_path.h):
-    // under `titanxp` the device reports what that card lacks, so the ray loads skip as they would
-    // there.
-    if (test::detail::environment("ENGINE_GFX_TEST_DEVICE") == "titanxp") {
-      for (const char* row :
-           {"VK_EXT_mesh_shader", "VK_KHR_ray_query", "VK_NV_cluster_acceleration_structure",
-            "VK_EXT_memory_decompression", "VK_KHR_fragment_shading_rate"}) {
-        options.overrides.absent.push_back(row);
-      }
-    }
+    // The tiers the device cases run on (ENGINE_GFX_TEST_DEVICE, domain/gfx/test_profile.h): under
+    // `titanxp` the device reports what that card lacks, so the ray loads skip as they would there.
+    if (test::detail::environment("ENGINE_GFX_TEST_DEVICE") == "titanxp")
+      options.overrides = gfx::test_profile_overrides("titanxp");
     if (!device_.create(options, &why_)) return false;
     opened_ = true;
     if (!frames_.create(device_, 2, &why_)) return false;

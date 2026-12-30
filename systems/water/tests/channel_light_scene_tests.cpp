@@ -33,6 +33,7 @@ namespace {
 bool traces_here() {
   gfx::Device probe;
   std::string why;
+  // engine-lint: allow-test-device-profile the traced cache and shadow are the case's subject
   if (!probe.create(gfx::DeviceOptions{}, &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
@@ -210,6 +211,7 @@ TEST_CASE("water channel: under a roof, the water's ambient is what the scene le
   REQUIRE(channel != ~0u);
   REQUIRE(terrain != ~0u);
   gfx::Device device;
+  // engine-lint: allow-test-device-profile the traced cache and shadow are the case's subject
   REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
   FrameDesc frame;
   frame.camera.position = WorldPos{-3.0, 4.2, 0.0};

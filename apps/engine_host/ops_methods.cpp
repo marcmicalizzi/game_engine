@@ -1478,6 +1478,7 @@ bool content_build_method(protocol::Context& ctx, const protocol::ContentBuildPa
         const Vector<content_build::TextureSource>* list = &task.result.texture_sources;
         if (task.state == content_build::TaskState::Skipped) {
           content_build::texture_sources_of_container(task.result.path, task.entry->source,
+                                                      task.entry->options.materials,
                                                       from_containers[m]);
           list = &from_containers[m];
         } else if (task.state != content_build::TaskState::Built) {
@@ -2962,21 +2963,33 @@ void content_checks(const std::string& native, const std::string& path,
                        "trusting it");
 
   // Drawable on its own: every image slot carries its bytes or names a file that is there.
-  const std::string dir(io::parent_path(data.source_path));
+  // A pack's image is looked for in the pack this host reads, wherever it was built (G360).
+  const materials::Pack* pack =
+      content_build::pack_of_container(data, platform::executable_directory());
   u32 missing = 0;
+  u32 unresolved = 0;
   std::string first;
   for (u32 i = 0; i < data.image_paths.size(); ++i) {
+    unresolved += content_build::unresolved_pack_image(data, i, pack) ? 1u : 0u;
     const bool carried = i < data.images.size() && !data.images[i].bytes.empty();
     const std::string& named = data.image_paths[i];
-    if (carried || (!named.empty() && io::exists(io::join_path(dir, named)))) continue;
+    const std::string native_image = content_build::container_image_file(data, i, pack);
+    if (carried || (!native_image.empty() && io::exists(native_image))) continue;
     if (missing++ == 0)
       first = named.empty() ? "image " + std::to_string(i) + " carries no bytes and names no file"
                             : "image '" + named + "' is not there";
   }
+  std::string found =
+      missing == 0 ? std::to_string(data.image_paths.size()) + " image(s), each carried or found"
+                   : std::to_string(missing) + " image(s) cannot be drawn: " + first;
+  // Not a fault of the container's: it may have been built with a pack this host does not look in.
+  if (unresolved > 0)
+    found += "; " + std::to_string(unresolved) + " of them a material pack's, and " +
+             (pack == nullptr ? "this host found no pack" : "not in the pack this host reads");
   add_check(out, "content", "content.images", path, "warning", missing == 0 ? "pass" : "fail",
-            missing == 0
-                ? std::to_string(data.image_paths.size()) + " image(s), each carried or found"
-                : std::to_string(missing) + " image(s) cannot be drawn: " + first);
+            std::move(found));
+  out.checks.back().value = JsonValue::object();
+  out.checks.back().value.set("unresolved_pack_images", JsonValue(unresolved));
 }
 
 #if defined(ENGINE_HOST_TISSUE)
@@ -3011,6 +3024,17 @@ bool tissue_checks(const std::string& native, const protocol::RunTestsParams& pa
     add_check(out, "tissue", row.id, row.subject, tissue::severity_name(row.severity),
               tissue::verdict_name(row.verdict), std::move(message));
     out.checks.back().value = row.value;
+  }
+  // The same object `tissue::rows_json` gives `engine-content tissue validate`'s line.
+  protocol::TissueNotChecked& part = out.not_checked;
+  part.regions = tissue::regions_not_checked(report);
+  part.regions_total = static_cast<u32>(report.reach.size());
+  for (const tissue::RegionReach& region : report.reach) {
+    part.nodes_total += region.nodes;
+    if (region.checked()) continue;
+    part.nodes += region.nodes;
+    part.names.push_back(region.region);
+    part.reasons.push_back(region.why);
   }
   return true;
 }
@@ -3068,7 +3092,11 @@ bool engine_run_tests(protocol::Context& ctx, const protocol::RunTestsParams& pa
     if (check.severity == "error") ++out.errors;
     if (check.severity == "warning") ++out.warnings;
   }
-  out.ok = out.errors == 0;
+  // A check that did not check is not a pass, and not a failure either: the outcome says which, in
+  // the order `engine-content tissue validate` exits 1, 4 and 0.
+  const bool unchecked = out.not_checked.regions > 0;
+  out.outcome = out.errors > 0 ? "fail" : unchecked ? "not_checked" : "pass";
+  out.ok = out.errors == 0 && !unchecked;
   return true;
 }
 
@@ -3144,7 +3172,9 @@ void add_ops_methods(protocol::Dispatcher& d) {
           "engine.run_tests",
           "Run the engine's own checks that are safe inside a host — the document validators, the "
           "tissue validators over a tissue file, the content checks over built containers — and "
-          "return one structured report. Spawns nothing; ctest is CI's.")));
+          "return one structured report. Not ok when an error check failed or when a part of the "
+          "tissue was not checked; outcome says which, and not_checked what and why. Spawns "
+          "nothing; ctest is CI's.")));
 }
 
 }  // namespace engine::host

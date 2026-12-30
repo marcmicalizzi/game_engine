@@ -47,16 +47,38 @@
     third_party/  LICENSES.md, the components the build has, and under licenses/ the licence text of
                   each: what tools/package-game.ps1 puts in a package made from this folder
                   (docs/ci/package-notices.md)
+    .engine-sdk-export  the mark of an export: what -Force asks for before it replaces a folder
 
   **An SDK without its notices is not exported.** They are collected before anything at -Out is
   touched, so a component with no licence text is exit 2 with the component and the folder it was
   looked for in, -Out as it was (an SDK already there is an earlier export, whole, -Force or not) and
   no -Zip written. sdk.json, by which every reader knows an SDK, is written after them.
 
-  It refuses an output inside the repository, and a build without
-  build/<preset>/game_modules/build_config.cmake (one configured without the hotload capability,
-  such as msvc-minimal: it builds no module and exports no command). Linux is not covered yet: the
-  suffix and flags are the preset's, and a Linux SDK would be a Linux preset's export.
+  An -Out that is not empty is refused, unless -Force is given and the folder carries the mark: all
+  that is in it is then removed, sdk.json first and the mark last, and the SDK written anew, the mark
+  first. A folder that is not empty and has no mark, or whose mark is a link or a folder, is refused with
+  -Force too and nothing in it is touched; so is an SDK exported before there was a mark (2026-12-25),
+  which is removed by hand. A finished SDK keeps its mark: without it no -Force could replace one. Run
+  from inside the folder it would empty, it is refused before anything goes; an empty one it may be run
+  from.
+
+  Before anything else, with -Force or without, mark or none, it refuses an -Out that is this repository, holds it
+  or is inside it, by whatever path either is named (a relative path, another case, a link, a drive
+  made with New-PSDrive: Get-PathOverlap in lib/GameContent.psm1; roadmap T481), and one it cannot
+  follow to where it leads. -Zip is held to the same, there and then, and is refused where it is the output,
+  holds it or is inside it. It names a file that ends in .zip, a new one too, and one already there is
+  replaced only with -Force; a folder, a link, a read-only file and a file of another name are never
+  (roadmap T488).
+  A scene whose ruins kit would be written anywhere but inside -Out (it climbs with `..`, is a whole path,
+  names a drive, has a name Windows does not take as written) is refused before anything is written, naming
+  the scene and the kit (roadmap T484).
+  Whatever can be told without starting a program is told before the old export is removed: a scene or a
+  file of the tree that is not there, a listed folder of headers, an -Out that holds the build. A program
+  of the build that then fails leaves a folder with no sdk.json and the mark.
+  It then refuses a build without build/<preset>/game_modules/build_config.cmake (one configured
+  without the hotload capability, such as msvc-minimal: it builds no module and exports no command).
+  Linux is not covered yet: the suffix and flags are the preset's, and a Linux SDK would be a Linux
+  preset's export.
 
 .EXAMPLE
   tools/export-game-sdk.ps1 -Preset msvc-release -Out D:\sdk\engine-sdk -Zip D:\sdk\engine-sdk.zip
@@ -76,7 +98,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 Import-Module (Join-Path $PSScriptRoot 'lib/GameContent.psm1') -Force
 
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# ProviderPath: on a share .Path begins with the provider's name, which is no path to .NET, so no -Out
+# would meet the repository.
+$Root = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath)
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 $ExeSuffix = if ($IsWin) { '.exe' } else { '' }
 if (-not $BuildDir) { $BuildDir = Join-Path $Root "build/$Preset" }
@@ -87,9 +111,117 @@ function Refuse([string]$why) {
   Write-Error "export-game-sdk: $why" -ErrorAction Continue
   exit 2
 }
+# From the caller's location, `\sdk` and `D:sdk` too: the process's own directory, which GetFullPath
+# alone would take their drive or folder from, is another place once a session has moved.
 function Full([string]$p) {
-  if ([System.IO.Path]::IsPathRooted($p)) { return [System.IO.Path]::GetFullPath($p) }
-  return [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $p))
+  return [System.IO.Path]::GetFullPath($p, (Get-Location -PSProvider FileSystem).ProviderPath)
+}
+# A whole path as the file system has it, a PowerShell drive resolved to the folder it stands for.
+function Get-OwnPath([string]$full) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full) }
+# A path this tool replaces is never the repository, never holds it and is never inside it (T481). It is
+# asked of the path as the cmdlets take it, Remove-Item first, and as .NET does: a drive made with
+# New-PSDrive stands for any folder to the one and for none to the other.
+function Assert-OutsideRepository([string]$what, [string]$given, [string]$full) {
+  try {
+    $overlap = Get-PathOverlap -Path (Get-OwnPath $full) -Root $Root
+    if (-not $overlap) { $overlap = Get-PathOverlap -Path $full -Root $Root }
+  }
+  catch { Refuse "the $what $given ($full) could not be followed to where it leads, so it may be the repository ${Root}: $($_.Exception.Message)" }
+  if ($overlap) {
+    Refuse "the $what $given ($full) $overlap the repository $Root; an SDK is a copy the author takes elsewhere, and what stands where it is written is replaced"
+  }
+}
+# The mark of an export (T481): the first thing written into -Out and the last thing removed from it, so
+# an export carries it whether it is finished, stopped part way or half removed. Never sdk.json, which is
+# written near the end. A plain file: a link would vouch for one folder with another's mark.
+$MarkName = '.engine-sdk-export'
+$MarkText = @'
+This folder is a game SDK written by the engine's tools/export-game-sdk.ps1.
+With -Force that script removes everything in this folder and writes it anew, and it does so only
+where this file is. Delete this file to keep what is here.
+'@
+function Test-Marked([string]$folder) {
+  $mark = Get-Item -LiteralPath (Join-Path $folder $MarkName) -Force -ErrorAction SilentlyContinue
+  return $mark -is [System.IO.FileInfo] -and -not ($mark.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+# Whether a path an export goes to has something in it; a file there is refused.
+function Test-Holding([string]$folder) {
+  if (-not (Test-Path -LiteralPath $folder)) { return $false }
+  if (-not (Test-Path -LiteralPath $folder -PathType Container)) { Refuse "$folder is not a folder, and an SDK is one" }
+  return @(Get-ChildItem -LiteralPath $folder -Force).Count -gt 0
+}
+function Assert-Marked([string]$folder) {
+  if (Test-Marked $folder) { return }
+  Refuse "$folder is not empty and has no mark of an export (a plain file $MarkName), so nothing in it was touched, and -Force does not change that; if it is an SDK from before the mark, remove it by hand, or export to another folder"
+}
+# Nobody stands in a folder that is emptied: Windows stops at the folder the caller is in, with half of
+# the others gone, and elsewhere the caller is left in a folder that is no more. Both of its places are
+# asked, since they part once a session has moved.
+function Assert-CallerOutside([string]$folder) {
+  foreach ($place in (Get-Location -PSProvider FileSystem).ProviderPath, [System.Environment]::CurrentDirectory) {
+    try { $overlap = Get-PathOverlap -Path $place -Root $folder -Only 'is', 'is inside' }
+    catch { Refuse "the folder this runs from, $place, could not be followed to where it leads, so it may be in the output ${folder}: $($_.Exception.Message)" }
+    if ($overlap) { Refuse "the folder this runs from, $place, $overlap the output $folder, which -Force would empty, so nothing in it was touched; run it from a folder outside" }
+  }
+}
+function Assert-Replaceable {
+  if (-not (Test-Holding $OutDir)) { return }
+  Assert-Marked $OutDir
+  if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
+  Assert-CallerOutside $OutDir
+}
+# The names in a path that Windows does not take as they are written: it drops a dot or a space at a
+# path's end, so `.. ` is a name in one and a climb at its end; a device's name is the device in whatever
+# folder; and one it cannot write is found too late. `.` and `..` themselves are told by characters: -in
+# compares by a language's rules, and to those `..` and a control character are `..`.
+function Get-OddNames([string]$path) {
+  return $path.Split([char[]]'\/') | Where-Object { $_ -cnotmatch '^\.\.?\z' -and ($_ -match '[. ]$|[\x00-\x1f<>"|?*]|^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)' -or $_.Length -gt 255) }
+}
+# What -Zip may name (T488): a file that ends in .zip and is not there, or with -Force one that is. A file
+# carries no mark, so its name is all that says it may be replaced; it is asked of a new one too, which
+# could otherwise be written once and never again. Of the path as given and as the file system has it, since
+# Windows reads `old.zip.` as `old.zip` and may call thesis.zipped THESIS~1.ZIP. By characters, case aside
+# as Windows has it: by a language's rules one that is drawn as nothing is nothing.
+function Assert-ZipReplaceable {
+  if ($IsWin -and @(Get-OddNames $zipPath.Substring([System.IO.Path]::GetPathRoot($zipPath).Length)).Count -gt 0) { Refuse "the zip $zipPath has a name Windows does not take as it is written; name another file" }
+  $there = $null
+  try { $there = [System.IO.File]::GetAttributes($zipPath) }
+  catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { }
+  catch { Refuse "the zip $zipPath could not be looked at, so what is there may be any file: $($_.Exception.Message)" }
+  $kept = 'so it was not touched, and -Force does not change that; name another file'
+  if ($there -band [System.IO.FileAttributes]::ReparsePoint) { Refuse "the zip $zipPath is a link, $kept" }
+  if ($there -band [System.IO.FileAttributes]::Directory) { Refuse "the zip $zipPath is a folder, $kept" }
+  foreach ($name in $Zip, $zipPath) {
+    if (-not $name.EndsWith('.zip', [System.StringComparison]::OrdinalIgnoreCase)) { Refuse "the zip $Zip ($zipPath) does not end in .zip, and no other file is written or replaced; name one that does" }
+  }
+  if ($there -band [System.IO.FileAttributes]::ReadOnly) { Refuse "the zip $zipPath is read-only, $kept" }
+  if ($null -ne $there -and -not $Force) { Refuse "the zip $zipPath is already there; -Force replaces it" }
+  $above = Split-Path $zipPath -Parent
+  while ($above -and -not (Test-Path -LiteralPath $above)) { $above = Split-Path $above -Parent }
+  if (-not $above -or -not (Test-Path -LiteralPath $above -PathType Container)) { Refuse "the zip $zipPath can have no folder made for it: $(if ($above) { "$above is a file" } else { 'its drive or share is not there' })" }
+}
+# The one place that removes an export: whole, stopped part way or half removed. It asks every question
+# but -Force itself, the repository's first, so no caller can leave one out, and asks them all before
+# anything goes. sdk.json goes first, so that a removal stopped part way (a program still running from
+# the old SDK) leaves nothing that is taken for an SDK (T458), and the mark last, so that the next one
+# may finish it. The folder itself stays.
+function Remove-Export([string]$folder) {
+  Assert-OutsideRepository 'folder' $folder $folder
+  if (-not (Test-Holding $folder)) { return }
+  Assert-Marked $folder
+  Assert-CallerOutside $folder
+  $olds = @(Get-ChildItem -LiteralPath $folder -Force | Where-Object { if ($IsWin) { $_.Name -ne $MarkName } else { $_.Name -cne $MarkName } })
+  # Remove-Item takes a path as Windows reads it, without a dot or a space at its end: `bin.` would be
+  # `bin`, and `.. ` this folder with its mark.
+  foreach ($old in $olds) { if ($IsWin -and $old.Name -match '[. ]$') { Refuse "$folder holds '$($old.Name)', a name Windows takes for another, so nothing in it was touched; remove the folder by hand" } }
+  foreach ($old in @($olds | Where-Object { $_.Name -eq 'sdk.json' }) + @($olds | Where-Object { $_.Name -ne 'sdk.json' })) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+  if (Test-Marked $folder) { Remove-Item -LiteralPath (Join-Path $folder $MarkName) -Force }
+}
+# What -Force is for: the old export at -Out goes, and without -Force there is none to go.
+function Clear-OldExport {
+  Assert-OutsideRepository 'output' $Out $OutDir
+  Assert-Replaceable
+  Remove-Export $OutDir
 }
 function Write-Utf8([string]$path, [string]$text) {
   [System.IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -97,11 +229,24 @@ function Write-Utf8([string]$path, [string]$text) {
 
 # ---- refusals ----------------------------------------------------------------------------------
 
+# First of all, before the build is looked for and anything is made: -Force removes all that is in this
+# folder, and until T481 a folder that holds the repository was not refused, nor any other.
 $OutDir = Full $Out
-$repoPrefix = $Root.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-if ($OutDir.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $OutDir -eq $Root.TrimEnd('\', '/')) {
-  Refuse "the output $OutDir is inside the repository; an SDK is a copy the author takes elsewhere, never a directory of the tree"
+Assert-OutsideRepository 'output' $Out $OutDir
+# From here by the folder's own path: through a drive of New-PSDrive's the cmdlets would empty an old
+# export and .NET, which knows no such drive, could not write the new one. And without a \\?\ in front,
+# after which `..` in what is joined to it would be no climb to whoever compares it.
+$OutDir = Get-PlainPath (Get-OwnPath $OutDir)
+if ($Zip) {
+  $zipPath = Full $Zip
+  Assert-OutsideRepository 'zip' $Zip $zipPath
+  # In full once more: a short name after a \\?\ is the file's own only without it.
+  $zipPath = Full (Get-PlainPath (Get-OwnPath $zipPath))
+  $overlap = Get-PathOverlap -Path $zipPath -Root $OutDir
+  if ($overlap) { Refuse "the zip $zipPath $overlap the output $OutDir; name a file beside it" }
+  Assert-ZipReplaceable
 }
+Assert-Replaceable
 # The owner's local folder (game_engine_local, beside the primary checkout) is where generated outputs live, so an SDK
 # may be exported there; what is refused is content *from* it inside a package or an SDK, which the
 # scene resolver and package-game.ps1 enforce on their inputs.
@@ -129,11 +274,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $shellDir 'index.html') -PathType Le
 $walkPoc = Join-Path $Bin "game/walk_poc.dll"
 if (-not $IsWin) { $walkPoc = Join-Path $Bin 'game/walk_poc.so' }
 if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built with engine-view when the hotload capability is on" }
-if (Test-Path -LiteralPath $OutDir) {
-  if ((Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
-    if (-not $Force) { Refuse "$OutDir exists and is not empty; -Force replaces it" }
-  }
-}
 
 # ---- the exported command's configuration -------------------------------------------------------
 
@@ -150,6 +290,105 @@ $includeDirs = @($gm['GM_INCLUDES'] -split ';' | Where-Object { $_ })
 $schemac = $gm['GM_SCHEMAC']
 if (-not (Test-Path -LiteralPath $schemac -PathType Leaf)) { Refuse "no $schemac (the build's schemac); build the preset first" }
 $schemaRoot = $gm['GM_SCHEMA_ROOT']
+foreach ($dir in $includeDirs) { if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Refuse "the exported command lists $dir, which does not exist" } }
+if (-not (Test-Path -LiteralPath $schemaRoot -PathType Container)) { Refuse "the exported command names the schemas at $schemaRoot, which do not exist" }
+
+# ---- what else an export needs, told before the old one goes (T481) ------------------------------
+
+# An old export is lost only where the new one can follow, so whatever can be told without starting a
+# program is told before Clear-OldExport: here, the scenes and the licences below. A program of the build
+# that fails, or a full disk, is found only after it.
+foreach ($source in @($BuildDir) + $includeDirs + @($schemac, $schemaRoot)) {
+  try { $overlap = Get-PathOverlap -Path $OutDir -Root $source -Only 'is', 'holds' }
+  catch { Refuse "$source, which the export is made from, could not be followed to where it leads: $($_.Exception.Message)" }
+  if ($overlap) { Refuse "the output $OutDir $overlap $source, which the export is made from" }
+}
+$treeFiles = @('cmake/EngineGameModuleBuild.cmake', 'tools/sdk/build-module.ps1', 'tools/sdk/run-game.ps1', 'tools/package-game.ps1', 'tools/session-power.ps1', 'tools/lib/BoardPower.psm1',
+               'content/input-logs/sessions/fly-synthetic.jsonl', 'apps/engine_view/walk.h', 'foundation/hotload/include/foundation/hotload/module_abi.h')
+foreach ($rel in $treeFiles) {
+  $file = [System.IO.Path]::GetFullPath((Join-Path $Root $rel))
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Refuse "no $file, which an export carries or reads" }
+}
+# The header the synthetic walk takes its camera and columns from.
+$flySession = Join-Path $Root 'content/input-logs/sessions/fly-synthetic.jsonl'
+$flyHeader = (Get-Content -LiteralPath $flySession -TotalCount 1) | ConvertFrom-Json -Depth 16 -AsHashtable
+# The walk block's version is the walker's own, read from its header: a recording at any other is
+# refused whole, and a number kept here went stale the first time the version moved without it
+# (W307, 2026-12-13: version 4, and this file still wrote 3).
+$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
+if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
+$walkVersion = [int]$Matches[1]
+$abi = 0
+$abiHeader = Join-Path $Root 'foundation/hotload/include/foundation/hotload/module_abi.h'
+if ((Get-Content -LiteralPath $abiHeader -Raw) -match 'k_abi_version\s*=\s*(\d+)') { $abi = [int]$Matches[1] }
+if ($abi -eq 0) { Refuse "no k_abi_version in $abiHeader" }
+
+# ---- where the scenes would have it write --------------------------------------------------------
+
+# Every path a scene names becomes one under -Out, and its ruins kit does by the scene's word alone: the
+# kit is generated where the copied scene looks for it, and a kit of `../../../../x` was written beside
+# the output (T484). So the places are judged here, while nothing is written, and one that is not inside
+# the output is refused, never moved in: the scene would not find it there. By its name alone: a link
+# outside that leads in is no place inside, and one in the old export is gone when the place is made.
+# Character by character: by a language's rules `..\` does not begin a path whose next name begins with an
+# accent that joins the `\`, and a kit that climbed to such a folder was taken for one inside.
+$ContentRoot = Join-Path $Root 'content'
+function Assert-InOutput([string]$target, [string]$named) {
+  $rel = [System.IO.Path]::GetRelativePath($OutDir, $target)
+  if ($rel -in '.', '..' -or $rel.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [System.StringComparison]::Ordinal) -or [System.IO.Path]::IsPathRooted($rel)) {
+    Refuse "$named, which would be written to $target, not inside the output $OutDir; nothing was exported"
+  }
+}
+# Linux's limits on one file name and on a whole path, in bytes, which a name in UTF-8 is counted by.
+$MaxNameBytes = 255
+$MaxPathBytes = 4095
+function Test-PastLinuxLimits([string]$full) {
+  $utf8 = [System.Text.Encoding]::UTF8
+  return $utf8.GetByteCount($full) -gt $MaxPathBytes -or @($full.Split('/') | Where-Object { $utf8.GetByteCount($_) -gt $MaxNameBytes }).Count -gt 0
+}
+function Get-KitTarget([string]$scene, [string]$copied, [string]$kit) {
+  $named = "the scene $scene names the kit $kit"
+  $path = $kit.Replace('\', '/')
+  # No path from the scene's folder: one from a root, or of a drive, a provider or a stream, by its colon.
+  if ($path.StartsWith('/') -or $path.Contains(':')) { Refuse "$named, which is no path from the scene's folder; nothing was exported" }
+  if (@(Get-OddNames $path).Count -gt 0) { Refuse "$named, a path with a name Windows does not take as it is written; nothing was exported" }
+  try {
+    $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path $copied -Parent) $path))
+    # Windows' GetFullPath throws this itself; elsewhere it takes any length, and the kit's folder failed
+    # to be made once the old export was gone.
+    if (-not $IsWindows -and (Test-PastLinuxLimits $target)) { throw [System.IO.PathTooLongException]::new() }
+  }
+  catch { Refuse "$named, which is no path: $($_.Exception.Message); nothing was exported" }
+  Assert-InOutput $target $named
+  return $target
+}
+$plans = [ordered]@{}
+foreach ($scene in $Scenes) {
+  $scenePath = if ([System.IO.Path]::IsPathRooted($scene)) { Full $scene } else { Full (Join-Path $Root $scene) }
+  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { Refuse "no scene $scene" }
+  try { $files = @(Resolve-SceneContent -Scene $scenePath -Roots @($ContentRoot)) }
+  catch { Refuse $_.Exception.Message }
+  $copies = @(foreach ($f in $files) {
+    $target = [System.IO.Path]::GetFullPath((Join-Path $OutDir "content/$([System.IO.Path]::GetRelativePath($ContentRoot, $f.Path))"))
+    Assert-InOutput $target "the scene $scene names $($f.Path)"
+    [pscustomobject]@{ From = $f.Path; To = $target }
+  })
+  $sceneRel = [System.IO.Path]::GetRelativePath($ContentRoot, $scenePath).Replace('\', '/')
+  $traits = Get-SceneTraits -Scene $scenePath
+  $kits = @()
+  if ($null -ne $traits.Json.PSObject.Properties['ruins'] -and $null -ne $traits.Json.ruins) {
+    $kits = @(foreach ($entry in @($traits.Json.ruins)) {
+      if ($null -eq $entry.PSObject.Properties['kit'] -or -not $entry.kit) { continue }
+      [pscustomobject]@{ Named = [string]$entry.kit; To = (Get-KitTarget $scene (Join-Path $OutDir "content/$sceneRel") ([string]$entry.kit)) }
+    })
+  }
+  # A kit the tree has is copied with the scene; one it has not is generated, under the one name
+  # `engine-content ruins-kit` writes.
+  foreach ($kit in $kits) {
+    if ($kit.To -notin $copies.To -and (Split-Path $kit.To -Leaf) -ne 'kit.json') { Refuse "the scene $scene names the kit $($kit.Named), which the tree does not have, and one is generated as kit.json and nothing else; nothing was exported" }
+  }
+  $plans[$scene] = [pscustomobject]@{ Rel = $sceneRel; Traits = $traits; Copies = $copies; Kits = $kits }
+}
 
 # The licences (roadmap T458, docs/ci/package-notices.md): every component's text is found here, while
 # -Out is still as it was, and written first below.
@@ -159,18 +398,14 @@ try {
   $collected = Get-ThirdPartyNotices -Root $Root -BuildDir $BuildDir
 }
 catch { Refuse "nothing was exported: $($_.Exception.Message)" }
-# Only what -Force was given for: an empty folder is written into, since it may be the caller's own
-# working directory, which cannot be removed. sdk.json goes first, so that a removal stopped part way
-# (a program still running from the old SDK) leaves nothing that is taken for an SDK. Then the folder,
-# not what it holds one by one: PowerShell refuses to remove a folder the caller stands in before it
-# deletes anything, and that stops a mistyped -Out above the working directory.
-if ($Force -and (Test-Path -LiteralPath $OutDir) -and (Get-ChildItem -LiteralPath $OutDir -Force | Measure-Object).Count -gt 0) {
-  Get-ChildItem -LiteralPath $OutDir -Force -File -Filter 'sdk.json' | Remove-Item -Force
-  Remove-Item -LiteralPath $OutDir -Recurse -Force
-}
 
 Write-Host "export-game-sdk: $Preset from $BuildDir -> $OutDir"
+# Only now, with the build, its command, the tree's files, the scenes and every licence text found whole,
+# is the old export removed. Every question is asked once more there; what another program changes in the
+# folder after that is not seen.
+Clear-OldExport
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Write-Utf8 (Join-Path $OutDir $MarkName) "$MarkText`n"
 foreach ($d in @('include', 'schemas', 'bin/game', 'cmake', 'content/sessions', 'tools/lib')) {
   New-Item -ItemType Directory -Force -Path (Join-Path $OutDir $d) | Out-Null
 }
@@ -193,7 +428,6 @@ $includes = @()
 $buildPrefix = $BuildDir.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
 foreach ($dir in $includeDirs) {
   $full = [System.IO.Path]::GetFullPath($dir)
-  if (-not (Test-Path -LiteralPath $full -PathType Container)) { Refuse "the exported command lists $dir, which does not exist" }
   $generated = $full.StartsWith($buildPrefix, [System.StringComparison]::OrdinalIgnoreCase)
   $rel = if ($generated) { 'build/' + [System.IO.Path]::GetRelativePath($BuildDir, $full).Replace('\', '/') }
          else { [System.IO.Path]::GetRelativePath($Root, $full).Replace('\', '/') }
@@ -251,38 +485,24 @@ Write-Utf8 (Join-Path $OutDir 'cmake/build_config.cmake') $relocatable
 # relative paths resolve. A ruins kit the tree does not commit (content/test-scenes/ruins-walk's
 # kit/ is generated, never committed) is generated into the SDK's copy by the build's own
 # engine-content, so the scene runs from the SDK as it does from a checkout.
-$ContentRoot = Join-Path $Root 'content'
 $carried = @()
 foreach ($scene in $Scenes) {
-  $scenePath = Full (Join-Path $Root $scene)
-  if ([System.IO.Path]::IsPathRooted($scene)) { $scenePath = Full $scene }
-  if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { Refuse "no scene $scene" }
-  try { $files = @(Resolve-SceneContent -Scene $scenePath -Roots @($ContentRoot)) }
-  catch { Refuse $_.Exception.Message }
-  foreach ($f in $files) {
-    $rel = [System.IO.Path]::GetRelativePath($ContentRoot, $f.Path)
-    $target = Join-Path $OutDir "content/$rel"
-    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-    Copy-Item -LiteralPath $f.Path -Destination $target -Force
+  $plan = $plans[$scene]
+  foreach ($copy in $plan.Copies) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $copy.To -Parent) | Out-Null
+    Copy-Item -LiteralPath $copy.From -Destination $copy.To -Force
   }
-  $sceneRel = [System.IO.Path]::GetRelativePath($ContentRoot, $scenePath).Replace('\', '/')
-  $copied = Join-Path $OutDir "content/$sceneRel"
-  $traits = Get-SceneTraits -Scene $copied
   $kits = @()
-  if ($null -ne $traits.Json.PSObject.Properties['ruins'] -and $null -ne $traits.Json.ruins) {
-    foreach ($entry in @($traits.Json.ruins)) {
-      if ($null -eq $entry.PSObject.Properties['kit'] -or -not $entry.kit) { continue }
-      $kitIndex = Join-Path (Split-Path $copied -Parent) $entry.kit
-      if (Test-Path -LiteralPath $kitIndex -PathType Leaf) { $kits += [string]$entry.kit; continue }
-      $kitDir = Split-Path $kitIndex -Parent
-      New-Item -ItemType Directory -Force -Path $kitDir | Out-Null
-      & $engineContent ruins-kit $kitDir | Out-Null
-      if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kitIndex -PathType Leaf)) { Refuse "engine-content ruins-kit $kitDir failed ($LASTEXITCODE)" }
-      $kits += [string]$entry.kit
-    }
+  foreach ($kit in $plan.Kits) {
+    $kits += $kit.Named
+    if (Test-Path -LiteralPath $kit.To -PathType Leaf) { continue }
+    $kitDir = Split-Path $kit.To -Parent
+    New-Item -ItemType Directory -Force -Path $kitDir | Out-Null
+    try { & $engineContent ruins-kit $kitDir | Out-Null } catch { Refuse "$engineContent could not be started: $($_.Exception.Message)" }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kit.To -PathType Leaf)) { Refuse "engine-content ruins-kit $kitDir failed ($LASTEXITCODE)" }
   }
-  $carried += [ordered]@{ scene = "content/$sceneRel"; world = $traits.Streams; dunes = $traits.Dunes; kits_generated = $kits }
-  Write-Host ("scene:    content/{0} ({1} files{2})" -f $sceneRel, $files.Count, $(if ($kits.Count) { ", kit generated" } else { '' }))
+  $carried += [ordered]@{ scene = "content/$($plan.Rel)"; world = $plan.Traits.Streams; dunes = $plan.Traits.Dunes; kits_generated = $kits }
+  Write-Host ("scene:    content/{0} ({1} files{2})" -f $plan.Rel, $plan.Copies.Count, $(if ($kits.Count) { ", kit generated" } else { '' }))
 }
 
 # content/materials/: the material pack, when this checkout has one fetched (tools/fetch-materials.ps1;
@@ -321,22 +541,12 @@ $mapHash = $Matches[1]
 # defaults (apps/engine_view/walk.h, WalkParams). Two seconds at 240 Hz: W held from tick 10, E
 # (interact) pressed at tick 40, inside the twenty frames (80 ticks) the SDK's test runs. The start
 # is high over the ground so it is above any scene's terrain; the walker drops.
-$flySession = Join-Path $Root 'content/input-logs/sessions/fly-synthetic.jsonl'
-if (-not (Test-Path -LiteralPath $flySession)) { Refuse "no $flySession to take a session header from" }
-$flyHeader = (Get-Content -LiteralPath $flySession -TotalCount 1) | ConvertFrom-Json -Depth 16 -AsHashtable
 $session = [ordered]@{}
 foreach ($k in $flyHeader['session'].Keys) { $session[$k] = $flyHeader['session'][$k] }
 $session['recorded_by'] = 'synthetic: tools/export-game-sdk.ps1 (a walk for offscreen runs of a game module)'
 $session['scene'] = [ordered]@{ scene = ''; mesh = ''; procedural = ''; grid = 0; grid_instances = 0 }
 $session['start'] = [ordered]@{ position = @(0.0, 300.0, 0.0); yaw = 0.0; pitch = -0.2 }
 $session['ticks'] = 480
-# The walk block's version is the walker's own, read from its header: a recording at any other is
-# refused whole, and a number kept here went stale the first time the version moved without it
-# (W307, 2026-12-13: version 4, and this file still wrote 3).
-$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
-if (-not (Test-Path -LiteralPath $walkHeaderFile)) { Refuse "no $walkHeaderFile to take the walk version from" }
-if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
-$walkVersion = [int]$Matches[1]
 $session['walk'] = [ordered]@{
   version = $walkVersion; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
   max_slope_deg = 40.0; step_height = 0.35; gravity = 9.81; jump_speed = 4.0
@@ -370,10 +580,6 @@ $cpuBaseline = 'unknown'
 foreach ($line in (Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt'))) {
   if ($line -match '^ENGINE_CPU_BASELINE(?::[A-Z]+)?=(.*)$') { $cpuBaseline = $Matches[1].Trim(); break }
 }
-$abi = 0
-$abiHeader = Join-Path $Root 'foundation/hotload/include/foundation/hotload/module_abi.h'
-if ((Get-Content -LiteralPath $abiHeader -Raw) -match 'k_abi_version\s*=\s*(\d+)') { $abi = [int]$Matches[1] }
-if ($abi -eq 0) { Refuse "no k_abi_version in $abiHeader" }
 
 $sdkJson = [ordered]@{
   format = 'engine.game.sdk'
@@ -482,6 +688,7 @@ $sceneList
 | | ``input-map.json``: the action map the SDK's engine-view flies with and its ``hash``; pin it by this file (``tools/run-game.ps1`` passes it as ``--input-map``) |
 | ``tools/`` | the three commands and ``lib/GameContent.psm1`` |
 | ``sdk.json`` | the commit, preset, baseline, ABI, date and scenes |
+| ``$MarkName`` | says this folder is an export, which a later export with ``-Force`` may empty and write anew; delete it to keep what is here |
 | ``LICENSE``, ``NOTICE`` | the engine's licence |
 | ``third_party/`` | ``LICENSES.md``, the components the engine's build has, and the licence text of each under ``licenses/`` |
 
@@ -513,10 +720,10 @@ Write-Utf8 (Join-Path $OutDir 'README.md') $readme
 $bytes = (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("sdk:      {0} ({1:N1} MB, {2} files)" -f $OutDir, ($bytes / 1MB), (Get-ChildItem -LiteralPath $OutDir -Recurse -File).Count)
 if ($Zip) {
-  $zipPath = Full $Zip
-  if ($zipPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { Refuse "the zip $zipPath is inside the repository" }
+  # Asked again, since an export takes a while: a file that came here meanwhile is nobody's old zip.
+  Assert-ZipReplaceable
   New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
-  if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+  if (Test-Path -LiteralPath $zipPath -PathType Leaf) { Remove-Item -LiteralPath $zipPath -Force }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
   Write-Host ("zip:      {0} ({1:N1} MB)" -f $zipPath, ((Get-Item -LiteralPath $zipPath).Length / 1MB))

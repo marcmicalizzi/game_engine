@@ -8,7 +8,7 @@
 
 `ephemeris(Calendar, time_s, Ephemeris&)` (`include/domain/sky/ephemeris.h`). A **calendar** is the scene's latitude, the day of the year its epoch begins (game time 0 is midnight of that day) and the moon's mean age at the epoch; a **game time** is seconds since the epoch, the clock the terrain's wind reads ([terrain](terrain.md#the-days-wind)).
 
-- **The sun** is the Astronomical Almanac's low-precision formula — its mean longitude and anomaly, the two terms of its equation of centre, the obliquity — good to about a hundredth of a degree near 2000. The world has a calendar and no year, so the elements are 2000's run on continuously from the calendar's day. Its distance moves its illuminance 3.4% over a year.
+- **The sun** is the low-precision formula credited to the Astronomical Almanac — its mean longitude and anomaly, the two terms of its equation of centre, the obliquity — good to about a hundredth of a degree near 2000 (the book was not opened; what was read, and the check against an ephemeris that holds the terms, are on [the grounding page](../experiments/sky-by-place-and-civil-time.md)). The world has a calendar and no year, so the elements are 2000's run on continuously from the calendar's day. Its distance moves its illuminance 3.4% over a year.
 - **The game's hour is apparent solar time**: the sun is on the meridian at 12:00 every day. That is what a player and a scene's wind, whose afternoon peak is at a local hour, mean by the time of day; the equation of time moves the stars instead of the sun.
 - **The moon** is Meeus' main terms — the equation of centre, the evection and the variation in longitude, the first term of its latitude, its distance's two largest — good to a few tenths of a degree. Its mean longitude at the epoch is the sun's plus its age times 360° a synodic month, so the scene's `moon_age_days` is its phase: 0 new, 7.4 first quarter, 14.8 full. It rises about fifty minutes later a night (the test measures 11 to 15.5 degrees of hour angle a day), keeps a month to a few degrees, and its declination stays within 18 to 29 degrees over a year.
 - **Its light** is a Lambertian sphere's (`moon_illuminance`): albedo 0.12, its size at its distance, the phase law `((π − i) cos i + sin i) / π` — about a fifth of a lux at full (0.15–0.3 in the test), 1/π of that at a quarter, nothing new.
@@ -46,6 +46,8 @@
 ## Where it attaches
 
 `src/sky_provider.cpp` registers `SkyProviderDesc{"earth", earth_make}` with a static `Registrar`; the module is `WHOLE_ARCHIVE` so the linker keeps it. `earth_make` checks the entry — latitude within ±90°, the civil form whole and alone (above), a day within [1, 366], a moon age within a synodic month, a turbidity within [1, 10], a ground albedo within [0, 1], each refused with a sentence naming the field — and builds the air and, when the entry keeps its stars, the table (seed 1: the stars are Earth's, not a scene's). `state(time_s)` is the ephemeris at the time, handed on as floats. Hosts link it (`engine-view`, `engine-host`, and the tests that read a scene with a sky: the renderer's, the world's, the scene collision's).
+
+A second provider, a sky from a photographed panorama, is roadmap R460 and is not built. [What it must be told and what its light is checked against](../experiments/sky-panorama-grounding.md) is read: the scale of its pixels, its clipped sun, the harmonics of the rest and a ball under known light.
 
 ## LOD policy
 

@@ -21,6 +21,7 @@
 #include <systems/scatter/scatter.h>
 
 #include <doctest/doctest.h>
+#include <test_gpu_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -236,7 +237,7 @@ TEST_CASE("scatter: a scene's layer is read as instances of one rock standing on
   {
     gfx::Device probe;
     std::string why;
-    if (!probe.create(gfx::DeviceOptions{}, &why)) {
+    if (!test::open_device(probe, why)) {
       MESSAGE("renderer unavailable here: " << why);
       return;
     }
@@ -249,7 +250,7 @@ TEST_CASE("scatter: a scene's layer is read as instances of one rock standing on
   }
   desc.ddc = tmp.file("ddc");
   gfx::Device device;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(test::open_device(device, error), error);
   std::vector<u32> seen(placed, 0u);
   u32 rock_pixels = 0;
   {

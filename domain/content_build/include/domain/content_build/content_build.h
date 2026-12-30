@@ -33,6 +33,7 @@
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/cluster_pages.h>
+#include <domain/geometry/part_borders.h>
 #include <domain/geometry/uv_repair.h>
 #include <domain/geometry/zero_area_repair.h>
 #include <domain/texture/texture_build.h>
@@ -70,11 +71,27 @@ struct MeshOptions {
   f32 uv_weight = geometry::ClusterLodOptions{}.uv_weight;
   geometry::SeamRule uv_seams = geometry::ClusterLodOptions{}.uv_seams;
   geometry::SeamRule normal_seams = geometry::ClusterLodOptions{}.normal_seams;
-  // `build --loose-islands off`: the LOD builder before the loose-island rule (geometry.md, "Loose
+  // `build --no-loose-islands`: the LOD builder before the loose-island rule (geometry.md, "Loose
   // islands: removed whole, the rest grown"), so what the rule does to an asset is a pair of
   // builds. On by default, as every import is (`geometry::imported_lod_options`), and in the key
   // (`geometry::cluster_cache_key`); a manifest never sets it off.
   bool loose_islands = true;
+  // `build --part-borders`: the import with the borders its parts share held (G346; geometry.md,
+  // "Part borders: locked where two parts meet"). Off by default, as every import is
+  // (`geometry::k_import_part_borders`), and in the key only when it is on; a manifest cannot ask
+  // for it. A generated mesh does not read it: a generator hands its own locks over.
+  bool part_borders = geometry::k_import_part_borders;
+  // `build --bound-closed-parts`: the import with its closed parts held to their groups' boxes
+  // where the loose-island rule grows them (G351; geometry.md, "A closed part stays inside its
+  // group's box"). Off by default, as every import is (`geometry::k_import_bound_closed_parts`),
+  // and in the key only when it is on and `loose_islands` is; a manifest cannot ask for it. A
+  // generated mesh does not read it.
+  bool bound_closed_parts = geometry::k_import_bound_closed_parts;
+  // `build --no-hold-borders`: build a glTF whose nodes ask for held borders (G348;
+  // content_build.md, "Held borders") as if none did, so what holding them costs an asset is a
+  // pair of builds. On by default, which changes nothing for a file that does not ask; off moves
+  // the key (`build_key_of`). A generated mesh does not read it.
+  bool hold_borders = true;
   // `build --generator-loose-islands`: **a measurement, and nothing that ships sets it.** A
   // generated mesh's decimated levels are built without the rule (geometry.md, "Generators: what
   // each would gain"); this builds them with it, under another key, so what the rule would do to
@@ -116,17 +133,34 @@ const materials::Pack* repository_pack(std::string_view executable_dir);
 // glTF's key and bytes never depend on a pack.
 void attach_repository_pack(std::string_view source, std::string_view executable_dir,
                             MeshOptions& options);
+// The pack a container already built is read with, by a command that is given the file alone
+// (`engine-content info`, engine-host's `content` checks): the repository's when the container
+// records a pack's image (`materials::is_pack_image`), else null, and then none is looked for.
+const materials::Pack* pack_of_container(const geometry::ClusterFileData& data,
+                                         std::string_view executable_dir);
+// Image `image` of a container as a file: a pack's under `pack`'s root, any other beside the
+// source the container records. Empty for an image that names none.
+std::string container_image_file(const geometry::ClusterFileData& data, u32 image,
+                                 const materials::Pack* pack);
+// Whether image `image` of a container is a material pack's that no file answers here: no pack was
+// found (`pack` null), its name leaves the pack's root, or the root holds no such file. A command
+// that reads a container alone looks in the repository's pack and no other, so one built with
+// another folder's says how many it could not find beside the sizes it could not take.
+bool unresolved_pack_image(const geometry::ClusterFileData& data, u32 image,
+                           const materials::Pack* pack);
 
 // Every key a build records: `geometry::cluster_cache_key` over the source hash and the options,
-// then moved by the two steps outside the geometry — `--no-morph` and `--atlas repack` — each only
-// when it is asked for, so that a container built before either existed is still the answer to
-// the question it answered.
+// then moved by the three steps outside the geometry — `--no-morph`, `--no-hold-borders` and
+// `--atlas repack` — each only when it is asked for, so that a container built before any of them
+// existed is still the answer to the question it answered.
 u64 build_key_of(u64 source_hash, const MeshOptions& options) noexcept;
 geometry::ClusterLodOptions lod_options_of(const MeshOptions& options);
 // The same for an **imported** mesh: with the loose-island rule as `options.loose_islands` has it
-// (on unless `--no-loose-islands`). `lod_options_of` leaves the rule off, which is what a
-// generated mesh is built and keyed with on every route (geometry.md, "Generators: what each
-// would gain"); `build_key_of` and the import's build use this one.
+// (on unless `--no-loose-islands`), the borders its parts share held as `options.part_borders` has
+// it (off unless `--part-borders`) and its closed parts bounded as `options.bound_closed_parts` has
+// it (off unless `--bound-closed-parts`). `lod_options_of` leaves all three off, which is what a
+// generated mesh is built and keyed with on every route (geometry.md, "Generators: what each would
+// gain"); `build_key_of` and the import's build use this one.
 geometry::ClusterLodOptions import_lod_options_of(const MeshOptions& options);
 // **The share each alpha-tested primitive's mask keeps** (`ClusterLodOptions::mask_cover`;
 // geometry.md, "Coverage errors for an imported alpha-tested part"): one entry a primitive of
@@ -207,9 +241,10 @@ struct TextureSource {
 };
 
 // The images of a container's records that have a texture to build, in image order. `dir` is what
-// a path in the container is relative to: the source mesh's directory.
+// a path in the container is relative to: the source mesh's directory. `pack` is where an image
+// recorded as a pack's stands (`materials::image_file`); null for a mesh with no pack.
 void collect_texture_sources(const geometry::ClusterFileData& data, std::string_view dir,
-                             Vector<TextureSource>& out);
+                             const materials::Pack* pack, Vector<TextureSource>& out);
 
 struct BuildResult {
   std::string path;
@@ -239,9 +274,23 @@ struct BuildResult {
   // What the two repairs did, in the order they run; all zero when they had nothing to do.
   geometry::ZeroAreaRepairReport zero_area_repair;
   geometry::UvRepairReport uv_repair;
-  // What the loose-island rule did, summed over the primitives; zero for a generated mesh, whose
-  // generator builds its own levels.
+  // What the loose-island rule did, and the groups simplified to nothing with the rule or without
+  // it (`emptied`), summed over the primitives; zero for a generated mesh, whose generator builds
+  // its own levels.
   geometry::AggregateStats loose_islands;
+  // How tightly the clusters hold their triangles (R546), of the whole mesh as it was written, a
+  // generated one's too.
+  geometry::ClusterShapes cluster_shapes;
+  // The borders the import's parts share, held (G346): zero when it was not asked for, when none do
+  // and for a generated mesh; and
+  // the triangles no cut goes under (every cluster with no coarser version), which is what holding
+  // borders can raise, for an import of any kind.
+  geometry::PartBorderStats part_borders;
+  u32 coarsest_triangles = 0;
+  // The open borders the file asked to have held (G348), zero when no node asks and for a
+  // generated mesh; and the nodes whose `hold_borders` was neither true nor false, ignored.
+  geometry::OpenBorderStats held_borders;
+  u32 hold_borders_ignored = 0;
   bool repacked = false;  // `--atlas repack` ran (whether or not it changed anything)
   atlas::RepackReport atlas;
   // The images the texture step builds for this mesh, from the records the container carries.
@@ -488,9 +537,10 @@ JsonValue textures_json(const Vector<TextureResult>& results, u32 mesh, bool ena
 // The texture sources of a container already on disk and up to date, which a manifest skipped:
 // its resident sections hold the records, the carried bytes and the paths, so the mesh is not
 // rebuilt to find out which images it samples. A container that cannot be opened contributes
-// nothing and says so in the log.
+// nothing and says so in the log. `pack` is the host's own, the entry's `MeshOptions::materials`:
+// the container may have been built where the pack stood somewhere else.
 void texture_sources_of_container(const std::string& path, const std::string& source,
-                                  Vector<TextureSource>& out);
+                                  const materials::Pack* pack, Vector<TextureSource>& out);
 
 // ---- many meshes, once each --------------------------------------------------------------------
 

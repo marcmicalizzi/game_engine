@@ -106,6 +106,10 @@ class GeometryStreamer {
   // Where the frame's feedback is copied to, one buffer per frame slot: `{u32 count,
   // geometry::PageRequest[max_requests], u32 used[page_count]}`.
   const gfx::BufferResource& feedback(u32 slot) const noexcept { return feedback_[slot]; }
+  // How many of them there are, and what the page source keeps in host memory (0 with none): what
+  // `summarize_geometry` counts after a run (W202).
+  u32 feedback_slots() const noexcept { return feedback_.size(); }
+  u64 source_bytes() const noexcept { return source_ != nullptr ? source_->host_bytes() : 0; }
 
   const StreamStats& stats() const noexcept { return stats_; }
   // Which pool slot holds a page's payload, or `k_no_page_slot`. It is the one piece of the

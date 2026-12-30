@@ -58,6 +58,9 @@ struct RainPush {
 
 // ---- the hash ----------------------------------------------------------------------------------
 
+// MurmurHash3's 32-bit finalizer (Austin Appleby, smhasher, public domain), as `finish32` in
+// domain/gfx/shaders/opacity_micromap_bake.slang has it.
+// engine-credit: smhasher
 uint rain_mix(uint h) {
   h ^= h >> 16;
   h *= 0x85ebca6bu;

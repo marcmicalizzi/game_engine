@@ -2,6 +2,7 @@
 // region, per border portal, per agent, or per path point — the things a world has tens of
 // thousands of — so their footprint is the module's footprint.
 #include <core/base/size_table.h>
+#include <domain/nav/jump_links.h>
 #include <domain/nav/nav_mesh.h>
 #include <domain/nav/rebuild_queue.h>
 #include <domain/nav/region_graph.h>
@@ -33,6 +34,10 @@ ENGINE_EXPECT_SIZE(52, 4, nav::RegionNode);
 
 // One per off-mesh link, of which a destroyed city block has hundreds.
 ENGINE_EXPECT_SIZE(32, 4, nav::OffMeshLink);
+
+// One per link the engine found, in the generator's list and held by `JumpLinkSet` beside the
+// mesh's own: two points, two tiles, the polygon and edge it leaves from.
+ENGINE_EXPECT_SIZE(48, 4, nav::JumpLink);
 
 // One per agent, on the caller's side of the crowd.
 ENGINE_EXPECT_SIZE(48, 8, nav::AgentDesc);

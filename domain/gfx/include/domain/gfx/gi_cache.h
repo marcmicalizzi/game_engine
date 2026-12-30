@@ -31,6 +31,7 @@
 #include <core/base/types.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace engine::gfx {
@@ -260,7 +261,8 @@ inline constexpr u32 k_gi_stat_words = 8;
 inline constexpr u32 k_gi_stat_rays = 0;         // rays the sample pass traced (the budget's count)
 inline constexpr u32 k_gi_stat_samples = 1;      // stride pixels with a surface
 inline constexpr u32 k_gi_stat_young = 2;        // ... whose own cell was young
-inline constexpr u32 k_gi_stat_dropped = 3;      // inserts that found the bucket full
+// Inserts that found the bucket full, and hits past the split's list (none: `gi_hit_capacity`).
+inline constexpr u32 k_gi_stat_dropped = 3;
 inline constexpr u32 k_gi_stat_cells = 4;        // cells holding a key after the fold
 inline constexpr u32 k_gi_stat_young_cells = 5;  // ... of them young
 inline constexpr u32 k_gi_stat_evicted = 6;      // stale cells the fold freed for a full bucket
@@ -268,11 +270,14 @@ inline constexpr u32 k_gi_stat_expired = 7;      // cells the fold freed for the
 // The ninth word: the frame's young claims on the half of the ray budget (`ResolveParams::gi_rays`)
 // the trickle leaves, cleared with the counts. The whole 64 bytes are cleared behind the fold.
 inline constexpr u32 k_gi_ray_count = 8;
+// The same word of the **copy**: every fold leaves the claims 0, so under `renderer.gi.split` the
+// copy puts there the hits the frame's last step lit (`GiHitListHeader::lit`), and 0 without it.
+inline constexpr u32 k_gi_stat_hits = k_gi_ray_count;
 // **Stage 4's counts** (the shell's samples, `ResolveParams::gi_shell_rays`), behind the ray count
-// and copied with the eight above (the copy takes `k_gi_stat_copy_words`, the ray count riding
-// along unread): the shell's directions outside the view's frustum that were traced from the eye,
-// those that met a surface, and those that met one within `k_gi_shell_near_m` — the count that says
-// how much of the sphere round the eye the frame's structures hold.
+// and copied with the eight above (the copy takes `k_gi_stat_copy_words`): the shell's directions
+// outside the view's frustum that were traced from the eye, those that met a surface, and those
+// that met one within `k_gi_shell_near_m` — the count that says how much of the sphere round the
+// eye the frame's structures hold.
 inline constexpr u32 k_gi_stat_shell = 9;
 inline constexpr u32 k_gi_stat_shell_hits = 10;
 inline constexpr u32 k_gi_stat_shell_near = 11;
@@ -744,13 +749,16 @@ inline constexpr u32 k_gi_step_hold = 4u;
 // they pass the field-kind casters near the eye; set only with `k_field_caster_sun_only` in the
 // same frame's top-level records (renderer.sward.caster_sun_only).
 inline constexpr u32 k_gi_step_bounce_mask = 8u;
+// R561: the sample pass's threads take their windows in blocks (`gi_window_tiled`,
+// `renderer.gi.tile_windows`).
+inline constexpr u32 k_gi_step_tiles = 16u;
 inline constexpr u32 k_gi_memory_hold_frames = 48;
 
 // **The sample pass with its terms out** (R431; `renderer.gi.diagnose`;
 // docs/experiments/frame-waits-on-the-card.md §20). A measurement and a wrong picture by design:
-// the specialization constant of gi_update.slang's sample entry alone, 0 in the module and set by
-// no pipeline whose word is 0. Each bit takes one term out of the program and leaves what the
-// second half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.
+// the specialization constant of the bounce's sample pass alone, 0 in the module and set by no
+// pipeline whose word is 0. Each bit takes one term out of the program and leaves what the second
+// half of its line names. The bits but the last act on a ray's hit, so in the `bounce` mode.
 inline constexpr u32 k_spec_gi_sample_diagnose = 431u;
 inline constexpr u32 k_gi_diagnose_shading = 1u;   // all after the ray commits; the ray, the writes
 inline constexpr u32 k_gi_diagnose_material = 2u;  // the hit's ground and textures; a grey, lit
@@ -758,6 +766,10 @@ inline constexpr u32 k_gi_diagnose_sun = 4u;       // the sun's ray at the hit; 
 inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cache; the fallback light
 inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
 inline constexpr u32 k_gi_diagnose_all = 31u;
+// In the same constant and no term out: a hit's read of the cache by one probe a level (R562;
+// `renderer.gi.hit_read_one`; gi_update.slang, `gi_read_one`), a cheaper read and a biased one.
+inline constexpr u32 k_gi_sample_read_one = 32u;
+static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient
@@ -850,6 +862,7 @@ constexpr i64 gi_floor_div(i64 a, i64 b) noexcept {
 // `gi_hash`; the bucket is its low word, the key its high word with the low bit set.
 // MurmurHash3's 64-bit finalizer (Austin Appleby, public domain), as `mix64` in
 // core/hash/hash.h, where the credit is.
+// engine-credit: smhasher
 constexpr u64 gi_mix(u64 h) noexcept {
   h ^= h >> 33;
   h *= 0xff51afd7ed558ccdull;
@@ -935,6 +948,36 @@ constexpr u32 gi_shell_base(u32 count) noexcept {
   return (count + k_gi_workgroup - 1) / k_gi_workgroup * k_gi_workgroup;
 }
 inline constexpr u32 k_gi_shell_first = 1u << 24;
+// **R561: the windows in blocks** (`renderer.gi.tile_windows`; renderer.md, "Indirect light", "The
+// windows in blocks"; gi_update.slang's `gi_window_tiled`, the same arithmetic). A window is
+// `stride` pixels of one row, so the 32 threads of a wave, taken in order, sample a strip one pixel
+// high and 32 strides long. This is the window thread `t` takes instead: a wave holds a block of 4
+// windows by 8 rows, whose surfaces, cells and rays' origins lie nearer each other. The windows no
+// whole block holds (a remainder of columns, then of rows) follow in order. It maps the windows'
+// numbers onto themselves one to one, whatever the size and the stride, and everything a sample is
+// drawn from is its window's number and never its thread's, so the frame's samples are the same
+// ones **while no race that the threads' order decides is run**. Three are (R500): which young
+// pixels trace once the young half has run out (`renderer.gi.young_rays`, on by default), which
+// keys a full bucket keeps, and which a full probe of the guide's does. There another order keeps
+// others. A row that is no whole number of windows leans a block, by |pitch * stride - width|
+// pixels a row: 3 at a stride of 8 over 149, whose pitch is 19.
+constexpr u32 gi_window_tiled(u32 t, u32 width, u32 height, u32 stride) noexcept {
+  const u32 windows = (width * height + stride - 1u) / stride;
+  const u32 nearest = (width + stride / 2u) / stride;
+  const u32 pitch = nearest < 1u ? 1u : nearest;
+  const u32 across = pitch / 4u;
+  if (across == 0u) return t;
+  const u32 down = windows / pitch / 8u;
+  if (t < across * down * 32u) {
+    const u32 block = t / 32u;
+    const u32 lane = t % 32u;
+    return ((block / across) * 8u + lane / 4u) * pitch + (block % across) * 4u + lane % 4u;
+  }
+  const u32 left = t - across * down * 32u;
+  const u32 spare = pitch - across * 4u;
+  if (left < spare * down * 8u) return (left / spare) * pitch + across * 4u + left % spare;
+  return down * 8u * pitch + (left - spare * down * 8u);
+}
 // Columns of the grid for `count` directions: about sqrt(pi * count), so a cell's width in
 // longitude at the equator (2 pi / columns) is about its height (2 / rows radians).
 inline u32 gi_shell_columns(u32 count) noexcept {
@@ -1036,6 +1079,69 @@ constexpr u32 gi_guide_count(u32 count) noexcept { return count / 256 < 64 ? 64u
 constexpr u64 gi_buffer_bytes(u32 count, bool guides) noexcept {
   return gi_buffer_bytes(count) + (guides ? u64{gi_guide_count(count)} * k_gi_guide_bytes : 0);
 }
+
+// **The bounce in two passes** (R564, `renderer.gi.split`; renderer.md, "Indirect light", "The
+// bounce in two passes"; gi_split.slang's list). The tracing pass appends each hit to a list behind
+// the guides, one block a view, and the shading pass is dispatched over what it holds.
+struct GiHitListHeader {
+  u32 groups[3] = {0, 1, 1};  // the shading pass's indirect arguments, kept by the appends
+  u32 hits = 0;
+  u32 capacity = 0;
+  u32 block_bytes = 0;  // view v's block starts at v times this
+  u32 lit = 0;          // the first block's alone: the hits lit over every view, for the counts
+  u32 pad[9] = {};
+};
+static_assert(sizeof(GiHitListHeader) == 64);
+// gi_split.slang reads it as words, `k_gi_list_*`.
+static_assert(offsetof(GiHitListHeader, hits) == 3 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, capacity) == 4 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, block_bytes) == 5 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, lit) == 6 * sizeof(u32));
+// One hit, as gi_split.slang stores it: five rows of four words, `gi_hit_store` and `gi_hit_load`.
+struct GiHitRecord {
+  f32 dir[3];  // row 0
+  f32 t;
+  f32 origin[3];  // row 1, in the frame's space, whose origin is the eye
+  u32 pixel;      // x | y << 16
+  f32 bary[2];    // row 2
+  u32 geometry;
+  u32 instance_id;
+  f32 base;    // row 3: the harmonics' luminance the sample is a ratio to
+  f32 counts;  // the guide's weight
+  u32 guide;   // the guide's offset in 32-byte steps | its bin << 24 | foliage << 31
+  u32 primitive;
+  u32 slots[4];  // row 4: the ladder's cells
+};
+static_assert(sizeof(GiHitRecord) == 80);
+static_assert(offsetof(GiHitRecord, dir) == 0 && offsetof(GiHitRecord, t) == 3 * 4);
+static_assert(offsetof(GiHitRecord, origin) == 4 * 4 && offsetof(GiHitRecord, pixel) == 7 * 4);
+static_assert(offsetof(GiHitRecord, bary) == 8 * 4 && offsetof(GiHitRecord, geometry) == 10 * 4);
+static_assert(offsetof(GiHitRecord, instance_id) == 11 * 4);
+static_assert(offsetof(GiHitRecord, base) == 12 * 4 && offsetof(GiHitRecord, counts) == 13 * 4);
+static_assert(offsetof(GiHitRecord, guide) == 14 * 4);
+static_assert(offsetof(GiHitRecord, primitive) == 15 * 4);
+static_assert(offsetof(GiHitRecord, slots) == 16 * 4);
+inline constexpr u32 k_gi_hit_bytes = sizeof(GiHitRecord);
+// The view, in the top byte of `GiStepPush`'s flags: written every frame, the split on or off.
+inline constexpr u32 k_gi_step_view_shift = 24;
+static_assert(((k_gi_step_reset | k_gi_step_count | k_gi_step_hold | k_gi_step_bounce_mask |
+                k_gi_step_tiles) >>
+               k_gi_step_view_shift) == 0u);
+// The hits a view's block holds: every ray a step may trace, over every view (the trickle's half
+// rounded up to its stride, and the young half with the directions round the eye), so none is
+// dropped however the views share them.
+inline constexpr u32 k_gi_hit_spare = 1024;
+constexpr u32 gi_hit_capacity(u32 rays) noexcept { return rays + k_gi_hit_spare; }
+constexpr u64 gi_hit_block_bytes(u32 rays) noexcept {
+  return sizeof(GiHitListHeader) + u64{gi_hit_capacity(rays)} * k_gi_hit_bytes;
+}
+// The largest `renderer.gi.rays_per_frame` the split takes: a full list's groups are then 65,535,
+// the least a device must allow in one dimension of a dispatch, and an indirect one is not checked.
+inline constexpr u32 k_gi_split_max_rays = 65535u * k_gi_workgroup - k_gi_hit_spare;
+static_assert(k_gi_split_max_rays == 4193216u);
+static_assert(gi_hit_block_bytes(k_gi_split_max_rays) <= 0xffffffffull);  // `block_bytes`
+// And its most directions round the eye: a record keeps a direction's number in 16 bits.
+inline constexpr u32 k_gi_split_max_shell = 65536;
 
 // A guide's hash from its cell's (`gi_hash` at the guide's level and the surface's face), and its
 // first slot.

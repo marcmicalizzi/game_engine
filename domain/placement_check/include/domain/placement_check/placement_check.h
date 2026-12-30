@@ -68,9 +68,9 @@ struct CheckNav {
 // The tolerances. They are **choices**, not measurements, and no source is claimed for them: 5 cm
 // is about what a base sunk a little into rough ground hides, and 2 m about an arm and a step.
 struct CheckConfig {
-  f64 float_m = 0.05;       // how far over the ground, or over what holds it, a box may stand
-  f64 overlap_m = 0.05;     // how far two boxes may stand in one another
-  f64 access_m = 2.0;       // how far from a box the nearest walkable point may be
+  f64 float_m = 0.05;    // how far over the ground, or over what holds it, a box may stand
+  f64 overlap_m = 0.05;  // how far two boxes may stand in one another
+  f64 access_m = 2.0;    // how far from a box the nearest walkable point may be
   // How far apart along a box's outline walkable ground is asked for. Zero is the walker's width
   // (`CheckNav::walker_width_m`), so that no stretch of wall one could stand at goes unasked.
   f64 access_step_m = 0.0;
@@ -148,8 +148,9 @@ struct CheckReport {
   // they can be reached is not known. The one finding that says why (`Detail::NoWalkerWidth`) is of
   // no box, so a caller that goes by a finding's box has this.
   u32 access_unasked = 0;
-  // What the search for neighbours cost: pairs the sort along one axis brought together, and those
-  // of them whose upright bounds met too, so that the exact test was run.
+  // What the search for neighbours cost: pairs it brought together, and those of them whose upright
+  // bounds met, so that the exact test was run. A pair can be brought together twice, once for each
+  // way round it is asked, and is tested once. Both are the same whatever order the boxes came in.
   u64 pairs_swept = 0;
   u64 pairs_tested = 0;
 

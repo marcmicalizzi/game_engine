@@ -8,17 +8,18 @@
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/log/log.h>
-#include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/pipeline_record.h>
 #include <foundation/gpu_lock/device_hold.h>
 #include <foundation/gpu_lock/gpu_lock.h>
 #include <foundation/gpu_lock/hold_log.h>
 
 #include <doctest/doctest.h>
+#include <test_clocks.h>
 #include <test_environment.h>
 #include <test_temp_dir.h>
 
@@ -169,9 +170,9 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
 
   // Every creation is slow at a threshold of zero: one creation, one line.
   gfx::set_slow_pipeline_seconds(device, 0.0);
-  const i64 before_ms = time::wall_unix_ms();
+  const test::ClockReading before = test::read_clocks();
   fill.make(2);
-  const i64 after_ms = time::wall_unix_ms();
+  const test::ClockReading after = test::read_clocks();
   const Vector<std::string> lines = lines_of(record);
   REQUIRE(lines.size() == 1);
   JsonValue line;
@@ -200,14 +201,42 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
   // The start is the wall clock less a monotonic span, each read to the millisecond.
   i64 start_ms = 0;
   REQUIRE(line.find("start_unix_ms")->get_i64(start_ms));
-  CHECK(start_ms >= before_ms - 2);
-  CHECK(start_ms <= after_ms + 2);
+  // **The system clock may step during the creation, and that is not the engine's fault** (T504, as
+  // in flythrough_tests.cpp's case of the measured windows). The record takes a wall reading of its
+  // own as it is written, so a step on either side of that reading can put the start outside the
+  // case's two. Each of those has the steady clock on both sides of it (test_clocks.h), which tells
+  // a step from a thread put aside.
+  const i64 step_ms = test::clock_step_ms(before, after);
+  if (step_ms == 0) {
+    CHECK(start_ms >= before.wall_ms - 2);
+    CHECK(start_ms <= after.wall_ms + 2);
+    return;
+  }
+  // The record's reading was taken before the step or after it, and nothing here says which. So the
+  // start lies in the call by the clock as it was before the step or by the clock as it is after
+  // it: in one of two short intervals, each the call's outer steady span laid from the reading that
+  // clock was read at, with the two milliseconds above at both ends (the span's own rounding needs
+  // one). Never between the two: a start there is wrong by either clock.
+  const i64 span_ms = test::outer_span_ms(before, after);
+  const bool by_the_first =
+      start_ms >= before.wall_ms - 2 && start_ms <= before.wall_ms + span_ms + 2;
+  const bool by_the_last = start_ms >= after.wall_ms - span_ms - 2 && start_ms <= after.wall_ms + 2;
+  MESSAGE("the system clock stepped against the steady clock by at least "
+          << step_ms
+          << " ms during the creation: its recorded start is held to the call by the clock before "
+             "the step or after it");
+  CHECK_MESSAGE((by_the_first || by_the_last),
+                "the start is " << start_ms << ", the wall clock read " << before.wall_ms
+                                << " before the call and " << after.wall_ms
+                                << " after it, and the call took at most " << span_ms << " ms");
 }
 
 TEST_CASE("pipeline created: a run that logs no holds records nothing; a key unheard is none") {
   gfx::Device first;  // as above
   if (!gfx_test::open_device(first)) return;
   const test::ScopedEnv unset(gpu_lock::k_env_log, "");
+  // A run may record its suites' requests, and a key is then wanted however quiet the log.
+  const test::ScopedEnv no_record(gfx::k_pipeline_record_env, "");
   gfx::Device device;
   REQUIRE(gfx_test::open_device(device));
   REQUIRE(device.handles().pipelines != nullptr);

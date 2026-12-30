@@ -214,6 +214,8 @@ TEST_CASE("engine-view: the look switch steps a mixed area's tiles and draws eac
     CHECK(number(*look, "tiles") == 2.0);
     CHECK(number(*look, "tiles_bodied") == 2.0);
     CHECK(number(*look, "tiles_awake") == 2.0);
+    // W405: how many of them the ground keeps at the fine cell, reported whatever the range is.
+    CHECK(number(*look, "tiles_ground_fine") >= 0.0);
     CHECK(number(*look, "bodies_drawn") == 2.0);
     CHECK(number(*look, "most_bodies_drawn") == 2.0);
     CHECK(number(*look, "bodies_appeared") == 2.0);
@@ -223,6 +225,7 @@ TEST_CASE("engine-view: the look switch steps a mixed area's tiles and draws eac
     CHECK(number(*look, "ticks") == 60.0);
     CHECK(number(*look, "wakes") == 2.0);
     // The area's account closes within its rounding (W253's relation; tiles.h).
+    REQUIRE(view_test::is_number(look->find("account_drift_m3")));
     const f64 drift = number(*look, "account_drift_m3");
     CHECK(number(*look, "woken_m3") > 0.0);
     CHECK(std::fabs(drift) <= number(*look, "account_bound_m3"));

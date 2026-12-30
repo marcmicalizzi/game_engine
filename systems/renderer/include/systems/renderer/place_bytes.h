@@ -43,7 +43,7 @@ struct PlaceBytes {
   u64 tiles = 0;  // the world's tiles: the mesh room, the terrain's rings and fields, staging
   u64 staging_ring = 0;  // of `tiles`, the staging ring: a texture ceiling can size it (W169)
   u64 frame = 0;  // sized by the frame or the instances: visible lists, pair tables, pools
-  u64 pages = 0;  // a paged scene's pool and its tables
+  u64 pages = 0;  // a paged scene's tables and staging; its pool is in `geometry`, `companions`
   u64 host_geometry = 0;  // the merged streams the host still keeps (`SceneData::lod.mesh`)
   u64 host_vertex_colors = 0;  // of `host_geometry`, `SceneData::vertex_colors` (R244)
   u64 device_total() const noexcept {

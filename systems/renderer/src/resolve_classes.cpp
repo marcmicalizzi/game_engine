@@ -11,6 +11,7 @@
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_caps.h>
@@ -272,6 +273,11 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           water_shore_fade_specialize_class(folded.specialization, c);
           // R462: the walk's constant, on every class, since each is made from the choice's module.
           water_march_specialize(folded.specialization, water, resolved_.shadows);
+          // W445: the choice's own rule, on every class: a class shades hits if its module does.
+          texture_hit_floor_specialize(
+              folded.specialization,
+              resolved_.shadows ||
+                  water_march_module(water, resolved_.shadows, terrain, stochastic) != nullptr);
           // R330: the same, where the scene holds the table.
           water_wet_reach_specialize_class(folded.specialization, scene_->water_reach().width != 0u,
                                            c);
@@ -296,6 +302,9 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // R244: on every class, where the scene holds colours; R261: where it holds a tint.
           vertex_color_specialize(folded.specialization, scene_->data().vertex_colors.any());
           scene_tint_specialize(folded.specialization, scene_->data().tinted);
+          // R464: the choice's lamps that cast no shadow, on every class of a resolve that traces.
+          scene_unshadowed_specialize(folded.specialization,
+                                      resolved_.shadows && unshadowed_lamps_);
           // W387: the choice's switch for the baked channels' wave, on the water classes alone.
           water_channel_flume_specialize_class(folded.specialization, c);
           scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469

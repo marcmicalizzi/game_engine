@@ -49,6 +49,7 @@
 #include <domain/atlas/repack.h>
 #include <domain/content_build/container_stats.h>
 #include <domain/content_build/content_build.h>
+#include <domain/content_build/shape_mask_step.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/materials/materials.h>
 #include <domain/texture/material_textures.h>
@@ -57,6 +58,7 @@
 #include <domain/texture/texture_file.h>
 #include <foundation/image/decode.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/override_flag.h>
 
 #include <algorithm>
 #include <cmath>
@@ -95,6 +97,15 @@ const char* k_usage =
     "      --no-morph            drop the source's morph targets (what does the stream cost?)\n"
     "      --no-loose-islands    build the levels as before the loose-island rule (the 'before'\n"
     "                            of a pair; the summary's loose_islands says what the rule did)\n"
+    "      --part-borders        hold the borders a material shares with another at every level,\n"
+    "                            so a mesh of several materials stays closed (off by default: it\n"
+    "                            can raise coarsest_triangles; part_borders says what is held)\n"
+    "      --bound-closed-parts  hold each closed loose part (a box, a stone) inside its group's\n"
+    "                            box where the loose-island rule grows it (off by default; no\n"
+    "                            effect on open parts; loose_islands then counts closed_parts)\n"
+    "      --no-hold-borders     ignore the nodes whose extras.hold_borders asks that their open\n"
+    "                            borders be held (the 'before' of a pair; the summary's\n"
+    "                            held_borders says what is held)\n"
     "      --generator-loose-islands  a measurement: build a generated mesh's decimated levels\n"
     "                            with the rule, which no generator takes yet\n"
     "      --uv-seams <rule>     what a LOD collapse may do at a UV atlas island edge:\n"
@@ -120,8 +131,9 @@ const char* k_usage =
     "      --ddc <dir>           the cache root (default: <repo>/ddc, found beside AGENTS.md).\n"
     "                            The images the materials sample are built into\n"
     "                            <ddc>/textures/ whenever the build has a root: with --cache,\n"
-    "                            or with --ddc named outright. A named output with neither\n"
-    "                            writes the container and touches nothing else\n"
+    "                            or with --ddc named outright; masks from the mesh's shape go\n"
+    "                            into <ddc>/shape/ when a material asks for them. A named\n"
+    "                            output with neither writes the container and nothing else\n"
     "      --no-textures         build no textures (the container still records their keys)\n"
     "      --jobs <n>            performance-pool workers: one per primitive here, one per\n"
     "                            mesh in build-all, and a texture's block rows in both\n"
@@ -148,6 +160,8 @@ const char* k_usage =
     "  soil-cook <recipe.soil.json> <heightfield.json> <new-out-dir> <x> <y> <z>\n"
     "                                          cook a static soil feature and its terrain\n"
     "  info <file.clusters|file.tex|file.clip>  print the header, sections, and counts\n"
+    "      --no-image-files      open no image file a container names: its size, built bytes and\n"
+    "                            texels a metre are left out, the densities are not\n"
     "  stats <file.clusters>                   print the content-build metrics of a container\n"
     "  folds <file.clusters>                   a heightfield container's fold census per LOD\n"
     "                                          level: triangles facing down (-y) and triangles\n"
@@ -171,6 +185,13 @@ const char* k_usage =
     "  static-kit <directory>                  the static world's kit: ground, a branch-card\n"
     "                                          tree, a bush, grass and a rock as plain glTF\n"
     "                                          with PNGs, carrying nothing a generator adds\n"
+    "  town-kit <directory> [--setting ceiling|town] [--meshes <n>] [--seed <n>]\n"
+    "           [--picture-side <n>]           thousands of distinct static meshes of several\n"
+    "                                          parts, or a town's 150 placed 5,010 times, their\n"
+    "                                          build-all manifest and a scene placing them\n"
+    "                                          (tools/static-town.ps1 measures it)\n"
+    "  piece-kit <directory>                   a building of 672 small pieces as scenes over\n"
+    "                                          the same triangles, placed and merged\n"
     "  alpha-merge <color> <alpha> <out.png>   a base colour and a separate opacity map as\n"
     "                                          one RGBA PNG (bought foliage's mask)\n"
     "  terrain <scene.json> --tile <x,z> [--time <s>]   one tile of the scene's dune field at a\n"
@@ -266,6 +287,14 @@ const char* k_usage =
     "                                          topology body as morph channels by canonical id\n"
     "                                          (morphs --help)\n"
     "  --version                           the commit this binary was built from, as JSON\n"
+    "\n"
+    "any command also takes:\n"
+    "  --tunable <name=value,...>          set tunables before the command starts, as\n"
+    "                                      engine-view's --tunable; repeatable, a later value for\n"
+    "                                      a name wins. renderer.load.workers=4 caps the\n"
+    "                                      placement generators' pools in a scene's read (facts,\n"
+    "                                      ground sample, masks check, terrain-masks, flow\n"
+    "                                      solve), not a mask cook's; --jobs, a command's own\n"
     "\n"
     "the build-all manifest:\n"
     "  {\"meshes\":[{\"source\":\"a.gltf\",\"output\":\"a.clusters\",\n"
@@ -433,6 +462,20 @@ u32 report_texture_problems(const Vector<TextureResult>& results) {
   return failures;
 }
 
+// The shape masks of one container (G335), when the build has a root to put them in: a result
+// that says `NotAsked` otherwise, and for every mesh whose materials ask for none.
+ShapeMaskResult shape_masks_of(const std::string& container, const std::string& ddc, bool has_root,
+                               jobs::JobSystem& pool) {
+  ShapeMaskResult result;
+  if (!has_root) return result;
+  run_shape_mask_step(container, ddc, pool, result);
+  if (result.state == ShapeMaskState::Failed) {
+    std::fprintf(stderr, "engine-content: %s: %s: %s\n", k_rule_shape_masks, container.c_str(),
+                 result.error.c_str());
+  }
+  return result;
+}
+
 // ---- build ------------------------------------------------------------------------------------
 
 struct BuildCommandOptions {
@@ -507,6 +550,8 @@ int build(const BuildCommandOptions& options_in) {
                      texture_results, options.mesh.categories);
   }
   const u32 texture_failures = report_texture_problems(texture_results);
+  const ShapeMaskResult shape =
+      shape_masks_of(result.path, options.ddc, options.cache || options.ddc_named, pool);
 
   JsonValue summary = JsonValue::object();
   summary.set("path", JsonValue(result.path));
@@ -530,8 +575,51 @@ int build(const BuildCommandOptions& options_in) {
     loose.set("islands_restored", JsonValue(a.islands_restored));
     loose.set("vertices_added", JsonValue(a.vertices_added));
     loose.set("errors_raised", JsonValue(a.errors_raised));
+    // Counted in every import, the rule on or off (geometry.md, "A group simplified to nothing").
+    loose.set("emptied", JsonValue(a.emptied));
+    // The levels' vertices outside their primitive's own box, and the farthest of them
+    // (geometry.md, "A grown island stays inside its source"); `stats` prints the two for a whole
+    // container.
+    loose.set("outside", JsonValue(a.vertices_outside));
+    loose.set("outside_farthest_m", JsonValue(a.farthest_outside));
+    // And what that box left no room for, which only the build knows: the pairs it did not make,
+    // the parts given less than their area, and the area those are short of.
+    loose.set("pairs_left", JsonValue(a.pairs_left));
+    loose.set("cut_short", JsonValue(a.cut_short));
+    loose.set("area_lost_m2", JsonValue(a.area_lost));
+    // Only where the build was asked to bound its closed parts: every mesh has a part of one kind
+    // or the other, and a build that was not asked has not looked, nor added up any moves.
+    if (a.closed_parts + a.open_parts != 0) {
+      loose.set("closed_parts", JsonValue(a.closed_parts));
+      loose.set("open_parts", JsonValue(a.open_parts));
+      loose.set("closed_grown", JsonValue(a.closed_grown));
+      loose.set("closed_left", JsonValue(a.closed_left));
+      loose.set("open_short", JsonValue(a.open_short));
+    }
     summary.set("loose_islands", std::move(loose));
   }
+  // How tightly the clusters hold their triangles, as `stats` says it of the container
+  // (geometry.md, "What a cluster holds").
+  summary.set("cluster_shape", content_build::cluster_shape_json(result.cluster_shapes));
+  // The borders its parts share, where they are held, and the triangles no cut goes under, which
+  // holding them can raise (geometry.md, "Part borders: locked where two parts meet").
+  {
+    JsonValue borders = JsonValue::object();
+    borders.set("positions", JsonValue(result.part_borders.positions));
+    borders.set("vertices", JsonValue(result.part_borders.vertices));
+    summary.set("part_borders", std::move(borders));
+  }
+  // The open borders a node of the file asked to have held, and the nodes whose word was neither
+  // true nor false (geometry.md, "A module's open borders, held when its file asks").
+  {
+    JsonValue held = JsonValue::object();
+    held.set("parts", JsonValue(result.held_borders.parts));
+    held.set("edges", JsonValue(result.held_borders.edges));
+    held.set("vertices", JsonValue(result.held_borders.vertices));
+    held.set("ignored", JsonValue(result.hold_borders_ignored));
+    summary.set("held_borders", std::move(held));
+  }
+  summary.set("coarsest_triangles", JsonValue(result.coarsest_triangles));
   summary.set("vertices", JsonValue(result.vertices));
   summary.set("pages", JsonValue(result.pages));
   summary.set("page_bytes", JsonValue(result.page_bytes));
@@ -548,11 +636,13 @@ int build(const BuildCommandOptions& options_in) {
   // The source's class, by name, only when it has one (C62): an unclassified line is unchanged.
   if (!result.content_classes.is_null()) summary.set("content_classes", result.content_classes);
   summary.set("textures", textures_json(texture_results, ~u32{0}, textures, true));
+  // Its shape masks, only when a material asks for them (G335): any other line is unchanged.
+  if (shape.state != ShapeMaskState::NotAsked) summary.set("shape_masks", shape_masks_json(shape));
   summary.set("bytes", JsonValue(result.bytes));
   summary.set("build_ms", JsonValue(result.build_ms));
   summary.set("hash", JsonValue(result.hash));
   print_json(summary);
-  return texture_failures == 0 ? k_exit_ok : k_exit_error;
+  return texture_failures == 0 && shape.state != ShapeMaskState::Failed ? k_exit_ok : k_exit_error;
 }
 
 // A capability's derived output (content_commands.h): one source, always built, into the named
@@ -639,6 +729,12 @@ int build_command(int argc, char** argv) {
       options.mesh.morph = false;
     } else if (a == "--no-loose-islands") {
       options.mesh.loose_islands = false;
+    } else if (a == "--part-borders") {
+      options.mesh.part_borders = true;
+    } else if (a == "--bound-closed-parts") {
+      options.mesh.bound_closed_parts = true;
+    } else if (a == "--no-hold-borders") {
+      options.mesh.hold_borders = false;
     } else if (a == "--generator-loose-islands") {
       options.mesh.generator_loose_islands = true;
     } else if (a == "--cache") {
@@ -790,7 +886,8 @@ int build_all(const BuildAllCommandOptions& options) {
       const MeshTask& task = tasks[m];
       const Vector<TextureSource>* list = &task.result.texture_sources;
       if (task.state == TaskState::Skipped) {
-        texture_sources_of_container(task.result.path, task.entry->source, from_containers[m]);
+        texture_sources_of_container(task.result.path, task.entry->source,
+                                     task.entry->options.materials, from_containers[m]);
         list = &from_containers[m];
       } else if (task.state != TaskState::Built) {
         continue;
@@ -806,6 +903,17 @@ int build_all(const BuildAllCommandOptions& options) {
   }
   const u32 texture_failures = report_texture_problems(texture_results);
 
+  // The shape masks the containers ask for (G335), one mesh after another and each spread over the
+  // pool; an up-to-date mesh has its file checked, as its textures are.
+  u32 shape_failures = 0;
+  Vector<ShapeMaskResult> shapes(tasks.size());
+  for (u32 m = 0; m < tasks.size(); ++m) {
+    if (tasks[m].state == TaskState::Failed) continue;
+    shapes[m] = shape_masks_of(tasks[m].result.path, options.ddc,
+                               options.cache || options.ddc_named, pool);
+    if (shapes[m].state == ShapeMaskState::Failed) ++shape_failures;
+  }
+
   u32 built = 0;
   u32 skipped = 0;
   u32 failures = 0;
@@ -816,6 +924,8 @@ int build_all(const BuildAllCommandOptions& options) {
     line.set("source", JsonValue(task.entry->source));
     line.set("path", JsonValue(task.result.path));
     line.set("textures", textures_json(texture_results, m, textures, false));
+    if (shapes[m].state != ShapeMaskState::NotAsked)
+      line.set("shape_masks", shape_masks_json(shapes[m]));
     // The source's class, by name, only when it has one (C62), built or skipped alike.
     if (!task.result.content_classes.is_null())
       line.set("content_classes", task.result.content_classes);
@@ -920,7 +1030,7 @@ int build_all(const BuildAllCommandOptions& options) {
   summary.set("textures", textures_json(texture_results, ~u32{0}, textures, true));
   summary.set("seconds", JsonValue(static_cast<f64>(time::monotonic_ns() - start_ns) / 1.0e9));
   print_json(summary);
-  return failures == 0 && texture_failures == 0 ? k_exit_ok : k_exit_error;
+  return failures == 0 && texture_failures == 0 && shape_failures == 0 ? k_exit_ok : k_exit_error;
 }
 
 int build_all_command(int argc, char** argv) {
@@ -1263,8 +1373,15 @@ JsonValue texture_records_json(const geometry::ClusterFileData& data) {
 // in the format its slots ask for (what a load uploads; a normal map's variance chain not
 // counted), and the density its level 0 puts on the mesh: `texels_per_m` along the least stretched
 // direction with all but 1% of the surface at least that dense (`texture::ImageDensity`), times
-// the image's shorter side, at scale 1. An image whose file cannot be read reports no size.
-JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes) {
+// the image's shorter side, at scale 1. An image whose file cannot be read reports no size, nor
+// does any but a carried one with `image_files` false, which opens none. A material pack's that is
+// not in the pack this program looks in, the repository's, is said to be `unresolved` by the name
+// it was looked for under, and `unresolved_pack_images` counts them, so a `texture_bytes` short of
+// them says so (G360). Beside them the least density over every triangle of every level
+// (`texture::least_cluster_density`, what the texture bound holds a texture by; W445), and how many
+// images it is 0 for: whole at every distance under that bound.
+JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 image_bytes,
+                    bool image_files) {
   JsonValue cost = JsonValue::object();
   cost.set("geometry_bytes", JsonValue(total_bytes - std::min(total_bytes, image_bytes)));
   Vector<texture::ImageDensity> density;
@@ -1273,10 +1390,20 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
                                    {data.materials.data(), data.materials.size()},
                                    {data.material_sampling.data(), data.material_sampling.size()},
                                    static_cast<u32>(data.image_paths.size()), density);
-  const std::string_view dir = io::parent_path(data.source_path);
+  Vector<f64> least;
+  texture::least_cluster_density(data.mesh,
+                                 {data.cluster_material.data(), data.cluster_material.size()},
+                                 {data.materials.data(), data.materials.size()},
+                                 {data.material_sampling.data(), data.material_sampling.size()},
+                                 static_cast<u32>(data.image_paths.size()), least);
+  const materials::Pack* pack = pack_of_container(data, platform::executable_directory());
+  u32 unresolved = 0;
+  for (u32 i = 0; i < data.image_paths.size(); ++i)
+    unresolved += unresolved_pack_image(data, i, pack) ? 1u : 0u;
   JsonValue rows = JsonValue::array();
   u64 texture_bytes = 0;
-  for (u32 i = 0; i < data.textures.size() && i < density.size(); ++i) {
+  u32 at_zero = 0;
+  for (u32 i = 0; i < data.textures.size() && i < density.size() && i < least.size(); ++i) {
     const geometry::ClusterFileTexture& record = data.textures[i];
     texture::TextureBuildOptions options;
     if (record.options == 0 || !texture::unpack_texture_options(record.options, options)) continue;
@@ -1287,15 +1414,16 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
     row.set("uv_area", JsonValue(density[i].uv_area));
     row.set("uv_per_m", JsonValue(density[i].uv_per_m));
     row.set("uv_per_m_mean", JsonValue(density[i].uv_per_m_mean));
-    // The bytes: carried in the container, or the file beside the source.
+    row.set("uv_per_m_least", JsonValue(least[i]));
+    at_zero += least[i] > 0.0 ? 0u : 1u;
+    // The bytes: carried in the container, or the file beside the source or in the pack.
     std::string file;
     std::span<const u8> bytes;
     if (i < data.images.size() && !data.images[i].bytes.empty()) {
       bytes = {data.images[i].bytes.data(), data.images[i].bytes.size()};
-    } else if (i < data.image_paths.size() && !data.image_paths[i].empty()) {
-      const std::string path = io::is_absolute_path(data.image_paths[i]) || dir.empty()
-                                   ? data.image_paths[i]
-                                   : io::join_path(dir, data.image_paths[i]);
+    } else if (const std::string path =
+                   image_files ? container_image_file(data, i, pack) : std::string();
+               !path.empty()) {
       if (io::read_file(path, file) == io::Status::Ok)
         bytes = {reinterpret_cast<const u8*>(file.data()), file.size()};
     }
@@ -1317,11 +1445,15 @@ JsonValue cost_json(const geometry::ClusterFileData& data, u64 total_bytes, u64 
       row.set("built_bytes", JsonValue(chain));
       row.set("texels_per_m", JsonValue(density[i].uv_per_m * static_cast<f64>(shorter)));
       row.set("texels_per_m_mean", JsonValue(density[i].uv_per_m_mean * static_cast<f64>(shorter)));
+    } else if (unresolved_pack_image(data, i, pack)) {
+      row.set("unresolved", JsonValue(data.image_paths[i]));
     }
     rows.push_back(std::move(row));
   }
   cost.set("texture_bytes", JsonValue(texture_bytes));
+  cost.set("unresolved_pack_images", JsonValue(unresolved));
   cost.set("images", std::move(rows));
+  cost.set("images_at_zero_density", JsonValue(at_zero));
   return cost;
 }
 
@@ -1344,7 +1476,7 @@ void put_classes(JsonValue& summary, const Vector<u8>& record) {
   summary.set("content_classes", std::move(unreadable));
 }
 
-int info(const std::string& path) {
+int describe(const std::string& path, bool image_files) {
   // A clip, a texture or a container, told apart by the magic rather than by the file's name.
   int clip_code = k_exit_ok;
   if (content::clip_info(path, clip_code)) return clip_code;
@@ -1404,7 +1536,7 @@ int info(const std::string& path) {
   summary.set("deduplicated_images", JsonValue(images.deduplicated));
   summary.set("image_bytes", JsonValue(images.bytes));
   summary.set("textures", texture_records_json(data));
-  summary.set("cost", cost_json(data, header.total_bytes, images.bytes));
+  summary.set("cost", cost_json(data, header.total_bytes, images.bytes, image_files));
   summary.set("morph_channels", JsonValue(lod.mesh.morph_channels.size()));
   summary.set("morph_deltas", JsonValue(lod.mesh.morph_delta_count));
   // The named parts (sections 56 to 58, G225): how many nodes of the source a pick can name, and
@@ -1494,6 +1626,9 @@ int info(const std::string& path) {
   print_json(summary);
   return k_exit_ok;
 }
+
+int info(const std::string& path) { return describe(path, true); }
+int info_no_image_files(const std::string& path) { return describe(path, false); }
 
 // ---- stats ------------------------------------------------------------------------------------
 
@@ -1696,13 +1831,17 @@ int cuts(const std::string& path) {
   return k_exit_ok;
 }
 
-int read_command(int argc, char** argv, const char* name, int (*run)(const std::string&)) {
+// `no_image_files`: what `--no-image-files` runs in place of `run`, for a command that takes it.
+int read_command(int argc, char** argv, const char* name, int (*run)(const std::string&),
+                 int (*no_image_files)(const std::string&) = nullptr) {
   std::string log_spec;
   Vector<std::string> positional;
   for (int i = 2; i < argc; ++i) {
     const std::string_view a = argv[i];
     if (a == "--log") {
       if (!next_value(argc, argv, i, log_spec)) return k_exit_usage;
+    } else if (a == "--no-image-files" && no_image_files != nullptr) {
+      run = no_image_files;
     } else if (!a.empty() && a[0] == '-') {
       return usage("unknown option");
     } else {
@@ -1721,16 +1860,34 @@ int read_command(int argc, char** argv, const char* name, int (*run)(const std::
   return code;
 }
 
+// **`--tunable`, on any command and anywhere on its line** (F65; apps.md, "A tunable for any
+// command"): taken out here, before a command reads its own flags, so the thirty parsers behind
+// `main` need no arm each and none can read it another way. False when its value is missing.
+bool take_tunable_flags(int& argc, char** argv, std::string& overrides) {
+  int kept = 0;
+  for (int i = 0; i < argc; ++i) {
+    if (i == 0 || std::string_view(argv[i]) != "--tunable") {
+      argv[kept++] = argv[i];
+      continue;
+    }
+    std::string value;
+    if (!next_value(argc, argv, i, value)) return false;
+    tunables::add_override_flag(overrides, value);
+  }
+  argc = kept;
+  return true;
+}
+
 }  // namespace
 
 namespace engine::content {
 
 JsonValue generated_textures(const geometry::ClusterFileData& data, const std::string& source,
-                             const std::string& ddc, u32& failures) {
+                             const materials::Pack* pack, const std::string& ddc, u32& failures) {
   failures = 0;
   if (ddc.empty()) return textures_json(Vector<TextureResult>{}, ~u32{0}, false, true);
   Vector<TextureSource> sources;
-  collect_texture_sources(data, io::parent_path(source), sources);
+  collect_texture_sources(data, io::parent_path(source), pack, sources);
   Vector<const TextureSource*> pointers;
   for (const TextureSource& s : sources)
     pointers.push_back(&s);
@@ -1747,6 +1904,8 @@ JsonValue generated_textures(const geometry::ClusterFileData& data, const std::s
 
 int main(int argc, char** argv) {
   engine::platform::require_cpu_baseline();  // ADR-0031, first statement
+  std::string overrides;
+  if (!take_tunable_flags(argc, argv, overrides)) return k_exit_usage;
   if (argc < 2) return usage(nullptr);
   const std::string_view command = argv[1];
   if (command == "--help" || command == "-h" || command == "help") {
@@ -1760,10 +1919,11 @@ int main(int argc, char** argv) {
                 build_stamp::commit(), build_stamp::dirty() ? "true" : "false");
     return k_exit_ok;
   }
+  if (!tunables::apply_override_flags("engine-content", overrides, stderr)) return k_exit_usage;
   if (command == "build") return build_command(argc, argv);
   if (command == "build-all") return build_all_command(argc, argv);
   if (command == "texture") return texture_command(argc, argv);
-  if (command == "info") return read_command(argc, argv, "info", info);
+  if (command == "info") return read_command(argc, argv, "info", info, info_no_image_files);
   if (command == "stats") return read_command(argc, argv, "stats", stats);
   if (command == "folds") return read_command(argc, argv, "folds", folds);
   if (command == "cuts") return read_command(argc, argv, "cuts", cuts);
@@ -1774,6 +1934,8 @@ int main(int argc, char** argv) {
   if (command == "ruins-kit") return content::ruins_kit_command(argc, argv);
   if (command == "ruins-block-kit") return content::ruins_block_kit_command(argc, argv);
   if (command == "static-kit") return content::static_kit_command(argc, argv);
+  if (command == "town-kit") return content::town_kit_command(argc, argv);
+  if (command == "piece-kit") return content::piece_kit_command(argc, argv);
   if (command == "alpha-merge") return content::alpha_merge_command(argc, argv);
   if (command == "terrain") return content::terrain_command(argc, argv);
   if (command == "terrain-synth" || command == "terrain-tiles" || command == "terrain-masks" ||

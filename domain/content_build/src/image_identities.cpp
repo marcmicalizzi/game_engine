@@ -17,7 +17,7 @@ namespace {
 ENGINE_LOG_CATEGORY_DEFINE(log_identities, "content.images");
 
 constexpr const char* k_index_format = "engine.texture.pack_identities";
-constexpr u64 k_index_version = 1;
+constexpr u64 k_index_version = 2;  // 2: the rows name a pack's images from its root (G360)
 
 std::string hex16(u64 value) {
   char text[20];
@@ -38,15 +38,20 @@ ImageIdentities::ImageIdentities(std::string ddc, const materials::Pack* pack)
     : ddc_(std::move(ddc)) {
   if (pack == nullptr || pack->roles.empty()) return;
   pack_hash_ = pack->hash;
+  pack_root_ = pack->root;
   // The files the pack names, which are the only ones its index may answer for.
   for (const materials::PackRole& role : pack->roles) {
     for (const std::string* file : {&role.set.base_color, &role.set.normal, &role.set.roughness,
                                     &role.set.metallic, &role.set.height}) {
       if (file->empty()) continue;
-      entries_[entry_of(io::normalize_path(*file))].pack = true;
+      entries_[entry_of(pack_file(*file))].recorded = *file;
     }
   }
   if (!ddc_.empty()) load_index();
+}
+
+std::string ImageIdentities::pack_file(std::string_view recorded) const {
+  return io::normalize_path(materials::image_file(recorded, {}, pack_root_));
 }
 
 u32 ImageIdentities::entry_of(const std::string& path) {
@@ -91,11 +96,14 @@ void ImageIdentities::load_index() {
     if (path == nullptr || !path->get_string(path_text) || hash == nullptr ||
         !hash->get_u64(hash_value) || bytes == nullptr || !bytes->get_u64(size))
       continue;
-    const std::string normalized = io::normalize_path(path_text);
-    const u64 key = path_key(normalized);
+    const std::string native = pack_file(path_text);
+    const u64 key = path_key(native);
     const u32* found = index_.find_value(key);
-    // Only a file the pack names now: a row for one it no longer names answers nothing.
-    if (found == nullptr || entries_[*found].path != normalized || !entries_[*found].pack) continue;
+    // Only a file the pack names now, as it names it: a row for one it no longer names, or for a
+    // place on some machine, answers nothing.
+    if (found == nullptr || entries_[*found].recorded.empty() ||
+        entries_[*found].recorded != path_text)
+      continue;
     Entry& entry = entries_[*found];
     entry.hash = hash_value;
     entry.size = size;
@@ -149,7 +157,7 @@ bool ImageIdentities::identify(std::string_view path_in, u64& hash, u64& size, s
   entry.hash = got_hash;
   entry.size = bytes.size();
   entry.known = true;
-  if (entry.pack) dirty_ = true;
+  if (!entry.recorded.empty()) dirty_ = true;
   hash = entry.hash;
   size = entry.size;
   done_.notify_all();
@@ -182,7 +190,7 @@ bool ImageIdentities::read(std::string_view path_in, std::string& bytes, u64& ha
     entry.size = bytes.size();
     entry.known = true;
     entry.indexed = false;
-    if (entry.pack) dirty_ = true;
+    if (!entry.recorded.empty()) dirty_ = true;
   }
   hash = got_hash;
   return true;
@@ -191,16 +199,17 @@ bool ImageIdentities::read(std::string_view path_in, std::string& bytes, u64& ha
 void ImageIdentities::save() {
   const std::lock_guard<std::mutex> lock(mutex_);
   if (!dirty_ || ddc_.empty() || pack_hash_ == 0) return;
-  // Sorted by path, so the same answers write the same bytes whichever order the load met them in.
+  // Named from the pack's root and sorted by that name, so the same answers write the same bytes
+  // whichever order the load met them in and wherever the pack stands.
   Vector<u32> order;
   for (u32 i = 0; i < entries_.size(); ++i)
-    if (entries_[i].pack && entries_[i].known) order.push_back(i);
+    if (!entries_[i].recorded.empty() && entries_[i].known) order.push_back(i);
   std::sort(order.begin(), order.end(),
-            [&](u32 a, u32 b) { return entries_[a].path < entries_[b].path; });
+            [&](u32 a, u32 b) { return entries_[a].recorded < entries_[b].recorded; });
   JsonValue files = JsonValue::array();
   for (const u32 i : order) {
     JsonValue row = JsonValue::object();
-    row.set("path", JsonValue(entries_[i].path));
+    row.set("path", JsonValue(entries_[i].recorded));
     row.set("hash", JsonValue(entries_[i].hash));
     row.set("bytes", JsonValue(entries_[i].size));
     files.push_back(std::move(row));

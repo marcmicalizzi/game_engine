@@ -8,7 +8,8 @@
 // scene with a pool, a tree and a plane loads with its early pipeline taken and compiled once, the
 // plain water module and then, with the scene's `Mesh.sampling` asking, the stochastic one. Here
 // and not in the renderer's tests because the scenes have water, which is this capability's; built
-// only where the flora capability is, whose generator the scenes name.
+// only where the flora capability is, whose generator the scenes name, and wind-street's case only
+// where the dunes, the sky and the wind field its scene names are as well (T508).
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/materials/materials.h>
@@ -22,6 +23,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -54,26 +56,6 @@ std::string rock_pack(const test::TempDir& tmp) {
           io::Status::Ok);
   REQUIRE(materials::pack_at(dir) != nullptr);
   return dir;
-}
-
-// The resolve's module the early compile's worker takes: the scene file's prediction, the mesh
-// files' declarations read over it, and the one choice (`resolve_pipeline_choice`), as
-// `EarlyPipelines::start` makes it.
-std::string early_module(const SceneDesc& desc, const ResolvedSettings& resolved) {
-  const ResolveVariant v = predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm);
-  MeshDeclarations declared;
-  declared.specular = v.specular;
-  declared.stochastic = v.stochastic;
-  declared.foliage = v.foliage;
-  declared.projection = v.projection;
-  declared.reflect = v.reflect;
-  const MeshDeclarations read =
-      read_declarations(mesh_files_to_read(desc), ReflectRecords{}, declared, false).declared;
-  ScenePipelineFacts facts;
-  facts.water = v.water;
-  facts.terrain = v.terrain;
-  facts.stochastic = read.stochastic;
-  return resolve_pipeline_choice(facts, v.shadows, 0).module;
 }
 
 // A plane of half-width 4 facing +y, its one material's base colour `image.png` beside it (16 x
@@ -116,6 +98,32 @@ void write_plane(const std::string& dir) {
 
 }  // namespace
 
+#if ENGINE_WATER_TESTS_WIND_STREET
+
+namespace {
+
+// The resolve's module the early compile's worker takes: the scene file's prediction, the mesh
+// files' declarations read over it, and the one choice (`resolve_pipeline_choice`), as
+// `EarlyPipelines::start` makes it.
+std::string early_module(const SceneDesc& desc, const ResolvedSettings& resolved) {
+  const ResolveVariant v = predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm);
+  MeshDeclarations declared;
+  declared.specular = v.specular;
+  declared.stochastic = v.stochastic;
+  declared.foliage = v.foliage;
+  declared.projection = v.projection;
+  declared.reflect = v.reflect;
+  const MeshDeclarations read =
+      read_declarations(mesh_files_to_read(desc), ReflectRecords{}, declared, false).declared;
+  ScenePipelineFacts facts;
+  facts.water = v.water;
+  facts.terrain = v.terrain;
+  facts.stochastic = read.stochastic;
+  return resolve_pipeline_choice(facts, v.shadows, 0).module;
+}
+
+}  // namespace
+
 TEST_CASE("water: wind-street's early compile names the water module its load draws") {
   const test::TempDir tmp("water_early_wind_street");
   const std::string path =
@@ -147,6 +155,8 @@ TEST_CASE("water: wind-street's early compile names the water module its load dr
   }
 }
 
+#endif  // ENGINE_WATER_TESTS_WIND_STREET
+
 // The hosts' path on a device: the prediction and the worker's reads at the file, the load, the GPU
 // scene and the renderer's creation, counted by the device's creations. A pool over the renderer's
 // waves, a small palm (the flora generator's file) and a textured plane, beside the rock pack.
@@ -154,7 +164,7 @@ TEST_CASE("water: a scene with water takes the early water module its load draws
   const test::TempDir tmp("water_early_variant");
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("skipped: no Vulkan device: " << error);
     return;
   }

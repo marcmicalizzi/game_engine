@@ -24,6 +24,7 @@ inline constexpr double k_two_pi = 6.28318530717958647692;
 // ground_detail.slang's `ground_pcg`: it follows the code of Melissa O'Neill's pcg-c (Apache-2.0 OR
 // MIT, taken under MIT; licence read at raw.githubusercontent.com on 2026-12-24):
 // third_party/LICENSES.md, "Routines that follow a source".
+// engine-credit: pcg-c
 inline u32 pcg(u32 v) {
   const u32 state = v * 747796405u + 2891336453u;
   const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -250,6 +251,7 @@ inline void grain_gradient(u32 h, u32 channel, double& gx, double& gz) {
 // As in ground_detail.slang, it follows the code of Inigo Quilez's article "Gradient noise
 // derivatives" (MIT License, by the site's index of articles; read at iquilezles.org on
 // 2026-12-24): third_party/LICENSES.md, "Routines that follow a source".
+// engine-credit: Gradient noise derivatives
 inline Grain3 gradient_noise3(double x, double z, double size, u32 seed, u32 stream) {
   const double qx = x / size;
   const double qz = z / size;
@@ -295,7 +297,11 @@ inline Grain3 gradient_noise3(double x, double z, double size, u32 seed, u32 str
 }
 
 // A float's step at `m` metres (at least 1): the power of two at or under it times 2^-23.
-inline double float_step(double m) { return std::ldexp(1.0, std::ilogb(m > 1.0 ? m : 1.0) - 23); }
+inline double float_step(double m) {
+  int exponent = 0;
+  (void)std::frexp(m > 1.0 ? m : 1.0, &exponent);
+  return std::ldexp(1.0, exponent - 1 - 23);
+}
 
 // `ground_streaks`: the tongues' sum at (x, z) down the fall line `(fx, fz)`, and its gradient.
 struct Streak {

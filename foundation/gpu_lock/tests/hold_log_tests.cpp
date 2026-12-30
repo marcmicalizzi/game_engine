@@ -55,7 +55,8 @@ TEST_CASE("a record beside the hold log: one whole line an event, with several w
   }
   for (std::thread& writer : writers)
     writer.join();
-  gpu_lock::append_log_event("", gpu_lock::log_event("nowhere"));  // no path: nothing
+  CHECK_FALSE(gpu_lock::append_log_event("", gpu_lock::log_event("nowhere")));  // no path: nothing
+  CHECK_FALSE(gpu_lock::append_log_event(path + "/below-a-file", gpu_lock::log_event("nowhere")));
 
   std::ifstream in(path, std::ios::binary);
   REQUIRE(in.good());

@@ -3,6 +3,7 @@
 #include <core/json/json_value.h>
 #include <core/log/log.h>
 #include <domain/assets/gltf.h>
+#include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
 
 // cgltf is a single-header glTF 2.0 parser (MIT, third_party/LICENSES.md); the implementation
@@ -145,6 +146,88 @@ ProjectionRead projection_word(const cgltf_material& material) {
     }
   }
   read.bits = geometry::material_sampling_projection(true, world, tile_mm);
+  return read;
+}
+
+// **What a material's `extras.shape_masks` asks** (G335; gltf.h, `Material::shape`): `true` for the
+// engine's defaults, an object for the numbers it names and the defaults for the rest, `false` or
+// no key for nothing. `seen` holds whatever the engine does not read, for the line that says it was
+// ignored: a value of another kind asks for nothing, and a number outside the ranges a build solves
+// (cluster_file.h) is the default's.
+struct ShapeRead {
+  geometry::ClusterFileMaterialShape shape;
+  std::string seen;
+};
+
+ShapeRead shape_word(const cgltf_material& material) {
+  ShapeRead read;
+  if (material.extras.data == nullptr) return read;
+  JsonValue extras;
+  if (!parse_json(material.extras.data, extras).ok || !extras.is_object()) return read;
+  const JsonValue* ask = extras.find("shape_masks");
+  if (ask == nullptr) return read;
+  if (ask->is_bool() ? !ask->as_bool() : !ask->is_object()) {
+    if (!ask->is_bool()) read.seen = "shape_masks " + write_json(*ask);
+    return read;
+  }
+  read.shape.flags = geometry::k_material_shape_asks;
+  read.shape.curvature_radius_m = geometry::k_shape_curvature_radius_m;
+  read.shape.openness_radius_m = geometry::k_shape_openness_radius_m;
+  read.shape.rays = geometry::k_shape_rays;
+  if (ask->is_bool()) return read;
+  const auto refused = [&read](const char* key, const JsonValue& value) {
+    if (!read.seen.empty()) read.seen += ", ";
+    read.seen += std::string("shape_masks.") + key + " " + write_json(value);
+  };
+  const auto radius = [&](const char* key, f32& out) {
+    const JsonValue* value = ask->find(key);
+    if (value == nullptr) return;
+    f64 metres = 0.0;
+    // Compared as the f32 the record holds, so the limit written in decimal is inside the range.
+    if (value->get_f64(metres) && static_cast<f32>(metres) >= geometry::k_shape_radius_min_m &&
+        static_cast<f32>(metres) <= geometry::k_shape_radius_max_m)
+      out = static_cast<f32>(metres);
+    else
+      refused(key, *value);
+  };
+  radius("curvature_radius_m", read.shape.curvature_radius_m);
+  radius("openness_radius_m", read.shape.openness_radius_m);
+  if (const JsonValue* value = ask->find("rays")) {
+    u64 rays = 0;
+    if (value->get_u64(rays) && rays >= geometry::k_shape_rays_min &&
+        rays <= geometry::k_shape_rays_max)
+      read.shape.rays = static_cast<u32>(rays);
+    else
+      refused("rays", *value);
+  }
+  return read;
+}
+
+// **What a node's `extras.hold_borders` says** (G348; gltf.h, `Primitive::hold_borders`;
+// content_build.md, "Held borders"): `true` asks, `false` or no such key asks nothing, the integers
+// 1 and 0 are the same two words as a tool with no boolean property writes them, and any other
+// value is kept in `seen` for the line that says it was ignored. A node without a mesh has nothing
+// to hold and is not read.
+struct HoldBordersRead {
+  bool asked = false;
+  std::string seen;
+};
+
+HoldBordersRead hold_borders_word(const cgltf_node& node) {
+  HoldBordersRead read;
+  if (node.mesh == nullptr || node.extras.data == nullptr) return read;
+  JsonValue extras;
+  if (!parse_json(node.extras.data, extras).ok || !extras.is_object()) return read;
+  const JsonValue* hold = extras.find("hold_borders");
+  if (hold == nullptr) return read;
+  u64 number = 0;
+  if (hold->is_bool()) {
+    read.asked = hold->as_bool();
+  } else if ((hold->is_int() || hold->is_uint()) && hold->get_u64(number) && number <= 1) {
+    read.asked = number == 1;
+  } else {
+    read.seen = write_json(*hold);
+  }
   return read;
 }
 
@@ -1068,6 +1151,10 @@ bool append_node(Context& ctx, const cgltf_node& node, const Mat4& parent) {
     // A named node's primitives are its part (G225; assets.md, "Named parts"). Each visit of a
     // node is a part of its own, so two nodes instancing one mesh are two parts.
     const u32 end_primitive = ctx.mesh->primitives.size();
+    if (hold_borders_word(node).asked) {
+      for (u32 p = first_primitive; p < end_primitive; ++p)
+        ctx.mesh->primitives[p].hold_borders = true;
+    }
     if (node.name != nullptr && node.name[0] != '\0' && end_primitive > first_primitive) {
       NamedPart named;
       named.name = node.name;
@@ -1111,6 +1198,9 @@ bool collect_images(const cgltf_data& data, MeshData& out, std::string* error) {
       if (entry.mime_type.empty()) entry.mime_type = std::move(mime);
     } else if (image.uri != nullptr) {
       entry.uri = decoded_uri(image.uri);
+      // A file's own image is never a material pack's (G360): one spelled as a pack's is recorded
+      // behind `./`, which names the same file and reads as a plain path.
+      if (materials::is_pack_image(entry.uri)) entry.uri.insert(0, "./");
     }
     out.images.push_back(std::move(entry));
   }
@@ -1290,6 +1380,8 @@ bool collect_materials(const cgltf_data& data, MeshData& out, std::string* error
     entry.stochastic = sampling_word(source).word == SamplingWord::Stochastic;
     // R236: `extras.projection` asks for the maps by the surface's facing, the same rule.
     entry.projection = projection_word(source).bits;
+    // G335: `extras.shape_masks` asks for masks from the mesh's own shape, the same rule.
+    entry.shape = shape_word(source).shape;
     out.materials.push_back(std::move(entry));
   }
   return true;
@@ -1639,6 +1731,13 @@ void log_import(const cgltf_data& data, std::string_view name) {
                       log::field("index", static_cast<u32>(i)),
                       log::field("value", projection.seen));
     }
+    // And its `extras.shape_masks` (G335), the same.
+    const ShapeRead shape = shape_word(data.materials[i]);
+    if (!shape.seen.empty()) {
+      ENGINE_LOG_WARN(log_assets, "glTF material extras shape_masks value not read; ignored",
+                      log::field("file", name), log::field("material", material),
+                      log::field("index", static_cast<u32>(i)), log::field("value", shape.seen));
+    }
   }
   const cgltf_scene* scene = data.scene;
   if (scene == nullptr && data.scenes_count > 0) scene = &data.scenes[0];
@@ -1651,6 +1750,24 @@ void log_import(const cgltf_data& data, std::string_view name) {
     ENGINE_LOG_INFO(log_assets, "glTF scene of several mesh roots imported as one mesh",
                     log::field("file", name), log::field("roots", roots));
   }
+}
+
+// The nodes whose `extras.hold_borders` the engine does not read (G348), said once a node and
+// counted for `MeshData::hold_borders_ignored`. The name is the engine's own, so a value of the
+// wrong kind is an author's slip and warns: the borders it meant to hold will move.
+u32 log_hold_borders(const cgltf_data& data, std::string_view name) {
+  u32 ignored = 0;
+  for (cgltf_size i = 0; i < data.nodes_count; ++i) {
+    const HoldBordersRead read = hold_borders_word(data.nodes[i]);
+    if (read.seen.empty()) continue;
+    ++ignored;
+    ENGINE_LOG_WARN(log_assets,
+                    "glTF node extras.hold_borders is neither true nor false; ignored",
+                    log::field("file", name),
+                    log::field("node", data.nodes[i].name != nullptr ? data.nodes[i].name : ""),
+                    log::field("index", static_cast<u32>(i)), log::field("value", read.seen));
+  }
+  return ignored;
 }
 
 // Whether a parsed document states anything the G2 reading added (the source hash's tag says so).
@@ -1894,6 +2011,7 @@ bool load_bytes(std::span<const u8> bytes, std::string_view base_dir, std::strin
     return false;
   }
   log_import(*document.data, name);
+  out.hold_borders_ignored = log_hold_borders(*document.data, name);
   log_g2_import(out, name);
   return true;
 }
@@ -2037,6 +2155,24 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
   // rebuilt; a file of one named object or of none keeps its key and its bytes.
   if (states_named_parts(*document.data))
     hash = hash_combine(hash, u64{0x4732323550415254ull});  // "G225PART"
+  // And for a material whose `extras.shape_masks` asks for masks from the mesh's shape (G335): its
+  // container now records what it asks for, so an entry built from the same bytes before, which
+  // asks for nothing, is rebuilt; every other file keeps its key.
+  for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
+    if (shape_word(document.data->materials[i]).shape.flags != 0) {
+      hash = hash_combine(hash, u64{0x4733333553484150ull});  // "G335SHAP"
+      break;
+    }
+  }
+  // And for a file one of whose nodes asks for its open borders to be held (G348): its levels keep
+  // them now, so an entry built from the same bytes before the word was read, whose borders moved,
+  // is rebuilt. `false`, or a value the engine ignores, holds nothing and keeps the key.
+  for (cgltf_size i = 0; i < document.data->nodes_count; ++i) {
+    if (hold_borders_word(document.data->nodes[i]).asked) {
+      hash = hash_combine(hash, u64{0x47333438484f4c44ull});  // "G348HOLD"
+      break;
+    }
+  }
   out = hash;
   return true;
 }
@@ -2158,6 +2294,63 @@ u32 weld_vertices(MeshData& mesh) {
       &mesh.vertex_ids, geometry::WeldExtraStreams{&mesh.tangents, &mesh.uvs1, &mesh.colors});
 }
 
+namespace {
+
+bool alpha_tested(const MeshData& mesh, const Primitive& primitive) noexcept {
+  return primitive.material >= 0 && static_cast<u32>(primitive.material) < mesh.materials.size() &&
+         mesh.materials[static_cast<u32>(primitive.material)].alpha_mode == k_alpha_mask;
+}
+
+// Whether a primitive is built with the locks: every one but an alpha-tested one that did not ask.
+bool takes_locks(const MeshData& mesh, const Primitive& primitive) noexcept {
+  return primitive.hold_borders || !alpha_tested(mesh, primitive);
+}
+
+void border_ranges(const MeshData& mesh, Vector<geometry::PartBorderRange>& parts) {
+  parts.reserve(mesh.primitives.size());
+  for (const Primitive& primitive : mesh.primitives) {
+    parts.push_back(geometry::PartBorderRange{primitive.first_index, primitive.index_count,
+                                              !takes_locks(mesh, primitive),
+                                              primitive.hold_borders});
+  }
+}
+
+}  // namespace
+
+void part_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::PartBorderStats& stats) {
+  Vector<geometry::PartBorderRange> parts;
+  border_ranges(mesh, parts);
+  geometry::lock_part_borders(
+      std::span<const Vec3>(mesh.positions.data(), mesh.positions.size()),
+      std::span<const u32>(mesh.indices.data(), mesh.indices.size()),
+      std::span<const geometry::PartBorderRange>(parts.data(), parts.size()), locked, stats);
+}
+
+void open_border_locks(const MeshData& mesh, Vector<u8>& locked, geometry::OpenBorderStats& stats) {
+  stats = geometry::OpenBorderStats{};
+  bool asked = false;
+  for (const Primitive& primitive : mesh.primitives)
+    asked = asked || primitive.hold_borders;
+  if (!asked) return;
+  Vector<geometry::PartBorderRange> parts;
+  border_ranges(mesh, parts);
+  geometry::lock_open_borders(
+      std::span<const Vec3>(mesh.positions.data(), mesh.positions.size()),
+      std::span<const u32>(mesh.indices.data(), mesh.indices.size()),
+      std::span<const geometry::PartBorderRange>(parts.data(), parts.size()), locked, stats);
+}
+
+geometry::AttributeSource part_attribute_source(const MeshData& mesh, const Primitive& primitive,
+                                                const geometry::AttributeSource& source,
+                                                const Vector<u8>& locked) noexcept {
+  geometry::AttributeSource part = source;
+  if (!locked.empty() && takes_locks(mesh, primitive)) {
+    part.locked = std::span<const u8>(locked.data(), locked.size());
+    part.locked_by_import = true;
+  }
+  return part;
+}
+
 geometry::ClusterFileMaterial cluster_file_material(const Material& source) noexcept {
   geometry::ClusterFileMaterial material;
   material.base_color = source.base_color;
@@ -2229,6 +2422,17 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
     data.material_specular.resize(data.materials.size(), geometry::ClusterFileMaterialSpecular{});
     for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
       data.material_specular[i] = cluster_file_specular(mesh.materials[i]);
+  }
+  // What the materials ask of the mesh's shape (G335), when one of them asks; a default the caller
+  // appended asks for nothing.
+  data.material_shape.clear();
+  bool any_shape = false;
+  for (const Material& m : mesh.materials)
+    any_shape = any_shape || m.shape.flags != 0;
+  if (any_shape) {
+    data.material_shape.resize(data.materials.size(), geometry::ClusterFileMaterialShape{});
+    for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
+      data.material_shape[i] = mesh.materials[i].shape;
   }
   data.lights = mesh.lights;
   data.cameras = mesh.cameras;

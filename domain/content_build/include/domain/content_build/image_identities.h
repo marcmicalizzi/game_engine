@@ -16,9 +16,10 @@
 //   SHA-256 (materials.md), and `materials::Pack::hash` is over that text — so a file the pack
 //   names has the same bytes for as long as the pack has the same hash, and the hash those bytes
 //   give is derived data: `<ddc>/textures/packs/<pack hash>.json`, written when a load hashed a
-//   file the index did not hold. A pack edited in place without its manifest is not a pack; the
-//   one place that reads such a file anyway — a build of its missing texture — checks the bytes
-//   against the index and says so when they differ.
+//   file the index did not hold. Its rows name each file from the pack's root, as the containers
+//   do (G360), so a pack that moved is read by the same index. A pack edited in place without its
+//   manifest is not a pack; the one place that reads such a file anyway — a build of its missing
+//   texture — checks the bytes against the index and says so when they differ.
 // - **Every other file is hashed as it is now**, once per load: a glTF's sibling PNG and a
 //   recipe's own set are covered by nothing the load reads, so a repainted one still finds its
 //   new texture or none (texture.md).
@@ -85,14 +86,16 @@ class ImageIdentities {
     u64 size = 0;
     bool known = false;    // hash and size are an answer
     bool pending = false;  // a reader is hashing it now
-    bool pack = false;     // the pack names it
     bool indexed = false;  // the answer came from the pack index and no read has checked it
+    std::string recorded;  // the pack's name for it (`pack:<path>`); empty for a file of no pack
     std::string error;     // why it could not be read; with `known` false and `pending` false
   };
-  u32 entry_of(const std::string& path);  // with the lock held
+  u32 entry_of(const std::string& path);                   // with the lock held
+  std::string pack_file(std::string_view recorded) const;  // the native path of a pack's name
   void load_index();
 
   std::string ddc_;
+  std::string pack_root_;
   u64 pack_hash_ = 0;
   mutable std::mutex mutex_;
   std::condition_variable done_;

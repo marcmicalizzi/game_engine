@@ -214,6 +214,8 @@ f32 terrain_height(const TerrainDesc& desc, f32 x, f32 z) noexcept;
 class TerrainSampler {
  public:
   explicit TerrainSampler(const TerrainDesc& desc) noexcept;
+  // Refused: a temporary description is gone when its line ends; the sampler would read it after.
+  explicit TerrainSampler(const TerrainDesc&&) = delete;
   ~TerrainSampler();
   TerrainSampler(const TerrainSampler&) = delete;
   TerrainSampler& operator=(const TerrainSampler&) = delete;
@@ -296,7 +298,11 @@ struct TerrainSurface {
   // weighted by (renderer.md, "The sand close up").
   f32 sand = 1.0f;
 };
-TerrainSurface terrain_surface(const TerrainSampler& field, f32 x, f32 z) noexcept;
+// `plain`, here and in the two below: what stands where the sand would, a palette's named root
+// (W438; `terrain_root_surface`, terrain_materials.h); ridges and basins keep their own. Null: the
+// sand.
+TerrainSurface terrain_surface(const TerrainSampler& field, f32 x, f32 z,
+                               const TerrainSurface* plain = nullptr) noexcept;
 
 // The sand's base colour, linear: `terrain_surface`'s albedo away from every ridge and basin.
 Vec3 terrain_sand_albedo() noexcept;
@@ -305,7 +311,8 @@ Vec3 terrain_sand_albedo() noexcept;
 // and no basin. What the hemisphere ambient's lower half takes for a terrain drawn by its own maps
 // (`terrain_ground_albedo`, terrain_materials.h; renderer.md, "The ground's albedo is a scene
 // value").
-Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc) noexcept;
+Vec3 terrain_surface_mean_albedo(const TerrainDesc& desc,
+                                 const TerrainSurface* plain = nullptr) noexcept;
 
 // The side of the terrain's material maps in texels: one texel per grid cell (`size - 1`),
 // at least one. A cell is 2.5 m on the desert's 2049 grid over 5,120 m, and the colour changes
@@ -322,7 +329,7 @@ u32 terrain_map_side(const TerrainDesc& desc) noexcept;
 // entry, are the ones a terrain without the detail has (`terrain_hash`).
 // The terrain's one material samples them with factors of one and clamped edges.
 void bake_terrain_maps(const TerrainDesc& desc, u32 side, Vector<u8>& base_color,
-                       Vector<u8>& metallic_roughness);
+                       Vector<u8>& metallic_roughness, const TerrainSurface* plain = nullptr);
 
 // A content hash over every field and `k_terrain_version`: the "source hash" of the terrain's
 // derived-data cache key, and what a run's summary names the terrain by. The generator's fields

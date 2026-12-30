@@ -31,15 +31,16 @@ tunables::Float g_coarse_m{
     "water_live.tiles.coarse_m", 0.0, 0.0, 4096.0,
     "Metres from the nearest observer past which (and past the hysteresis) an awake tile steps at "
     "twice the cell (W195), read when an area's tiles are made; 0 (the default): no tile does"};
-
-water_state::Edge kind_of(const water_state::Edges& e, u32 side) noexcept {
-  switch (side) {
-    case k_edge_west: return e.west;
-    case k_edge_east: return e.east;
-    case k_edge_south: return e.south;
-    default: return e.north;
-  }
-}
+tunables::Float g_coarse_rise_m{
+    "water_live.tiles.coarse_rise_m", 0.05, 0.0, 4096.0,
+    "Metres a coarse cell's bed may stand over the lowest of its four fine ones: a tile with more "
+    "anywhere steps at the fine cell at any distance (W405), read when an area's tiles are made"};
+tunables::Int g_slow_ticks{
+    "water_live.tiles.slow_ticks", 1, 1, 30,
+    "The most ticks one step of a tile nobody observes may span (W436): fewer where its water "
+    "allows no more, and never past a check's tick, every 30th; read when an area's tiles are "
+    "made; 1 (the default): every tile steps every tick. No host says yet which tiles nobody "
+    "observes, so setting this alone changes nothing"};
 
 bool is_x_side(u32 side) noexcept { return side == k_edge_west || side == k_edge_east; }
 
@@ -78,21 +79,70 @@ TileRanges tile_ranges() noexcept {
   r.wake_m = g_wake_m.get();
   r.hysteresis_m = g_hysteresis_m.get();
   r.coarse_m = g_coarse_m.get();
+  r.coarse_rise_m = g_coarse_rise_m.get();
+  r.slow_ticks = static_cast<u32>(g_slow_ticks.get());
   return r;
 }
 
 // ---- a tile's level -----------------------------------------------------------------------------
 
-bool TiledArea::can_coarsen(u32 tile) const noexcept {
-  if (feet_) return false;
+bool TiledArea::cells_pair(u32 tile) const noexcept {
   const TileRect r = rect(tile);
   return (r.x0 + off_x_) % 2 == 0 && (r.y0 + off_y_) % 2 == 0 && r.nx % 2 == 0 && r.ny % 2 == 0;
 }
 
+bool TiledArea::can_coarsen(u32 tile) const noexcept {
+  return !feet_ && cells_pair(tile) && !ground_keeps_fine(tile);
+}
+
+// The rule on the ground (W405): the one number that bounds both how far over its place a coarse
+// cell can hold water and how far under the fine crests it can pass it (levels.h). It reads the bed
+// and nothing else, so a tile's answer is the same for as long as the area lives, and no water that
+// comes later finds a coarse tile it would not have been given.
+f64 TiledArea::coarse_rise_m(u32 tile) const noexcept {
+  const Tile& t = tiles_[tile];
+  if (t.rise_m >= 0.0) return t.rise_m;
+  if (!cells_pair(tile)) return 0.0;
+  const TileRect r = rect(tile);
+  f64 most = 0.0;
+  for (u32 y = 0; y < r.ny / 2; ++y) {
+    for (u32 x = 0; x < r.nx / 2; ++x) {
+      const f64 rise =
+          water_state::coarse_rise(four(desc_.bed_m, area_cells(r.x0, r.y0, x, y, nx_)));
+      most = rise > most ? rise : most;
+    }
+  }
+  return most;
+}
+
+bool TiledArea::ground_keeps_fine(u32 tile) const noexcept {
+  return coarse_rise_m(tile) > ranges_.coarse_rise_m;
+}
+
+u32 TiledArea::ground_fine_count() const noexcept {
+  u32 n = 0;
+  for (u32 i = 0; i < tile_count(); ++i)
+    n += ground_keeps_fine(i) ? 1u : 0u;
+  return n;
+}
+
 bool TiledArea::set_coarse(u32 tile, bool to_coarse) {
   Tile& t = tiles_[tile];
-  if (!t.awake || (to_coarse && !can_coarsen(tile))) return false;
+  if (!t.awake) return false;
+  if (to_coarse) {
+    t.rise_m = coarse_rise_m(tile);  // read once: a tile past the range asks every tick
+    if (!can_coarsen(tile)) return false;
+  }
   if (t.coarse == to_coarse) return true;
+  if (slow_count_ != 0) {
+    // A coarse tile and the tiles beside it step every sub-step (W436, can_slow).
+    catch_up();
+    set_slow(tile, false);
+    for (u32 s = 0; s < 4; ++s) {
+      const i32 nb = neighbour(tile, s);
+      if (nb >= 0) set_slow(static_cast<u32>(nb), false);
+    }
+  }
   if (to_coarse) {
     lay_coarse(tile);
     t.grid.reset();
@@ -117,6 +167,7 @@ bool TiledArea::set_coarse(u32 tile, bool to_coarse) {
 // A tile's level by the observers handed to the tick, so a replay of the ticks takes the same tiles
 // to the same levels at the same ticks. With no observer nothing says which tile is far: all fine.
 void TiledArea::set_levels(std::span<const TileObserver> observers) {
+  kept_fine_count_ = 0;
   for (u32 i = 0; i < tile_count(); ++i) {
     if (!tiles_[i].awake) continue;
     if (observers.empty()) {
@@ -130,8 +181,8 @@ void TiledArea::set_levels(std::span<const TileObserver> observers) {
     }
     if (nearest <= ranges_.coarse_m)
       set_coarse(i, false);
-    else if (nearest > ranges_.coarse_m + ranges_.hysteresis_m)
-      set_coarse(i, true);
+    else if (nearest > ranges_.coarse_m + ranges_.hysteresis_m && !set_coarse(i, true))
+      kept_fine_count_ += !feet_ && ground_keeps_fine(i) ? 1u : 0u;
   }
 }
 
@@ -235,7 +286,8 @@ void TiledArea::lay_coarse_halo(u32 tile, bool beds) {
 // ---- the coarse side ----------------------------------------------------------------------------
 
 // As make_grid, at twice the cell: a halo beside another coarse tile, a wall whose faces are given
-// beside a fine one, and tile_edges' kinds, discharges and levels on every other side.
+// beside a fine one, and tile_edges' kinds, discharges and levels on every other side, a seam's
+// runs in the tile's own cells (W381).
 void TiledArea::make_coarse_grid(u32 tile) {
   Tile& t = tiles_[tile];
   CoarseTile& c = *t.twice;
@@ -249,20 +301,9 @@ void TiledArea::make_coarse_grid(u32 tile) {
   config.nx = c.nx + c.hw + he;
   config.ny = c.ny + c.hs + hn;
   config.cell_m = 2.0 * static_cast<f64>(desc_.grid.cell_m);
-  config.edges = t.edges.edges;
-  // A side's kind over its own cells and a wall at a halo's end cells (W378), as make_grid.
-  water_state::EdgeRun listed[4][3];
-  for (u32 side = 0; side < 4; ++side) {
-    const water_state::Edge kind = kind_of(t.edges.edges, side);
-    const u32 low = is_x_side(side) ? c.hs : c.hw;
-    const u32 high = is_x_side(side) ? hn : he;
-    if (kind == water_state::Edge::closed || low + high == 0) continue;
-    u32 runs = 0;
-    if (low != 0) listed[side][runs++] = {water_state::Edge::closed, low};
-    listed[side][runs++] = {kind, is_x_side(side) ? c.ny : c.nx};
-    if (high != 0) listed[side][runs++] = {water_state::Edge::closed, high};
-    config.edge_runs[side] = std::span<const water_state::EdgeRun>(listed[side], runs);
-  }
+  const u32 ends[4] = {c.hw, he, c.hs, hn};
+  Vector<water_state::EdgeRun> listed[4];  // the Solver keeps a copy of its own
+  list_edges(t, ends, listed, config);
   c.grid = std::make_unique<water_state::Solver>(config);
   const u32 n = config.nx * config.ny;
   c.grid_bed.resize(n);
@@ -281,8 +322,8 @@ void TiledArea::make_coarse_grid(u32 tile) {
   }
   for (u32 y = 0; y < c.ny && !c.source.empty(); ++y)
     for (u32 x = 0; x < c.nx; ++x)
-      c.source[(c.hs + y) * config.nx + c.hw + x] = water_state::coarse_mean(
-          four(desc_.source_m_per_s, area_cells(r.x0, r.y0, x, y, nx_)));
+      c.source[(c.hs + y) * config.nx + c.hw + x] =
+          water_state::coarse_mean(four(desc_.source_m_per_s, area_cells(r.x0, r.y0, x, y, nx_)));
   for (u32 side = 0; side < 4; ++side) {
     const u32 along = is_x_side(side) ? c.ny : c.nx;
     if (coarse_neighbour(tile, side)) {
@@ -347,8 +388,7 @@ void TiledArea::gather_faces(u32 tile, u32 side) {
     const u32 f = (other_is_low ? q.x0 + q.nx : q.x0) - o.gx0;
     for (u32 k = 0; k < c.ny; ++k) {
       const u32 y = r.y0 + 2 * k - o.gy0;
-      c.given[side][k] =
-          water_state::join_faces(g.x_face(f, y), g.x_face(f, y + 1), !other_is_low);
+      c.given[side][k] = water_state::join_faces(g.x_face(f, y), g.x_face(f, y + 1), !other_is_low);
     }
     return;
   }
@@ -361,9 +401,9 @@ void TiledArea::gather_faces(u32 tile, u32 side) {
 
 // The coarse tiles' half of a sub-step, after every fine tile has stepped by `dt`. False when a
 // grid refuses its inputs; `again`, with the shorter length in `dt`, when a baked edge's ghost is
-// faster than the cells (the sub-step is then taken again by every tile, as for a fine one). `whole`
-// is the area's flux edges in the area's cells (awake_conveyance, W379), half as many of a coarse
-// grid's.
+// faster than the cells (the sub-step is then taken again by every tile, as for a fine one).
+// `whole` is the area's flux edges in the area's cells (awake_conveyance, W379), half as many of a
+// coarse grid's.
 bool TiledArea::step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f64& dt,
                             bool& again) {
   for (u32 i = 0; i < tile_count() && !again; ++i) {
@@ -376,8 +416,7 @@ bool TiledArea::step_coarse(std::span<const water_state::EdgeWhole, 4> whole, f6
     if (!c.manning.empty()) in.manning = {c.manning.data(), c.manning.size()};
     if (!c.source.empty()) in.source_m_per_s = {c.source.data(), c.source.size()};
     for (u32 e = 0; e < 4; ++e) {
-      in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
-      in.edge_level_m[e] = t.edges.level_datum_m[e];
+      edge_inputs(t, e, in);
       if (t.edges.area_edge[e])
         in.edge_whole[e] = {0.5 * whole[e].conveyance, 0.5 * whole[e].cells};
       if (c.given[e].empty()) continue;

@@ -145,7 +145,7 @@ float3 path_wet_direct(PathTraceParams* params, PathWet w, BrdfSurface surface, 
 }
 
 // The ground's own lobes towards `l`: its BSDF, less the film's share of the specular lobe, which the
-// film's mirror stands in place of (the resolve's `mirrored - ambient * lobe_spec`).
+// film's mirror stands in place of (the resolve's `mirrored - held`).
 float3 path_wet_eval(PathWet w, BrdfSurface surface, float3 l) {
   const float3 whole = brdf_eval(surface, l);
   if (!(w.mirror > 0.0)) return whole;

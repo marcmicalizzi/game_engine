@@ -10,6 +10,42 @@
 #include <cmath>
 
 namespace engine::renderer {
+namespace {
+
+// The layer `root` names, by its place in the palette, or the palette's size for none. The first of
+// two with one name, as the masks' reader finds a name.
+u32 root_layer_index(const scene::TerrainMaterials& m) noexcept {
+  const u32 count = static_cast<u32>(m.layers.size());
+  if (m.root.empty()) return count;
+  for (u32 i = 0; i < count; ++i)
+    if (m.layers[i].name == m.root) return i;
+  return count;
+}
+
+// W438: why `root` cannot be drawn, empty when it can. A snow layer's colour is its grain's, worked
+// out by the shader at the point, and its entry carries no mean of it: baked from the entry it
+// would be its image's or white.
+std::string root_refusal(const scene::TerrainMaterials& m) {
+  if (m.root.empty()) return std::string();
+  const u32 at = root_layer_index(m);
+  std::string why = "root names \"" + m.root + "\", ";
+  if (at < m.layers.size()) {
+    if (m.layers[at].response != scene::TerrainResponse::Snow) return std::string();
+    why += "a Snow layer, whose colour is its grain's and not a mean the root can be baked from";
+  } else {
+    why += "which the palette does not have";
+  }
+  std::string names;
+  for (const auto& l : m.layers) {
+    if (l.name.empty() || l.response == scene::TerrainResponse::Snow) continue;
+    if (!names.empty()) names += ", ";
+    names += "\"" + l.name + "\"";
+  }
+  return why + (names.empty() ? "; no layer of it has a name it could be"
+                              : "; it could be one of " + names);
+}
+
+}  // namespace
 
 bool validate_terrain_materials(const scene::TerrainMaterials& m, std::string* error, bool masked) {
   const auto fail = [&](const std::string& reason) {
@@ -94,7 +130,8 @@ bool validate_terrain_materials(const scene::TerrainMaterials& m, std::string* e
         return fail(l.name + ": snow glints must be in [0,1] and thickness in [0,2]");
     }
   }
-  return true;
+  const std::string root = root_refusal(m);
+  return root.empty() || fail(root);
 }
 
 bool validate_terrain_formation(const scene::TerrainMaterials& m,
@@ -265,6 +302,20 @@ bool append_terrain_materials(const TerrainDesc& terrain, assets::MeshData& mesh
   return true;
 }
 
+bool terrain_root_surface(const TerrainDesc& terrain, const assets::MeshData& mesh,
+                          TerrainSurface& out) {
+  if (!terrain.materials.has_value()) return false;
+  const u32 layers = static_cast<u32>(terrain.materials->layers.size());
+  const u32 at = root_layer_index(*terrain.materials);
+  // The layers' entries follow the root's own in the terrain mesh.
+  if (at >= layers || mesh.materials.size() < layers + 1u) return false;
+  const assets::Material& entry = mesh.materials[1u + at];
+  out = TerrainSurface{};
+  out.albedo = entry.emissive;
+  out.roughness = entry.metallic;  // the transport of the two means (append_terrain_materials)
+  return true;
+}
+
 u64 terrain_materials_hash(const scene::TerrainMaterials& materials) {
   scene::TerrainMaterials identity = materials;
   bool stochastic = false;
@@ -295,6 +346,9 @@ u64 terrain_materials_hash(const scene::TerrainMaterials& materials) {
         if (const JsonValue* far = layer.find("far_color"); far != nullptr && far->is_null())
           layer.as_object().erase(std::string("far_color"));
       }
+  // A named root (W438) is baked into the maps, so it keys the terrain that names one; an empty one
+  // leaves the text, so every scene before the field keeps its key.
+  if (materials.root.empty() && json.is_object()) json.as_object().erase(std::string("root"));
   const std::string text = write_json(json);
   // 2: the terrain record entry after the layers (2026-10-24), so a container built before it,
   // which has none, is never read for a scene that needs one.
@@ -502,7 +556,9 @@ bool terrain_mask_cover(const TerrainDesc& terrain, const scene_gen::GroundProvi
 }
 
 Vec3 terrain_ground_albedo(const TerrainDesc& terrain, const assets::MeshData* source) {
-  const Vec3 root = terrain_surface_mean_albedo(terrain);
+  TerrainSurface named;
+  const bool has_named = source != nullptr && terrain_root_surface(terrain, *source, named);
+  const Vec3 root = terrain_surface_mean_albedo(terrain, has_named ? &named : nullptr);
   if (!terrain.materials.has_value() || source == nullptr) return root;
   const auto& layers = terrain.materials->layers;
   const u32 n = static_cast<u32>(layers.size());

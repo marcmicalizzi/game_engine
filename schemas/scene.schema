@@ -632,18 +632,27 @@ struct Instance @version(6) @additive(6) {
 /// difference a document forces: it has no table of meshes to index, so the mesh is named by its
 /// path. What the editor's viewport draws (docs/subsystems/doc_scene.md): each live record of this
 /// type is one instance, and an edit to `translation` moves it in the next frame.
-struct MeshPlacement @version(1) @kind(record) {
+///
+/// Version 2 (C63): `content_classes`, what the record adds to its mesh's class. A record written
+/// before it holds none, which is unclassified, and reads as it did.
+struct MeshPlacement @version(2) @additive(2) @kind(record) {
   name: string
   /// A glTF, GLB or .clusters file, relative to the document's directory or `<root>://<relative>`,
   /// never absolute: refused when written and left out when read (docs/subsystems/protocol.md,
   /// "Paths a document's records hold").
-  mesh: string
+  mesh: string @path
   translation: worldpos @unit(m)
   rotation: quat
   /// Degrees about +y, applied after `rotation`.
   yaw_deg: f32 = 0
   /// Absent: 1, 1, 1.
   scale: vec3?
+  /// What this placement adds to its mesh's class, by category and level name (the provenance
+  /// sidecar's schema form): it raises the class of the mesh it places and never lowers it, and
+  /// `doc.place_asset` and `editor.import_mesh` write the asset's own declared class here. Absent
+  /// is unclassified. A transaction that lowers a placement's composed value is a person's
+  /// (docs/content-classes.md, "Where a class is declared, and by whom").
+  content_classes: engine.content.ContentClasses? @since(2)
 }
 
 /// A rock ridge: a raised band along a segment, full height on the segment and falling to nothing
@@ -1076,11 +1085,11 @@ struct TerrainSnow @version(1) {
 /// linear, read from R. Paths are relative to the scene. Layers composite in array order.
 struct TerrainMaterialLayer @version(6) {
   name: string
-  base_color: string
-  normal: string
-  roughness: string
+  base_color: string @path
+  normal: string @path
+  roughness: string @path
   /// Optional coverage in the terrain's map frame, clamped outside it. Empty means full coverage.
-  mask: string
+  mask: string @path
   /// Linear colour factor; absent is white.
   tint: vec3?
   roughness_factor: f32 = 0.9
@@ -1093,7 +1102,7 @@ struct TerrainMaterialLayer @version(6) {
   /// Optional height detail, linear, read from R (0 low, 1 high): with `Terrain.masks`, layers blend
   /// by height where their weights overlap (renderer.md, "Ground materials by place"). Empty: the
   /// layer stands at mid height.
-  height: string @since(2)
+  height: string @since(2) @path
   /// How much water the substrate's pores take, [0, 1] (Lagarde 2013): wet ground darkens by up to
   /// 0.8 of this and loses up to 0.4 of it in roughness. Sand and soil near 1, rock near 0.
   porosity: f32 = 0.5 @since(2)
@@ -1120,7 +1129,7 @@ struct TerrainMaterialLayer @version(6) {
   far_color: vec3? @since(6)
 }
 
-struct TerrainMaterials @version(1) {
+struct TerrainMaterials @version(2) @additive(2) {
   /// The layers. With `Terrain.masks` they are a **palette** of any number (up to 254) of which
   /// each mask tile names at most `layer_budget`.
   layers: TerrainMaterialLayer[]
@@ -1131,6 +1140,11 @@ struct TerrainMaterials @version(1) {
   /// Triplanar detail fades to the map's mip-chain average over these eye distances, metres.
   detail_near_m: f32 = 32
   detail_far_m: f32 = 128
+  /// The layer, by its name, that the terrain's root is drawn as (W438; renderer.md, "The root by a
+  /// layer's name"): the ground under a cover short of one and past the masks' tiles takes that
+  /// layer's far colour (`far_color`, or its image's mean) and mean roughness in place of the
+  /// engine's sand. A name the palette lacks, or a `Snow` layer's, is refused. Empty: the sand.
+  root: string @since(2)
 }
 
 /// A region's outline as cells (W224; water_live.md, "A mask region over a live domain"): a grid of
@@ -1819,7 +1833,8 @@ struct Fire @version(1) {
 /// placing the prop. Version 2 (R239) gave it a direction and a cone: a street light throws its
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
-struct Lamp @version(3) @additive(2, 3) {
+/// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
+struct Lamp @version(4) @additive(2, 3, 4) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1828,7 +1843,7 @@ struct Lamp @version(3) @additive(2, 3) {
   ground: bool = false
   /// The light's colour, linear Rec. 709, each channel [0, 1000]: only its chromaticity is read,
   /// since it is taken to a luminance of 1 and `intensity` says how bright. Absent (all zero):
-  /// white.
+  /// white. Or a temperature instead (`color_k`), one of the two.
   color: vec3
   /// The light's luminous intensity, as a fire's is: candela with a sky (whose light is in lux),
   /// the stand-in's units without one (its sun is 1). A globe lantern is a few tens of candela.
@@ -1868,6 +1883,18 @@ struct Lamp @version(3) @additive(2, 3) {
   /// The fixture's luminous flux, lumens: the web scaled so that it gives this much light in all.
   /// 0 (the default): the file's own candela. Read only with a `profile`.
   flux_lm: f32 = 0 @since(3)
+  /// **Its colour as a temperature** (R464; renderer.md, "A lamp by its temperature"): kelvin,
+  /// [1667, 25000], in place of `color`: the blackbody's chromaticity by a fire's own arithmetic
+  /// (`Fire.color_k`), linear Rec. 709 at a luminance of 1, so `intensity`, or a web's candela, says
+  /// how bright as it does for a colour. 0 (the default): no temperature, and the lamp is `color`.
+  /// A lamp naming both is refused.
+  color_k: f32 = 0 @since(4)
+  /// Whether the lamp's light is shadowed (R464; renderer.md, "A lamp that casts no shadow"). False:
+  /// no shadow ray is ever asked toward it, in the picture, at a traced hit or in the reference, and
+  /// no shadow map is drawn for it, so its light passes through walls to the end of its reach: a
+  /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
+  /// not read.
+  shadow: bool = true @since(4)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene
@@ -2088,8 +2115,9 @@ struct WaterBody @version(6) {
 /// Version 7 adds `derived_from`: what wrote a block that is not its author's own. Version 8 adds
 /// `bed_sigma_m` and `bed_grain_m`: the bed's clasts, which the draw stands waves over (W172);
 /// additive, both 0 when absent, so a version 7 block reads as itself with no clasts and an older
-/// block still walks to the sentence that refuses it.
-struct WaterChannel @version(8) @additive(8) {
+/// block still walks to the sentence that refuses it. Version 9 adds `bed_width_m`, the bed an
+/// author names (W437); additive, 0 when absent: the line names none and solves as it did.
+struct WaterChannel @version(9) @additive(8, 9) {
   name: string
   /// The centreline, downstream, world positions; each point's y is the **water surface's**
   /// height there: the solved level. There is no second level.
@@ -2184,6 +2212,13 @@ struct WaterChannel @version(8) @additive(8) {
   /// (the two are not tied by one ratio across beds) or from `manning_n`.
   bed_sigma_m: f32 = 0 @since(8) @unit(m)
   bed_grain_m: f32 = 0 @since(8) @unit(m)
+  /// **The width of the bed the author names**, metres across the line, bank to bank (W437;
+  /// docs/subsystems/channels.md, "A bed its author names"): read by `engine-content flow solve`
+  /// alone, for a line its author wrote. Inside half of it each side of the line a rise of the
+  /// ground is the bed's own shape and never a bank. 0, the default: no bed is named, and the
+  /// first crest beside the line's hollow is its bank. Never `width_m`, which the solve writes. On a
+  /// block that declares its writer (`derived_from`) nothing reads it: that block is no author's.
+  bed_width_m: f32 = 0 @since(9) @unit(m)
 }
 
 /// One bed of a formation's sequence (`Formation`; renderer.md, "Formation bands"; the grounding,
@@ -2606,7 +2641,7 @@ struct Scene @version(16) @additive(14, 15) {
   /// `Unsupported`; the picture never reads it.
   sound: Sound? @since(12)
   /// Steady lamps standing in the world (`Lamp`; roadmap R86): each a point light in the frame's
-  /// lights, at most 64 with the placed props' (a file naming more is refused with the count).
+  /// lights, at most 256 with the placed props' (a file naming more is refused with the count).
   /// Empty: none, and the scene reads and draws exactly as it did.
   lamps: Lamp[] @since(13)
   /// Where on the Earth the scene is (`Georeference`, W186): carried for tools and never read by
@@ -3064,7 +3099,14 @@ struct FrameWalk @version(4) @additive(4) {
 /// **Version 3 (S112): `sound_ms`**, the session's sound on the frame's thread — the world's
 /// voices described from the tick's wind, the canopy table's refresh, the stage's tick — inside
 /// `ticks_ms` beside `game_ms`, apart from it, and not added to the sum again.
-struct FrameWorld @version(3) {
+///
+/// **Version 4 (W449): the tiles the mesh room refused**, as the last commit left them
+/// (docs/subsystems/world.md, "A tile the room refuses draws what it can"): how many tiles, how
+/// many placements those tiles draw all the same, and how many are left out because the room
+/// refused their tile. A tile that only waits, that gave its meshes up, that is being built again
+/// or that the pair budget withheld (`withheld`) is in none of the three unless the room refused it
+/// too, and what the budget withheld of one it did refuse is not in the last two.
+struct FrameWorld @version(4) @additive(4) {
   total_ms: f64 = 0
   update_ms: f64 = 0
   ground_ms: f64 = 0
@@ -3101,6 +3143,9 @@ struct FrameWorld @version(3) {
   meshes_ms: f64 = 0 @since(2)
   cells_ms: f64 = 0 @since(2)
   sound_ms: f64 = 0 @since(3)
+  refused_tiles: u32 = 0 @since(4)
+  refused_drawn: u32 = 0 @since(4)
+  refused_left_out: u32 = 0 @since(4)
 }
 
 /// **A frame's zones, a name once a file and integer nanoseconds a zone** (R289;
@@ -3237,7 +3282,8 @@ struct FrameGpu @version(7) @additive(2, 3, 4, 6, 7) {
 /// later) and belong to the record that carries them, not to the frame being drawn then.
 /// `cache_frame` is the cache's own frame count after the frame's last step (its samples' stamp;
 /// a pre-roll adds its steps), which the log line names as `counted`. Rays traced; stride pixels
-/// sampled and those whose own cell was young; inserts a full bucket turned away (`dropped`); cells
+/// sampled and those whose own cell was young; inserts a full bucket turned away, and hits past the
+/// split bounce's list, of which there should be none (`dropped`); cells
 /// held after the fold and those of them young; cells the fold freed for a full bucket (`evicted`)
 /// and for their age (`expired`); the eye's shell (directions, hits, near hits, hits on whole cells
 /// that took no bounce); face cells whose fold gave up a long history (`let_go`), those folded at
@@ -3274,6 +3320,50 @@ struct FrameWind @version(1) {
   trees_m_s: f64 = 0 @unit("m/s")
   sea_height_m: f64 = 0 @unit(m)
   sea_period_s: f64 = 0 @unit(s)
+}
+
+/// The device's memory at one frame (R550; docs/subsystems/renderer.md, "What the card's memory
+/// does at a step"), taken where the ray tracing chain stepped and, when asked, once in a while
+/// between. Not a field of `FrameRecord`: a benchmark writes it as the key `rt_memory` in the line
+/// of a frame that has one, and the other frames' lines have no such key, so a run with
+/// `renderer.rt.memory_sample` off writes the lines it always did.
+struct FrameRtMemory @version(1) {
+  /// The chain's steps taken before the frame recorded (its layouts counted); 0 for a sparse sample.
+  steps: u32 = 0
+  /// Clusters the chain may build, before the first of the steps and after the last; and the
+  /// cluster cache's references, 0 without it.
+  capacity_from: u32 = 0
+  capacity_to: u32 = 0
+  references_from: u32 = 0
+  references_to: u32 = 0
+  /// The last of the steps is the smallest the chain takes, made because the one asked for could not
+  /// be: a shrink the demand did not ask for.
+  fell_back: bool = false
+  /// The sizes of the buffers the steps made and let go, summed; and of what was let go, what had
+  /// been destroyed when `used_bytes` was read. A swapped step lets its old buffers go to be freed
+  /// once the frames in flight have completed: `freed_bytes` is 0 and `used_bytes` holds old and new
+  /// together. A step that waited (no room beside the old) destroyed them before it made the new:
+  /// `freed_bytes` is all of `let_go_bytes`, and `used_bytes` no longer holds them.
+  made_bytes: u64 = 0
+  let_go_bytes: u64 = 0
+  freed_bytes: u64 = 0
+  /// `used_bytes` as it was read before the first of the steps was made (a worker's: when it was
+  /// asked for); 0 where nothing read it there: a sparse sample, a relayout, the first capacity made
+  /// before any frame.
+  used_before_bytes: u64 = 0
+  /// What the driver answered after the last step: false when it answered no budget.
+  valid: bool = false
+  /// Every device-local heap, and the largest of them alone.
+  budget_bytes: u64 = 0
+  used_bytes: u64 = 0
+  heap_budget_bytes: u64 = 0
+  heap_used_bytes: u64 = 0
+  heap_free_bytes: u64 = 0
+  /// Every other heap: the system's memory, as this process may use it and does.
+  host_budget_bytes: u64 = 0
+  host_used_bytes: u64 = 0
+  /// The frame thread's time inside the driver's answer.
+  query_ms: f64 = 0
 }
 
 /// One frame of a flythrough benchmark, or of an interactive session measured with
@@ -3864,6 +3954,46 @@ struct FlythroughTextures @version(4) {
   residency_worst_demote_ms: f64 = 0 @since(4)
 }
 
+/// What a scene's geometry holds, streamed in pages or uploaded whole (W202;
+/// docs/subsystems/renderer.md, "What a streamed scene holds, counted"), read off the buffers once,
+/// after the run. The **payload** is the five streams a page is made of: quantized positions,
+/// attributes, packed triangles and, for the ray tracing chain, float positions and 8-bit indices.
+struct FlythroughGeometry @version(1) {
+  /// Whether the payload is a page pool (`--stream`, and the settings did not refuse it).
+  streamed: bool = false
+  meshes: u32 = 0
+  /// The page table's pages, those pinned whatever the budget (one a mesh at least), and the pool's
+  /// slots with one slot's payload bytes, sized for the largest page. Zero for a scene not streamed.
+  pages: u32 = 0
+  pinned_pages: u32 = 0
+  slots: u32 = 0
+  slot_bytes: u64 = 0
+  /// Device bytes resident whatever streaming does: the cluster, LOD and mesh records.
+  table_bytes: u64 = 0
+  /// Device bytes of the payload's buffers: the whole streams, or the pool, full or not. A pool
+  /// whose load kept sward records (G313) has them behind its attributes, four bytes a slot's
+  /// vertex: they are in this and in `slot_bytes`, and in neither of the two figures below.
+  payload_bytes: u64 = 0
+  /// Of them, what the pages that held a slot at the run's end take, and what the same streams of
+  /// every cluster take uploaded whole. The first is the second for a scene not streamed.
+  payload_used_bytes: u64 = 0
+  payload_whole_bytes: u64 = 0
+  /// The arenas a world's tiles arrive into (the mesh room and the terrain's rings): not the load's
+  /// geometry, and within `table_bytes` and `payload_bytes` but for their material entries and,
+  /// where the mesh room compacts, the scratch its moves copy through.
+  arena_bytes: u64 = 0
+  /// The streaming's own device buffers: the page table, the per-cluster page and child ranges, the
+  /// residency words and the request buffers; and its host-visible staging ring and feedback.
+  page_table_bytes: u64 = 0
+  staging_bytes: u64 = 0
+  /// Host bytes: the cluster and LOD records, which stay; the streams pages are copied from, which
+  /// stay unless every page is read from its container (the vertex ids beside them are not one, and
+  /// are not counted); and the page source's load buffers.
+  host_table_bytes: u64 = 0
+  host_payload_bytes: u64 = 0
+  host_source_bytes: u64 = 0
+}
+
 /// How a windowed run presented (`engine-view --interactive --benchmark`, and a replay flown in
 /// the window with `--windowed`): the swapchain it got, the frames it kept in flight, the pacer,
 /// and where the frames' waits went. What a frame-time distribution has to be read against,
@@ -4149,6 +4279,28 @@ struct FlythroughTimer @version(1) {
   most_lost: u32 = 0
 }
 
+/// **What the mesh room refused over a run** (W449; docs/subsystems/world.md, "A tile the room
+/// refuses draws what it can"), from every record's `world`: `records` carried one, `tile_frames`
+/// of them had a tile refused and `left_out_frames` a placement left out because the room refused
+/// its tile. The worst of each count is given with the first frame that had it (frame 0 where the
+/// worst is 0). `last_left_out_frame` is the frame of the last record with a placement left out for
+/// that, -1 for none: after it the room refused nothing that was missed. **Neither says that
+/// nothing was missing**: a tile that only waits, that gave its meshes up, that is being built
+/// again or that the pair budget withheld is in neither count. A record is a frame of a repeat, so
+/// a run of two repeats counts each frame twice, and the last is the last flown.
+struct FlythroughRefused @version(1) {
+  records: u32 = 0
+  tile_frames: u32 = 0
+  left_out_frames: u32 = 0
+  worst_tiles: u32 = 0
+  worst_tiles_frame: u32 = 0
+  worst_drawn: u32 = 0
+  worst_drawn_frame: u32 = 0
+  worst_left_out: u32 = 0
+  worst_left_out_frame: u32 = 0
+  last_left_out_frame: i32 = -1
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -4196,7 +4348,16 @@ struct FlythroughTimer @version(1) {
 ///
 /// Version 29 (T448): `timer`, the GPU timer's room and the most a frame opened and lost
 /// (`FlythroughTimer`).
-struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
+///
+/// Version 30 (W430): `reach`, the clusters the census's frames drew, kept only as casters and hit
+/// with a ray, by mesh and by page.
+///
+/// Version 31 (W202): `geometry`, what the scene's geometry held, streamed or whole
+/// (`FlythroughGeometry`).
+///
+/// Version 32 (W449): `refused`, the tiles the mesh room refused and what was left out because it
+/// did (`FlythroughRefused`).
+struct FlythroughSummary @version(32) @additive(24, 25, 26, 27, 28, 29, 30, 31, 32) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -4362,4 +4523,15 @@ struct FlythroughSummary @version(29) @additive(24, 25, 26, 27, 28, 29) {
   /// Version 29 (T448): the GPU timer's room and the most a frame opened and lost (see
   /// `FlythroughTimer`). Null in a run that ended with no renderer.
   timer: FlythroughTimer? = null @since(29)
+  /// Version 30 (W430): with `renderer.rt.census_reach` and `--census`, what the census's frames
+  /// reached: the clusters, pages and meshes drawn, kept only as casters and hit with a ray, with
+  /// their bytes, over the walk, at the most in a frame, by mesh and by frame
+  /// (`renderer::reach_summary`). Null with the tunable off.
+  reach: json @since(30)
+  /// Version 31 (W202): what the scene's geometry held on the device and on the host at the run's
+  /// end, by kind (see `FlythroughGeometry`). Null in a summary written before the count.
+  geometry: FlythroughGeometry? = null @since(31)
+  /// Version 32 (W449): the tiles the mesh room refused over the run (see `FlythroughRefused`).
+  /// Null when no record carries a `world`.
+  refused: FlythroughRefused? = null @since(32)
 }

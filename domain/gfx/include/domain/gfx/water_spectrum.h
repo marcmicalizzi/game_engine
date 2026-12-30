@@ -186,9 +186,10 @@ inline f64 water_ripple_share(f64 u10) noexcept {
       1.0);
   return x * x * (3.0 - 2.0 * x);
 }
-// **The capillary-gravity relation.** ω² = g k + (σ/ρ) k³ on deep water (the relation is
-// textbook; Wikipedia's "Capillary wave", CC BY-SA 4.0, gives it and the slowest wave, 1.7 cm at
-// 0.23 m/s). σ/ρ is clean water's at 20 °C: σ = 72.74 mN/m by IAPWS R1-76(2014)'s equation,
+// **The capillary-gravity relation.** ω² = g k + (σ/ρ) k³ on deep water, as Chevy and Raphaël
+// (2003, arXiv cond-mat/0210082, read) state it. The slowest wave's 0.23 m/s was measured by
+// Browaeys and others (2001, arXiv physics/9909025, read); its length, 1.7 cm, is derived from the
+// relation. σ/ρ is clean water's at 20 °C: σ = 72.74 mN/m by IAPWS R1-76(2014)'s equation,
 // 235.8 τ^1.256 (1 − 0.625 τ) mN/m with τ = 1 − T / 647.096 K, over ρ = 998.2 kg/m³:
 // 7.29 × 10⁻⁵ m³/s² (7.42 at 10 °C, 7.22 at 25 °C; a surface film lowers it).
 inline constexpr f64 k_water_tension = 7.29e-5;
@@ -220,6 +221,7 @@ inline f64 water_capillary_group_ratio(f64 k) noexcept {
 // wave's own salt (its phase's bits), to two values in [-1, 1].
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 inline u32 water_envelope_hash(u32 along, u32 across, u32 salt) noexcept {
   u32 h = along * 0x8DA6B343u ^ across * 0xD8163841u ^ salt * 0xCB1AB31Fu;
   h ^= h >> 16;
@@ -425,6 +427,7 @@ inline void water_band_steepness(const f64 (&ka)[k_water_waves],
 // spreading's inverse never meets atanh(±1).
 // The mix is lowbias32's (Chris Wellons, hash-prospector, The Unlicense): the credit is at
 // `hex_hash` in domain/gfx/shaders/hex_lattice.slang.
+// engine-credit: hash-prospector
 inline f64 water_wave_uniform(u32 seed, u32 wave, u32 salt) noexcept {
   u32 h = seed * 0x9E3779B9u + (wave + 1u) * 0x85EBCA6Bu + (salt + 1u) * 0xC2B2AE35u;
   h ^= h >> 16;

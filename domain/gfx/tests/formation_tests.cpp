@@ -4,6 +4,8 @@
 // strike (continuous, in range, the filter exact with the tops moved), the fault, what the solvers
 // read, the drawn table's bytes pinned, and the shader held to the twin over a lattice of points
 // from the origin to 10,000 km out.
+#include "raster_path.h"
+
 #include <core/math/math.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
@@ -895,10 +897,7 @@ TEST_CASE("formation: the slice index finds the bed a search of the whole table 
 TEST_CASE("formation: the shader's coordinate, bed and filter are its f64 twin's") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module = gfx::create_shader_module(device, shaders::k_formation_probe_spirv,
                                                 shaders::k_formation_probe_spirv_size, &error);
   REQUIRE_MESSAGE(module.valid(), error);

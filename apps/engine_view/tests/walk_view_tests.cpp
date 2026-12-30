@@ -192,6 +192,7 @@ TEST_CASE("engine-view: a walk up an erg dune and back replays to its own trajec
   CHECK(end.y < top.y - 4.0f);
   CHECK(std::fabs(end.y - start.y) < 1.5f);
   CHECK(number(walk, "distance_m") > 25.0);
+  CHECK(number(walk, "max_ground_error_m") >= 0.0);  // -1: no key, or no ground to measure from
   CHECK(number(walk, "max_ground_error_m") < 0.5);
   if (collision == "physics") {
     const JsonValue* bodies = walk->find("bodies");
@@ -211,6 +212,7 @@ TEST_CASE("engine-view: a walk up an erg dune and back replays to its own trajec
   const JsonValue* replay_trajectory = replay_interactive->find("trajectory");
   REQUIRE(replay_trajectory != nullptr);
   CHECK(write_json(*replay_trajectory) == write_json(*trajectory));
+  REQUIRE_FALSE(text(walk, "hash").empty());
   CHECK(text(replay_interactive->find("walk"), "hash") == text(walk, "hash"));
 }
 
@@ -481,6 +483,7 @@ TEST_CASE("engine-view: a walk on the world's tiles stands on the ground they dr
           << number(grid_walk, "max_ground_error_m") << ")");
   CHECK(top.y > start.y + 4.0f);  // up the face, on the tiles
   // Still sand: the same walk, tick for tick and to the walker's own state.
+  REQUIRE_FALSE(text(grid_walk, "hash").empty());
   CHECK(text(tile_walk, "hash") == text(grid_walk, "hash"));
   CHECK(write_json(*trajectory) ==
         write_json(*grid_summary.find("interactive")->find("trajectory")));

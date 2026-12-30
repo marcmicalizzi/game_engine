@@ -293,7 +293,8 @@ and the reason the cache key names nothing about the machine. What holds it:
   table was typed right, not a dependency on the library. The lint's `libm` rule (roadmap T248,
   [geometry](geometry.md#the-same-bytes-from-every-toolchain)) refuses a C library transcendental
   in this module's engine code; the one reviewed use is the build report's PSNR, which no byte of
-  a texture reads.
+  a texture reads. `domain/atlas`'s rebake reads these tables too (roadmap G7), so a change to one
+  steps `k_repack_version` as well ([atlas](atlas.md#determinism)).
 - **The filter is a polynomial**, evaluated with IEEE arithmetic in one order; with contraction off
   tree-wide every compiler computes the same floats. Normalizing a normal is a division by a
   `sqrt`, which IEEE requires to be correctly rounded.
@@ -547,7 +548,7 @@ scene's density does not cap it, when the load is told that something else may p
 
 A placement entry a whole read expands is not among them: its instances are the scene's, scales
 and all, before the cap runs. **A scene with no instances of its own caps nothing**: the load's
-default identity instance of every mesh (and a grid's copies) is the load's invention, not a
+default identity instance of its one mesh (and a grid's copies) is the load's invention, not a
 placement anyone stated. **A mesh's own `Mesh.texel_density` is the author's word for that mesh**
 and caps it even when it is open, read at its largest load-time instance's scale and, for an open
 mesh, never under 1: the density is stated for the mesh at its fitted size, and an author who
@@ -559,7 +560,24 @@ scale against the uncapped scene, byte for byte ("a mesh the tail places at twic
 container less the images it carries), `texture_bytes` (every sampled image's whole built chain in
 the format its slots ask for, what a load uploads), and per image its size, format, `built_bytes`,
 `surface_m2`, `uv_area`, `uv_per_m`, `uv_per_m_mean`, and `texels_per_m` (and its mean) at level 0
-and scale 1. With the table above that is a budget read before any scene is loaded.
+and scale 1. A material pack's image that is not in the repository's pack, the one `info` looks in,
+has none of its sizes but `unresolved` and its name, and `unresolved_pack_images` counts them:
+`texture_bytes` is short of theirs (G360). With the table above that is a budget read before any
+scene is loaded. Two fields say what the texture bound would do (W445; "Stage 1: the bound, built"
+below): per image
+**`uv_per_m_least`**, the smallest density of any triangle of any level with no share of the surface
+let off (`texture::least_cluster_density`), and over them **`images_at_zero_density`**, how many are
+0 and so whole at every distance (an image no triangle samples is 0 too, and its `triangles` say so).
+`--no-image-files` opens no image file the container names: the images it does not carry then have no
+size, bytes or `texels_per_m`, as an unreadable one has none, and `texture_bytes` leaves them out.
+Counted so on 2026-12-26 over the 4,236 built meshes one forest world's load names: of 19,329 image
+rows (an image once per mesh that samples it) **16,178, 84%, are at 0**, in 3,803 of the 3,923 meshes
+that sample any; 2,021 of the 16,178 are sampled by no triangle of level 0. **What the count does not
+say.** 11,222 of the 16,178 have `uv_per_m` 0 as well: those 2,021, and 9,201 where more than 1% of
+level 0's surface has no density, so one triangle can be the cause in at most the other 4,956. The
+figures are rows and not bytes, of one world. They count UVs on a line and UVs on a point alike, and
+they include what the bound holds whole anyway: alpha-tested base colours, and meshes an instance
+deforms.
 
 **Triangles are not capped yet.** The cluster DAG already draws only what the pixel needs; what is
 paid whole is the finest level in memory. Measured on a 27,918-triangle, 20 cm sphere (the densest
@@ -912,16 +930,18 @@ ceiling and decides nothing ADR-0063 leaves open.
    every triangle of every level** of its cluster DAG (`texture::least_cluster_density`: a
    simplified level's triangles are drawn too and may stretch further than any source triangle) and
    the sphere round its vertices. One triangle at any level whose UVs have no extent along a
-   direction makes its texture whole at every distance: memory, never a wrong pixel. The upload
+   direction makes its texture whole at every distance: memory, never a wrong pixel (under
+   `renderer.textures.hit_floor` only one whose UVs are a single point does: item 6). The upload
    (`texture_bound_plan`, gpu_scene_texture_bound.cpp)
    holds a key by level only if **every** use of it can be: not an alpha-tested material's base
    colour (the rays' mask tests and the micromap bake read level 0 at any distance), not a mesh an
    instance deforms (the density is the rest pose's), not the terrain's (its layers sample by their
-   own rule) nor a water body's. Such a texture is uploaded **from its floor** — its levels of 128
-   texels a side and smaller, 1/64 of a 1K chain's blocks — into a pair of a reserved run of
-   bindless slots (one pair a texture and 64 spare, never more than a quarter of the set's free
-   slots: past that, keys are uploaded whole). A tile's mesh that names such a key shares the pair
-   (item 5).
+   own rule) nor a water body's. A projected material's textures are held and wanted whole at any
+   distance (W446): they are not sampled by the UVs the density was measured on. A key it holds is
+   uploaded **from its floor** — its levels of 128 texels a side and smaller, 1/64 of a 1K
+   chain's blocks — into a pair of a reserved run of bindless slots (one pair a texture and 64
+   spare, never more than a quarter of the set's free slots: past that, keys are uploaded whole).
+   A tile's mesh that names such a key shares the pair (item 5).
 2. **Each recorded frame** (`GpuScene::texture_bound_frame`, called by `record_frame` before
    `terrain_prepare`): when the eye has moved half the last lead, the view changed, or 60 frames
    passed, the bound is worked out — per mesh the least `log2(r cos^2 phi_max / (f s))` over its
@@ -968,7 +988,8 @@ ceiling and decides nothing ADR-0063 leaves open.
      textures a material record, so a slot's have the place its records have in the arena), and
      `retire_mesh` forgets them. **A texture nothing bounds is wanted whole** at any distance: a
      mesh that came unmeasured, an alpha-tested material's base colour, a projected material's
-     textures (not sampled by the UVs the density was measured on), an instance that deforms.
+     textures (item 1; one function answers for both, `texture_source_density`), an instance that
+     deforms.
    - **Its instances are evaluated with the rest** (item 2 walks the whole table, the tail
      included), so what a tile needs follows the observer as anything else does.
    - **An instance that arrives between two evaluations** is measured against the last one, eye and
@@ -1003,6 +1024,88 @@ ceiling and decides nothing ADR-0063 leaves open.
    off); on a device, `mesh_texture_tests.cpp`, "with the bound on a tile mesh shares the load's held
    texture, exactly" and "with the bound on a tile's admission allocates nothing"; and world's
    `tile_meshes_tests.cpp`, "a tile waits for its textures' levels, and a whole commit does not".
+6. **A triangle whose UVs lie on a line** (W445; `renderer.textures.hit_floor`, **off by default**;
+   on a card on 2026-12-27 the quad's, the mirror's and the rocks' cases below held, and the
+   water's stopped at a premise of its own, mended and not run since; its cost in a frame not
+   measured). Its lesser singular value is 0, so by item 1 it holds its texture whole. No pixel
+   needs that: a material's sampler takes at most 16 taps along the longer axis, so it reads no
+   finer than that axis over 16. That rests on the level of detail as "The measurement" above
+   gives it; the API specification's own section has still to be read against it.
+   - **The density under the switch** is the larger of the lesser singular value and `D / 16`, `D`
+     the root mean square of the two (`texture::LeastDensity::anisotropic`). A pixel's longer
+     derivative is at least `D` times its footprint, at any turn of the triangle. UVs on a line then
+     have a density, and **UVs on a single point keep 0**: such a pixel's derivatives are nothing
+     and it reads level 0.
+   - **What a ray meets does not sample so.** `shade_hit` and the water's refraction take one width
+     from the triangle's UV area, 0 for UVs on a line: level 0 at any distance, which the density
+     above would have released. So the same switch floors that width at `D / 16`
+     (`hit_density_floor`, hit_shade.slang; `gfx::k_spec_hit_density_floor`), and the density is
+     used only with it. It changes what a reflection or a view through water shows of stretched
+     triangles alone: they read coarser, where they shimmered. The bounce's hit reads the resident
+     top, as before.
+   - **It is measured on the 16-bit grid**, since a sliver's edges on the grid can differ from the
+     float ones by more than the margin covers. **A triangle the grid closes** is still met by a
+     ray, and in the shader's 32 bits its area is a rounding, over 0 or not as it falls. So both
+     sides hold `D² · 2` to no less than any edge's own stretch, its UV length over its length,
+     squared: true of every triangle with an area, where it changes nothing, and all a closed one
+     has. The density counts it at that, and the floor, the same expression term for term on the
+     mesh's own corners, is never under it. With its three corners on one place it has no edge: its
+     hit reads a whole repeat, a level always held, and it is left out, unless its UVs are a point.
+     Counting closed triangles lowers the density of 188 of that world's textures, 64 of them by
+     more than the margin: that is the rule becoming right, since a hit there could read finer than
+     the level kept. The textures given a density are the same ones.
+   - **Off, nothing of it is there**: the density is the function it was, no pipeline is given the
+     constant, and the driver drops the test. The SPIR-V it is dropped from is larger, set or not,
+     in the modules that shade a hit and no others: 63,500 bytes (0.7%) in the heaviest,
+     `visibility_resolve_rt_water_terrain_stochastic`, 8,060 in `visibility_resolve_rt`, at the
+     most 1.1% (2026-12-27, `msvc-debug`: the SPIR-V as the shader compiler writes it, before any
+     driver compiles it). **Set it before the load**: the density is measured then and the
+     pipelines are made with it, so a change between the two draws hits finer than the levels held.
+   - **What it does not cover.** A texture transform of two unequal scales: a hit's width is one
+     length before the transform, so it can read finer than the density, with the switch or without
+     it: by two levels at the most, before the margin's 1.53, where one scale is 16 times the other
+     and makes the UVs even (by arithmetic). An image no triangle samples stays at 0
+     (W451). **A pixel of a closed triangle under traced primaries** (`--raster rt`): no
+     rasterizer draws one, but a pixel's ray meets the float triangle, and the resolve, which takes
+     the pixel's derivatives on the grid's plane, finds none and reads level 0. Where the bound
+     has let that level go the pixel reads the finest one held instead. Such a triangle is a sliver
+     about a step of the grid wide or less, so this is a rare speck, and not measured. Without the
+     switch it can be met only on a texture whose other triangles give it a density; with it, on
+     the textures the switch frees too. **A triangle with an area on the grid and none in the
+     shader's 32 bits**: the density takes its area exactly, however thin it is, and the shader's
+     can be 0, so the floor falls to its edges' stretch, far under the density it was counted at,
+     and its hit asks finer than is kept. Worked: in a mesh 16 m across and centred on its origin,
+     corners at steps (1000, 1013), (9192, 5110) and (5095, 3061) of the grid span one step
+     squared, a ten-thousandth of a step high on an edge of 2.2 m. With its u at 0, 0 and 1/1024
+     the load counts it at 1,619 repeats a metre, so it does not hold the texture; the shader's
+     area is exactly 0 (without a fused multiply-add) and its floor 3.9e-5. Beside neighbours at
+     0.354 the hit asks 13 levels finer, against a margin of 1.53. It takes an edge of hundreds of
+     steps and a height under about a hundredth of one, more where the mesh lies far from its own
+     origin, since the corners are rounded there. **How many built triangles are so is not
+     counted**, and is owed before the switch is on by default; the mend would be the load's
+     alone, to count such a triangle at its edges' stretch.
+   - **What it is worth**, from the count above ("What an asset costs"): of the 16,178 rows at 0,
+     11,085 have UVs on a line and none on a point, 3,072 have a point, and 2,021 are sampled by no
+     triangle. 619 are held whole for another reason. Of the 15,559 left the switch gives a density
+     to 11,062 (71%), but to 953 of their 2,822 textures: a texture one mesh holds whole stays
+     whole. Those 953 are 385 of the 1,126 MiB held whole for this (sizes known for 5,140 of the
+     5,208 textures), given back in full only out of range of every level above the floor: at 4K
+     and scale 1, at most 102 MiB with everything inside a kilometre. Those figures are of the float
+     vertices; on the grid, as the switch measures, they are 11,071 rows, 958 textures and 386 MiB.
+     By arithmetic from the count and the meshes' files, not from a flight; a texture that
+     wind-posed meshes share is whole while one of them is posed.
+   - **Held by** `texel_density_tests.cpp` (the rule by hand, and the grid) and, with no device,
+     `texture_arrival_tests.cpp`: "no pixel and no hit asks for a finer level than the density
+     keeps", over random triangles, a third of them closed by the grid, whose hit is the shader's
+     formula written again in f64; the shader's own share, read out of its source and put where an
+     eighth of the floor would ask finer than the level kept; that both widths taken from a hit are
+     floored, read there too, as is that the floor takes in each edge's stretch (its text, not its
+     arithmetic); the sampler's taps; the simplified rocks. The shader's branch for three corners
+     on one place is in no case. On a device
+     `texture_tests.cpp`, a stretched quad seen directly and in a mirror, which holds that the
+     shader has the floor and not its size (the hit asks for level 5 where level 1 is kept);
+     `mesh_texture_tests.cpp`, the simplified rocks from 40 km; and water's
+     `refract_scene_tests.cpp`, a stretched plate seen through the surface.
 
 **The readers that name level 0**, as above: the alpha-tested base colours are not held by level
 at all; the bounce's hit colour (`gi_update.slang`'s `sample_material`) reads the resident top of
@@ -1329,8 +1432,8 @@ still never the direct term. `--view occlusion` (`gfx::ResolveMode::Occlusion`) 
 unencoded — a captured byte is the occlusion times 255, 1 where the material has none — beside
 `--view albedo`, which is how a test or a person checks what the map says without the lights in the
 way. An ORM image (occlusion in red beside roughness and metallic) is one texture serving both
-slots, as it already was. Under `renderer.ambient.highlight` (off; R458) the value multiplies the
-diffuse share alone, and the highlight takes the share of its own lobe that the same opening leaves it
+slots, as it already was. With `renderer.ambient.highlight` not `off` (R458, R539) the value multiplies the
+diffuse share alone, and the highlight takes the share of its lobe the opening leaves it
 ([renderer](renderer.md#the-indirect-highlights-own-occlusion)).
 
 ### Mip selection without quads
@@ -1623,9 +1726,6 @@ occlusion slots and the transform's rotation are held to the CPU reference in
 - **Emissive surfaces as lights.** Radiance only in both integrators ("Emissive"); next-event
   estimation towards emissive triangles belongs with area lights.
 - **A KTX2 exporter** ([ADR-0036](../adr/0036-built-textures-in-the-engines-own-container.md)).
-- **`domain/atlas`'s rebake** still uses `std::pow` for its sRGB tables, which is one reason a
-  repacked container is not yet the same bytes everywhere ([atlas](atlas.md#determinism)); these
-  tables are the fix waiting for it.
 
 A cached mesh may carry embedded source images and texture keys from an older
 builder. Scene cache preparation derives the current key from each embedded source

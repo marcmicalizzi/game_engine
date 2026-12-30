@@ -19,6 +19,7 @@
 #include <systems/water/water.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -142,7 +143,7 @@ TEST_CASE("water: the resolve a scene file names is the one its GPU scene draws 
   const test::TempDir tmp("water_scene_early_resolve");
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("skipped: no Vulkan device: " << error);
     return;
   }
@@ -237,7 +238,7 @@ TEST_CASE("water: a scene's polygon body, and a body the capability refuses") {
 TEST_CASE("water: a water body is not an alpha-tested material, at either tier") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
+  if (!device.create(renderer_test::device_options(), &error)) {
     MESSAGE("renderer unavailable here: " << error);
     return;
   }
@@ -338,7 +339,7 @@ std::string oasis_copy(const test::TempDir& tmp, bool water) {
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -610,7 +611,7 @@ TEST_CASE("water: the oasis pool drawn, only where the pool is, the same bytes t
   const std::string ddc = tmp.file("ddc");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   Shot with[2];
   Shot without[1];
   Shot later[1];
@@ -719,7 +720,7 @@ TEST_CASE("water: the volume tier sees through the pool, and changes nothing but
   const std::string ddc = tmp.file("ddc");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   Shot high[2];
   Shot low[1];
   shoot(device, wet, ddc, 0.0, 2, high, WaterQuality::High);
@@ -930,7 +931,7 @@ TEST_CASE("water: the bottom seen through the pool shows no ring or fan of the m
   const std::string ddc = tmp.file("ddc");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   constexpr u32 k_views = 2;
   const WorldPos eye[k_views] = {WorldPos{7.0, 9.0, 2.0}, WorldPos{0.0, 20.0, 0.5}};
   const WorldPos look[k_views] = {WorldPos{-3.0, -1.5, -1.0}, WorldPos{0.0, -0.45, 0.0}};
@@ -1026,7 +1027,7 @@ TEST_CASE("water: an open body's sea goes on past its outline to the horizon, an
   const std::string ddc = tmp.file("ddc");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   const WorldPos eye{-14.0, 6.0, -2.0};
   const WorldPos look{100.0, 6.0, -2.0};
   for (WaterQuality quality : {WaterQuality::High, WaterQuality::Low}) {

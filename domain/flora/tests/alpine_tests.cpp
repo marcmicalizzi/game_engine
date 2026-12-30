@@ -238,8 +238,9 @@ TEST_CASE("alpine: containers, far cuts and deterministic section hashes") {
   // 0xa10a4ee0ce3c80cd and 0x4581e7f9ef32326c. R202's second step (MSVC first): the bakes'
   // convention moved from the shape key into the container's key after it (`container_hash`),
   // which moves the identity alone; they were 0x5dac21943385e7fa, 0x28cfdb233f5db2f9 and
-  // 0x5e32caa7aad824c0.
-  constexpr u64 pins[] = {0x830da1361d4e75ceull, 0x4fea520f4d151c60ull, 0x5fc38e1f89dc2c19ull};
+  // 0x5e32caa7aad824c0. G353 (2026-12-28, MSVC first): `k_cluster_cache_version` 17 moves all three
+  // by the build key alone; they were 0x830da1361d4e75ce, 0x4fea520f4d151c60, 0x5fc38e1f89dc2c19.
+  constexpr u64 pins[] = {0xe35bd408a9f5bf7eull, 0x439d8136f544f00dull, 0x56524e57426b2809ull};
   u32 profile_index = 0;
   for (const auto& profile : flora::alpine_profiles()) {
     flora::FloraFile file;

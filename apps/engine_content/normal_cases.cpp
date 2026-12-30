@@ -229,7 +229,9 @@ f64 frame_scale(D3 u, D3 v) noexcept {
   const f64 m = std::max({std::fabs(u.x), std::fabs(u.y), std::fabs(u.z), std::fabs(v.x),
                           std::fabs(v.y), std::fabs(v.z)});
   if (!(m > 0.0)) return 1.0;
-  return std::ldexp(1.0, std::ilogb(m));
+  int e = 0;
+  (void)std::frexp(m, &e);
+  return std::ldexp(1.0, e - 1);
 }
 
 // Orthogonal tangents of length `scale` whose cross product is along the unit `normal`, in double

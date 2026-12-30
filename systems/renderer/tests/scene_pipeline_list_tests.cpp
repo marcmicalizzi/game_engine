@@ -31,8 +31,10 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
+#include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
+#include <systems/renderer/water_march.h>
 
 #include <doctest/doctest.h>
 
@@ -219,6 +221,7 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
 
 // R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
 // and every id and value of its word is the one it was; on, the word is the same and that one more.
+// R539 (docs/experiments/highlight-horizon.md): each choice writes its own value and no other.
 TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline while it is off") {
   const auto value = [](const gfx::Specialization& spec, u32 id) {
     for (u32 i = 0; i < spec.count; ++i)
@@ -226,9 +229,18 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
     return ~0u;
   };
   struct Restore {
-    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=false"); }
+    ~Restore() { (void)tunables::apply_overrides("renderer.ambient.highlight=off"); }
   } restore;
-  CHECK_FALSE(highlight_occlusion_tunable());  // the default
+  CHECK((highlight_occlusion_tunable() == AmbientHighlight::Off));  // the default
+  struct Chosen {
+    const char* text;
+    u32 value;
+  };
+  constexpr Chosen k_chosen[] = {{"renderer.ambient.highlight=along_lobe", 1u},
+                                 {"renderer.ambient.highlight=horizon", 2u}};
+  // The switch it was is not one of the choices, and is refused rather than read as one.
+  CHECK_FALSE(tunables::apply_overrides("renderer.ambient.highlight=true"));
+  CHECK((highlight_occlusion_tunable() == AmbientHighlight::Off));
   ScenePipelineFacts facts;
   for (const bool water : {false, true}) {
     for (const bool terrain : {false, true}) {
@@ -238,21 +250,81 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
         CAPTURE(shadows);
         facts.water = water;
         facts.terrain = terrain;
-        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=false"));
+        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=off"));
         const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
-        REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=true"));
-        const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
         CHECK(value(off.specialization, gfx::k_spec_highlight_occlusion) == ~0u);
-        CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == 1u);
-        CHECK(on.specialization.count == off.specialization.count + 1u);
-        for (u32 i = 0; i < off.specialization.count; ++i) {
-          const u32 id = off.specialization.ids[i];
-          CHECK(value(on.specialization, id) == off.specialization.values[i]);
+        for (const Chosen& chosen : k_chosen) {
+          CAPTURE(chosen.text);
+          REQUIRE(tunables::apply_overrides(chosen.text));
+          const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+          CHECK(value(on.specialization, gfx::k_spec_highlight_occlusion) == chosen.value);
+          CHECK(on.specialization.count == off.specialization.count + 1u);
+          for (u32 i = 0; i < off.specialization.count; ++i) {
+            const u32 id = off.specialization.ids[i];
+            CHECK(value(on.specialization, id) == off.specialization.values[i]);
+          }
+          CHECK(std::string(on.module) == std::string(off.module));
         }
-        CHECK(std::string(on.module) == std::string(off.module));
       }
     }
   }
+}
+
+// W445 (texture.md, "Stage 1: the bound, built", item 6): off, no pipeline carries the hit's floor
+// and the bound measures by the rule it had; on, exactly the resolves that shade what a ray met do,
+// traced or walked through the depth buffer, and the bound measures by the other rule.
+TEST_CASE("renderer: a hit's texture floor is off and is a constant of what shades hits alone") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.textures.hit_floor=false");
+      (void)tunables::apply_overrides("renderer.water.march_steps=0");
+    }
+  } restore;
+  CHECK_FALSE(texture_hit_floor_tunable());  // the default
+  CHECK(texture_bound_density_rule() == texture::LeastDensity::minor);
+  u32 given = 0;
+  u32 walked = 0;
+  for (u32 bits = 0; bits < 16; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.terrain = (bits & 2u) != 0;
+    const bool shadows = (bits & 4u) != 0;
+    const bool march = (bits & 8u) != 0;
+    REQUIRE(tunables::apply_overrides(march ? "renderer.water.march_steps=16"
+                                            : "renderer.water.march_steps=0"));
+    REQUIRE(tunables::apply_overrides("renderer.textures.hit_floor=false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+    const ResolvePipelineChoice pass_off = water_reflect_pass_choice(facts, 0);
+    REQUIRE(tunables::apply_overrides("renderer.textures.hit_floor=true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+    const ResolvePipelineChoice pass_on = water_reflect_pass_choice(facts, 0);
+    CHECK(texture_bound_density_rule() == texture::LeastDensity::anisotropic);
+
+    const bool walks = water_march_module(facts.water, shadows, facts.terrain, false) != nullptr;
+    CHECK(walks == (march && facts.water && !shadows));
+    const bool shades = shadows || walks;
+    CHECK(value(off.specialization, gfx::k_spec_hit_density_floor) == ~0u);
+    CHECK(value(on.specialization, gfx::k_spec_hit_density_floor) == (shades ? 1u : ~0u));
+    CHECK(on.specialization.count == off.specialization.count + (shades ? 1u : 0u));
+    for (u32 i = 0; i < off.specialization.count; ++i) {
+      const u32 id = off.specialization.ids[i];
+      CHECK(value(on.specialization, id) == off.specialization.values[i]);
+    }
+    CHECK(std::string(on.module) == std::string(off.module));
+    // The water's reflection in a pass of its own traces whatever the resolve does.
+    CHECK(value(pass_off.specialization, gfx::k_spec_hit_density_floor) == ~0u);
+    CHECK(value(pass_on.specialization, gfx::k_spec_hit_density_floor) == 1u);
+    given += shades ? 1u : 0u;
+    walked += walks ? 1u : 0u;
+  }
+  CHECK(given == 10u);  // the eight traced, and the two of water untraced with the walk on
+  CHECK(walked == 2u);
 }
 
 // G245: the shader's neutral word and the container's default record are one thing said in two
@@ -656,6 +728,7 @@ std::string field_error(const ScenePipelineDesc& d, const ScenePipelineFacts& fa
       set = true;
       break;
     case Slot::gi_sample:
+    case Slot::gi_shade:
     case Slot::gi_fold:
       push = sizeof(gfx::GiStepPush);
       set = true;
@@ -900,6 +973,54 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
     CHECK(passes == (made ? 1u : 0u));
     CHECK(scene_pipeline_list(on, resolved, options).size() ==
           scene_pipeline_list(off, resolved, options).size() + passes);
+  }
+}
+
+// R564 (`renderer.gi.split`): the sample pass's own module and entry with the hits' pass behind it,
+// in the descriptions and in the hand-written list alike, and the two passes under one set of
+// constants, since a hit is lit as the one-pass form lights it; with it off neither list names the
+// split. Off any device.
+TEST_CASE("renderer: the bounce is described in two passes only under its switch") {
+  for (u32 bits = 0; bits < 8; ++bits) {
+    INFO("bits " << bits);
+    ScenePipelineFacts facts;
+    facts.terrain = (bits & 1u) != 0;
+    ResolvedSettings resolved;
+    resolved.gi_mode = GiMode::Bounce;
+    resolved.gi_split = (bits & 2u) != 0;
+    resolved.gi_hit_read_one = (bits & 4u) != 0;  // R562: a constant both must be given
+    const ScenePipelineOptions options;
+    const ScenePipelineDesc* sample = nullptr;
+    const ScenePipelineDesc* shade = nullptr;
+    u32 folds = 0;
+    const Vector<ScenePipelineDesc> all =
+        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+    for (const ScenePipelineDesc& d : all) {
+      if (d.slot == ScenePipelineSlot::gi_sample) sample = &d;
+      if (d.slot == ScenePipelineSlot::gi_shade) shade = &d;
+      if (d.slot == ScenePipelineSlot::gi_fold) ++folds;
+    }
+    REQUIRE(sample != nullptr);
+    CHECK(folds == 1);
+    CHECK((shade != nullptr) == resolved.gi_split);
+    const std::string module = std::string(resolved.gi_split ? "gi_split" : "gi_update") +
+                               (facts.terrain ? "_terrain" : "");
+    CHECK(sample->module == module);
+    CHECK(std::strcmp(sample->entry, resolved.gi_split ? "gi_trace_main" : "gi_sample_main") == 0);
+    if (shade != nullptr) {
+      CHECK(shade->module == module);
+      CHECK(std::strcmp(shade->entry, "gi_shade_main") == 0);
+      CHECK(shade->push_bytes == sample->push_bytes);
+      REQUIRE(shade->specialization.count == sample->specialization.count);
+      for (u32 i = 0; i < shade->specialization.count; ++i) {
+        CHECK(shade->specialization.ids[i] == sample->specialization.ids[i]);
+        CHECK(shade->specialization.values[i] == sample->specialization.values[i]);
+      }
+    }
+    u32 listed = 0;
+    for (const ScenePipeline& p : scene_pipeline_list(facts, resolved, options))
+      listed += p.shader == module && (p.entry == sample->entry || p.entry == "gi_shade_main");
+    CHECK(listed == (resolved.gi_split ? 2u : 1u));
   }
 }
 

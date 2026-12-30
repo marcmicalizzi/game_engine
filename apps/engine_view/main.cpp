@@ -95,6 +95,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <foundation/input/input.h>
 #include <foundation/input/input_log.h>
 #include <foundation/io/vfs.h>
+#include <foundation/tunables/override_flag.h>
 #include <foundation/tunables/tunables.h>
 #include <foundation/window/backend/vulkan/surface.h>
 #include <foundation/window/window.h>
@@ -720,6 +721,8 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.trace_field_out = resolved.trace_field_out;                  // R321
   g_report.trace_raster_drawn_only = resolved.trace_raster_drawn_only;  // R226
   g_report.gi_diagnose = resolved.gi_diagnose;                          // R431
+  g_report.gi_hit_read_one = resolved.gi_hit_read_one;                  // R562
+  g_report.gi_split = resolved.gi_split;                                // R564
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);
@@ -987,7 +990,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
-  view::GameRunner::say_white(resolved, s);  // R400
+  view::say_movable(resolved, s);  // the white and the accumulation: R400, R496
   const gfx::DeviceFeatures& f = device.features();
   const bool rays = f.ray_query && f.acceleration_structure;
   const auto reason = [&](const char* text) {
@@ -1121,7 +1124,7 @@ const renderer::OverlayDrawData* game_hud_overlay(renderer::SceneRenderer& rende
   g_game->set_graphics_size(renderer.width(), renderer.height());
   g_game->set_graphics_display(gfx::display_encoding_name(renderer.display()),
                                renderer.display() != gfx::DisplayEncoding::Sdr);
-  g_game->hand_white(renderer);  // as the last tick left it, for the frame about to be submitted
+  g_game->hand_graphics(renderer);  // as the last tick left it, for the frame to be submitted
   if (g_hud == nullptr || !g_hud->valid()) return nullptr;
   static bool said = false;
   std::string error;
@@ -1315,6 +1318,7 @@ void take_folded(const renderer::SceneRenderer& renderer, u64& folded,
   scene::FrameRecord record = renderer::frame_record(stats.last, 0, p.frame, p.time, &zone_names);
   view::fill_record(p, record);  // the loop's own numbers and its sections (frame_records.h)
   if (classify != nullptr) classify->add(record);
+  view::note_rt_memory(renderer, records.size());  // R550
   records.push_back(std::move(record));
   if (present_ids != nullptr) present_ids->push_back(p.present_id);
 }
@@ -1510,9 +1514,9 @@ view::SessionHeader live_header(const Options& options, const renderer::SceneDat
     h.has_game = true;
     h.game_module = g_game->module_name();
     h.game_build = g_game->build();
-    // What the session restored (`--game-state`), carried in the recording so its replay restores
-    // the same and not the file this session overwrites at its end; and the restored pose as the
-    // session's start, unless `--start` says where (roadmap P47).
+    h.game_accumulation = g_game->accumulation_recording();  // R496: its replay's game hears it too
+    // What the session restored (`--game-state`), so its replay restores the same and not the file
+    // written at this one's end; and that pose as the start, unless `--start` says (roadmap P47).
     if (g_game->restored_json().is_object()) h.game_restored = g_game->restored_json();
     if (const view::GameRunner::SavedSession* saved = g_game->restored_session();
         saved != nullptr && !options.start_given) {
@@ -1891,6 +1895,7 @@ void describe_run(const renderer::SceneData& scene_data, const Options& options,
   summary.clusters = scene_data.cluster_count();
   if (view.valid()) renderer::summarize_stats(view.stats(), summary);
   renderer::summarize_textures(gpu_scene, summary.textures);
+  renderer::summarize_geometry(gpu_scene, view.streamer(), summary.geometry.emplace());
   // Offscreen's target; a window's run puts its swapchain's in after this.
   summary.output = output_summary(view, resolved, options, nullptr);
 }
@@ -2314,7 +2319,7 @@ bool write_shot(const std::string& path, renderer::CapturedFrame& shot, std::str
     return false;
   }
   if (shot.light.empty() && shot.ids.empty() && shot.depth.empty() && shot.normals.empty() &&
-      shot.motion.empty()) {
+      shot.motion.empty() && shot.depth_m.empty() && shot.position_from_eye.empty()) {
     return true;
   }
   // The picture is written; the rest go through the renderer's writer without it.
@@ -2924,6 +2929,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       u32 marker_next = 0;  // the first marker not yet drawn (T378)
       const u64 end = interactive.header.ticks;
       records.reserve(frames);
+      view::reserve_rt_memory(frames);  // R550
       view_renderer.reset_stats();
       PendingFrame pending[k_pending_frames];
       u64 folded = view_renderer.stats().folded;
@@ -3217,6 +3223,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
       records = std::move(flight.records);
+      view::rt_memory_lines() = std::move(flight.rt_memory);  // R550
       for (scene::FrameRecord& record : records) {
         const u32 at = record.repeat * frames + record.frame;
         if (at < terrain_of.size()) record.terrain = terrain_of[at];
@@ -3290,6 +3297,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
             ok = ok && census.count_coverage(scene_data, scene, view_renderer.stats(), coverage_ids,
                                              &error);
           }
+          ok = ok && census.count_reach(scene, view_renderer, frame, &error);  // W430: if asked
           pairs_of[f] = view_renderer.stats().visible_pairs();
           if (ok && options.census_pixels) {
             pixels_of[f].assign(scene_data.parts.size(), 0u);
@@ -3307,6 +3315,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         }
         summary.census = true;
         summary.coverage = renderer::coverage_summary(census.coverage(), scene.view_count());
+        summary.reach = renderer::reach_summary(census.reach(), scene.view_count());
         for (scene::FrameRecord& record : records) {
           if (record.frame >= frames) continue;
           record.levels = levels_of[record.frame];
@@ -3679,7 +3688,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     if (!options.benchmark.empty()) {
       const io::Status status = view::write_benchmark(
           options.benchmark, std::span<const scene::FrameRecord>(records.data(), records.size()),
-          summary_line);
+          summary_line, {view::rt_memory_lines().data(), view::rt_memory_lines().size()});
       if (status != io::Status::Ok) {
         exit_code = fail("benchmark", std::string("cannot write ") + options.benchmark + ": " +
                                           io::status_name(status));
@@ -4296,7 +4305,7 @@ int run_view(int argc, char** argv) {
       return k_exit_usage;
     }
   }
-  if (channels.ids || channels.depth || channels.normals) {
+  if (channels.any_visibility() || channels.normals) {
     // The id buffer, depth and normals come out of the renderer's own target; a window's capture
     // is a read of the presented swapchain image, which is the picture and nothing else.
     if (!options.offscreen || options.reference != 0) {
@@ -4409,13 +4418,9 @@ int run_view(int argc, char** argv) {
       return k_exit_usage;
     }
   }
-  if (!options.tunable_overrides.empty()) {
-    std::string problem;
-    if (!tunables::apply_overrides(options.tunable_overrides, &problem)) {
-      std::fprintf(stderr, "engine-view: --tunable: %s\n", problem.c_str());
-      log::remove_sink(&stderr_sink);
-      return k_exit_usage;
-    }
+  if (!tunables::apply_override_flags("engine-view", options.tunable_overrides, stderr)) {
+    log::remove_sink(&stderr_sink);
+    return k_exit_usage;
   }
   Interactive interactive;
   if (options.interactive) {
@@ -4521,14 +4526,14 @@ int run_view(int argc, char** argv) {
     view::GameRunner::Config config;
     config.module = options.game;
     config.state_file = options.game_state;
-    // The game's content directory (ABI 6's images and fonts): beside the scene file — the command
-    // line's, or a replay's header's — and then beside the module.
+    config.accumulation = view::accumulation_run(
+        options, interactive.on, interactive.replay ? &interactive.header : nullptr);
+    // Beside which ABI 6's images and fonts are found: the scene file, a replay's header's too.
     config.scene = !options.scene.empty() ? options.scene
                    : interactive.replay   ? std::string(interactive.header.scene)
                                           : std::string();
-    // A replay of a `--game` recording restores what the live session restored — the header's
-    // `game.restored`, or nothing for one that started fresh — and never the state file, which the
-    // live session overwrote at its end (fly_camera.h `SessionHeader::game_restored`).
+    // A replay of a `--game` recording restores what the live session did, the header's or nothing,
+    // and never the state file that session overwrote (fly_camera.h `SessionHeader::game_restored`).
     if (interactive.replay && interactive.header.has_game) {
       config.restore_from_header = true;
       config.restore = interactive.header.game_restored.is_object()
@@ -5455,9 +5460,10 @@ int run_view(int argc, char** argv) {
     bool exit_requested = false;
     // **The run's end, seen** (`--on-end`, game_result_panel above): a live window stays on the
     // result panel when its module ends the run — the default for somebody at the window; an
-    // injected session ends at `end_run` as a replay does unless `--on-end panel` says otherwise.
+    // injected session, events or none, ends at that tick unless `--on-end panel` says otherwise.
     const bool end_panel = interactive.on && !interactive.replay && options.on_end != "quit" &&
-                           (options.on_end == "panel" || interactive.injected.events().empty());
+                           (options.on_end == "panel" || options.inject_input.empty());
+    const auto leaves = [&] { return view::run_leaves(game_over(), game_failed(), end_panel); };
 #if ENGINE_VIEW_GAME
     g_hud_end_panel = end_panel;
 #endif
@@ -5564,6 +5570,7 @@ int run_view(int argc, char** argv) {
     Vector<u64> record_present_ids;
     if (timed_display) display.reserve(1u << 16);
     if (keep_records) record_present_ids.reserve(1u << 15);
+    if (keep_records) view::reserve_rt_memory(1u << 15);  // R550
     // `--pace auto` (the default) paces a FIFO-family chain — the modes that show every frame at
     // the display's rate — and leaves mailbox and immediate, which were asked for to run
     // unthrottled, as they are; `display` paces whatever the mode.
@@ -5931,7 +5938,7 @@ int run_view(int argc, char** argv) {
           // walker stands, and what was pressed meanwhile reaches neither it nor the recording.
           if (game_held()) edge.clear();
           door.before_ticks(session);  // a write from outside lands at the next tick (T241)
-          (void)session.run(edge.events(), 0, SimTick{to});
+          (void)view::run_until(session, edge.events(), 0, SimTick{to}, leaves);  // W442
           if (session.tick().value > before) {
             // Fed, so recorded: what the log holds is exactly what the camera was flown with.
             // Events still waiting for a tick are neither, and a session that ends with some
@@ -6305,17 +6312,16 @@ int run_view(int argc, char** argv) {
       ++rendered;
 
       // A windowed path flight ends on the path's last frame by its own clock, not on a count.
-      // A game that ended the run (end_run, or an export that failed) ends it after this frame —
-      // unless this is a live window on the result panel (`end_panel`), which stays until Enter,
-      // Escape or the window's close, or R starts a new run; a failure ends it either way.
-      const bool stays = end_panel && game_over() && !game_failed();
+      // A game that ended the run (end_run, or an export that failed) ends it after this frame,
+      // but on the result panel, which stays until Enter, Escape, the window's close or a new run.
+      const bool stays = game_over() && !leaves();
       if (stays && !end_announced) {
         end_announced = true;
         std::fprintf(
             stderr, "engine-view: game: the run is over; Enter or Esc quits, R starts a new run\n");
       }
       const bool last = (options.frames != 0 && rendered >= options.frames && !path_in_window) ||
-                        session_done || (game_over() && !stays);
+                        session_done || leaves();
       if (last && !options.capture.empty()) {
         view_renderer.wait(value);
         view_renderer.collect_visible();
@@ -6497,7 +6503,8 @@ int run_view(int argc, char** argv) {
                                       window_capture_levels, hdr_metadata_set);
       const io::Status status = view::write_benchmark(
           options.benchmark, std::span<const scene::FrameRecord>(records.data(), records.size()),
-          write_json(schema::to_json(summary), JsonWriteOptions{.pretty = false}));
+          write_json(schema::to_json(summary), JsonWriteOptions{.pretty = false}),
+          {view::rt_memory_lines().data(), view::rt_memory_lines().size()});
       if (status != io::Status::Ok) {
         exit_code = fail("benchmark", std::string("cannot write ") + options.benchmark + ": " +
                                           io::status_name(status));

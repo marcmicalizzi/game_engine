@@ -42,6 +42,7 @@
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
+#include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/exposure.h>
 #include <systems/renderer/far_forest_handoff.h>
@@ -56,6 +57,7 @@
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_cache_growth.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/rt_memory_sample.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
@@ -265,6 +267,11 @@ struct GiStats {
   u32 let_go = 0;
   u32 followed = 0;
   u32 guided = 0;
+  // R564 (`gfx::k_gi_stat_hits`): the bounces' hits the second pass lit, every view's; counted only
+  // under `renderer.gi.split` and 0 without it. `1 - hits / rays` is the share of the frame's rays
+  // with no hit to light, the shell's rays from the eye among them. A frame with a pre-roll counts
+  // its last step's hits against every step's rays.
+  u32 hits = 0;
 };
 
 // **The pass list** (T85; renderer.md, "The pass list"): every GPU bucket a frame's record carries,
@@ -445,8 +452,11 @@ struct FrameStats {
   u32 table_pairs = 0;
   u32 hole_pairs = 0;
   f64 gpu_pair_expand = 0.0;
-  // A moving terrain's fields (docs/subsystems/renderer.md, "The dunes in time-lapse"): the bytes
-  // of evaluated heights this frame copied onto the device; `gpu_terrain_upload` is the copy.
+  // The bytes this frame copied onto the device for the ground and what comes and goes: a moving
+  // terrain's evaluated heights (docs/subsystems/renderer.md, "The dunes in time-lapse"), a tile's
+  // or an admitted mesh's streams and textures, and of a mesh the room slid (R222) its patched
+  // descriptors, not the streams, which the device copies to itself. `gpu_terrain_upload` times
+  // all of them.
   u64 terrain_upload_bytes = 0;
   // What the frame passes reported (`Stats::visibility_m`), negative for none.
   f32 visibility_m = -1.0f;
@@ -693,6 +703,10 @@ struct Stats {
   // fold pairs it recorded before its own because it started cold — the cache's first frame, or
   // one whose eye jumped. 0 on every other frame.
   u32 gi_preroll_steps = 0;
+  // The flags the cache's sample pass was last pushed (`gfx::GiStepPush::flags`, `k_gi_step_*`), so
+  // a case whose two settings must draw one picture can tell that the setting arrived (R561). The
+  // last view's number is in its top byte (`k_gi_step_view_shift`, R564).
+  u32 gi_sample_flags = 0;
   // The vertex path's indexed draw, last frame, both hardware passes and every view: the triangles
   // the cut's clusters hold, which is what it draws (three indices each), and how many of those
   // clusters the index budget had no room for, which the fallback drew instead at one vertex
@@ -757,7 +771,7 @@ struct Stats {
   // pass it feeds, so E25's "9.4 µs plus 0.9 µs per 1,000 visible clusters" is about the pool pass
   // alone; the cascaded maps' filtering is in `resolve`, where it runs.
   ENGINE_RENDERER_PASS_BUCKETS(ENGINE_RENDERER_PASS_FIELD)
-  // A moving terrain's field uploads' bytes, summed (`gpu_terrain_upload` is their time).
+  // `FrameStats::terrain_upload_bytes`, summed over the frames (`gpu_terrain_upload` is the time).
   u64 terrain_upload_bytes = 0;
   SkyStats sky;
   // The eye's adaptation (exposure.h): what the frame last recorded in this slot reached, read when
@@ -1022,6 +1036,10 @@ class SceneRenderer {
     // A test's (T448): the zones the GPU timer holds a frame, 0 the renderer's own sum. No host
     // sets it; `timer_capacity_tests.cpp` makes a timer too small with it.
     u32 timer_zones = 0;
+    // A test's (R495): the memory budget the accumulation's question is answered with, in the
+    // device's place (accumulation_off.h). No host sets it; whatever its context points at outlives
+    // the renderer.
+    AccumulationBudgetSource accumulation_budget;
   };
 
   SceneRenderer() noexcept = default;
@@ -1050,6 +1068,7 @@ class SceneRenderer {
   // view and changes nothing about the frame.
   const ViewSet& update_views(const Camera& camera) noexcept {
     views_.update(camera);
+    views_ahead_ = true;
     return views_;
   }
   const Stats& stats() const noexcept { return stats_; }
@@ -1083,6 +1102,13 @@ class SceneRenderer {
   // run — create() does it once so a summary always has a figure, and a host that measures
   // calls it again at the end, which is when the contention it reports actually matters.
   void sample_gpu_memory() noexcept;
+  // **The device's memory now** (R550; rt_memory_sample.h): the driver's budget and use, the
+  // device's heaps and the rest, for a host that shows them. A driver call each time, so a host
+  // that draws them asks once in many frames. False before `create`.
+  bool device_memory(gfx::MemoryBudget& out) const noexcept;
+  // What `stats().last`'s frame sampled as the ray tracing chain stepped, or in between; null when
+  // it sampled nothing, and always with `renderer.rt.memory_sample` off.
+  const RtMemorySample* rt_memory_sample() const noexcept { return rt_memory_.last(); }
   const ResolvedSettings& settings() const noexcept { return resolved_; }
   // R298's count (`renderer.trace.tie_count`; `gfx::k_tie_count_*`): every view's counters added
   // up over the frames collected since the renderer was made, each also logged as ray tie counters.
@@ -1090,6 +1116,7 @@ class SceneRenderer {
   // The geometry residency this renderer drives; inactive for a scene uploaded whole. A caller
   // that wants to measure convergence from cold calls `reset_residency()` on it.
   GeometryStreamer& streamer() noexcept { return streamer_; }
+  const GeometryStreamer& streamer() const noexcept { return streamer_; }
   gfx::ShaderLibrary& shaders() noexcept { return shaders_; }
   // The renderer's own color target; null when it was created without one.
   const gfx::ImageResource& color_target() const noexcept { return color_; }
@@ -1149,6 +1176,10 @@ class SceneRenderer {
   // names it any more. Refused inside a frame.
   bool admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* error = nullptr);
   bool retire_mesh(u32 mesh, std::string* error = nullptr);
+  // **A run of free clusters for a mesh the room refused** (R222; renderer.md, "The arena
+  // compacts"; `MeshMover::make_run`): `none` inside a frame, and always with
+  // `renderer.meshes.compact_clusters` off, where the question only counts the refusal.
+  MeshRun make_mesh_run(u32 clusters, u32 materials, u64 reserved_clusters, u64 reserved_materials);
   // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines";
   // ADR-0087 decisions 4 to 6 and 10). With `renderer.pipelines.queue` on (the default since
   // batch 100), read at the load, a
@@ -1283,6 +1314,9 @@ class SceneRenderer {
   // draws them): that frame's picture as `capture` would read it after drawing it, with no frame
   // drawn — which is how a replay's marker and `--capture-every` read their frame without feeding
   // the history a second draw. The normals are never read: they are a frame of their own.
+  // **`depth_m` and `position_from_eye`** (T242) as `ids` and `depth`, but refused once
+  // `update_views` or a resize has moved the views past the frame: a depth is metres only through
+  // the projection it was drawn with.
   bool read_last_frame(const CaptureChannels& channels, CapturedFrame& out,
                        std::string* error = nullptr);
 
@@ -1324,6 +1358,9 @@ class SceneRenderer {
   // capture's report name it, since a measurement bit (`k_resolve_diagnose_measure`) draws a wrong
   // picture by design. The sun pass's bit draws the same picture (renderer.md, "Shadows").
   u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
+  // R464: a lamp the frame lights casts no shadow (`SceneLightBits::unshadowed`), which the
+  // reference path tracer's pipeline is made by too (reference.cpp).
+  bool unshadowed_lamps() const noexcept { return unshadowed_lamps_; }
   // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
   bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
   // **The sun's ray on alternating pixels** (R162; src/sun_alternate.h): the device bytes it keeps,
@@ -1364,6 +1401,17 @@ class SceneRenderer {
   // blocks; renderer.md, "Sampling over time: the accumulation"): zero without it. The linear
   // image and the encode it draws through are the frame passes'.
   u64 accumulation_bytes() const noexcept;
+  // **Why the accumulation is off** (accumulation_off.h; renderer.md, "A card with no room for the
+  // accumulation"; R495), for whoever shows the setting: `NoMemory` once the card's budget had no
+  // room for it or the device refused it, at the load, at a resize or at a switch, until it is
+  // asked for again (`request_accumulation`); and what was refused then, empty otherwise. Asked
+  // between frames, on the renderer's thread.
+  AccumulationOffReason accumulation_off_reason() const noexcept;
+  const MemoryRefusal& accumulation_refusal() const noexcept { return accumulation_refusal_; }
+  // What the card's budget answered the last time it was asked, and the numbers (renderer.md, "The
+  // budget asked first"): `DoesNotFit` beside `NoMemory` is a fall decided before anything was
+  // made, and another answer beside it one the device refused.
+  const AccumulationFit& accumulation_fit() const noexcept { return accumulation_fit_; }
   // The device bytes of the Hi-Z pyramid and the depth image (R4 stage 1): zero until a frame or a
   // setting reads them — two-pass occlusion or the occlusion term for the one, the direct path or
   // the resolve by pixel class for the other.
@@ -1423,9 +1471,16 @@ class SceneRenderer {
   // naming the ones that changed. False only when the pipelines could not be rebuilt, which is
   // fatal for the caller; a shader that does not compile is not a failure — it keeps its last
   // good version and its diagnostics land in `error`.
+  // **It never waits for a runner and never frees a module one reads** (R402b, R496, R527): while
+  // the pipeline queue, a settings change's runner or the accumulation switch's has work, nothing
+  // is reloaded and `changed` is empty; the saved source is still changed at the first poll that
+  // finds all three idle. Called between frames, on the thread that asks them.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
   // What `poll_shaders` does once a shader changed: the pipelines made again from the modules as
-  // they are, a set the queue is making forgotten first (R402). Public for the cases.
+  // they are, a set the queue is making forgotten first (R402), a pending settings change with it
+  // (R405) and what the accumulation's switch made, which the next frame's start begins again
+  // (R496). It replaces no module; asked with a runner at work, which `poll_shaders` never does, it
+  // waits for the job in flight. Public for the cases.
   bool reload_pipelines(std::string* error = nullptr);
 
   // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
@@ -1457,6 +1512,23 @@ class SceneRenderer {
   // not be made), so the settings drawn are not the asked ones: the caller rebuilds, as for a
   // change the swap does not make. A plain read of a flag the frame's start sets.
   bool settings_swap_failed() const noexcept { return swap_failed_; }
+
+  // **The accumulation switched in a running session** (R496; renderer.md, "The accumulation
+  // switched in play"; src/accumulation_switch.cpp): asks for the engine's own accumulation on or
+  // off. The pipelines the other side needs are made on a thread of their own while the frames go
+  // on as they are; the first frame's start that finds them made waits for the device, makes or
+  // gives back the images, the inputs and the frame pass, and draws the other side from no history.
+  // A card with no room for it stays at off, and `accumulation_off_reason` says so. Asking for what
+  // is drawn takes back a switch not made yet. False, with `error` and nothing asked, on the direct
+  // path, beside a named provider, under `mean`, or for a module the library has not. Asked inside a
+  // frame it is begun at the next one's start. A renderer nobody asks holds a null pointer and
+  // makes nothing.
+  bool request_accumulation(bool on, std::string* error = nullptr);
+  // Blocks until the asked switch's pipelines are made or failed, so the next frame's start
+  // switches: a case's or a tool's call, never the frame's.
+  void finish_accumulation_switch();
+  bool accumulation_switching() const noexcept;  // asked for, and the other side still drawn
+  u64 accumulation_switches() const noexcept;    // made since the load
 
  private:
   struct Pipelines {
@@ -1548,6 +1620,7 @@ class SceneRenderer {
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;  // R564, `renderer.gi.split`: the hits the sample pass listed
     gfx::ComputePipeline gi_fold;
     // pair_expand.slang: a streamed world's changed pair-table entries, from its instance table.
     gfx::ComputePipeline pair_expand;
@@ -1692,14 +1765,47 @@ class SceneRenderer {
   // with the scene's other tables, so every pass that reads the scene stands after the fit.
   gfx::RgBuffer record_live_fit(gfx::RenderGraph& graph, gfx::RgBuffer table);
   // The engine's own accumulation (src/accumulation_pass.h): null unless
-  // `renderer.reconstruction.accumulation` is on or mean.
+  // `renderer.reconstruction.accumulation` is on or mean, and the device had room for it.
   class AccumulationPass* accumulation_ = nullptr;
+  // **The fall to off** (src/accumulation_fallback.cpp; R495). `create_inputs` makes the motion
+  // pass, `create_accumulation` that and all the accumulation needs, `resize_accumulation` the
+  // screen-sized part of it again; where either returned false, `fall_from_accumulation` is the one
+  // place that decides: false with `why` for anything but memory refused under `on`, and otherwise
+  // the whole of off, in `resolved_` and on the device, said once in the log.
+  MemoryRefusal accumulation_refusal_;  // what made this renderer fall; empty while it has not
+  MemoryRefusal linear_refusal_;        // `create_linear_target`'s last, empty where it was made
+  // **The budget asked first**: whether `wanted`'s accumulation fits, whole or (`screen_only`) what
+  // a resize makes again. Asked by the load, a resize and a switch on, once each; a false is a
+  // refusal like the device's, and `accumulation_refused` says so. It keeps the answer, and the
+  // bytes a resize gives back before it asks.
+  AccumulationFit accumulation_fit_;
+  u64 accumulation_screen_bytes_ = 0;
+  bool accumulation_fits(const ResolvedSettings& wanted, bool screen_only, std::string* why);
+  bool create_inputs(std::string* error);
+  bool create_accumulation(std::string* error);
+  bool resize_accumulation(std::string* error);
+  void release_accumulation_screen() noexcept;
+  bool fall_from_accumulation(const std::string& why, std::string* error);
+  MemoryRefusal accumulation_refused() const noexcept;
+  void leave_accumulation() noexcept;
+  void leave_inputs() noexcept;
+  void destroy_linear_pipelines() noexcept;
+  // **The switch in play** (src/accumulation_switch.h, R496): null until a host first asks.
+  struct AccumulationSwitch;
+  AccumulationSwitch* switch_ = nullptr;
+  static bool make_switch_entry(void* context, const gfx::PipelineJob& job);
+  bool start_accumulation_switch(std::string* error);
+  void adopt_accumulation_switch();  // at a frame's start, before its first command
+  void switch_accumulation(bool on);
+  void drop_accumulation_switch() noexcept;  // what is being made forgotten, its job ended
+  void end_accumulation_switch() noexcept;
   // The sun's ray on alternating pixels (src/sun_alternate.h; R162): null unless
   // `renderer.shadow.sun_alternate` is on beside what it needs (settings.cpp says what). The
   // functions are sun_alternate.cpp's; `dispatch_sun_pass` records one view of the sun pass, with
   // whichever of the two pipelines its slot holds.
   class SunAlternate* sun_alternate_ = nullptr;
   void embed_sun_alternate();
+  bool sun_alternates(const ResolvedSettings& resolved) const noexcept;
   bool create_sun_alternate(std::string* error);
   void destroy_sun_alternate() noexcept;
   void dispatch_sun_pass(gfx::CommandList cb, u32 view, u64 resolve_address, u32 width,
@@ -1786,6 +1892,30 @@ class SceneRenderer {
     }
   };
   void add_water_reflect_pass(gfx::RenderGraph& graph, const WaterReflectInputs& in);
+  // R564, `renderer.gi.split` (scene_renderer_gi_split.cpp): where a view's list of hits lies in
+  // the cache's buffer, the lists' headers emptied before a step, the pass that lights a step's
+  // hits, and the frame's counts copied with the hits in their word.
+  struct GiHitsInputs {
+    gfx::RgBuffer cache;
+    u32 views = 0;
+    u32 step = 0;
+    u32 flags = 0;                 // the step's `gfx::GiStepPush` flags but for the view's number
+    bool last = false;             // the frame's own step, which is timed; the pre-roll's are not
+    u64 params[k_max_views] = {};  // each view's resolve block
+    // What the sample pass declares it reads: called while the pass is added, as
+    // `WaterReflectInputs::receiver` is.
+    void (*reads)(const void* user, gfx::PassBuilder& builder) = nullptr;
+    const void* user = nullptr;
+    template <typename Reads>
+    void read_as(const Reads& own_reads) noexcept {
+      reads = [](const void* own, gfx::PassBuilder& b) { (*static_cast<const Reads*>(own))(b); };
+      user = &own_reads;
+    }
+  };
+  u64 gi_hit_block_at(u32 view) const noexcept;
+  void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
+  void add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs& in);
+  void copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
@@ -1811,6 +1941,7 @@ class SceneRenderer {
     gfx::ComputePipeline half_sun;
     gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline gi_sample;
+    gfx::ComputePipeline gi_shade;       // R564, only under `renderer.gi.split`
     gfx::ComputePipeline water_reflect;  // R380, only where the load made its own
     void destroy(const gfx::Device& device) noexcept;
   };
@@ -1876,7 +2007,7 @@ class SceneRenderer {
   };
   static PipelineSlotRef slot_in(Pipelines& table, ScenePipelineSlot slot, u8 index) noexcept;
   static bool make_swap_entry(void* context, const gfx::PipelineJob& job);
-  bool create_swap_entry(const SwapEntry& entry, std::string* error);
+  bool create_swap_entry(Pipelines& table, const SwapEntry& entry, std::string* error);
   void adopt_settings_swap();  // at a frame's start, before its first command
   bool make_cascade_blocks(u32 cascades, std::string* error);  // the cull and statistics blocks
   void drop_settings_swap() noexcept;  // a pending change forgotten, its job in flight ended
@@ -1962,6 +2093,7 @@ class SceneRenderer {
   FireSet fires_;
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
+  bool unshadowed_lamps_ = false;  // R464: as `light_cap_`, `SceneLightBits::unshadowed`
   // R347: the frame's word for `gfx::ResolveParams::light_cap_rays`' upper half (renderer.md, "What
   // a traced hit is lit by"), 0 unless `renderer.lights.hits` is on and the pipelines carry its
   // bit.
@@ -1998,6 +2130,8 @@ class SceneRenderer {
   u32 linear_storage_slot_ = gfx::BindlessSet::k_invalid_slot;
   u32 linear_sampled_slot_ = gfx::BindlessSet::k_invalid_slot;
   bool create_frame_pass_pipelines(std::string* error);
+  bool describe_frame_pass_pipelines(gfx::GraphicsPipelineDesc& resolve_desc,
+                                     gfx::GraphicsPipelineDesc& encode_desc, std::string* error);
   // The split's pipelines that are wanted and not yet made (resolve_classes.cpp): the classify
   // pass and the target's two with the renderer's own, the linear image's two once a frame pass
   // or the UI layer has made the linear resolve. Nothing under `renderer.resolve.classes=off`.
@@ -2037,6 +2171,10 @@ class SceneRenderer {
   bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
+  // `views_` is not the last frame's any more: `update_views` or a resize came after it. The
+  // measured channels read a depth through the views it was drawn with, so they are refused (T242).
+  bool views_ahead_ = false;
+  WorldPos last_eye_{};  // the eye of the frame last accepted, wherever `views_` stands now
   FoldListener fold_listener_ = nullptr;  // set_fold_listener (T378)
   void* fold_context_ = nullptr;
   FrameSky frame_sky_;
@@ -2168,6 +2306,7 @@ class SceneRenderer {
   // The cluster cache's references (renderer.md, "The resident cluster structure cache"), by the
   // same arithmetic as the capacity.
   RtCapacity rt_reference_policy_;
+  RtMemorySampler rt_memory_;  // R550: told at every step of the two; off, holds nothing
   // **The visible list's runs** (W51-5; renderer.md, "The visible list's runs are sized by the
   // frame"): the same arithmetic over the fullest run each folded frame filled, with its own
   // headroom and step, and the step that applies it (scene_renderer_runs.cpp). Set at a scene's

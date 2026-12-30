@@ -108,7 +108,7 @@ if (-not $already -and (Invoke-Git $Main merge-base --is-ancestor HEAD $tip).Cod
 $logs = Split-Path -Parent (Resolve-Path -LiteralPath $Verdict).Path
 $short = $tip.Substring(0, 8)
 $problems = New-Object System.Collections.Generic.List[string]
-"after $($v.batch): gate tip $short; untracked or changed in main: $(@((Invoke-Git $Main status --porcelain).Out -split "`n" | Where-Object { $_ })).Count)"
+"after $($v.batch): gate tip $short; untracked or changed in main: $(@((Invoke-Git $Main status --porcelain).Out -split "`n" | Where-Object { $_ }).Count)"
 
 # 1. The fast-forward.
 if ($already) { "MAIN already holds ${short}:$((Invoke-Git $Main log --oneline -1).Out)" }

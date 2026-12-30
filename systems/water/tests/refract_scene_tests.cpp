@@ -1,3 +1,5 @@
+// engine-lint: allow-test-device-profile every shot has traced shadows, on any rasterizer
+//
 // What is under the water is seen, on a GPU (docs/subsystems/water.md, "What is under the water";
 // roadmap S86): a pool filling a basin of the renderer's ground, drawn through the renderer's
 // reader and the resolve's ray-traced water module with the refraction ray on and off
@@ -17,6 +19,9 @@
 // pipelines and the pictures are the ones before. Every case sets the switch for each shot and
 // puts it back to its default.
 //
+// W445 (`renderer.textures.hit_floor`, off): a plate on the bed whose UVs lie on a line reads no
+// level of its texture that the texture bound has let go.
+//
 // The pool and its shots are refract_shot.h's, shared with the eye under the water
 // (water_eye_scene_tests.cpp) and the vertex colours of a bed (vertex_colour_bed_tests.cpp).
 #include "refract_shot.h"
@@ -28,6 +33,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <foundation/image/png.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
@@ -332,6 +338,194 @@ TEST_CASE("water refract: a log on the bed is seen through the surface") {
   CHECK(on[0].frame.color == on[1].frame.color);  // the same frame twice, the same bytes
   CHECK(c.off_water == 0u);                       // only the water's pixels change
   CHECK(yellow > 100u);
+}
+
+namespace {
+
+constexpr u32 k_stripes = 1024;  // the plate's map, texels a side
+
+// W445: a plate 2 m square, 0.3 m over its origin and facing up, of a texture `stripes.png` that
+// goes 64 times across it and does not run along it: its UVs lie on a line.
+std::string line_plate_gltf() {
+  std::vector<u8> bin;
+  const f32 positions[12] = {-1, 0.3f, -1, -1, 0.3f, 1, 1, 0.3f, 1, 1, 0.3f, -1};
+  const f32 normals[12] = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+  const f32 uvs[8] = {0, 0, 0, 0, 64, 0, 64, 0};
+  for (const f32 v : positions)
+    refract_test::put(bin, v);
+  for (const f32 v : normals)
+    refract_test::put(bin, v);
+  for (const f32 v : uvs)
+    refract_test::put(bin, v);
+  const u16 indices[6] = {0, 1, 2, 0, 2, 3};
+  for (const u16 i : indices)
+    refract_test::put(bin, i);
+  return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},)"
+         R"("indices":3,"material":0}]}],)"
+         R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},)"
+         R"("metallicFactor":0,"roughnessFactor":1},"doubleSided":true}],)"
+         R"("textures":[{"source":0}],"images":[{"uri":"stripes.png"}],"accessors":[)"
+         R"({"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",)"
+         R"("min":[-1,0.3,-1],"max":[1,0.3,1]},)"
+         R"({"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},)"
+         R"({"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},)"
+         R"({"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}],"bufferViews":[)"
+         R"({"buffer":0,"byteOffset":0,"byteLength":48},)"
+         R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+         R"({"buffer":0,"byteOffset":96,"byteLength":32},)"
+         R"({"buffer":0,"byteOffset":128,"byteLength":12}],"buffers":[{"byteLength":140,)"
+         R"("uri":"data:application/octet-stream;base64,)" +
+         refract_test::base64(bin) + "\"}]}";
+}
+
+// Black and white across, `k_stripe` texels each. A stripe is 8 texels at level 0, 4 at level 1, 2
+// at level 2 and 1 at level 3, and from level 4 on the map is one grey: each of levels 0 to 3 looks
+// unlike the next, so a hit that asks finer than the level kept (level 2) shows. A stripe of one
+// texel is grey from level 1 on, where an ask between 1 and the level kept would not.
+constexpr u32 k_stripe = 8;
+
+void write_stripes(const test::TempDir& tmp) {
+  std::vector<u8> rgba(std::size_t{k_stripes} * k_stripes * 4);
+  for (std::size_t t = 0; t < rgba.size() / 4; ++t) {
+    const u8 value = t / k_stripe % 2 == 0 ? u8{255} : u8{0};  // a row is a whole count of pairs
+    for (std::size_t c = 0; c < 3; ++c)
+      rgba[t * 4 + c] = value;
+    rgba[t * 4 + 3] = 255;
+  }
+  Vector<u8> png;
+  REQUIRE(image::encode_png(k_stripes, k_stripes, 4, {rgba.data(), rgba.size()}, png));
+  std::ofstream file(tmp.file("stripes.png"), std::ios::binary);
+  file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+}
+
+struct TextureSwitches {
+  TextureSwitches(bool bound, bool hit_floor) {
+    REQUIRE(tunables::apply_overrides(bound ? "renderer.textures.bound=true"
+                                            : "renderer.textures.bound=false"));
+    REQUIRE(tunables::apply_overrides(hit_floor ? "renderer.textures.hit_floor=true"
+                                                : "renderer.textures.hit_floor=false"));
+  }
+  ~TextureSwitches() {
+    tunables::find("renderer.textures.bound")->reset();
+    tunables::find("renderer.textures.hit_floor")->reset();
+  }
+};
+
+ShotDesc plate_shot(const std::string& scene, const std::string& gltf) {
+  ShotDesc d;
+  d.scene = scene.c_str();
+  d.log_gltf = &gltf;
+  d.eye = WorldPos{-5.0, -0.5, -5.0};
+  d.target = WorldPos{0.0, -5.8, 0.0};
+  return d;
+}
+
+constexpr const char* k_plate_instance =
+    R"({"name": "plate", "mesh": 0, "translation": [0, 0, 0], "ground": true})";
+
+}  // namespace
+
+// The premises of the case after it, with no device: 32 repeats a metre one way and none the other
+// is 32 over the root of 2 over 16 with the switch, and 0 without; and the plate's map is the only
+// one of the scene's of its extent, which is what `log_texture_top` tells it from the ground's by.
+TEST_CASE("water refract: a plate with its UVs on a line has a density with the hit's floor on") {
+  const test::TempDir tmp("water_refract_line_density");
+  const std::string scene = pool_scene(k_plate_instance, true);
+  const std::string gltf = line_plate_gltf();
+  write_stripes(tmp);
+  const ShotDesc d = plate_shot(scene, gltf);
+  for (const bool floored : {false, true}) {
+    CAPTURE(floored);
+    const TextureSwitches with(true, floored);
+    SceneData data;
+    refract_test::load_shot(tmp, d, data);
+    REQUIRE(!data.sources.empty());
+    REQUIRE(data.sources[0].texture_least_density.size() == 1);
+    CHECK(data.sources[0].texture_least_density[0] ==
+          doctest::Approx(floored ? 1.4142135623730951 : 0.0).epsilon(1e-4));
+    REQUIRE(data.sources[0].textures.size() == 1);
+    u32 maps = 0;
+    u32 of_its_extent = 0;
+    for (const SourceMesh& mesh : data.sources) {
+      for (u32 i = 0; i < mesh.textures.size(); ++i) {
+        texture::TextureData built;
+        REQUIRE(refract_test::read_built_texture(mesh, i, built));
+        ++maps;
+        of_its_extent += built.width == k_stripes && built.height == k_stripes ? 1u : 0u;
+      }
+    }
+    CAPTURE(maps);
+    CHECK(of_its_extent == 1u);
+  }
+}
+
+// **What is seen through the water reads no level the bound has let go** (W445; texture.md, "Stage
+// 1: the bound, built", item 6). `water_refraction` has its own copy of the lines that take a
+// hit's width, and this is the case that holds it to the floor. The plate lies on the bed 4 m down,
+// some 9 m from the eye. Whole, with the floor and without: without it every hit on the plate reads
+// level 0, black or white by the stripe. Then with the bound on, which keeps the plate's map from
+// level 1 or coarser: the picture is the whole scene's to the byte. Both of those have the floor
+// on, so the last check sees a floor too weak for the bound: a hit that asks finer than the level
+// kept reads it in the whole scene and not in the held one, and the stripes differ between the two
+// (`write_stripes`). It does not see an ask at the level kept or coarser, for which nothing is
+// missing, nor one finer by less than the picture's rounding. That there is a floor at all is the
+// first premise's to hold, the pixels it moves in the whole scene.
+TEST_CASE("water refract: a plate with its UVs on a line is the same with the bound on") {
+  if (!gpu_here()) return;
+  const test::TempDir tmp("water_refract_line");
+  Restore restore;
+  gfx::Device device;
+  std::string error;
+  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  if (!device.features().texture_compression_bc) {
+    MESSAGE("skipped: no block-compressed textures here, and the bound holds no other");
+    device.destroy();
+    return;
+  }
+  const std::string scene = pool_scene(k_plate_instance, true);
+  const std::string gltf = line_plate_gltf();
+  write_stripes(tmp);
+  const ShotDesc d = plate_shot(scene, gltf);
+  Shot whole[1], sharp[1], held[1];
+  {
+    const TextureSwitches with(false, true);
+    shoot(device, tmp, d, 1, whole);
+  }
+  {
+    const TextureSwitches with(false, false);
+    shoot(device, tmp, d, 1, sharp);
+  }
+  {
+    const TextureSwitches with(true, true);
+    shoot(device, tmp, d, 1, held);
+  }
+  device.destroy();
+  const Changes floor = changes(whole[0].frame, sharp[0].frame, whole[0].water_instance);
+  // First, so that a red premise below still leaves the picture's figures (a level of ~0u: the
+  // plate's record is not told).
+  MESSAGE("the plate under the water: the floor changes "
+          << floor.changed << " pixels (" << floor.off_water << " off the water); the bound holds "
+          << held[0].texture_managed << " textures, the plate's from level "
+          << held[0].log_texture_top << "; with the bound off " << whole[0].texture_managed
+          << ", from level " << whole[0].log_texture_top);
+  CHECK(whole[0].texture_managed == 0u);  // drawn with the bound off
+  // The scene has the ground's two maps beside the plate's, and the bound holds none of a
+  // terrain's: it holds one texture, and the record read below is the plate's.
+  const bool one_held = held[0].texture_managed == 1u;
+  const bool told = held[0].log_texture_top != ~0u;
+  CHECK_MESSAGE(one_held, "the bound holds the plate's map and no other");
+  CHECK_MESSAGE(told, "the plate's map is told from the ground's");
+  REQUIRE((one_held && told));
+  // The premises: hits on the plate are in the picture and the floor decides what they read, and a
+  // level they would read without it is not resident. A texture the bound does not hold is resident
+  // from level 0, as is one of density 0, so the second says the held one is the plate's too.
+  REQUIRE(floor.changed > 100u);
+  REQUIRE(held[0].log_texture_top >= 1u);
+  CHECK(floor.off_water == 0u);
+  CHECK(held[0].texture_late == 0u);
+  CHECK(held[0].frame.ids == whole[0].frame.ids);
+  CHECK(held[0].frame.color == whole[0].frame.color);
 }
 
 // W369, the margin. A stone 1.2 m square and 6 cm tall on the bed in the pool's middle, under 4 m
