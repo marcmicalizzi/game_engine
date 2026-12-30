@@ -132,9 +132,9 @@ namespace {
 
 // The sward patch the hand-off's cases cook (handoff_tests.cpp), its leaf floor named: the 2.5 mm
 // these counts were taken at, before the default became 8 mm (G302). At 8 mm one pixel of a resting
-// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely cause
-// is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with nothing
-// holding the two to one rounding (R409; the floor can go from here with its mend).
+// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely
+// cause is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with
+// nothing holding the two to one rounding (R409; the floor can go from here with its mend).
 constexpr const char* k_sward =
     R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
     R"("tillers_per_clump":4,"leaves_per_tiller":3,"leaf_floor_mm":2.5,"clumpiness":0.6,)"
@@ -188,9 +188,10 @@ struct RowShot {
   std::string why;
 };
 
-// The row drawn by `raster` in a wind of `strength`, two seconds into the sway.
+// The row drawn by `raster` in a wind of `strength`, two seconds into the sway; `lit` with the
+// scene's lights and traced shadows.
 bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode raster, f32 strength,
-              RowShot& out, std::string& error) {
+              RowShot& out, std::string& error, bool lit = false) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
@@ -205,8 +206,8 @@ bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode ra
   if (!load_scene(desc, data, error)) return false;
   RenderSettings settings;
   settings.raster = raster;
-  settings.shadows = ShadowMode::Off;
-  settings.lights = false;
+  settings.shadows = lit ? ShadowMode::RayTraced : ShadowMode::Off;
+  settings.lights = lit;
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   const RenderAvailability availability = check_availability(resolved, device.features());
@@ -403,6 +404,80 @@ TEST_CASE(
     CHECK(built.stats.rt.built == off.stats.rt.built);
     CHECK(differing(on.frame, built.frame) == 0);
   }
+}
+
+// R583: a ray that shades what it meets, landing on a blade at rest, names the blade's cached
+// structure and no visible entry. The blade's pool block was looked up by the marked index all the
+// same, far outside the table, and the device was lost. No case above could tell: a field is
+// untraced by default, so only the picture's own rays met it, and those shade nothing. **Three
+// routes led there**: grass casters that reach past the rest distance and the field's own reach
+// (`renderer.sward.caster_m`, this case's), whose blades the bounce, a reflection or a refraction
+// shades; a scene whose `caster_policy.untraced` is false for a field's mesh, at any distance past
+// the rest one; and, with every setting at its default, the reference render, whose camera ray
+// meets the untraced field in the frame built for it whole (`FrameDesc::rt_complete`) and shades
+// it.
+//
+// Every patch is at rest here, no entry takes a block and the frame builds nothing of its own, so
+// whatever a bounce ray meets is a blade under a marked index; the last draw, whose second pass
+// counts the hits it lights (`renderer.gi.split`), says they are met. What is held between the
+// cache on and off is what the ids and the depth say: the same blades at the same rest pose. The
+// colours are printed and not held, because the bounce's light is known to part a little between
+// the two for a reason of its own (R584). That a marked index reads the rest pose is held to the
+// position by gfx's cached_hit_tests.cpp, which stays in bounds without the rule.
+TEST_CASE("renderer: a bounce off a field at rest reads its rest pose, cached or built") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_field_rest_bounce");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  // The nearest patch is 6.4 m from the eye; that its every root is past this is checked below.
+  constexpr f32 k_all_rest = 4.0f;
+  const ScopedTunable rest("renderer.flora.field_rest_m", "4");
+  const ScopedTunable fade("renderer.flora.field_rest_fade_m", "1");
+  const ScopedTunable casts("renderer.sward.caster_m", "200");
+  const ScopedTunable bounce("renderer.gi.mode", "bounce");
+  std::string error;
+  RowShot cached;
+  RowShot built;
+  RowShot counted;
+  REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, cached, error, true),
+                  error);
+  if (!cached.available) {
+    MESSAGE("the ray path is unavailable here: " << cached.why);
+    return;
+  }
+  REQUIRE(patch_distance(0) - cached.root_reach > k_all_rest + 0.05f);
+  {
+    const ScopedTunable no_cache("renderer.rt.cache", "false");
+    REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, built, error, true),
+                    error);
+  }
+  {
+    const ScopedTunable split("renderer.gi.split", "true");
+    REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, counted, error, true),
+                    error);
+  }
+  u32 posed = 0;  // pixels whose id or depth parts
+  for (u32 i = 0; i < k_patches; ++i)
+    posed += compare(cached.frame, built.frame, i).differ;
+  MESSAGE("references " << cached.stats.rt.references << ", the bounce's rays "
+                        << cached.stats.gi.rays << ", hits lit " << counted.stats.gi.hits
+                        << "; pixels that part in id or depth " << posed << ", in colour as well "
+                        << differing(cached.frame, built.frame) << "; instances dropped "
+                        << cached.stats.rt.dropped_instances << " and "
+                        << built.stats.rt.dropped_instances);
+  for (const RowShot* shot : {&cached, &counted}) {
+    CHECK(shot->stats.deform_entries == 0);
+    CHECK(shot->stats.rt.references > 0);
+    CHECK(shot->stats.rt.built == 0);
+    CHECK(shot->stats.gi.rays > 0);
+  }
+  CHECK(counted.stats.gi.hits > 0);
+  CHECK(built.stats.rt.references == 0);
+  CHECK(posed == 0);
 }
 
 // R413 (renderer.md, "What a ring's sway costs"): the census says which mover's entries a frame

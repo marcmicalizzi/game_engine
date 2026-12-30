@@ -279,6 +279,9 @@ if(TARGET engine_gfx_tests)
                                           tests/ground_detail_preview_tests.cpp
                                           tests/sky_tests.cpp tests/reconstruct_tests.cpp
                                           tests/world_eye_tests.cpp
+                                          # R583: a cached structure's hit and the pool's table, by
+                                          # the sources with no device and by a probe on one.
+                                          tests/cached_hit_tests.cpp
                                           # R463: the bounce cache's key, the shader's against
                                           # gi_cache.h's by value.
                                           tests/gi_key_probe_tests.cpp
