@@ -670,12 +670,14 @@ inline constexpr u32 k_tlas_references_workgroup = 64;
 inline constexpr u32 k_cluster_records_workgroup = 64;
 inline constexpr u32 k_cluster_records_instantiate = 1u << 16;  // ClusterRecordParams::mode
 // ClusterRecordParams::mode: **a traced-primary frame** (R110; renderer.md, "The caster policy").
-// An instance flagged `k_instance_untraced` is left out of the records — no slot, no count — in a
-// frame without this bit, which is every frame whose picture is rasterized; with it, the
-// instance's **drawn** entries are bucketed, counted and built as any instance's are, so the ray
-// path's primary rays meet it where the rasterizers draw it, while a caster entry of it (which the
-// cull does not write in any case) never is. No light's ray meets it either way: its top-level
-// record's mask has no caster bit (`instance_ray_mask`, cluster_cull.h).
+// The **drawn** entries of an instance flagged `k_instance_untraced` are left out of the records —
+// no slot, no count — in a frame without this bit, which is every frame whose rasterizer draws
+// them: a rasterized picture's, and a traced one's under `renderer.trace.raster_drawn_only` (R226).
+// With it they are bucketed, counted and built as any instance's are, so the ray path's primary
+// rays meet the instance where the rasterizers draw it. No light's ray meets them either way: the
+// instance's top-level record's mask has no caster bit (`instance_ray_mask`, cluster_cull.h).
+// The bit says nothing of the instance's **casters**: they are left out, but for a field
+// instance's coarser cut in a frame with `k_cluster_records_caster_instances` (G269).
 inline constexpr u32 k_cluster_records_untraced_drawn = 1u << 18;
 // ClusterRecordParams::mode: **past the capacity, every drawn structure before any caster** (R143;
 // renderer.md, "What a frame past its capacity keeps"). The kind is then the keep key's top bit

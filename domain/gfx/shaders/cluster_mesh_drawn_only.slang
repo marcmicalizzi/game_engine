@@ -4,9 +4,9 @@
 //
 // Under `--raster rt` an instance the caster policy leaves untraced is in the frame's structures
 // for the camera's rays alone: its top-level mask has no caster bit, so no light's ray meets it
-// (gfx.md, "The ray mask"). With the switch on, the records pass leaves such an instance out, as it
-// does in a frame whose picture is rasterized (clas_records.slang, `untraced_drawn`), and this
-// module draws it instead: the same run of the visible list the trace's structures were built
+// (gfx.md, "The ray mask"). With the switch on, the records pass leaves its drawn entries out, as
+// in a frame whose picture is rasterized (clas_records.slang, `untraced_drawn`), and this
+// module draws them instead: the same run of the visible list the trace's structures were built
 // from, one workgroup an entry, after the trace has written every word of the visibility buffer.
 // A workgroup whose instance the rays drew emits nothing.
 //

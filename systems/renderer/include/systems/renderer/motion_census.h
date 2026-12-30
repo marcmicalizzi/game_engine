@@ -72,7 +72,7 @@ struct ChainEntry {
   bool deformed = false;          // it has a deform record
   bool rested = false;            // a field instance at rest, whether or not the cache serves it
   bool near_field = false;        // untraced and shadowed at rest: its casters may be built
-  bool untraced_drawn = false;    // the picture is traced: an untraced instance's drawn are built
+  bool untraced_drawn = false;    // the rays draw an untraced instance: its drawn are built
   bool caster_instances = false;  // the casters have records of their own
 };
 

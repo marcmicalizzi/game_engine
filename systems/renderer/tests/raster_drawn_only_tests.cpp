@@ -79,8 +79,13 @@ struct Ask {
   bool drawn_only = false;  // renderer.trace.raster_drawn_only
   bool deform = false;      // every instance read out of the deformed-vertex pool
   f32 caster_m = 0.0f;      // renderer.sward.caster_m: above 0 the switch is refused for the frame
-  u32 away = k_no_id;       // this instance stands behind the camera, its pair numbers unchanged
-  bool surround = false;    // three views side by side, each of the fixture's size
+  // unless G269's coarser cut casts instead: renderer.sward.caster_error_m, with the casters in
+  // records of their own (renderer.rt.caster_instances), and the cube's authored level it takes.
+  f32 caster_error_m = 0.0f;
+  bool own_records = false;
+  Vec3 level_shift{};
+  u32 away = k_no_id;     // this instance stands behind the camera, its pair numbers unchanged
+  bool surround = false;  // three views side by side, each of the fixture's size
 };
 
 struct Run {
@@ -98,9 +103,11 @@ Run draw(const gfx::Device& device, const Ask& ask) {
   const ScopedTunable policy("renderer.flora.caster_policy", "true");
   const ScopedTunable drawn("renderer.trace.raster_drawn_only", ask.drawn_only ? "true" : "false");
   const ScopedTunable caster("renderer.sward.caster_m", std::to_string(ask.caster_m));
+  const ScopedTunable coarse("renderer.sward.caster_error_m", std::to_string(ask.caster_error_m));
+  const ScopedTunable own("renderer.rt.caster_instances", ask.own_records ? "true" : "false");
   SceneData data;
   std::string error;
-  REQUIRE_MESSAGE(make_scene(Caster::cube, data, error), error);
+  REQUIRE_MESSAGE(make_scene(Caster::cube, data, error, 0.0f, Vec3{}, ask.level_shift), error);
   data.sources[k_cube].species = "sward";  // the field species' policy: untraced, at rest
   const Mat4 rotation = fixture_frame();
   if (ask.away < data.instances.size()) {
@@ -236,11 +243,13 @@ TEST_CASE("renderer: the drawn-only switch resolves on the ray path of a mesh-sh
 
 // Off any device: which frames are traced whole under the switch.
 TEST_CASE("renderer: the drawn-only switch is refused past one view and beside near casters") {
-  CHECK(drawn_only_refusal(1, 0.0f) == nullptr);
-  CHECK(drawn_only_refusal(2, 0.0f) != nullptr);
-  CHECK(drawn_only_refusal(3, 0.0f) != nullptr);
-  CHECK(drawn_only_refusal(1, 0.5f) != nullptr);
-  CHECK(drawn_only_refusal(3, 0.5f) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.0f, false) == nullptr);
+  CHECK(drawn_only_refusal(2, 0.0f, false) != nullptr);
+  CHECK(drawn_only_refusal(3, 0.0f, false) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.5f, false) != nullptr);
+  CHECK(drawn_only_refusal(3, 0.5f, false) != nullptr);
+  CHECK(drawn_only_refusal(1, 0.5f, true) == nullptr);  // the coarser cut casts, not the blades
+  CHECK(drawn_only_refusal(2, 0.5f, true) != nullptr);
 }
 
 TEST_CASE("renderer: a traced frame's drawn-only instance is rasterized and leaves the chain") {
@@ -345,21 +354,29 @@ TEST_CASE("renderer: a traced frame's drawn-only instance is rasterized and leav
   CHECK(word_differences(mixed, again) == 0);
 }
 
-TEST_CASE("renderer: a frame refused the drawn-only switch is the traced frame, and counted") {
-  // Two refusals. `renderer.sward.caster_m` makes a blade near the eye a caster through its drawn
-  // structure (tlas_references.slang), so the frame keeps every untraced instance in its
-  // structures; and a frame of three views is traced whole until a case holds the pass over them.
-  // Either draws nothing with the rasterizer: word for word the frame with the switch off.
+TEST_CASE("renderer: a rasterized field casts its coarser cut as the traced one does") {
+  // The switch beside G269's coarser casters (`renderer.sward.caster_m`, `caster_error_m` and
+  // `renderer.rt.caster_instances`): the frame is not refused, the cube is the rasterizer's, and
+  // its coarser cut stays in the structures for the lights' rays. The cube carries one authored
+  // level above it, the same cube moved 1.5 m, so the shadow on the ground is that level's and
+  // nothing the picture draws casts it. Held to the frame with the switch off: the same ground
+  // pixels in shadow, from fewer structures, the cube's drawn clusters gone. The third draw is the
+  // switch with no caster radius: no shadow, and fewer structures still. Rigid, then deformed,
+  // where the casters read their own blocks of the frame's pool. Fails with the records' rule as it
+  // was, which asked a caster for the bit the switch clears: the ground is lit all over.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);
     return;
   }
-  for (const bool surround : {false, true}) {
-    CAPTURE(surround);
+  for (const bool deform : {false, true}) {
+    CAPTURE(deform);
     Ask ask;
-    ask.surround = surround;
-    ask.caster_m = surround ? 0.0f : 50.0f;
+    ask.deform = deform;
+    ask.caster_m = 100.0f;
+    ask.caster_error_m = 1.0f;
+    ask.own_records = true;
+    ask.level_shift = Vec3{0.0f, 0.0f, -1.5f};
     const Run off = draw(gpu.device, ask);
     if (!off.available) {
       MESSAGE("rt path unavailable here: " << off.why);
@@ -367,7 +384,74 @@ TEST_CASE("renderer: a frame refused the drawn-only switch is the traced frame, 
     }
     ask.drawn_only = true;
     const Run on = draw(gpu.device, ask);
-    MESSAGE((surround ? "three views: " : "under the caster radius: ")
+    if (!on.resolved) {
+      MESSAGE("no mesh shaders here: the switch resolves off");
+      return;
+    }
+    ask.caster_m = 0.0f;
+    ask.caster_error_m = 0.0f;
+    const Run bare = draw(gpu.device, ask);
+    u32 ground = 0;    // pixels both show the ground in
+    u32 parted = 0;    // of them, in shadow in one and lit in the other
+    u32 shadowed = 0;  // of them, in shadow in both
+    REQUIRE(pixel_count(on) == pixel_count(off));
+    for (u32 px = 0; px < pixel_count(on); ++px) {
+      if (instance_at(on, px) != k_ground || instance_at(off, px) != k_ground) continue;
+      const bool a = on.frame.color[px * 4] == 0;
+      const bool b = off.frame.color[px * 4] == 0;
+      ++ground;
+      parted += a != b ? 1u : 0u;
+      shadowed += a && b ? 1u : 0u;
+    }
+    MESSAGE((deform ? "deformed" : "rigid")
+            << ": " << ground << " ground pixels in both, " << shadowed << " in shadow in both, "
+            << parted << " in one alone; structures wanted " << off.wanted << " traced, "
+            << on.wanted << " mixed, " << bare.wanted << " mixed with no casters; cube "
+            << pixels_of(on, k_cube) << " px; frames refused " << on.refused);
+    CHECK(!off.rasterized);
+    CHECK(on.rasterized);
+    CHECK(on.refused == 0);
+    CHECK(bare.rasterized);
+    CHECK(pixels_of(on, k_cube) > 1000);
+    CHECK(shadowed > 200);
+    CHECK(parted == 0);
+    CHECK(shadowed_ground(bare) == 0);
+    CHECK(on.wanted < off.wanted);
+    CHECK(on.wanted > bare.wanted);
+  }
+}
+
+TEST_CASE("renderer: a frame refused the drawn-only switch is the traced frame, and counted") {
+  // Two refusals. `renderer.sward.caster_m` makes a blade near the eye a caster through its drawn
+  // structure (tlas_references.slang), so the frame keeps every untraced instance in its
+  // structures; and a frame of three views is traced whole until a case holds the pass over them.
+  // Either draws nothing with the rasterizer: word for word the frame with the switch off. The
+  // radius is refused as well with G269's error set and the casters sharing their instances'
+  // records (`coarse_alone`), where the coarser cut never stands and the drawn blades cast.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  for (u32 arm = 0; arm < 3; ++arm) {
+    const bool surround = arm == 1;
+    const bool coarse_alone = arm == 2;
+    CAPTURE(surround);
+    CAPTURE(coarse_alone);
+    Ask ask;
+    ask.surround = surround;
+    ask.caster_m = surround ? 0.0f : 50.0f;
+    ask.caster_error_m = coarse_alone ? 1.0f : 0.0f;
+    const Run off = draw(gpu.device, ask);
+    if (!off.available) {
+      MESSAGE("rt path unavailable here: " << off.why);
+      return;
+    }
+    ask.drawn_only = true;
+    const Run on = draw(gpu.device, ask);
+    MESSAGE((surround       ? "three views: "
+             : coarse_alone ? "the error without its records: "
+                            : "under the caster radius: ")
             << word_differences(on, off) << " words differ, wanted " << on.wanted << " / "
             << off.wanted << ", shadowed ground " << shadowed_ground(on) << " / "
             << shadowed_ground(off) << ", frames refused " << on.refused);

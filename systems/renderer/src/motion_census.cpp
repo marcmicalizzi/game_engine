@@ -122,15 +122,18 @@ ChainFate chain_fate(const ChainEntry& entry, bool caster, bool block) noexcept 
   if (!entry.chain) return ChainFate::none;
   const u32 serves = entry.kind & 3u;
   if (serves == 3) return ChainFate::once;
-  if ((entry.kind & 4u) != 0) {
-    // An untraced instance is in a traced picture alone, and its casters only as a near field's in
-    // records of their own (G269).
-    if (!entry.untraced_drawn) return ChainFate::none;
-    if (caster && !(entry.near_field && entry.caster_instances)) return ChainFate::none;
+  const bool untraced = (entry.kind & 4u) != 0;
+  // An untraced instance's drawn entries are in the chain where the rays draw the picture, and its
+  // casters only as a near field's in records of their own (G269), whoever draws it (R226).
+  if (untraced &&
+      (caster ? !(entry.near_field && entry.caster_instances) : !entry.untraced_drawn)) {
+    return ChainFate::none;
   }
   // A deformed caster the pool had no room for casts nothing, rather than its rest pose's shadow.
   if (caster && entry.deformed && !block && !entry.rested) return ChainFate::none;
-  return serves == 2 ? ChainFate::referenced : ChainFate::built;
+  // The cache serves a rigid untraced instance only where the rays draw it; a field at rest always.
+  const bool served = serves == 2 && (!untraced || entry.untraced_drawn || entry.rested);
+  return served ? ChainFate::referenced : ChainFate::built;
 }
 
 u32 BuiltCensus::cell(Mover mover, u32 rank) noexcept {
