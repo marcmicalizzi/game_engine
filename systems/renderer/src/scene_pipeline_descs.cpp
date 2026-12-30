@@ -92,6 +92,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   gfx::Specialization out =
       scene_gi_sample_specialization(facts, diagnose, resolved.gi_sample_word());
   if (resolved.gi_hit_sky_ray) out.set(gfx::k_spec_gi_hit_sky_ray, 1u);  // R586
+  if (resolved.gi_hit_coarse_start) out.set(gfx::k_spec_gi_hit_coarse_start, 1u);  // R588
   return out;
 }
 

@@ -981,12 +981,13 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
 // constants, since a hit is lit as the one-pass form lights it; with it off neither list names the
 // split. Off any device.
 TEST_CASE("renderer: the bounce is described in two passes only under its switch") {
-  for (u32 bits = 0; bits < 16; ++bits) {
+  for (u32 bits = 0; bits < 32; ++bits) {
     INFO("bits " << bits);
     ScenePipelineFacts facts;
     facts.terrain = (bits & 1u) != 0;
     ResolvedSettings resolved;
     resolved.gi_mode = GiMode::Bounce;
+    resolved.gi_hit_coarse_start = (bits & 16u) != 0;  // R588: a constant both must be given
     resolved.gi_split = (bits & 2u) != 0;
     resolved.gi_hit_read_one = (bits & 4u) != 0;  // R562: a constant both must be given
     resolved.gi_hit_sky_ray = (bits & 8u) != 0;   // R586: another

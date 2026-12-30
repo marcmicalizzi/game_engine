@@ -134,7 +134,7 @@ gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) n
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept;
 // The same with everything the settings say of it, as the renderer makes it: the word above, and
-// the hit's sky ray (R586), a constant given only while it is on.
+// the hit's sky ray (R586) and coarser start (R588), a constant each given only while it is on.
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    const ResolvedSettings& resolved) noexcept;
 // The bounce's sample pass: its module, by the ground's layers and `renderer.gi.split` (R564), and

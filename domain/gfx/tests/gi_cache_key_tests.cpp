@@ -77,6 +77,28 @@ TEST_CASE("gi cache key: the level grows with distance and stops at the last") {
   }
 }
 
+// R588 (`renderer.gi.hit_coarse_start`): the levels a bounce's hit leaves out of its read.
+TEST_CASE("gi cache key: a hit starts no coarser than a quarter of its ray, and reads a level") {
+  CHECK(gi_hit_levels_up(0.19f, 0, k_gi_ladder) == 0);  // under two of the finest cells
+  CHECK(gi_hit_levels_up(0.21f, 0, k_gi_ladder) == 1);
+  CHECK(gi_hit_levels_up(0.5f, 0, k_gi_ladder) == 2);
+  CHECK(gi_hit_levels_up(4.0f, 0, k_gi_ladder) == 3);
+  CHECK(gi_hit_levels_up(4.0f, 4, k_gi_ladder) == 1);  // a 40 cm cell to 80
+  CHECK(gi_hit_levels_up(4.0f, 5, k_gi_ladder) == 0);  // as wide as the ray allows already
+  for (u32 levels = 1; levels <= k_gi_ladder; ++levels) {
+    for (u32 level = 0; level < k_gi_levels; ++level) {
+      u32 last = 0;
+      for (f32 t = 0.0f; t < 400.0f; t += 0.13f) {
+        const u32 up = gi_hit_levels_up(t, level, levels);
+        CHECK(up >= last);        // a longer ray never starts finer
+        CHECK(up + 1 <= levels);  // and one level is always read
+        if (up > 0) CHECK(k_gi_cell_min_m * static_cast<f32>(1u << (level + up)) <= t * 0.25f);
+        last = up;
+      }
+    }
+  }
+}
+
 TEST_CASE("gi cache key: faces, buckets and keys") {
   CHECK(gi_face(0.0f, 1.0f, 0.0f) == 2);
   CHECK(gi_face(0.01f, 0.99f, -0.02f) == 2);

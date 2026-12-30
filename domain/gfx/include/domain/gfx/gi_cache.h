@@ -778,6 +778,19 @@ static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
 // **A hit with no stored light asks the sky** (R586; `renderer.gi.hit_sky_ray`; gi_update.slang,
 // `gi_hit_sky`): 1 on the bounce's sample pipelines while it is on, and not given otherwise.
 inline constexpr u32 k_spec_gi_hit_sky_ray = 586u;
+// **A hit's read starts coarser, by its ray's length** (R588; `renderer.gi.hit_coarse_start`;
+// gi_update.slang, `gi_hit_levels_up`, whose text this is): given as the one above. A hit `t`
+// metres along its ray, its own level `level`, leaves out the levels of `levels` below the coarsest
+// whose cell is no wider than a quarter of the ray, and always reads one.
+inline constexpr u32 k_spec_gi_hit_coarse_start = 588u;
+inline constexpr f32 k_gi_hit_coarse_share = 0.25f;
+constexpr u32 gi_hit_levels_up(f32 t, u32 level, u32 levels) noexcept {
+  const f32 wide = t * k_gi_hit_coarse_share;
+  u32 up = 0u;
+  while (up + 1u < levels && wide >= k_gi_cell_min_m * f32(2u << (level + up)))
+    ++up;
+  return up;
+}
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient

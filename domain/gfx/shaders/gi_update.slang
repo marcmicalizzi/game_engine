@@ -89,6 +89,21 @@ bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
 // The rays it casts, counted in the block behind the guides (gfx::GiHitListHeader::sky_rays).
 static const uint k_gi_list_sky_rays = 7u;
 
+// **A hit's read starts coarser, by its ray's length** (R588, `renderer.gi.hit_coarse_start`, off;
+// gfx::k_spec_gi_hit_coarse_start). Given and folded as the constant above.
+[vk::constant_id(588)] const bool k_gi_hit_coarse_start = false;
+
+// The levels a hit `t` metres along its ray leaves out of its read, from its own of `level`: up to
+// the coarsest whose cell is no wider than `k_gi_hit_coarse_share` of the ray, one level of `levels`
+// always left (gfx::gi_hit_levels_up, whose text this is).
+static const float k_gi_hit_coarse_share = 0.25;
+uint gi_hit_levels_up(float t, uint level, uint levels) {
+  const float wide = t * k_gi_hit_coarse_share;
+  uint up = 0u;
+  while (up + 1u < levels && wide >= k_gi_cell_min_m * float(2u << (level + up))) ++up;
+  return up;
+}
+
 // The block behind the guides in the cache's own buffer: the first view's list of hits
 // (gi_split.slang), or, with the hit's sky ray and no list, its head alone. There is none without
 // either, and then nothing asks for it.
@@ -504,9 +519,14 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
   float taken = 0.0;
   if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
+    // R588: the ladder's own top stays the top. A crown's read is coarser already.
+    uint up = 0u;
+    if (k_gi_hit_coarse_start && !foliage) {
+      up = gi_hit_levels_up(query.CommittedRayT(), hit_level, fallback ? k_gi_ladder : 2u);
+    }
     const uint read_level =
-        foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level;
-    const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u);
+        min(hit_level + (foliage ? k_gi_crown_read : up), k_gi_levels - 1u);
+    const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u) - up;
     if (gi_term_out(k_gi_hit_read_one)) {  // R562
       uint rng = rng_seed(g_fade_pixel, gi_now(params), 0x5bd1e995u);
       taken = gi_read_one(params, hit.position, read_level, read_levels, hit.normal, foliage, rng,

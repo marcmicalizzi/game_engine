@@ -3892,8 +3892,39 @@ reproduces the stage-1 read, so every lever was judged on its own against the re
   reached. Where none has samples it takes the harmonics times the ray's openness
   (`gfx::gi_openness`: nothing for a hit within a metre of the ray's origin, which is enclosed, all
   of it past ten metres, smooth between) — never the raw harmonics, which lit the box's inside as
-  open sky. Under `renderer.gi.hit_sky_ray` (R586, off) a ray answers there instead of the distance
-  ("A hit that asks the sky", below).
+  open sky.
+  **A hit that asks the sky** (R586, `renderer.gi.hit_sky_ray`, off; `gi_hit_sky`): where a hit's
+  cells hold too little light to answer (a confidence under one), it casts one cosine-weighted ray
+  about its normal. Unblocked, the ray brings the sky along it, by the function an escaped bounce
+  takes; **blocked, it brings nothing**. That answer takes the place of the harmonics by the ray's
+  openness, and the cells' own light is weighed against it as before. What changes, beside the noise
+  of one ray:
+  - A hit within a metre of the ray's origin got nothing and can now get the whole sky: a wall's
+    foot, a narrow lane.
+  - A hit in a closed place got a share by its distance and now gets nothing, so an interior no eye
+    has sampled is **darker** until its cells fill.
+  - The ray meets what the shadow rays meet, the frame's own structures. A roof that is not in them
+    (out of the picture and past the volume round the eye) stops no ray, and the room under it is
+    lit as open.
+  - A hit on foliage keeps the harmonics under its crown's shade, and a scene that names no sky
+    casts no such ray and draws the picture it drew.
+
+  It is not `renderer.gi.mode=sky`, whose one ray leaves the pixel's own surface; it acts under
+  `bounce` with `renderer.gi.hit_fallback`. **The rays are outside `renderer.gi.rays_per_frame`**:
+  whether a hit needs one is known only there, and a claim on the budget would make the picture
+  follow the waves' order. At most they are one more a hit. They are counted over every view in the
+  frame's last step: `GiStats::sky_rays`, `sky_rays` on `renderer.gi.log`'s line and `gi_sky_rays` in
+  the frame's record (version 34). The count stands in the head of the list behind the guides, 64
+  bytes made for it where there is no split. No card has drawn it (2026-12-30): neither its picture
+  nor its cost is known.
+
+  **A hit's read that starts coarser** (R588, `renderer.gi.hit_coarse_start`, off;
+  `gi_hit_levels_up`): the hit reads from the coarsest level whose cell is no wider than a quarter of
+  the ray that met it, and still up to the ladder's own top. A hit 4 m off, on the finest level, reads
+  one level (20 cm) in place of four; one half a metre off starts two levels up, at 10 cm. **It has
+  not been judged by the leak and dark-room cases and cannot be a default before it is**: a wider
+  cell holds both sides of more walls, and a hit sent up a level has already been seen to make a dim
+  room brighter than it is (the shader's note at `gi_read_one`). No card has drawn it.
 - **The faces blend** (`renderer.gi.face_blend`). Where the normal's second-largest component is at
   least 0.6 of its largest (31° from the axis, the boundary at 45°), the read takes the next face's
   cells too, weighted from nothing to a half at the boundary (`gfx::gi_face_blend`), so a rounded
@@ -4436,30 +4467,6 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   with no sample folded is no cell to it (`gi_find_folded`), as to the full read: whether one made
   in this step stands when a hit asks is the threads' order. The three settings' times, one at a
   time and together: [the bounce in two passes](../experiments/bounce-two-passes-2026-12-28.md).
-  **A hit that asks the sky** (R586, `renderer.gi.hit_sky_ray`, off; `gi_hit_sky`): where a hit's
-  cells hold too little light to answer (a confidence under one), it casts one cosine-weighted ray
-  about its normal. Unblocked, the ray brings the sky along it, by the function an escaped bounce
-  takes; **blocked, it brings nothing**. That answer takes the place of the harmonics by the ray's
-  openness, and the cells' own light is weighed against it as before. What changes, beside the noise
-  of one ray:
-  - A hit within a metre of the ray's origin got nothing and can now get the whole sky: a wall's
-    foot, a narrow lane.
-  - A hit in a closed place got a share by its distance and now gets nothing, so an interior no eye
-    has sampled is **darker** until its cells fill.
-  - The ray meets what the shadow rays meet, the frame's own structures. A roof that is not in them
-    (out of the picture and past the volume round the eye) stops no ray, and the room under it is
-    lit as open.
-  - A hit on foliage keeps the harmonics under its crown's shade, and a scene that names no sky
-    casts no such ray and draws the picture it drew.
-
-  It is not `renderer.gi.mode=sky`, whose one ray leaves the pixel's own surface; it acts under
-  `bounce` with `renderer.gi.hit_fallback`. **The rays are outside `renderer.gi.rays_per_frame`**:
-  whether a hit needs one is known only there, and a claim on the budget would make the picture
-  follow the waves' order. At most they are one more a hit. They are counted over every view in the
-  frame's last step: `GiStats::sky_rays`, `sky_rays` on `renderer.gi.log`'s line and `gi_sky_rays` in
-  the frame's record (version 34). The count stands in the head of the list behind the guides, 64
-  bytes made for it where there is no split. No card has drawn it (2026-12-30): neither its picture
-  nor its cost is known.
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**
@@ -5996,6 +6003,7 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 | 464 | `gfx::k_spec_scene_unshadowed_lamps` | `material.slang` | a lamp that casts no shadow, where the scene lights one and the pipeline traces (R464, 2026-12-25, compiled, not yet drawn on a card; [above](#a-lamp-that-casts-no-shadow)) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
 | 586 | `gfx::k_spec_gi_hit_sky_ray` | `gi_update.slang` | a hit that asks the sky, `renderer.gi.hit_sky_ray` (off), on the bounce's sample and hits pipelines alone and only while it is on (R586, 2026-12-30, not yet drawn on a card; "Indirect light", above) |
+| 588 | `gfx::k_spec_gi_hit_coarse_start` | `gi_update.slang` | a hit's read from a coarser level by its ray's length, `renderer.gi.hit_coarse_start` (off), on the pipelines 586 goes on (R588, 2026-12-30, not yet drawn on a card) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

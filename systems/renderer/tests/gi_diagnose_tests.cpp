@@ -15,11 +15,12 @@
 // shader's flag and order are the header's. That the two orders draw one picture is
 // gi_cache_tests.cpp's case, on a device.
 //
+// And of the hit that asks the sky (`renderer.gi.hit_sky_ray`, R586): where its constant goes, and
+// what the shader asks before it casts. Its pictures are gi_hit_sky_tests.cpp's, on a device. And
+// of the hit's read that starts coarser (`renderer.gi.hit_coarse_start`, R588), which has none yet.
+//
 // And of the pass split in two (`renderer.gi.split`, R564): where it is refused, and that its
 // shader's list and questions are the header's and the one-pass form's.
-//
-// And of the hit that asks the sky (`renderer.gi.hit_sky_ray`, R586): where its constant goes, and
-// what the shader asks before it casts. Its pictures are gi_hit_sky_tests.cpp's, on a device.
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -224,120 +225,6 @@ TEST_CASE("gi one probe: the setting gives the sample pipeline its bit and no ot
   CHECK_FALSE(resolved_on(false).gi_hit_read_one);
   REQUIRE(tunables::apply_overrides("renderer.gi.mode=off"));
   CHECK_FALSE(resolved_on(true).gi_hit_read_one);
-}
-
-// R586. The setting is a constant of its own, given to the pipelines that light a hit (the sample,
-// and the hits' own under the split) and to no other, never as a 0; and it is nothing where no hit
-// is lit or none falls back.
-TEST_CASE("gi hit sky ray: the setting reaches the pipelines that light a hit and no other") {
-  struct Restore {
-    ~Restore() {
-      (void)tunables::apply_overrides(
-          "renderer.gi.hit_sky_ray=false,renderer.gi.split=false,renderer.gi.hit_fallback=true,"
-          "renderer.gi.mode=off");
-    }
-  } restore;
-  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
-  REQUIRE(resolved_on(true).gi_mode == GiMode::Bounce);
-  CHECK_FALSE(resolved_on(true).gi_hit_sky_ray);  // off by default
-  for (const bool split : {false, true}) {
-    INFO("split " << split);
-    REQUIRE(tunables::apply_overrides(split ? "renderer.gi.split=true,renderer.gi.hit_sky_ray=false"
-                                            : "renderer.gi.hit_sky_ray=false"));
-    const ResolvedSettings base = resolved_on(true);
-    REQUIRE(base.gi_split == split);
-    REQUIRE(tunables::apply_overrides("renderer.gi.hit_sky_ray=true"));
-    const ResolvedSettings asks = resolved_on(true);
-    CHECK(asks.gi_hit_sky_ray);
-    CHECK(asks.gi_sample_word() == base.gi_sample_word());          // no term out, no measurement
-    CHECK(settings_change(base, asks) == SettingsChange::rebuild);  // read at load
-    // What it adds behind the guides: a head to count in, or nothing where the lists have one.
-    CHECK(base.gi_tail() == split);
-    CHECK(asks.gi_tail());
-    CHECK(asks.gi_tail_bytes(3) ==
-          (split ? base.gi_tail_bytes(3) : u64{sizeof(gfx::GiHitListHeader)}));
-    if (!split) CHECK(base.gi_tail_bytes(3) == 0u);
-    const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
-        ScenePipelineFacts{}, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
-    const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
-        ScenePipelineFacts{}, asks, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
-    REQUIRE(without.size() == with.size());
-    u32 given = 0;
-    for (u32 i = 0; i < with.size(); ++i) {
-      const gfx::Specialization& now = with[i].specialization;
-      const gfx::Specialization& was = without[i].specialization;
-      REQUIRE(with[i].slot == without[i].slot);
-      CHECK(times_given(was, gfx::k_spec_gi_hit_sky_ray) == 0u);
-      if (with[i].slot != ScenePipelineSlot::gi_sample &&
-          with[i].slot != ScenePipelineSlot::gi_shade) {
-        CHECK(same_constants(now, was));
-        continue;
-      }
-      ++given;
-      gfx::Specialization expected = was;
-      expected.set(gfx::k_spec_gi_hit_sky_ray, 1u);
-      CHECK(same_constants(now, expected));
-    }
-    CHECK(given == (split ? 2u : 1u));
-  }
-  CHECK_FALSE(resolved_on(false).gi_hit_sky_ray);  // a device that cannot trace
-  for (const char* none :
-       {"renderer.gi.hit_fallback=false", "renderer.gi.hit_fallback=true,renderer.gi.mode=sky",
-        "renderer.gi.mode=off"}) {
-    INFO(std::string(none));
-    REQUIRE(tunables::apply_overrides(none));
-    CHECK_FALSE(resolved_on(true).gi_hit_sky_ray);
-  }
-}
-
-// R586. The shader's side of it, read from the source: the constant's id and its off, the word its
-// rays are counted in, the one place that asks and what it asks there, and that the hit's light is
-// still one function for both forms of the pass.
-TEST_CASE("gi hit sky ray: the shader's constant, its count and its one question") {
-  const std::string update =
-      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders") +
-      "/gi_update.slang";
-  if (!test::path_exists(update)) {
-    MESSAGE("no shader sources here (" << update << "): nothing to read");
-    return;
-  }
-  const std::string id_text = "[vk::constant_id(";
-  const std::string word_text = "uint k_gi_list_sky_rays = ";
-  u32 ids_found = 0;
-  u32 words_found = 0;
-  std::string code;  // without comments and blanks
-  for (const std::string& line : read_lines(update)) {
-    const std::size_t id_at = line.find(id_text);
-    if (id_at != std::string::npos && line.find("k_gi_hit_sky_ray") != std::string::npos) {
-      CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_gi_hit_sky_ray);
-      CHECK(line.find("k_gi_hit_sky_ray = false;") != std::string::npos);  // off in the module
-      ++ids_found;
-    }
-    const std::size_t word_at = line.find(word_text);
-    if (word_at != std::string::npos) {
-      CHECK(std::stoul(line.substr(word_at + word_text.size())) ==
-            offsetof(gfx::GiHitListHeader, sky_rays) / sizeof(u32));
-      ++words_found;
-    }
-    for (const char c : line.substr(0, line.find("//"))) {
-      if (c != ' ') code += c;
-    }
-  }
-  CHECK(ids_found == 1u);
-  CHECK(words_found == 1u);
-  const auto times = [&code](const std::string& text) {
-    u32 found = 0;
-    for (std::size_t at = code.find(text); at != std::string::npos; at = code.find(text, at + 1))
-      ++found;
-    return found;
-  };
-  CHECK(times("k_gi_hit_sky_ray") == 2u);  // the declaration and the one test
-  CHECK(times("gi_hit_sky(") == 2u);       // the function and the one call
-  // Never on foliage, in a scene with no sky, or where the cells answer whole.
-  CHECK(times("if(k_gi_hit_sky_ray&&fallback&&!foliage&&params->sky_params!=0&&"
-              "gi_confidence_weight(taken)<1.0){ambient=gi_hit_sky(") == 1u);
-  CHECK(gfx::k_gi_stat_sky_rays == gfx::k_gi_stat_copy_words);  // behind the header's copy
-  CHECK(gfx::k_gi_stat_block_words == gfx::k_gi_stat_sky_rays + 1u);
 }
 
 // Reads the source tree, so a packaged run without one says so and passes nothing.
@@ -664,4 +551,211 @@ TEST_CASE("gi split: the shader's list is the header's and its questions the one
     CHECK_FALSE(text.empty());
     CHECK(text.find("GI_SPLIT") == std::string::npos);
   }
+}
+
+// R586. The setting is a constant of its own, given to the pipelines that light a hit (the sample,
+// and the hits' own under the split) and to no other, never as a 0; and it is nothing where no hit
+// is lit or none falls back.
+TEST_CASE("gi hit sky ray: the setting reaches the pipelines that light a hit and no other") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.gi.hit_sky_ray=false,renderer.gi.split=false,renderer.gi.hit_fallback=true,"
+          "renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  REQUIRE(resolved_on(true).gi_mode == GiMode::Bounce);
+  CHECK_FALSE(resolved_on(true).gi_hit_sky_ray);  // off by default
+  for (const bool split : {false, true}) {
+    INFO("split " << split);
+    REQUIRE(tunables::apply_overrides(split ? "renderer.gi.split=true,renderer.gi.hit_sky_ray=false"
+                                            : "renderer.gi.hit_sky_ray=false"));
+    const ResolvedSettings base = resolved_on(true);
+    REQUIRE(base.gi_split == split);
+    REQUIRE(tunables::apply_overrides("renderer.gi.hit_sky_ray=true"));
+    const ResolvedSettings asks = resolved_on(true);
+    CHECK(asks.gi_hit_sky_ray);
+    CHECK(asks.gi_sample_word() == base.gi_sample_word());          // no term out, no measurement
+    CHECK(settings_change(base, asks) == SettingsChange::rebuild);  // read at load
+    // What it adds behind the guides: a head to count in, or nothing where the lists have one.
+    CHECK(base.gi_tail() == split);
+    CHECK(asks.gi_tail());
+    CHECK(asks.gi_tail_bytes(3) ==
+          (split ? base.gi_tail_bytes(3) : u64{sizeof(gfx::GiHitListHeader)}));
+    if (!split) CHECK(base.gi_tail_bytes(3) == 0u);
+    const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
+        ScenePipelineFacts{}, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
+        ScenePipelineFacts{}, asks, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(without.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < with.size(); ++i) {
+      const gfx::Specialization& now = with[i].specialization;
+      const gfx::Specialization& was = without[i].specialization;
+      REQUIRE(with[i].slot == without[i].slot);
+      CHECK(times_given(was, gfx::k_spec_gi_hit_sky_ray) == 0u);
+      if (with[i].slot != ScenePipelineSlot::gi_sample &&
+          with[i].slot != ScenePipelineSlot::gi_shade) {
+        CHECK(same_constants(now, was));
+        continue;
+      }
+      ++given;
+      gfx::Specialization expected = was;
+      expected.set(gfx::k_spec_gi_hit_sky_ray, 1u);
+      CHECK(same_constants(now, expected));
+    }
+    CHECK(given == (split ? 2u : 1u));
+  }
+  CHECK_FALSE(resolved_on(false).gi_hit_sky_ray);  // a device that cannot trace
+  for (const char* none :
+       {"renderer.gi.hit_fallback=false", "renderer.gi.hit_fallback=true,renderer.gi.mode=sky",
+        "renderer.gi.mode=off"}) {
+    INFO(std::string(none));
+    REQUIRE(tunables::apply_overrides(none));
+    CHECK_FALSE(resolved_on(true).gi_hit_sky_ray);
+  }
+}
+
+// R586. The shader's side of it, read from the source: the constant's id and its off, the word its
+// rays are counted in, the one place that asks and what it asks there, and that the hit's light is
+// still one function for both forms of the pass.
+TEST_CASE("gi hit sky ray: the shader's constant, its count and its one question") {
+  const std::string update =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders") +
+      "/gi_update.slang";
+  if (!test::path_exists(update)) {
+    MESSAGE("no shader sources here (" << update << "): nothing to read");
+    return;
+  }
+  const std::string id_text = "[vk::constant_id(";
+  const std::string word_text = "uint k_gi_list_sky_rays = ";
+  u32 ids_found = 0;
+  u32 words_found = 0;
+  std::string code;  // without comments and blanks
+  for (const std::string& line : read_lines(update)) {
+    const std::size_t id_at = line.find(id_text);
+    if (id_at != std::string::npos && line.find("k_gi_hit_sky_ray") != std::string::npos) {
+      CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_gi_hit_sky_ray);
+      CHECK(line.find("k_gi_hit_sky_ray = false;") != std::string::npos);  // off in the module
+      ++ids_found;
+    }
+    const std::size_t word_at = line.find(word_text);
+    if (word_at != std::string::npos) {
+      CHECK(std::stoul(line.substr(word_at + word_text.size())) ==
+            offsetof(gfx::GiHitListHeader, sky_rays) / sizeof(u32));
+      ++words_found;
+    }
+    for (const char c : line.substr(0, line.find("//"))) {
+      if (c != ' ') code += c;
+    }
+  }
+  CHECK(ids_found == 1u);
+  CHECK(words_found == 1u);
+  const auto times = [&code](const std::string& text) {
+    u32 found = 0;
+    for (std::size_t at = code.find(text); at != std::string::npos; at = code.find(text, at + 1))
+      ++found;
+    return found;
+  };
+  CHECK(times("k_gi_hit_sky_ray") == 2u);  // the declaration and the one test
+  CHECK(times("gi_hit_sky(") == 2u);       // the function and the one call
+  // Never on foliage, in a scene with no sky, or where the cells answer whole.
+  CHECK(times("if(k_gi_hit_sky_ray&&fallback&&!foliage&&params->sky_params!=0&&"
+              "gi_confidence_weight(taken)<1.0){ambient=gi_hit_sky(") == 1u);
+  CHECK(gfx::k_gi_stat_sky_rays == gfx::k_gi_stat_copy_words);  // behind the header's copy
+  CHECK(gfx::k_gi_stat_block_words == gfx::k_gi_stat_sky_rays + 1u);
+}
+
+// R588 (`renderer.gi.hit_coarse_start`): off by default, a constant of its own on the pipelines
+// that light a hit and on no other, beside the sky ray's and not in its place; and the shader's
+// rule is the header's text (whose numbers gfx's `gi cache key: a hit starts no coarser ...`
+// holds), asked once and never of foliage. What it does to a picture no case here says: the leak
+// and dark-room cases have not been run with it.
+TEST_CASE("gi hit coarse start: its own constant on the hits' pipelines, and one rule") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.gi.hit_coarse_start=false,renderer.gi.hit_sky_ray=false,"
+          "renderer.gi.split=false,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  CHECK_FALSE(resolved_on(true).gi_hit_coarse_start);
+  for (const char* others : {"renderer.gi.split=false,renderer.gi.hit_sky_ray=false",
+                             "renderer.gi.split=true,renderer.gi.hit_sky_ray=true"}) {
+    INFO(std::string(others));
+    REQUIRE(tunables::apply_overrides(others));
+    REQUIRE(tunables::apply_overrides("renderer.gi.hit_coarse_start=false"));
+    const ResolvedSettings base = resolved_on(true);
+    REQUIRE(tunables::apply_overrides("renderer.gi.hit_coarse_start=true"));
+    const ResolvedSettings coarse = resolved_on(true);
+    CHECK(coarse.gi_hit_coarse_start);
+    CHECK(coarse.gi_hit_sky_ray == base.gi_hit_sky_ray);
+    CHECK(settings_change(base, coarse) == SettingsChange::rebuild);  // read at load
+    const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
+        ScenePipelineFacts{}, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
+        ScenePipelineFacts{}, coarse, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+    REQUIRE(without.size() == with.size());
+    u32 given = 0;
+    for (u32 i = 0; i < with.size(); ++i) {
+      gfx::Specialization expected = without[i].specialization;
+      CHECK(times_given(expected, gfx::k_spec_gi_hit_coarse_start) == 0u);
+      if (with[i].slot == ScenePipelineSlot::gi_sample ||
+          with[i].slot == ScenePipelineSlot::gi_shade) {
+        ++given;
+        expected.set(gfx::k_spec_gi_hit_coarse_start, 1u);
+      }
+      CHECK(same_constants(with[i].specialization, expected));
+    }
+    CHECK(given == (base.gi_split ? 2u : 1u));
+  }
+  CHECK_FALSE(resolved_on(false).gi_hit_coarse_start);
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=sky"));
+  CHECK_FALSE(resolved_on(true).gi_hit_coarse_start);  // no hit is lit there
+
+  const std::string update =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders") +
+      "/gi_update.slang";
+  const std::string header = test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/include/domain/gfx",
+                                             "domain/gfx/include/domain/gfx") +
+                             "/gi_cache.h";
+  if (!test::path_exists(update) || !test::path_exists(header)) {
+    MESSAGE("no sources here (" << update << ", " << header << "): nothing to read");
+    return;
+  }
+  const std::vector<std::string> lines = read_lines(update);
+  const std::string rule = function_text(lines, "uint gi_hit_levels_up(");
+  std::string header_rule = function_text(read_lines(header), "u32 gi_hit_levels_up(");
+  for (std::size_t at = header_rule.find("f32"); at != std::string::npos;
+       at = header_rule.find("f32", at + 5))
+    header_rule.replace(at, 3, "float");
+  CHECK_FALSE(rule.empty());
+  CHECK(rule == header_rule);
+  const std::string id_text = "[vk::constant_id(";
+  const std::string share_text = "float k_gi_hit_coarse_share = ";
+  u32 ids_found = 0;
+  u32 shares_found = 0;
+  u32 asked = 0;
+  for (const std::string& line : lines) {
+    const std::size_t id_at = line.find(id_text);
+    if (line.find("k_gi_hit_coarse_start") != std::string::npos) {
+      if (id_at != std::string::npos) {
+        CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_gi_hit_coarse_start);
+        CHECK(line.find("k_gi_hit_coarse_start = false;") != std::string::npos);  // off in it
+        ++ids_found;
+      } else if (line.find("if (k_gi_hit_coarse_start && !foliage) {") != std::string::npos) {
+        ++asked;
+      }
+    }
+    const std::size_t share_at = line.find(share_text);
+    if (share_at != std::string::npos) {
+      CHECK(std::stof(line.substr(share_at + share_text.size())) == gfx::k_gi_hit_coarse_share);
+      ++shares_found;
+    }
+  }
+  CHECK(ids_found == 1u);
+  CHECK(shares_found == 1u);
+  CHECK(asked == 1u);
 }

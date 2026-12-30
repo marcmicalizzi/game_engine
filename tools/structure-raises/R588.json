@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R588",
+  "reason": "A hit's read that starts coarser: its paragraph and its constant's row in renderer.md",
+  "date": "2026-12-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 781
+  }
+}

@@ -525,6 +525,9 @@ struct ResolvedSettings {
   // ray of its own, in place of the harmonics by the ray's length. True only where there are such
   // hits: under `GiMode::Bounce` with `gi_hit_fallback`.
   bool gi_hit_sky_ray = false;
+  // `renderer.gi.hit_coarse_start` (R588): a bounce's hit reads the cache from a level its ray's
+  // length allows, not from its own. True only under `GiMode::Bounce`.
+  bool gi_hit_coarse_start = false;
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,
