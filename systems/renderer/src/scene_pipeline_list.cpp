@@ -8,6 +8,7 @@
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -101,6 +102,9 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
   // R458 (`renderer.ambient.highlight`, off): every module declares it; off, nothing is set.
   highlight_occlusion_specialize(out.specialization);
+  // R585 (`renderer.gi.resolve_read_one`, off): the traced modules declare it, and the water's
+  // reflection pass, which takes this word, reads a hit as the resolve would; off, nothing is set.
+  gi_resolve_read_one_specialize(out.specialization, shadows);
   // R461 (`renderer.shadow.lamp_maps`, off): the untraced modules alone declare it.
   lamp_maps_specialize(out.specialization, shadows);
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass

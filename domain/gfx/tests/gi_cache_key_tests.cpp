@@ -4,6 +4,8 @@
 // cache: a scene moved by whole cells draws the same bytes with the cache on` (systems/renderer)
 // compares the shader's pictures with each other.
 
+#include "brdf_reference.h"
+
 #include <domain/gfx/crown_prior.h>
 #include <domain/gfx/gi_cache.h>
 
@@ -12,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -490,6 +493,183 @@ TEST_CASE("gi cache key: a level is taken early by what its difference shows, an
   CHECK(k_gi_memory == (1u << 21));
   CHECK((gi_flag_numbers(255, 255, 1.0f) & (k_gi_reveal | k_gi_spread | k_gi_memory)) == 0u);
   CHECK((gi_flag_numbers(255, 255, 0.0f) >> k_gi_evict_shift & 0xffu) == 31u);
+}
+
+// **One probe a level** (renderer.md, "One probe a level"; R562 for a bounce's hit, R585 for the
+// resolve). The cell drawn on an axis: over the draw, each of the two cells the full read blends
+// comes up exactly as often as its weight in that blend, below zero as above it.
+TEST_CASE("gi cache key: a cell is drawn as often as the full read weighs it") {
+  for (u32 level = 0; level < k_gi_levels; ++level) {
+    const i64 size = gi_cell_mm(level);
+    for (const i64 mm : {i64{0}, i64{7}, i64{-7}, i64{12345}, i64{-98765}, i64{6400}}) {
+      CAPTURE(level);
+      CAPTURE(mm);
+      // The lower of the two cells and the upper one's weight, as `gi_read_level` takes them.
+      const i64 lower = gi_floor_div(mm - size / 2, size);
+      const i64 past = mm - size / 2 - lower * size;
+      const u32 draws = static_cast<u32>(size) * 4;  // four to a millimetre
+      i64 upper = 0;
+      i64 neither = 0;
+      for (u32 i = 0; i < draws; ++i) {
+        const f32 u = (static_cast<f32>(i) + 0.5f) / static_cast<f32>(draws);
+        const i64 cell = gi_one_probe_cell(mm, size, u);
+        upper += cell == lower + 1 ? 1 : 0;
+        neither += cell != lower && cell != lower + 1 ? 1 : 0;
+      }
+      CHECK(neither == 0);
+      CHECK(upper == past * 4);
+      CHECK(gi_one_probe_cell(mm, size, 0.5f) == gi_floor_div(mm, size));  // the last try's
+    }
+  }
+}
+
+TEST_CASE("gi cache key: a pixel's draws over the frames find the full read's weights") {
+  // The seed the shader makes at the read (material.slang, `scene_ambient_seed`): the pixel, the
+  // cache's frame and a salt. Successive frames of one pixel are what the accumulation averages, so
+  // their draws must spread as independent ones do: 4,096 of them put a share within five of their
+  // own standard errors, 0.04.
+  const i64 size = gi_cell_mm(2);
+  const i64 mm = 12340;
+  const i64 lower = gi_floor_div(mm - size / 2, size);
+  const f64 weight = static_cast<f64>(mm - size / 2 - lower * size) / static_cast<f64>(size);
+  constexpr u32 k_frames = 4096;
+  for (const u32 pixel : {0u, 1u, 640u, 3839u}) {
+    for (const u32 salt : {0x3c6ef372u, 0xa54ff53au}) {
+      u32 upper[3] = {0, 0, 0};
+      for (u32 frame = 0; frame < k_frames; ++frame) {
+        u32 state = brdf_ref::rng_seed(pixel, pixel / 2 + 7, frame, salt);
+        (void)brdf_ref::rng_next(state);  // the face's
+        for (u32& axis : upper) {
+          const f32 u = static_cast<f32>(brdf_ref::rng_next(state));
+          axis += gi_one_probe_cell(mm, size, u) == lower + 1 ? 1u : 0u;
+        }
+      }
+      for (const u32 axis : upper)
+        CHECK(std::fabs(static_cast<f64>(axis) / k_frames - weight) < 0.04);
+    }
+  }
+}
+
+TEST_CASE("gi cache key: a read by one probe is the full read where a level has one whole cell") {
+  u32 state = 777u;
+  u32 compared = 0;
+  for (u32 trial = 0; trial < 4000; ++trial) {
+    LevelCells levels[k_gi_ladder];
+    GiProbe probes[k_gi_ladder];
+    const u32 count = 1 + next(state) % k_gi_ladder;
+    for (u32 l = 0; l < count; ++l) {
+      trilinear(0.0, 0.0, 0.0, levels[l].weight);  // the point at a cell's centre: one cell in all
+      // From the count the full read's cover takes whole (a cell's confidence times
+      // `k_gi_read_cover` at one); under it that read gives a cell less than its count's share and
+      // this one does not (renderer.md, "One probe a level").
+      const u32 n = next(state) % 4 == 0 ? 0u : 32u + next(state) % 300;
+      const f64 mean = static_cast<f64>(next(state) % 4000) / 1000.0;
+      for (u32 i = 0; i < 8; ++i) {
+        levels[l].samples[i] = i == 0 ? n : 0u;
+        levels[l].mean[i] = mean;
+      }
+      probes[l].samples = static_cast<f32>(n);
+      for (f32& c : probes[l].mean)
+        c = static_cast<f32>(mean);
+    }
+    for (const bool reveal : {false, true}) {
+      f32 full = 0.0f;
+      const f32 taken = walk(levels, count, k_gi_confident, full, reveal);
+      f32 one[3] = {0.0f, 0.0f, 0.0f};
+      const f32 one_taken = gi_one_probe_blend(probes, count, one, k_gi_confident, reveal);
+      CHECK(std::fabs(taken - one_taken) <= 1e-4f);
+      if (!(taken > 1e-3f)) continue;
+      ++compared;
+      CHECK(std::fabs(full - one[0]) <= 4e-4f * (1.0f + full));
+    }
+  }
+  CHECK(compared > 4000);
+}
+
+TEST_CASE("gi cache key: a read by one probe is biased where cells are young, and reveal helps") {
+  // Two cells of equal weight and light 1, one whole and one with a tenth of the samples, under a
+  // whole coarser cell of light 4. The full read weighs the two by their samples; one probe meets
+  // the thin one half of the time and then takes most of its light from the level above.
+  const f32 whole = static_cast<f32>(k_gi_confident);
+  const f32 thin = whole / 10.0f;
+  const auto cell = [](f32 light, f32 n) { return GiProbe{{light, light, light}, n}; };
+  const auto on_average = [&](bool reveal) {
+    f64 sum = 0.0;
+    for (const f32 n : {whole, thin}) {
+      const GiProbe met[2] = {cell(1.0f, n), cell(4.0f, whole)};
+      f32 out[3] = {0.0f, 0.0f, 0.0f};
+      CHECK(gi_one_probe_blend(met, 2, out, k_gi_confident, reveal) == doctest::Approx(1.0f));
+      sum += static_cast<f64>(out[0]) / 2.0;
+    }
+    return sum;
+  };
+  const auto full = [&](bool reveal) {
+    GiLevelRead read[2];
+    const auto add = [&](GiLevelRead& level, f32 w, f32 light, f32 n) {
+      const f32 c = w * std::fmin(n / whole, 1.0f);
+      for (f32& s : level.sum)
+        s += light * c;
+      level.confidence += c;
+      level.square += c * c;
+      level.spread += c * c / n;
+      level.weight += w;
+    };
+    add(read[0], 0.5f, 1.0f, whole);
+    add(read[0], 0.5f, 1.0f, thin);
+    add(read[1], 1.0f, 4.0f, whole);
+    f32 out[3] = {0.0f, 0.0f, 0.0f};
+    const f64 taken = static_cast<f64>(gi_blend_levels(read, 2, out, k_gi_confident, reveal));
+    return std::pair<f64, f64>{static_cast<f64>(out[0]), taken};
+  };
+  // **What each has to be, by the read's own rules.** With W = `k_gi_confident`, the fine level's
+  // light is m = 1 and the coarse one's is m_up = 4, whole (n_up = W).
+  //
+  // By its count a level of n samples takes n / W, and the coarse level all that is left. The full
+  // read's n is its two cells' together: their weights times their confidences are 1/2 and 1/20, so
+  // n = (1/4 + 1/400) / (1/4 / W + 1/400 / (W / 10)) = (101 / 110) W, whatever W is.
+  //
+  // With the reveal a level takes `d2 / (d2 + s2 / n)` where that is more (`gi_reveal`), with
+  // s2 = `k_gi_sample_cv2` times the larger mean squared and d2 = (m - m_up)^2 less what the noise
+  // of both explains, s2 (1/n + 1/n_up).
+  const f64 w = static_cast<f64>(k_gi_confident);
+  const auto shown = [&](f64 n) {
+    const f64 s2 = static_cast<f64>(k_gi_sample_cv2) * 4.0 * 4.0;
+    const f64 d2 = std::fmax((1.0 - 4.0) * (1.0 - 4.0) - s2 * (1.0 / n + 1.0 / w), 0.0);
+    return d2 / (d2 + s2 / n);
+  };
+  const auto mixed = [](f64 fine) { return fine * 1.0 + (1.0 - fine) * 4.0; };
+  const f64 stop = static_cast<f64>(k_gi_read_stop);
+  const f64 n_full = w * 101.0 / 110.0;
+  // The full read by its counts: 101 / 110 of the fine level, then all of the coarse one.
+  const auto [counted, counted_taken] = full(false);
+  CHECK(1.0 - n_full / w > stop);  // the walk goes on
+  CHECK(counted == doctest::Approx(mixed(n_full / w)).epsilon(1e-4));
+  CHECK(counted_taken == doctest::Approx(1.0).epsilon(1e-4));
+  // With the reveal the fine level takes so much that no more than `k_gi_read_stop` is left, where
+  // the walk stops. So the coarse level is never read into it: what was taken is the fine level's
+  // share alone, and the light, which is over what was taken, is the fine level's own, m.
+  const auto [revealed, revealed_taken] = full(true);
+  CHECK(1.0 - shown(n_full) <= stop);
+  CHECK(revealed == doctest::Approx(1.0).epsilon(1e-4));
+  CHECK(revealed_taken == doctest::Approx(shown(n_full)).epsilon(1e-4));
+  // One probe: half of the draws meet the whole cell, which is m alone, and half the thin one, of
+  // W / 10 samples, whose share leaves more than `k_gi_read_stop` for the coarse level either way.
+  CHECK(1.0 - std::fmax(0.1, shown(w / 10.0)) > stop);
+  CHECK(on_average(false) == doctest::Approx(0.5 + 0.5 * mixed(0.1)).epsilon(1e-4));
+  CHECK(on_average(true) == doctest::Approx(0.5 + 0.5 * mixed(shown(w / 10.0))).epsilon(1e-4));
+  // So the one probe is the more biased of the two, and the reveal takes most of its bias away.
+  CHECK(on_average(false) > counted);
+  CHECK(on_average(true) > revealed);
+  CHECK(on_average(true) - 1.0 < 0.5 * (on_average(false) - 1.0));
+  MESSAGE("the full read " << counted << " and " << revealed << " with reveal; one probe "
+                           << on_average(false) << " and " << on_average(true));
+  // No cell at any level is no light, and a young cell with nothing above it answers by its count.
+  const GiProbe none[2] = {cell(9.0f, 0.0f), cell(9.0f, 0.0f)};
+  f32 out[3] = {0.0f, 0.0f, 0.0f};
+  CHECK(gi_one_probe_blend(none, 2, out, k_gi_confident, true) == 0.0f);
+  const GiProbe young[2] = {cell(2.0f, thin), cell(9.0f, 0.0f)};
+  CHECK(gi_one_probe_blend(young, 2, out, k_gi_confident, true) == doctest::Approx(0.1f));
+  CHECK(out[0] == doctest::Approx(2.0f));
 }
 
 TEST_CASE("gi cache key: a cell remembers 256 samples or sixteen frames of them") {

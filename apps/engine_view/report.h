@@ -96,6 +96,7 @@ struct RunReport {
   // resolved: a split that was refused reads false.
   bool gi_hit_read_one = false;
   bool gi_split = false;
+  bool gi_resolve_read_one = false;  // R585: the resolve's own reads by one probe, as resolved
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

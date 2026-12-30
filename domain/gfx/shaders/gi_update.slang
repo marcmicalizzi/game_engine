@@ -73,7 +73,7 @@ static const uint k_gi_out_material = 2u;
 static const uint k_gi_out_sun = 4u;
 static const uint k_gi_out_read = 8u;
 static const uint k_gi_out_shell = 16u;
-// Not a term out: the hit reads the cache by one probe a level (R562, `gi_read_one`;
+// Not a term out: the hit reads the cache by one probe a level (R562; gi_read_one.slang;
 // `renderer.gi.hit_read_one`, off; gfx::k_gi_sample_read_one). In the constant for the constant's
 // reason: the walk it replaces leaves the program.
 static const uint k_gi_hit_read_one = 32u;
@@ -132,84 +132,6 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
   if (params->gi_crowns == 0 || (material.flags & k_material_masked) == 0u) return -1.0;
   return gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye, position,
                         normal);
-}
-
-// A cell's slot, or none where it is not there **or holds no folded sample**: whether a cell one of
-// this step's rays made stands when a hit asks is the threads' order, so it is no cell to the read
-// below, as it is none to the full read (`gi_read_level`).
-uint gi_find_folded(ResolveParams* params, uint64_t hash) {
-  const uint slot = gi_find(params->gi_cells, params->gi_count, hash);
-  return gi_samples(params->gi_cells, params->gi_count, slot) == 0u ? k_gi_no_slot : slot;
-}
-
-// **A hit's read of the cache by one probe a level** (R562, `renderer.gi.hit_read_one`, off).
-// `gi_read` blends the eight cells round a point, on up to two faces, up to four levels: 8 to 64
-// probes, a number that differs from ray to ray, so a wave's lanes wait for its longest walk. What
-// a hit brings back is one sample of a mean over many frames, so its read need not be smooth
-// itself: the face is drawn by the blend's weight and the corner by its trilinear weight (the point
-// moved by a random part of a cell, then the cell it falls in), and the walk goes up only while the
-// cells it meets are not whole.
-//
-// **It is biased, and not only noisier.** `gi_read` weighs the cells of a level by their samples,
-// so a thin cell beside a whole one counts for little; here the thin one is drawn as often as its
-// place says, and each time it sends most of its share up to the next level. Two cells of equal
-// weight and light 1, one whole and one with a tenth of the samples, under a whole coarser cell of
-// light 4: 1.25 by the full read's counts (1.05 with `renderer.gi.reveal`) and 2.35 on average by
-// this one. There is no reveal here and no measured spread. The two agree on average only where the
-// cells round the point are all there and whole.
-//
-// **A corner with no cell is drawn again** at the same level, `k_gi_read_one_draws` times in all,
-// and then the point's own cell is asked: half the corners round a wall lie off it, where no sample
-// ever lands, and `gi_read` divides by the weight of the cells that are there. Sent up a level
-// instead, a dim room read cells metres wide that hold its lit window, and stood brighter than it
-// is. The draws end, so this too is near that division and not it. `taken` and `ratio` are
-// `gi_read`'s.
-static const uint k_gi_read_one_draws = 3u;
-float gi_read_one(ResolveParams* params, float3 position, uint level, uint levels, float3 normal,
-                  bool crown, inout uint rng, out float3 ratio) {
-  ratio = float3(0.0);
-  uint face = k_gi_face_crown;
-  float confident = float(gi_confident(params->gi_flags));
-  if (crown) {
-    confident = min(confident * float(k_gi_crown_weight), 65535.0);
-  } else {
-    float second_size;
-    float largest;
-    const uint second = gi_second_face(normal, second_size, largest);
-    const float w =
-        (params->gi_flags & k_gi_faces) != 0u ? gi_face_blend(largest, second_size) : 0.0;
-    face = rng_next(rng) < w ? second : gi_face(normal);
-  }
-  const int64_t3 mm = gi_point_mm(params->eye, position);
-  const uint last = min(level + levels, k_gi_levels);
-  float remaining = 1.0;
-  float3 acc = float3(0.0);
-  [loop] for (uint l = level; l < last && remaining > k_gi_read_stop; ++l) {
-    const int64_t size = gi_cell_mm(l);
-    uint slot = k_gi_no_slot;
-    [loop] for (uint draw = 0u; draw <= k_gi_read_one_draws && slot == k_gi_no_slot; ++draw) {
-      float3 jitter = float3(0.5);  // the last: the point's own cell
-      if (draw < k_gi_read_one_draws) {
-        const float2 uv = rng_next2(rng);
-        jitter = float3(uv, rng_next(rng));
-      }
-      const int64_t3 at = mm - int64_t3(size / 2) + int64_t3(jitter * float(size));
-      const int64_t3 cell =
-          int64_t3(terrain_floor_div(at.x, size), terrain_floor_div(at.y, size),
-                   terrain_floor_div(at.z, size));
-      slot = gi_find_folded(params, gi_hash(cell, l, face));
-    }
-    if (slot == k_gi_no_slot) continue;
-    uint samples;
-    const float3 mean = gi_mean(params->gi_cells, params->gi_count, slot, samples);
-    const float share = remaining * min(float(samples) / confident, 1.0);
-    acc += share * mean;
-    remaining -= share;
-  }
-  const float taken = 1.0 - remaining;
-  if (!(taken > 0.0)) return 0.0;
-  ratio = acc / taken;
-  return taken;
 }
 
 // **Stage 1b: the bounce** (`k_gi_bounce`). What a ray brings back: the environment where it
@@ -459,7 +381,8 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
     const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u);
     if (gi_term_out(k_gi_hit_read_one)) {  // R562
       uint rng = rng_seed(g_fade_pixel, gi_now(params), 0x5bd1e995u);
-      taken = gi_read_one(params, hit.position, read_level, read_levels, hit.normal, foliage, rng,
+      taken = gi_read_one(params->gi_cells, params->gi_count, params->gi_flags, params->eye,
+                          hit.position, read_level, read_levels, hit.normal, foliage, false, rng,
                           ratio);
     } else {
       taken = gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye,

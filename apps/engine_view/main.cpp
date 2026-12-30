@@ -723,6 +723,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.gi_diagnose = resolved.gi_diagnose;                          // R431
   g_report.gi_hit_read_one = resolved.gi_hit_read_one;                  // R562
   g_report.gi_split = resolved.gi_split;                                // R564
+  g_report.gi_resolve_read_one = resolved.gi_resolve_read_one;          // R585
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);

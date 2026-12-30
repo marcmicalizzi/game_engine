@@ -1241,7 +1241,8 @@ float3 highlight_horizon_ambient(ResolveParams* params, SkyParams* sky, bool has
 float3 water_scene_ambient(ResolveParams* params, Surface s, float3 normal, float3 harmonics) {
   return scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                        params->gi_cell_scale, params->eye, s.position,
-                       length(s.position - params->camera.xyz), normal, harmonics);
+                       length(s.position - params->camera.xyz), normal, harmonics,
+                       scene_ambient_seed(g_fade_pixel, params->gi_frame, k_ambient_seed_water));
 }
 
 // **The film's mirror** (S99, W164; water.md, "One count of the top"): the light a film of water on
@@ -2862,7 +2863,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
                               length(s.position - params->camera.xyz),
-                              card_law ? card.normal : s.normal, ambient, crown);
+                              card_law ? card.normal : s.normal, ambient,
+                              scene_ambient_seed(g_fade_pixel, params->gi_frame,
+                                                 k_ambient_seed_surface),
+                              crown);
 #ifdef TERRAIN_PARTS_OUT
       // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
       // a reflection's hit reads the cache through the same function.

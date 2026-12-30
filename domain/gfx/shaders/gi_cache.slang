@@ -366,6 +366,25 @@ static uint g_gi_count_first = 0u;   // levels read on the first face, one after
 static uint g_gi_count_second = 0u;  // and on the second, where the normal is near a face's edge
 static uint g_gi_count_empty = 0u;   // levels of either face where no probe hit
 bool gi_counting() { return (TERRAIN_PARTS_OUT & k_gi_count_word) == k_gi_count_word; }
+// What a walk adds up, one function a sum, for the full read and the read of one probe a level
+// (gi_read_one.slang).
+void gi_count_face() {
+  if (gi_counting()) ++g_gi_count_faces;
+}
+void gi_count_probe(bool hit) {  // a probe, and whether it found its key
+  if (!gi_counting()) return;
+  ++g_gi_count_probes;
+  if (hit) ++g_gi_count_hits;
+}
+void gi_count_level(bool empty) {  // a level of the face being walked, and whether every probe missed
+  if (!gi_counting()) return;
+  if (g_gi_count_faces > 1u) {
+    ++g_gi_count_second;
+  } else {
+    ++g_gi_count_first;
+  }
+  if (empty) ++g_gi_count_empty;
+}
 float4 gi_count_codes() {
   const uint word =
       min(g_gi_count_probes, k_gi_count_probes_cap) |
@@ -407,10 +426,7 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     if (w <= 0.0) continue;
     const uint slot = gi_find(cache, count, gi_hash(base + o, l, face));
 #ifdef TERRAIN_PARTS_OUT
-    if (gi_counting()) {  // R224: a probe, and whether it found its key
-      ++g_gi_count_probes;
-      if (slot != k_gi_no_slot) ++g_gi_count_hits;
-    }
+    gi_count_probe(slot != k_gi_no_slot);  // R224
 #endif
     if (slot == k_gi_no_slot) continue;
     uint samples;
@@ -434,14 +450,7 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     }
   }
 #ifdef TERRAIN_PARTS_OUT
-  if (gi_counting()) {  // R224: a level of the face being walked, and whether every probe missed
-    if (g_gi_count_faces > 1u) {
-      ++g_gi_count_second;
-    } else {
-      ++g_gi_count_first;
-    }
-    if (g_gi_count_hits == gi_count_hits_before) ++g_gi_count_empty;
-  }
+  gi_count_level(g_gi_count_hits == gi_count_hits_before);  // R224
 #endif
   return out;
 }
@@ -472,7 +481,7 @@ float gi_read_face(uint64_t cache, uint count, int64_t3 mm, uint level, uint lev
                    uint confident, bool reveal, out float3 acc, bool measured = false) {
   acc = float3(0.0);
 #ifdef TERRAIN_PARTS_OUT
-  if (gi_counting()) ++g_gi_count_faces;  // R224
+  gi_count_face();  // R224
 #endif
   float remaining = 1.0;
   float variance = 0.0;  // R171: the answer's variance times its share squared

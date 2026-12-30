@@ -705,6 +705,61 @@ inline f32 gi_blend_levels(const GiLevelRead* levels, u32 count, f32 out[3],
   }
   return taken;
 }
+
+// **The read by one probe a level** (gi_read_one.slang, `gi_read_one`; R562 for a bounce's hit,
+// R585 for the resolve's ambient; renderer.md, "One probe a level"; the cell it draws is
+// `gi_one_probe_cell`, by the key's arithmetic below). The cell drawn at one level: its mean, and
+// its samples, 0 where every draw found none.
+struct GiProbe {
+  f32 mean[3] = {0.0f, 0.0f, 0.0f};
+  f32 samples = 0.0f;
+};
+// The walk over the cells drawn, the shader's arithmetic: a cell takes its samples over `confident`
+// of what is left and, with `reveal`, waits for the next cell up where that is not all of it, to
+// take what their difference shows where it is more.
+inline f32 gi_one_probe_blend(const GiProbe* levels, u32 count, f32 out[3],
+                              u32 confident = k_gi_confident, bool reveal = false) noexcept {
+  const auto luminance = [](const GiProbe& p) {
+    return 0.2126f * p.mean[0] + 0.7152f * p.mean[1] + 0.0722f * p.mean[2];
+  };
+  const auto by_count = [&](const GiProbe& p) {
+    return std::fmin(p.samples / static_cast<f32>(confident), 1.0f);
+  };
+  f32 acc[3] = {0.0f, 0.0f, 0.0f};
+  f32 remaining = 1.0f;
+  const auto take = [&](const GiProbe& p, f32 share) {
+    for (u32 c = 0; c < 3; ++c)
+      acc[c] += share * p.mean[c];
+    remaining -= share;
+  };
+  const GiProbe* held = nullptr;
+  for (u32 l = 0; l < count && remaining > k_gi_read_stop; ++l) {
+    const GiProbe& p = levels[l];
+    if (!(p.samples > 0.0f)) continue;
+    if (held != nullptr) {
+      const f32 shown = gi_reveal(luminance(*held), held->samples, luminance(p), p.samples);
+      take(*held, remaining * std::fmax(by_count(*held), shown));
+      held = nullptr;
+      if (remaining <= k_gi_read_stop) break;
+    }
+    const f32 share = remaining * by_count(p);
+    if (reveal && remaining - share > k_gi_read_stop) {
+      held = &p;
+      continue;
+    }
+    take(p, share);
+  }
+  if (held != nullptr) take(*held, remaining * by_count(*held));
+  const f32 taken = 1.0f - remaining;
+  if (!(taken > 0.0f)) return 0.0f;
+  for (u32 c = 0; c < 3; ++c)
+    out[c] = acc[c] / taken;
+  return taken;
+}
+// The resolve's own switch for that read (R585; `renderer.gi.resolve_read_one`): material.slang's
+// `k_gi_resolve_read_one`, false unless a pipeline of the resolve's family is given it.
+inline constexpr u32 k_spec_gi_resolve_read_one = 585u;
+
 // How much of a read's value stands against the caller's prior: all of it from `k_gi_read_floor`
 // of confidence up, in proportion below.
 inline f32 gi_confidence_weight(f32 taken) noexcept {
@@ -767,7 +822,7 @@ inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cach
 inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
 inline constexpr u32 k_gi_diagnose_all = 31u;
 // In the same constant and no term out: a hit's read of the cache by one probe a level (R562;
-// `renderer.gi.hit_read_one`; gi_update.slang, `gi_read_one`), a cheaper read and a biased one.
+// `renderer.gi.hit_read_one`; gi_read_one.slang), a cheaper read and a biased one.
 inline constexpr u32 k_gi_sample_read_one = 32u;
 static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
 
@@ -856,6 +911,13 @@ inline i64 gi_axis_mm(i32 eye_cell, f32 eye_local, f32 from_eye) noexcept {
 constexpr i64 gi_floor_div(i64 a, i64 b) noexcept {
   const i64 q = a / b;
   return (q * b != a && ((a < 0) != (b < 0))) ? q - 1 : q;
+}
+
+// The index of the cell the read by one probe draws on one axis (above, `gi_one_probe_blend`): the
+// point, `mm`, less half a cell, moved by the part `u` of one in [0, 1). Over `u` each of the two
+// cells round the point comes up as often as its trilinear weight; 0.5 is the point's own cell.
+inline i64 gi_one_probe_cell(i64 mm, i64 size, f32 u) noexcept {
+  return gi_floor_div(mm - size / 2 + static_cast<i64>(u * static_cast<f32>(size)), size);
 }
 
 // The hash of a cell: its three coordinates at `level`, the level and the face. The shader's

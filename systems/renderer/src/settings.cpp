@@ -8,6 +8,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
@@ -1520,6 +1521,12 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
   out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
+  out.gi_resolve_read_one = out.gi_mode != GiMode::Off && gi_resolve_read_one_tunable();
+  if (const char* refused = gi_resolve_read_one_refused(out.shadows)) {
+    ENGINE_LOG_WARN(log_renderer, "the ambient not read by one probe a level",
+                    log::field("switch", "renderer.gi.resolve_read_one"),
+                    log::field("reason", refused));
+  }
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =

@@ -1018,3 +1018,22 @@ TEST_CASE("gi leak: a room no eye sees gives a closed one beside it nothing, wha
   SUBCASE("the eye in the dark room") { every_mode(k_view_in_b); }
   SUBCASE("the eye in the lit room, which shows the lamp") { every_mode(k_view_in_a); }
 }
+
+// **The same two with the resolve's own read by one probe a level** (R585,
+// `renderer.gi.resolve_read_one`, off; renderer.md, "One probe a level"). It draws one of the cells
+// the full read blends, and where the drawn corner holds nothing the point's own: every cell it may
+// meet is keyed as the full read's are, so a dark room stays as dark by the same bound. The two
+// pictures of a room stay a pair, since a pixel's draws are made of its place, the frame and what
+// it shows, and not of the lamp. The modes whose hits are lit through walls are red's proof here
+// too.
+TEST_CASE("gi leak: by one probe a level a lamp's light stays in its room, seen from 6 m") {
+  const ScopedTunable read_one("renderer.gi.resolve_read_one", "true");
+  every_mode(k_view_6m);
+}
+
+TEST_CASE("gi leak: by one probe a level a closed room no eye sees gives nothing, any cell") {
+  const ScopedTunable read_one("renderer.gi.resolve_read_one", "true");
+  const ScopedTunable scale("renderer.gi.cell_scale", "1.0");
+  SUBCASE("the eye in the dark room") { every_mode(k_view_in_b); }
+  SUBCASE("the eye in the lit room, which shows the lamp") { every_mode(k_view_in_a); }
+}
