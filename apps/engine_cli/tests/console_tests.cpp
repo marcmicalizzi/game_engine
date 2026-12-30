@@ -44,7 +44,9 @@ struct Run {
 };
 
 // Runs a process to its end with `input` on stdin, capturing stdout and stderr in one stream.
-Run run(std::vector<std::string> args, std::string_view input = {}) {
+// `reads_input` false is for a process that answers and exits without reading its stdin: it may be
+// gone before the write, which is then refused, so whether it took the bytes is not checked.
+Run run(std::vector<std::string> args, std::string_view input = {}, bool reads_input = true) {
   if (args.size() > 1 && args[1] != "--help")
     args.insert(args.begin() + 1, {"--root", test::scratch_root_spec()});
   std::vector<std::string_view> argv(args.begin(), args.end());
@@ -56,7 +58,10 @@ Run run(std::vector<std::string> args, std::string_view input = {}) {
     FAIL("cannot spawn " << args[0] << ": " << error);
     return r;
   }
-  if (!input.empty()) CHECK(p.write(input));
+  if (!input.empty()) {
+    const bool written = p.write(input);
+    if (reads_input) CHECK(written);
+  }
   p.close_stdin();
   p.read_all(r.out);
   r.exit_code = p.wait();
@@ -203,7 +208,8 @@ TEST_CASE("console: a frame captured through engine.render.capture") {
 #else
 
 TEST_CASE("console: a host without the scripting capability says so and exits 2") {
-  const Run r = run({host_exe(), "--console"}, "print('never')\n");
+  // Such a host never reads the script; it is sent all the same, so that "never" could come back.
+  const Run r = run({host_exe(), "--console"}, "print('never')\n", /*reads_input=*/false);
   CHECK(r.exit_code == 2);
   CHECK(contains(r.out, "ENGINE_WITH_SCRIPTING"));
   CHECK(!contains(r.out, "never"));
