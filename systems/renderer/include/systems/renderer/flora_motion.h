@@ -59,6 +59,8 @@
 
 namespace engine::renderer {
 
+struct SceneMeshInfo;  // scene.h
+
 // Radians of steady lean a part takes at the record's mean wind (s = 1), by class: the trunk (part
 // 0), a limb (a child of the trunk), a twig (deeper), and a leaf (a part the structural table gives
 // no wood: a spray of cards, a willow's curtain). A palm's fronds are its limbs.
@@ -215,6 +217,22 @@ bool sward_card_law_tunable() noexcept;
 // Sets `gfx::k_spec_sward_card_law` on a resolve pipeline's `spec` where the switch is on; off,
 // `spec` is untouched. By the switch and not by the scene, as `sward_shade_specialize`.
 void sward_card_law_specialize(gfx::Specialization& spec) noexcept;
+// `renderer.flora.flutter_ease` (G366; renderer.md, "The flutter eased with a blade's size"), **0
+// by default, which is off**: the most of a field blade's own flutter taken away where the blade is
+// about a pixel wide on the screen or less, 0..1. Read when the pool pass's pipeline is
+// made (the constant below) and once a frame (the block's scale), so a session that starts with it
+// off stays off until a reload.
+f32 flora_flutter_ease_tunable() noexcept;
+// Sets `gfx::k_spec_flora_flutter_ease` on the pool pass's `spec` where the setting is above 0; at
+// 0 `spec` is untouched and the pipeline is the one without it.
+void flora_flutter_ease_specialize(gfx::Specialization& spec) noexcept;
+// What a frame's field block carries as `gfx::FloraFieldFrame::pixel_scale`: `proj_scale`
+// (`View::proj_scale`) with the setting above 0, else 0, the word it always held.
+f32 flora_flutter_pixel_scale(f32 proj_scale) noexcept;
+// **How wide mesh `mesh`'s blades are drawn**, as its field record carries it
+// (`gfx::DeformDesc::first_part`): the bits of what its generator declared
+// (`SceneMeshInfo::leaf_width_m`), 0 where it declared none or `info` has no such mesh.
+u32 flora_blade_width_word(std::span<const SceneMeshInfo> info, u32 mesh) noexcept;
 // `renderer.flora.rest_pose_cascades_m` (renderer.md, "The caster policy"; R95): metres from the
 // eye past which a swaying instance casts its rest pose into the cascades; 0, the default, is off.
 f32 flora_rest_pose_cascades_m_tunable() noexcept;

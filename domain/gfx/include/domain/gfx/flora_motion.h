@@ -29,6 +29,7 @@
 #include <domain/gfx/cluster_cull.h>
 
 #include <cmath>
+#include <cstddef>
 
 namespace engine::gfx {
 
@@ -131,9 +132,12 @@ struct FloraFieldFrame {
   f32 trail_rebound = 0.0f;
   f32 trail_rebound_inv = 0.0f;
   f32 trail_recovery_inv = 0.0f;
-  u32 reserved = 0;
+  // **The picture's scale** (G366, `field_flutter_share` below): the pixels a metre covers a metre
+  // from the eye in the frame's view 0 (`renderer::View::proj_scale`); 0, no blade is eased.
+  f32 pixel_scale = 0.0f;
 };
 static_assert(sizeof(FloraFieldFrame) == 240);
+static_assert(offsetof(FloraFieldFrame, pixel_scale) == 236, "field_rest.slang's last word");
 inline constexpr u64 k_flora_field_frame_bytes = sizeof(FloraFieldFrame);
 static_assert(k_flora_field_frame_bytes == 3 * sizeof(FloraPartPose),
               "the block is three poses' room at the head of a region");
@@ -145,6 +149,29 @@ inline f32 field_fade(const FloraFieldFrame& field, f32 d) noexcept {
   if (!(field.rest.x > 0.0f)) return 1.0f;
   const f32 t = (field.rest.x - k_field_rest_margin_m - d) * field.rest.y;
   return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+}
+
+// **The flutter eased where a blade is under a pixel** (G366; renderer.md, "The flutter eased with
+// a blade's size"). `k_spec_flora_flutter_ease` on the pool pass's pipeline is the most of the
+// flutter that is taken away, `renderer.flora.flutter_ease` as a float's bits: 0, the constant's
+// default, compiles none of it. `field_flutter_share` is what is left of the flutter of a blade
+// `width_m` wide in the world whose root is `d` metres from the eye: 1 from a width of
+// `k_field_ease_whole_px` pixels, falling by one over `k_field_ease_span_px` pixels below it, and
+// never below `1 - ease`. A field that says no scale or a record that says no width is exactly 1.
+// deform.slang's `field_flutter_share`, operation for operation.
+inline constexpr u32 k_spec_flora_flutter_ease = 366u;
+// The two widths came with the easing, chosen by eye on 8 mm blades and not measured: at a setting
+// of 0.3 a blade is eased from 1.66 pixels of width and the whole 0.3 is off at 1.3.
+inline constexpr f32 k_field_ease_whole_px = 1.66f;
+inline constexpr f32 k_field_ease_span_px = 1.2f;
+inline constexpr f32 k_field_ease_near_m = 0.1f;  // a root at the eye divides by no less than this
+inline f32 field_flutter_share(const FloraFieldFrame& field, f32 width_m, f32 d,
+                               f32 ease) noexcept {
+  if (!(ease > 0.0f) || !(field.pixel_scale > 0.0f) || !(width_m > 0.0f)) return 1.0f;
+  const f32 px = width_m * field.pixel_scale / (d > k_field_ease_near_m ? d : k_field_ease_near_m);
+  const f32 t = (k_field_ease_whole_px - px) / k_field_ease_span_px;
+  const f32 under = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+  return 1.0f - (under < ease ? under : ease);
 }
 
 // **Whether an instance stands at rest this frame**: a field instance every one of whose roots is

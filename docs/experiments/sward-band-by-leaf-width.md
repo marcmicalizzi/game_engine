@@ -51,8 +51,10 @@ the width that decides when a drawn leaf falls under a pixel is the drawn one.
 
 `engine.flora.SwardPlacements` gains three fields:
 
-- **`handoff_leaf_px`** (0): `n`. 0 is the session's band, unchanged, and the two fields below are then
-  not read. 0.1 to 8 otherwise.
+- **`handoff_leaf_px`** (0): `n`. 0 is the session's band, unchanged, and the two fields below then
+  make no band and refuse nothing. 0.1 to 8 otherwise. (Since G366, 2026-12-30, `leaf_width_mm` is
+  also said to the renderer as the blades' width, with a band or without:
+  [the flutter eased](../subsystems/renderer.md#the-flutter-eased-with-a-blades-size).)
 - **`leaf_width_mm`** (8): `w`, the width the entry's leaves are drawn at. 0.1 to 100. A cook writes it
   into its `provenance.json` as `drawn_leaf_width_mm`: the profile's mean width times what the floor
   widened it by, and the widest kind's where the recipe is a mix, so that no kind's mean leaf is handed

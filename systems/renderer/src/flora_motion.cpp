@@ -5,7 +5,9 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_water.h>
+#include <systems/renderer/scene.h>
 
+#include <bit>
 #include <cmath>
 
 namespace engine::renderer {
@@ -167,6 +169,13 @@ tunables::Float flora_field_rest_fade_m{
     "renderer.flora.field_rest_fade_m", 40.0, 0.0, 10'000.0,
     "Metres: the band before renderer.flora.field_rest_m over which a field's sway falls to "
     "nothing, so no blade stops in one frame"};
+// **The flutter eased where a blade is under a pixel** (G366; renderer.md, "The flutter eased with
+// a blade's size"): off until the owner has walked it.
+tunables::Float flora_flutter_ease{
+    "renderer.flora.flutter_ease", 0.0, 0.0, 1.0,
+    "The most of a sward blade's own flutter taken away where the blade is about a pixel wide or "
+    "less on the screen (G366; 0.3 is the value it was judged at); read when the renderer is made. "
+    "0, the default, eases none"};
 
 constexpr f32 k_tau = 6.28318530717958647692f;
 
@@ -338,6 +347,18 @@ void sward_shade_specialize(gfx::Specialization& spec) noexcept {
 bool sward_card_law_tunable() noexcept { return sward_card_law.get(); }
 void sward_card_law_specialize(gfx::Specialization& spec) noexcept {
   if (sward_card_law_tunable()) spec.set(gfx::k_spec_sward_card_law, 1u);
+}
+f32 flora_flutter_ease_tunable() noexcept { return static_cast<f32>(flora_flutter_ease.get()); }
+void flora_flutter_ease_specialize(gfx::Specialization& spec) noexcept {
+  const f32 ease = flora_flutter_ease_tunable();
+  if (ease > 0.0f) spec.set(gfx::k_spec_flora_flutter_ease, std::bit_cast<u32>(ease));
+}
+f32 flora_flutter_pixel_scale(f32 proj_scale) noexcept {
+  return flora_flutter_ease_tunable() > 0.0f && proj_scale > 0.0f ? proj_scale : 0.0f;
+}
+u32 flora_blade_width_word(std::span<const SceneMeshInfo> info, u32 mesh) noexcept {
+  if (mesh >= info.size() || !(info[mesh].leaf_width_m > 0.0f)) return 0u;
+  return std::bit_cast<u32>(info[mesh].leaf_width_m);
 }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());

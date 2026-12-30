@@ -8309,16 +8309,17 @@ padding is the same bound) and marked `field`, and then:
   the mesh points at — the load's and every tile's (`GpuScene::field_deform_`). Its stage is the
   flora stage with `gfx::k_deform_flora_field`; `joints` is the address of the mesh's run of the
   scene's static blade table (`gfx::FloraFieldPart`: the root, which is the part's pivot, and the
-  length, 16 bytes a blade), `joint_count` its blade count and `first_channel` its compliance's bits
-  (`channel_count` stays 0, so no morph code reads them). The record is a function of the mesh
+  length, 16 bytes a blade), `joint_count` its blade count, `first_channel` its compliance's bits
+  (`channel_count` stays 0, so no morph code reads them) and `first_part` its blades' width's
+  ([G366](#the-flutter-eased-with-a-blades-size)). The record is a function of the mesh
   alone, so it is derived rather than allocated: a tile of a meadow costs the tail's room nothing,
   and `acquire_tail_tree` points a grass instance at it and returns.
 - **One block a frame** (`gfx::FloraFieldFrame`, 240 bytes; 160 until R152 added the rule of
   [the far field at rest](#the-far-field-at-rest)): the frame's eye, the wind (where it
   blows to and its strength, as the trees read it: the frame's, the ground's record at the sky's
   hour, or the tunables'), the four gust waves' vectors, phases at the eye and shares, the flutter's
-  phase, the walker's capsule from the eye, and the rest distance, its fade and the scene's field
-  records. It is written at the head of the frame's region of the pose table (the ring's), three poses' room
+  phase, the walker's capsule from the eye, the rest distance, its fade and the scene's field
+  records, and in its last word view 0's pixel scale (0 unless the flutter is eased). It is written at the head of the frame's region of the pose table (the ring's), three poses' room
   before the address `DeformParams::flora` carries, so a tree's `first_part` did not move and a
   scene of grass alone has a table of 720 bytes.
 
@@ -8420,6 +8421,48 @@ so the rest distance hands over with no change of state; an instance of uniform 
 bit test. The load, the tail and the sway's repad pad a lifted field's spheres by the sway's
 bound **plus** the stand-up's and the spread's reaches (`field_lift_padding`): they add. The host's moved records
 and the editor's selection box take the lift too (`place_scene_instance`, `lifted_placement`).
+
+### The flutter eased with a blade's size
+
+Roadmap G366 (2026-12-30, built and not yet run on a device). A blade narrower than a pixel is met
+by the samples of some frames and missed by others, so its flutter reaches the picture as noise.
+**`renderer.flora.flutter_ease`** (0, the default: off; 0 to 1) is the most of a field blade's
+flutter taken away as its width on the screen falls:
+
+    px    = w · scale_max · P / max(d, 0.1 m)
+    share = 1 − min(clamp((1.66 − px) / 1.2, 0, 1), ease)
+
+`w` is how wide the blade is drawn, `d` its root's distance from the eye and `P` the pixels a metre
+covers a metre from the eye (`renderer::View::proj_scale`). Only the flutter's amplitude,
+`0.25 + 0.35 g`, is multiplied by it: the lean, the gust and the walker's push are whole. The
+setting was judged by eye at **0.3**: the flutter is whole to 1.66 pixels and 0.7 of itself from 1.3
+down, 10 m and 12.8 m for an 8 mm blade in a 2160-line picture of 55° (`P` 2,075). The two pixel
+widths came with the easing and are not measured. Nothing it is multiplied by grows, so the padding
+of a field's spheres holds.
+
+- **Off costs nothing.** The setting reaches `deform_main` as a specialization constant
+  (`gfx::k_spec_flora_flutter_ease`, id 366, the setting's bits), set only above 0, so off the
+  pipeline is the one it was. With it, a share is exactly 1 where the block says no scale or the
+  record no width.
+- **Every reader of a position agrees**, because the pose is computed once: the rasterizers, the
+  resolve and the chain's records read the pool. The motion pass's second write of the pool runs the
+  same pipeline over the last frame's block, whose own scale it holds, so a motion vector is between
+  the two poses that were drawn.
+- **One pose serves every view**, so `P` is view 0's. A second view of another field or height draws
+  its blades with view 0's easing, and so do a shadow's rays and maps.
+- **When it is read**: the constant where the pipelines are made, the scale every frame. Setting 0 in
+  a running session stops the easing at the next frame; a session that started at 0 needs its
+  pipelines made again to have it.
+
+**How wide a blade is** comes from the content and is in no shader. A generator says it on its
+meshes (`scene_gen::PlacementMesh::leaf_width_m`); the sward's says its entry's `leaf_width_mm` on
+near forms, cards and steps alike, so an entry that names none is taken at the field's default,
+8 mm, though a short sward is drawn at 5. The load carries it to the scene's mesh and to every
+form a ring draws in its place (`SceneMeshInfo::leaf_width_m`), and the field record holds it, as a
+float's bits in **`DeformDesc::first_part`**, the word a tree's record keeps its first pose in and a
+field's left at 0 (`flora_blade_width_word`). No struct grew and no built file changed. A field mesh
+whose generator says no width (a mesh named by a scene's `meshes`, another species) has 0 there and
+is never eased.
 
 ### The hand-off by distance
 

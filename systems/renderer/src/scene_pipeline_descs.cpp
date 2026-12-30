@@ -10,6 +10,7 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/scene_pipeline_descs.h>
@@ -105,6 +106,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     const u32 params = sizeof(gfx::DeformParams);
     const u32 places = sizeof(gfx::DeformAllocParams);
     out.push_back(compute(Slot::deform, deform, "deform_main", params));
+    flora_flutter_ease_specialize(out.back().specialization);  // G366: at 0 nothing is set
     if (facts.morphed)
       out.push_back(compute(Slot::deform_cache, deform, "deform_cache_main", params));
     out.push_back(compute(Slot::deform_alloc_tiles, alloc, "deform_alloc_tiles_main", places));

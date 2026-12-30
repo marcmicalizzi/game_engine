@@ -273,6 +273,12 @@ struct HandoffBand {
 // simplifier measures as flat — so any generator may set it; the reader honours it where it
 // builds a DAG from a glTF and nowhere else (a `.clusters` file and a recipe are built as they
 // say).
+//
+// **`leaf_width_m`: how wide the mesh's blades are drawn** (G366; renderer.md, "How wide a blade
+// is"), metres at scale 1, for a mesh posed as a field; 0, the default, says nothing. A mesh knows
+// its vertices and not which of them span a blade, and a far form's strips are wider than the
+// blades they stand for, so the generator says it, on the near and the far forms alike. It changes
+// no picture by itself. One file under two widths is one scene mesh, in the first's.
 struct PlacementMesh {
   std::string path;
   std::string name;
@@ -281,6 +287,7 @@ struct PlacementMesh {
   f32 reach = 0.0f;
   bool finest_only = false;
   HandoffBand handoff;  // G246: the band its placements with a hand-off role carry
+  f32 leaf_width_m = 0.0f;
 
   PlacementMesh() = default;
   PlacementMesh(std::string mesh_path, std::string mesh_name, u64 mesh_hash = 0,

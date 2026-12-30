@@ -1300,10 +1300,10 @@ class GpuScene {
   // nothing; the instances are posed on the poser's pool when the scene made one (flora_poser.h),
   // to the same bytes as on this thread.
   // `eye` is the frame's origin: the field kind's gust waves are phased at it (renderer.md, "The
-  // field kind"), and the region's field block is written every frame a field mesh exists.
+  // field kind"), whose block is written every frame a field mesh exists; `proj_scale`: G366's.
   u64 flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
                   f64 world_time_s, f64 sky_time_s, const WorldEye& eye = WorldEye{},
-                  const gfx::WindLive& live = {}) noexcept;
+                  const gfx::WindLive& live = {}, f32 proj_scale = 0.0f) noexcept;
   // **The padding follows the wind** (W154-2; flora_motion.h, "the padding follows the wind"):
   // once a frame, after `water_wind_frame` and before the tables and records are prepared, chooses
   // the ladder's rung from the trees' wind's ceiling and rewrites at most

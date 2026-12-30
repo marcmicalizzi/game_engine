@@ -1200,6 +1200,16 @@ bool declare_band(Entry& entry, std::string* error) {
     if (mesh.name == "sward") mesh.handoff = band;
   return true;
 }
+// G366: how wide the entry's leaves are drawn, said on every mesh of its families, near forms,
+// cards and steps alike, band named or not. A number out of the field's range is refused by
+// `declare_band` where the band is named, as it always was, and here says nothing, which leaves
+// the entry's blades as they are drawn with every switch that reads it off.
+void declare_leaf_width(Entry& entry) noexcept {
+  const f32 mm = entry.params.leaf_width_mm;
+  if (!(mm >= .1f && mm <= 100)) return;
+  for (scene_gen::PlacementMesh& mesh : entry.meshes)
+    if (mesh.name == "sward") mesh.leaf_width_m = mm * .001f;
+}
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
   *state = nullptr;
@@ -1262,6 +1272,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   // Last, so that whatever this function opens before it is in the list: a mesh pushed after it
   // would hand over in the session's band beside a patch that hands over in the entry's.
   if (!declare_band(*entry, error)) return false;
+  declare_leaf_width(*entry);
   *state = entry.release();
   return true;
 }

@@ -4663,8 +4663,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // The frame's clocks (clocks.h): the sky's hour, the scene's epoch plus the frame's sky seconds.
   const f64 sky_time_s = scene.epoch_s() + frame.sky_time_s;
   const u64 flora_table =
-      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s,
-                        sky_time_s, frame_origin, frame.wind);
+      scene.flora_frame(slot, place, frame.flora, frame.frame_index, frame.world_time_s, sky_time_s,
+                        frame_origin, frame.wind, views_[0].proj_scale);
   // **The far field at rest** (renderer.md, "The far field at rest"; R152): the frame's field
   // block, which the pool's allocator and the chain's records ask whether an instance rests.
   const u64 field_block =

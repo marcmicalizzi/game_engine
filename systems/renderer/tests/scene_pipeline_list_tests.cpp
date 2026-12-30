@@ -13,6 +13,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
+#include <domain/gfx/flora_motion.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -39,6 +40,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <string>
 
@@ -217,6 +219,42 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
       }
     }
   }
+}
+
+// G366 (renderer.md, "The flutter eased with a blade's size"): off, no description of a scene that
+// deforms carries the constant, so the pool pass is the pipeline it was; on, the pool pass alone
+// does, as the setting's bits, and nothing else of any description moves.
+TEST_CASE("renderer: renderer.flora.flutter_ease is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_flora_flutter_ease) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.flutter_ease=0"); }
+  } restore;
+  CHECK(flora_flutter_ease_tunable() == 0.0f);  // the default
+  ScenePipelineFacts facts;
+  ResolvedSettings resolved;
+  resolved.deform_pass = true;
+  ScenePipelineOptions options;
+  const Vector<ScenePipelineDesc> off =
+      describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(tunables::apply_overrides("renderer.flora.flutter_ease=0.3"));
+  const Vector<ScenePipelineDesc> on =
+      describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(off.size() == on.size());
+  u32 pools = 0;
+  for (u32 i = 0; i < off.size(); ++i) {
+    INFO(scene_pipeline_of(off[i]).shader << " " << scene_pipeline_of(off[i]).entry);
+    CHECK(scene_pipeline_of(off[i]) == scene_pipeline_of(on[i]));
+    const bool pool = off[i].slot == ScenePipelineSlot::deform;
+    pools += pool ? 1u : 0u;
+    CHECK(value(off[i].specialization) == ~0u);
+    CHECK(value(on[i].specialization) == (pool ? std::bit_cast<u32>(0.3f) : ~0u));
+    CHECK(on[i].specialization.count == off[i].specialization.count + (pool ? 1u : 0u));
+  }
+  CHECK(pools == 1u);
 }
 
 // R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant

@@ -184,7 +184,7 @@ Tests (`tests/exclusion_tests.cpp`): a band's edge at five places in and out and
 
 ## A mesh's own hand-off band
 
-`PlacementMesh::handoff` (G246, `HandoffBand`) declares by size the band a mesh's placements with a hand-off role change forms across; the default is the host's band. A patch's two forms declare the same one ([renderer](renderer.md#a-band-of-a-meshs-own)).
+`PlacementMesh::handoff` (G246, `HandoffBand`) declares by size the band a mesh's placements with a hand-off role change forms across; the default is the host's band. A patch's two forms declare the same one ([renderer](renderer.md#a-band-of-a-meshs-own)). `PlacementMesh::leaf_width_m` (G366) says how wide a field mesh's blades are drawn; 0, the default, says nothing ([renderer](renderer.md#the-flutter-eased-with-a-blades-size)).
 
 ## What an entry plans for the ground
 
