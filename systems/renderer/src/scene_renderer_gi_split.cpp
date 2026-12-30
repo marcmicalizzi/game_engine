@@ -13,6 +13,7 @@
 #include <systems/renderer/settings.h>
 
 #include <cstddef>
+#include <span>
 
 namespace engine::renderer {
 
@@ -22,6 +23,7 @@ u64 SceneRenderer::gi_hit_block_at(u32 view) const noexcept {
 }
 
 void SceneRenderer::add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views) {
+  if (!resolved_.gi_split) views = 1;  // R586 without the lists: the one head, for its count
   graph.add_pass(
       "gi hit lists", gfx::PassKind::Transfer,
       [&](gfx::PassBuilder& b) { b.write(cache, gfx::Access::TransferWrite); },
@@ -68,19 +70,30 @@ void SceneRenderer::add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs
       });
 }
 
-// The cache's counts as the one copy of a frame without the split takes them, but for the word the
-// fold leaves 0 (`gfx::k_gi_stat_hits`): the hits the first view's block counted over every view.
-void SceneRenderer::copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target,
-                                         u64 at) const {
+// The cache's counts as the one copy of a frame with nothing behind the guides takes them, but for
+// what the first view's block counted over every view: the hits lit, in the word the fold leaves 0
+// (`gfx::k_gi_stat_hits`), and the rays they asked the sky by (R586), in the word behind the
+// copy's.
+void SceneRenderer::copy_gi_tail_counts(gfx::CommandList cb, gfx::BufferHandle target,
+                                        u64 at) const {
   constexpr u64 k_word = sizeof(u32);
   constexpr u64 k_hits = gfx::k_gi_stat_hits * k_word;
   constexpr u64 k_after = k_hits + k_word;
-  const gfx::BufferCopy copies[] = {
-      {0, at, k_hits},
-      {gi_hit_block_at(0) + offsetof(gfx::GiHitListHeader, lit), at + k_hits, k_word},
-      {k_after, at + k_after, gfx::k_gi_stat_copy_words * k_word - k_after},
-  };
-  cb.copy_buffer(gi_cache_.buffer, target, copies);
+  const u64 head = gi_hit_block_at(0);
+  gfx::BufferCopy copies[4];
+  u32 count = 0;
+  if (resolved_.gi_split) {
+    copies[count++] = {0, at, k_hits};
+    copies[count++] = {head + offsetof(gfx::GiHitListHeader, lit), at + k_hits, k_word};
+    copies[count++] = {k_after, at + k_after, gfx::k_gi_stat_copy_words * k_word - k_after};
+  } else {
+    copies[count++] = {0, at, gfx::k_gi_stat_copy_words * k_word};
+  }
+  if (resolved_.gi_hit_sky_ray) {
+    copies[count++] = {head + offsetof(gfx::GiHitListHeader, sky_rays),
+                       at + gfx::k_gi_stat_sky_rays * k_word, k_word};
+  }
+  cb.copy_buffer(gi_cache_.buffer, target, std::span<const gfx::BufferCopy>(copies, count));
 }
 
 }  // namespace engine::renderer

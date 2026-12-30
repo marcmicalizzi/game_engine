@@ -413,6 +413,8 @@ if(TARGET engine::sky)
        # R450: which lights of a sky reach what a frame shades, against the shaders' own test over
        # the earth's hours and other planets, and a night drawn with the sun's queries left out.
        tests/light_reach_tests.cpp
+       # R586: a bounce's hit with too little stored light asks the sky by a ray.
+       tests/gi_hit_sky_tests.cpp
        # W350: a lit region's glow through the renderer, and its switch's elevation on the mirror
        # held to domain/sky's constant.
        tests/sky_glow_scene_tests.cpp

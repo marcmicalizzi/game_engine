@@ -3420,7 +3420,9 @@ struct FrameRtMemory @version(1) {
 ///
 /// Version 33 (R444): `rt_cache_overflow` and `rt_cache_unbuilt`, what the cluster structure cache
 /// had no slot for in the frame, and what the frame's own set had no room for either.
-struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
+///
+/// Version 34 (R586): `gi_sky_rays`, the rays the bounce's hits asked the sky by.
+struct FrameRecord @version(34) @additive(30, 31, 32, 33, 34) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3647,6 +3649,12 @@ struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
   /// unshaded frame): then nothing was read back. `renderer.gi.mode=sky` runs them too, and its
   /// records carry `gi`.
   gi: FrameGi? = null @since(32)
+  /// The rays the bounce's hits with too little stored light asked the sky by (R586;
+  /// `renderer.gi.hit_sky_ray`; docs/subsystems/renderer.md, "A hit that asks the sky"), every
+  /// view's, in the frame's last step of the cache, so a frame with a pre-roll does not count the
+  /// steps before it. They are on top of `gi.rays` and outside `renderer.gi.rays_per_frame`. Zero
+  /// without the setting, in a scene that names no sky, and in a record before 34.
+  gi_sky_rays: u32 = 0 @since(34)
 }
 
 /// What a flight's frame loop allocated on the frame's thread, over its recorded frames (every

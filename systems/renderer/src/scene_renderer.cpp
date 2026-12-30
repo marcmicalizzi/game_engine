@@ -1196,7 +1196,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   // The statistics block ends with the sky's sums (`gfx::SkyFrame`), copied there after the
   // frame, for a scene with a sky.
-  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
+  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_block_words;
   bool ok = true;
   for (u32 slot = 0; slot < desc.frames_in_flight && ok; ++slot) {
     // Two cull blocks per view and one per shadow cascade behind them, one resolve block per view
@@ -1372,12 +1372,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       return false;
     }
     // The split's hits behind the cells and the guides (gi_cache.h, "The bounce in two passes").
-    u64 gi_bytes = gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide);
+    const u64 gi_bytes =
+        gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide) + resolved_.gi_tail_bytes(view_count());
     gfx::BufferUsage gi_usage = gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    if (resolved_.gi_split) {
-      gi_bytes += gfx::gi_hit_block_bytes(resolved_.gi_rays_per_frame) * view_count();
-      gi_usage = gi_usage | gfx::BufferUsage::Indirect;
-    }
+    if (resolved_.gi_split) gi_usage = gi_usage | gfx::BufferUsage::Indirect;
     if (!gfx::create_buffer(device, gi_bytes, gi_usage, false, gi_cache_, error)) {
       destroy();
       return false;
@@ -1505,7 +1503,7 @@ bool SceneRenderer::make_cascade_blocks(u32 cascades, std::string* error) {
   const u32 views = views_.size();
   constexpr gfx::BufferUsage k_address =
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
+  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_block_words;
   const u32 slots = static_cast<u32>(params_.size());
   Vector<gfx::BufferResource> params(slots, gfx::BufferResource{});
   Vector<gfx::BufferResource> stats(slots, gfx::BufferResource{});
@@ -3399,7 +3397,7 @@ void SceneRenderer::fold_gi(u32 slot) {
   const u32 counted = slot < slot_gi_frame_.size() ? slot_gi_frame_[slot] : 0u;
   if (counted == 0) return;
   const u32 cascades = resolved_.csm ? scene_->shadow_runs() : 0u;
-  u32 words[gfx::k_gi_stat_copy_words];
+  u32 words[gfx::k_gi_stat_block_words];
   std::memcpy(
       words,
       static_cast<const u8*>(stat_blocks_[slot].mapped) + gi_stat_offset(view_count(), cascades),
@@ -3421,6 +3419,7 @@ void SceneRenderer::fold_gi(u32 slot) {
   gi.followed = words[gfx::k_gi_stat_followed];
   gi.guided = words[gfx::k_gi_stat_guided];
   gi.hits = words[gfx::k_gi_stat_hits];
+  gi.sky_rays = resolved_.gi_hit_sky_ray ? words[gfx::k_gi_stat_sky_rays] : 0u;
   if (resolved_.gi_log) {
     ENGINE_LOG_INFO(log_renderer, "gi cache", log::field("frame", gi_frame_),
                     log::field("rays", gi.rays), log::field("samples", gi.samples),
@@ -3431,8 +3430,9 @@ void SceneRenderer::fold_gi(u32 slot) {
                     log::field("shell_near", gi.shell_near),
                     log::field("shell_kept", gi.shell_kept), log::field("let_go", gi.let_go),
                     log::field("followed", gi.followed), log::field("guided", gi.guided),
-                    log::field("hits", gi.hits),      // R564: 0 without the split
-                    log::field("counted", counted));  // R327: the frame the counts are of
+                    log::field("hits", gi.hits),          // R564: 0 without the split
+                    log::field("sky_rays", gi.sky_rays),  // R586: 0 without its setting
+                    log::field("counted", counted));      // R327: the frame the counts are of
   }
 }
 
@@ -3450,7 +3450,7 @@ FrameGiCounts SceneRenderer::frame_gi(u32 slot) const noexcept {
   if (!gi_cache_.buffer.valid() || slot >= slot_gi_frame_.size() || slot_gi_frame_[slot] == 0)
     return out;
   const u32 cascades = resolved_.csm ? scene_->shadow_runs() : 0u;
-  u32 words[gfx::k_gi_stat_copy_words];
+  u32 words[gfx::k_gi_stat_block_words];
   std::memcpy(
       words,
       static_cast<const u8*>(stat_blocks_[slot].mapped) + gi_stat_offset(view_count(), cascades),
@@ -3471,6 +3471,7 @@ FrameGiCounts SceneRenderer::frame_gi(u32 slot) const noexcept {
   out.let_go = words[gfx::k_gi_stat_let_go];
   out.followed = words[gfx::k_gi_stat_followed];
   out.guided = words[gfx::k_gi_stat_guided];
+  out.sky_rays = resolved_.gi_hit_sky_ray ? words[gfx::k_gi_stat_sky_rays] : 0u;
   return out;
 }
 
@@ -8183,7 +8184,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           read_clas(b, gfx::Access::RayQueryRead);
           if (rt_cache) b.read(rt.cache_slots, gfx::Access::RayQueryRead);
         };
-        if (resolved_.gi_split) add_gi_list_reset(graph, rg_gi, views);
+        if (resolved_.gi_tail()) add_gi_list_reset(graph, rg_gi, views);
         graph.add_pass(
             last_step ? "gi sample" : "gi preroll sample", gfx::PassKind::Compute,
             [&](gfx::PassBuilder& b) {
@@ -8242,8 +8243,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             },
             [&, stat_target, at](gfx::CommandList cb, gfx::RenderGraph&) {
               const gfx::BufferCopy copy{0, at, sizeof(u32) * gfx::k_gi_stat_copy_words};
-              if (resolved_.gi_split) {
-                copy_gi_split_counts(cb, stat_target->buffer, at);
+              if (resolved_.gi_tail()) {
+                copy_gi_tail_counts(cb, stat_target->buffer, at);
               } else {
                 cb.copy_buffer(gi_cache_.buffer, stat_target->buffer, copy);
               }

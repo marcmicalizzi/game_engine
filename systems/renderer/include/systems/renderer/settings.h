@@ -521,6 +521,10 @@ struct ResolvedSettings {
   u32 gi_sample_word() const noexcept {
     return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
   }
+  // `renderer.gi.hit_sky_ray` (R586): a bounce's hit whose cells hold too little asks the sky by a
+  // ray of its own, in place of the harmonics by the ray's length. True only where there are such
+  // hits: under `GiMode::Bounce` with `gi_hit_fallback`.
+  bool gi_hit_sky_ray = false;
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,
@@ -595,6 +599,14 @@ struct ResolvedSettings {
   bool gi_tile_windows = false;
   // `renderer.gi.split` (R564): the sample pass traces and lists its hits, a second lights them.
   bool gi_split = false;
+  // What stands behind the cache's guides: the split's lists of hits, or under `gi_hit_sky_ray`
+  // alone the one head its rays are counted in (`gfx::GiHitListHeader`); nothing without either.
+  bool gi_tail() const noexcept { return gi_split || gi_hit_sky_ray; }
+  u64 gi_tail_bytes(u32 views) const noexcept {
+    return gi_split         ? gfx::gi_hit_block_bytes(gi_rays_per_frame) * views
+           : gi_hit_sky_ray ? sizeof(gfx::GiHitListHeader)
+                            : 0u;
+  }
   bool occlusion = false;  // two-pass occlusion culling runs
   bool rt_chain = false;   // the frame builds acceleration structures from its visible list
   // The cull pass keeps what its cone test rejects as shadow casters, in the visible list's run

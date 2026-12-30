@@ -833,6 +833,14 @@ tunables::Bool gi_hit_read_one{
     "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
     "more of its share to the coarser cells than the full read does; acts under "
     "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
+tunables::Bool gi_hit_sky_ray{
+    "renderer.gi.hit_sky_ray", false,
+    "A bounce's hit whose cache cells hold too little light casts one ray more, which brings the "
+    "sky along it where nothing stands before it and nothing where something does, instead of the "
+    "sky's harmonics by the length of the ray that met the hit; the rays are outside "
+    "renderer.gi.rays_per_frame and counted in the frame's record (gi_sky_rays); acts under "
+    "renderer.gi.mode=bounce with renderer.gi.hit_fallback, in a scene that names a sky "
+    "(renderer.md, Indirect light, A hit that asks the sky; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -1520,6 +1528,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
   out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
+  // R586: only where a hit is shaded at all, and in the place of the fallback alone.
+  out.gi_hit_sky_ray = out.gi_mode == GiMode::Bounce && out.gi_hit_fallback && gi_hit_sky_ray.get();
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =

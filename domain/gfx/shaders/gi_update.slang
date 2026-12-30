@@ -81,6 +81,24 @@ bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
 // The shell's test, for gi_split.slang too: the word is read in this file alone.
 bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
 
+// **A hit with no stored light asks the sky** (R586, `renderer.gi.hit_sky_ray`, off;
+// gfx::k_spec_gi_hit_sky_ray; `gi_hit_sky`, below). A constant of its own and no bit of the word
+// above, which is a measurement's. False unless a pipeline is given it, and then its test in
+// `gi_shade_hit` is a constant the driver folds.
+[vk::constant_id(586)] const bool k_gi_hit_sky_ray = false;
+// The rays it casts, counted in the block behind the guides (gfx::GiHitListHeader::sky_rays).
+static const uint k_gi_list_sky_rays = 7u;
+
+// The block behind the guides in the cache's own buffer: the first view's list of hits
+// (gi_split.slang), or, with the hit's sky ray and no list, its head alone. There is none without
+// either, and then nothing asks for it.
+uint* gi_first_list(ResolveParams* params) {
+  const uint guides = (gi_shell_word(params) & k_gi_guide) != 0u
+                          ? gi_guide_count(params->gi_count) * k_gi_guide_bytes
+                          : 0u;
+  return (uint*)(gi_guides(params->gi_cells, params->gi_count) + uint64_t(guides));
+}
+
 // What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
 // all of them where it escapes, a half where it hits, a quarter where it hits within
 // `k_gi_open_near_m`. Three values and not one, because a program whose result does not depend on
@@ -314,6 +332,38 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
 #endif
 }
 
+// **R586: the sky, asked of from a bounce's hit** by one cosine-weighted ray about its normal: the
+// environment along it where nothing stands before it, nothing where something does. It leaves the
+// surface and is mirrored through the triangle's plane as `gi_trace_and_add`'s ray is, and carries
+// what that ray carries where it escapes, so its mean is the hit's open-sky light with the
+// geometry's own shade in it. Nothing is said of the light off whatever stands before it: that is
+// the cache's to bring. The seed is the sample's pixel, the cache's frame and the bounce's own
+// direction, which the split's list keeps whole, so both forms of the pass draw one ray.
+//
+// The rays are outside `renderer.gi.rays_per_frame`: which hits have stored light is known only at
+// the hit, and a claim on the budget there would make the picture follow the waves' order. They are
+// counted instead, a wave's lanes together.
+float3 gi_hit_sky(ResolveParams* params, SceneGeometry geo, InstanceDesc instance, Surface hit,
+                  float3 n, float3 ray_dir) {
+  uint rng = rng_seed(g_fade_pixel, gi_now(params),
+                      0x7f4a7c15u ^ asuint(ray_dir.x) ^ hit_lamps_hash(asuint(ray_dir.z)));
+  float3 tangent;
+  float3 bitangent;
+  onb_from_normal(n, tangent, bitangent);
+  float3 dir = to_world(sample_cosine_hemisphere(rng_next2(rng)), tangent, bitangent, n);
+  const float below = dot(dir, hit.geometric);
+  if (below <= 0.0) dir = normalize(dir - 2.0 * below * hit.geometric);
+  const uint asked = WaveActiveCountBits(true);
+  if (WaveIsFirstLane()) {
+    ((Atomic<uint>*)gi_first_list(params))[k_gi_list_sky_rays].add(asked);
+  }
+  const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+  if (shadow_ray_blocked(params, k_gi_traced, hit.position + hit.geometric * bias, dir, 1e30)) {
+    return float3(0.0);
+  }
+  return gi_environment(params, dir);
+}
+
 // The light a bounce's hit brings back towards the ray.
 float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit query) {
   const SceneGeometry geo = geometry_of(params);
@@ -465,6 +515,13 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
       taken = gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye,
                       hit.position, read_level, read_levels, hit.normal, ratio, foliage);
     }
+  }
+  // R586: what the cells do not answer for is asked of the sky, in place of the guess by the ray's
+  // length. Not on foliage, whose fallback holds its crown's own shade, and not where the scene
+  // names no sky: that picture is the one without the setting.
+  if (k_gi_hit_sky_ray && fallback && !foliage && params->sky_params != 0 &&
+      gi_confidence_weight(taken) < 1.0) {
+    ambient = gi_hit_sky(params, geo, instance, hit, n, dir);
   }
   if (taken > 0.0) {
     ambient = lerp(ambient, ratio * gi_luminance(harmonics), gi_confidence_weight(taken));
