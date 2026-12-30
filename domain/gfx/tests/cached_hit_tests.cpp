@@ -25,6 +25,7 @@
 #include <test_paths.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -72,6 +73,39 @@ u32 count_of(const std::string& text, const std::string& what) {
   return n;
 }
 
+std::string hex_of(u64 value) {
+  char text[24];
+  std::snprintf(text, sizeof(text), "0x%016llx", static_cast<unsigned long long>(value));
+  return text;
+}
+
+// Everything the device case makes, let go in one place whichever way the case ends. A `REQUIRE`
+// that fires leaves by a throw, and a device that goes with an allocation still alive aborts the
+// process: that red then costs every case behind this one its result (2026-12-30).
+struct CachedHitRig {
+  gfx::Device device;
+  gfx_test::SingleInstance scene;
+  gfx::BufferResource clusters, triangles, pool, table, mesh, instance, out, params;
+  gfx::BindlessSet bindless;
+  gfx::ShaderModuleHandle module;
+  gfx::ComputePipeline pipeline;
+
+  CachedHitRig() = default;
+  CachedHitRig(const CachedHitRig&) = delete;
+  CachedHitRig& operator=(const CachedHitRig&) = delete;
+  ~CachedHitRig() {
+    if (!device.valid()) return;  // never opened, or a skip has let it go
+    gfx::destroy_compute_pipeline(device, pipeline);
+    gfx::destroy_shader_module(device, module);
+    bindless.destroy();
+    for (gfx::BufferResource* b :
+         {&clusters, &triangles, &pool, &table, &mesh, &instance, &out, &params})
+      gfx::destroy_buffer(device, *b);
+    scene.destroy(device);
+    device.destroy();
+  }
+};
+
 }  // namespace
 
 TEST_CASE("cached hit: a marked index is never one into the pool's table, by the sources") {
@@ -107,7 +141,8 @@ TEST_CASE("cached hit: a marked index is never one into the pool's table, by the
 }
 
 TEST_CASE("cached hit: a marked index reads the rest pose of an instance with a deform record") {
-  gfx::Device device;
+  CachedHitRig rig;
+  gfx::Device& device = rig.device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
   if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
@@ -138,8 +173,15 @@ TEST_CASE("cached hit: a marked index reads the rest pose of an instance with a 
 
   constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
   constexpr gfx::BufferUsage k_addressed = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
-  gfx_test::SingleInstance scene;
-  gfx::BufferResource b_clusters, b_triangles, b_pool, b_table, b_mesh, b_instance, b_out, b_params;
+  gfx_test::SingleInstance& scene = rig.scene;
+  gfx::BufferResource& b_clusters = rig.clusters;
+  gfx::BufferResource& b_triangles = rig.triangles;
+  gfx::BufferResource& b_pool = rig.pool;
+  gfx::BufferResource& b_table = rig.table;
+  gfx::BufferResource& b_mesh = rig.mesh;
+  gfx::BufferResource& b_instance = rig.instance;
+  gfx::BufferResource& b_out = rig.out;
+  gfx::BufferResource& b_params = rig.params;
   REQUIRE_MESSAGE(scene.create(device, mesh, 1, &error), error);
   REQUIRE_MESSAGE(gfx::upload_buffer(device, mesh.clusters.data(), sizeof(geometry::ClusterDesc),
                                      k_storage, b_clusters, &error),
@@ -174,15 +216,16 @@ TEST_CASE("cached hit: a marked index reads the rest pose of an instance with a 
   instance.deform = 0;  // it has a record, as every instance of a field has, swaying or at rest
   std::memcpy(b_instance.mapped, &instance, sizeof(instance));
 
-  gfx::BindlessSet bindless;  // material.slang declares the scene's bindings; the probe reads none
+  // material.slang declares the scene's bindings; the probe reads none.
+  gfx::BindlessSet& bindless = rig.bindless;
   REQUIRE_MESSAGE(bindless.create(device, gfx::BindlessConfig{}, &error), error);
-  gfx::ShaderModuleHandle module = gfx::create_shader_module(
-      device, shaders::k_reconstruct_probe_spirv, shaders::k_reconstruct_probe_spirv_size, &error);
-  REQUIRE_MESSAGE(module.valid(), error);
+  rig.module = gfx::create_shader_module(device, shaders::k_reconstruct_probe_spirv,
+                                         shaders::k_reconstruct_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(rig.module.valid(), error);
   const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
-  gfx::ComputePipeline pipeline;
+  gfx::ComputePipeline& pipeline = rig.pipeline;
   REQUIRE_MESSAGE(
-      gfx::create_compute_pipeline(device, module, "cached_hit_main",
+      gfx::create_compute_pipeline(device, rig.module, "cached_hit_main",
                                    std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
                                    sizeof(u64), pipeline, &error),
       error);
@@ -242,26 +285,28 @@ TEST_CASE("cached hit: a marked index reads the rest pose of an instance with a 
     CAPTURE(marked);
     REQUIRE_MESSAGE(probe(b_table.address, marked, 1), error);
     const u64 offset = u64{out[0][0]} | (u64{out[0][1]} << 32);
-    // Taken as signed or as unsigned; a third answer is not one to move an address by.
+    // The shader hands the device a 32-bit index, a stride of four bytes and a 64-bit base, and
+    // nothing in it says where the index grows to the address's width. Grown before the product it
+    // is unsigned or signed; grown after it, the product is a 32-bit one and has lost its top two
+    // bits, the mark among them (signed or not is then one answer: bit 31 of both names' product is
+    // clear). An index inside a real table gives the same address all three ways. An answer that is
+    // none of them is not one to move an address by.
     const u64 as_unsigned = u64{marked} * sizeof(u32);
     const u64 as_signed =
         static_cast<u64>(i64{static_cast<i32>(marked)} * static_cast<i64>(sizeof(u32)));
-    MESSAGE("the device takes the marked index as "
-            << std::string(offset == as_signed ? "signed" : "unsigned"));
-    REQUIRE((offset == as_unsigned || offset == as_signed));
+    const u64 as_narrow = static_cast<u32>(as_unsigned);
+    const std::string way = offset == as_unsigned ? "unsigned, widened before the product"
+                            : offset == as_signed ? "signed, widened before the product"
+                            : offset == as_narrow ? "a 32-bit product, widened after it"
+                                                  : "none of the three ways";
+    MESSAGE("marked index " << hex_of(marked) << ": the device's offset is " << hex_of(offset)
+                            << ", " << way << " (unsigned " << hex_of(as_unsigned) << ", signed "
+                            << hex_of(as_signed) << ", 32-bit " << hex_of(as_narrow) << ")");
+    REQUIRE((offset == as_unsigned || offset == as_signed || offset == as_narrow));
     const u64 moved = b_table.address + k_middle * sizeof(u32) - offset;
     REQUIRE(moved != 0u);
     REQUIRE_MESSAGE(probe(moved, marked, 0), error);
     CHECK(out[3][0] == gfx::k_no_pool_slot);
     CHECK(off_by(0.0f) < 1.0e-4f);
   }
-
-  gfx::destroy_compute_pipeline(device, pipeline);
-  gfx::destroy_shader_module(device, module);
-  bindless.destroy();
-  for (gfx::BufferResource* b :
-       {&b_clusters, &b_triangles, &b_pool, &b_table, &b_mesh, &b_instance, &b_out, &b_params})
-    gfx::destroy_buffer(device, *b);
-  scene.destroy(device);
-  device.destroy();
 }
