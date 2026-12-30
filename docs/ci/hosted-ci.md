@@ -97,6 +97,12 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   They start from the infinities instead, which narrow to themselves; nothing a run can reach
   changes. Unverified on MSVC.
 
+- **2026-12-30, `scatter` on `msvc-release`: a compiler fault, mended at the interface.** The one
+  test left red was the hosted toolset (14.52.37025) passing a by-value tile coordinate wrongly:
+  a negative x took z with it. Found by building `engine_scatter_tests` alone on a branch of its
+  own with prints in the failing case, four runs of about 25 minutes; the placer takes its tile by
+  reference now ([the page](../experiments/msvc-ob2-avx2-miscompile.md#a-second-fault-msvc-1452-loses-half-of-an-eight-byte-aggregate-passed-by-value)).
+
 Not mended, because no compiler named them and reading cannot tell which of them one would: the
 same stand-in, an f64 of `1e300` or the largest f64 under a minimum, is written in some fifty more
 places (the wind field's boxes, the channels' profile, the village, the caves' passage, the

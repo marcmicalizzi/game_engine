@@ -995,7 +995,7 @@ bool Placer::open(const Layer& desc, std::string_view dir, u64 world_seed, std::
   return true;
 }
 
-bool Placer::occupies(scene_gen::TileCoord tile) const noexcept {
+bool Placer::occupies(const scene_gen::TileCoord& tile) const noexcept {
   const Impl& im = *impl_;
   const Region& region = im.layer.region;
   switch (region.kind) {
@@ -1146,19 +1146,19 @@ void Placer::place_rect(const RectMm& rect, const Site& site, Vector<Point>& out
   });
 }
 
-void Placer::place_tile(scene_gen::TileCoord tile, const scene_gen::Ground& ground, u32 kind_mask,
-                        Vector<Point>& out) const {
+void Placer::place_tile(const scene_gen::TileCoord& tile, const scene_gen::Ground& ground,
+                        u32 kind_mask, Vector<Point>& out) const {
   Site site;
   site.ground = ground;
   place_tile(tile, site, kind_mask, out);
 }
 
-void Placer::place_tile(scene_gen::TileCoord tile, const Site& site, u32 kind_mask,
+void Placer::place_tile(const scene_gen::TileCoord& tile, const Site& site, u32 kind_mask,
                         Vector<Point>& out) const {
   place_tile(tile, site, RingKinds{kind_mask, 0}, {}, out);
 }
 
-void Placer::place_tile(scene_gen::TileCoord tile, const Site& site, RingKinds kinds,
+void Placer::place_tile(const scene_gen::TileCoord& tile, const Site& site, RingKinds kinds,
                         std::span<const f32> kept_scale, Vector<Point>& out) const {
   const Impl& im = *impl_;
   // A ring that places none of the kinds (every `far` short of it, and nothing of them large enough
