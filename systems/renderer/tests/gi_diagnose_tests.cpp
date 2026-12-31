@@ -239,9 +239,9 @@ TEST_CASE("gi hit: the fallback and the ladder's length are two settings and eac
   REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
   const ResolvedSettings base = resolved_on(true);
   REQUIRE(base.gi_mode == GiMode::Bounce);
-  CHECK(base.gi_hit_fallback);  // the defaults
-  CHECK_FALSE(base.gi_hit_two_levels);
-  CHECK(base.gi_sample_word() == 0u);
+  REQUIRE(base.gi_hit_fallback);  // the defaults
+  REQUIRE_FALSE(base.gi_hit_two_levels);
+  REQUIRE(base.gi_sample_word() == 0u);
   REQUIRE((gi_frame_flags(base) & gfx::k_gi_hit_fallback) != 0u);
   const u32 other_flags = gi_frame_flags(base) & ~gfx::k_gi_hit_fallback;
   const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
