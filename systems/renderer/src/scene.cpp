@@ -3896,6 +3896,22 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
             std::to_string(desc.instances.size()) + " instances";
     return false;
   }
+  // **The heightfield beside another mesh is refused** (R592): it brings no part and no material,
+  // because its height-banded palette is the GPU scene's own and is made only when it is the whole
+  // scene (`SceneData::heightfield`, below), so the material upload read past its empty part list.
+  // A terrain and the shredded atlas, an empty path's other two meanings, each bring their own.
+  if (desc.meshes.size() > 1 && desc.procedural == Procedural::heightfield &&
+      !desc.terrain.enabled) {
+    for (u32 m = 0; m < desc.meshes.size(); ++m) {
+      if (!desc.meshes[m].empty()) continue;
+      error = "SceneDesc::meshes[" + std::to_string(m) + "] has an empty path in a scene of " +
+              std::to_string(desc.meshes.size()) +
+              " meshes with no terrain: that is the procedural heightfield, which has no material "
+              "of its own and is drawn only as a scene's one mesh; name a file or enable the "
+              "terrain";
+      return false;
+    }
+  }
   SceneDesc resolved = desc;
   // The grid is hidden under terrain tiles; retaining an authored multi-kilometre source grid
   // here defeats streaming before the first frame. Its extent remains the material's UV frame.

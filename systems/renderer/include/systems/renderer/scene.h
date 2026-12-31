@@ -769,7 +769,10 @@ struct WindFieldSized {
 };
 
 struct SceneDesc {
-  Vector<std::string> meshes;  // glTF, GLB, or .clusters; one empty path = procedural
+  // glTF, GLB, or .clusters. An empty path is the terrain where `terrain` is enabled and the
+  // `procedural` mesh otherwise; the heightfield is a scene's one mesh, and the load refuses it
+  // beside another (R592).
+  Vector<std::string> meshes;
   // The recipes of the meshes above that were handed and not written (`MeshRecipe`), by path. A
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
