@@ -583,13 +583,14 @@ struct TwoCalls {
 struct ReadScript {
   VkResult result = VK_SUCCESS;
   Vector<u32> entries;
+  bool cut = true;  // an older list's, as below
   u32 calls = 0;
 };
 
 ReadScript read_script(const TwoCalls& script) {
   ReadScript read;
   read.entries.push_back(7);  // an older list's, which no outcome may keep
-  read.result = gfx::detail::read_list(read.entries, [&](u32* count, u32* entries) {
+  const auto call = [&](u32* count, u32* entries) {
     ++read.calls;
     if (entries == nullptr) {
       *count = script.count;
@@ -599,7 +600,8 @@ ReadScript read_script(const TwoCalls& script) {
       entries[i] = i + 1;
     *count = script.left;
     return script.filled;
-  });
+  };
+  read.result = gfx::detail::read_list(read.entries, call, &read.cut);
   return read;
 }
 
@@ -799,6 +801,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     CHECK(read.result == VK_SUCCESS);
     REQUIRE(read.entries.size() == 1);
     CHECK(read.entries[0] == 1);
+    CHECK_FALSE(read.cut);
   }
   SUBCASE("it grew") {
     const ReadScript read = read_script({VK_SUCCESS, 2, 2, 2, VK_INCOMPLETE});
@@ -806,6 +809,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     CHECK(read.result == VK_SUCCESS);
     REQUIRE(read.entries.size() == 2);
     CHECK(read.entries[1] == 2);
+    CHECK(read.cut);
   }
   SUBCASE("there is none") {
     const ReadScript read = read_script({VK_SUCCESS, 0, 0, 0, VK_SUCCESS});
@@ -818,6 +822,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     REQUIRE(read.calls == 1);
     CHECK(read.result == VK_ERROR_OUT_OF_HOST_MEMORY);
     CHECK(read.entries.empty());
+    CHECK_FALSE(read.cut);
   }
   SUBCASE("the entries fail") {
     const ReadScript read = read_script({VK_SUCCESS, 3, 1, 3, VK_ERROR_OUT_OF_HOST_MEMORY});
