@@ -88,8 +88,19 @@ class DisplayPacer {
 
   // Whether to wait before this frame at all. Two waits running that timed out (a minimized or
   // covered window, whose presents are never shown) turn waiting off for `k_blind` frames, so such
-  // a window costs two timeouts every `k_blind` frames rather than one every frame.
-  bool should_wait() noexcept {
+  // a window costs two timeouts every `k_blind` frames rather than one every frame. `presented`:
+  // false after a turn that gave the display nothing, or whose chain is about to be made again (a
+  // minimized window, a resize; roadmap T541). There is no new present to wait for then, and the
+  // time across the gap is no frame's: it is neither a miss nor an interval, and what the window
+  // could not show before it says nothing about after.
+  bool should_wait(bool presented = true) noexcept {
+    if (!presented) {
+      last_return_ns_ = 0;
+      pending_long_ = false;
+      timeouts_ = 0;
+      blind_ = 0;
+      return false;
+    }
     if (blind_ == 0) return true;
     --blind_;
     return false;

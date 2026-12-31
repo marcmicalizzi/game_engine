@@ -5633,7 +5633,7 @@ int run_view(int argc, char** argv) {
       // covered window) cost two timeouts, and then the pacer stops waiting for a while.
       i64 paced_ns = 0;
       u32 paced_depth = 0;
-      if (pace_display && pacer.should_wait()) {
+      if (pace_display && pacer.should_wait(!resize_pending)) {
         // Depth 1 waits for the last present, depth 2 for the one before it (view::DisplayPacer).
         const u64 last = swapchain.last_present_id();
         paced_depth = pacer.depth();

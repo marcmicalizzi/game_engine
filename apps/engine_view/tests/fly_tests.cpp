@@ -1030,6 +1030,45 @@ TEST_CASE("fly camera: the display pacer waits further back when frames miss, an
   CHECK(estimated.misses() == 2);
 }
 
+TEST_CASE("fly camera: the display pacer measures nothing across turns that present nothing") {
+  // A minimized window's turns (roadmap T541): each rests 12 ms and presents nothing, on a display
+  // whose refresh is shorter than that.
+  const i64 ms = 1'000'000;
+  const i64 refresh = 5 * ms;
+  const i64 rest = 12 * ms;
+  const u32 turns = 200;
+  // What the turns look like to a pacer that waits on them: work that does not fit.
+  view::DisplayPacer waited(refresh);
+  i64 t = ms;
+  for (u32 i = 0; i < turns; ++i)
+    waited.waited(t += rest, true);
+  REQUIRE_MESSAGE(waited.depth() == 2, "premise: rests waited on send the pacer deeper");
+  REQUIRE_MESSAGE(waited.misses() > 0, "premise: rests waited on count as misses");
+
+  view::DisplayPacer pacer(refresh);
+  t = ms;
+  for (u32 i = 0; i < 100; ++i)
+    pacer.waited(t += refresh, true);
+  for (u32 i = 0; i < turns; ++i) {
+    CHECK_FALSE(pacer.should_wait(false));
+    t += rest;
+  }
+  // Back: the next frame is waited for, and the gap before it is not held against it.
+  CHECK(pacer.should_wait());
+  for (u32 i = 0; i < 100; ++i)
+    pacer.waited(t += refresh, true);
+  CHECK(pacer.misses() == 0);
+  CHECK(pacer.depth() == 1);
+  CHECK(pacer.switches() == 0);
+  // The last presents of a window on its way down time out and stop the waiting; the way back
+  // starts it again.
+  pacer.waited(t += 10 * refresh, false);
+  pacer.waited(t += 10 * refresh, false);
+  REQUIRE_FALSE_MESSAGE(pacer.should_wait(), "premise: two waits that timed out stop the waiting");
+  CHECK_FALSE(pacer.should_wait(false));
+  CHECK(pacer.should_wait());
+}
+
 TEST_CASE("fly camera: --present's names, and display times by present id") {
   view::PresentMode mode = view::PresentMode::Fifo;
   CHECK(view::parse_present_mode("mailbox", &mode));
