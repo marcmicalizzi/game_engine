@@ -3,17 +3,21 @@
 // shader contract as well as the footprint budget. Changing one means changing its mirror in
 // every shader that reads it.
 #include <core/base/size_table.h>
+#include <domain/gfx/canopy.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/crown_prior.h>
+#include <domain/gfx/decal.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/formation.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/glossy_reflect.h>
 #include <domain/gfx/lamp_shadow_map.h>
 #include <domain/gfx/light_grid.h>
 #include <domain/gfx/ground_detail.h>
+#include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/motion.h>
 #include <domain/gfx/overhead.h>
 #include <domain/gfx/path_trace.h>
@@ -24,6 +28,8 @@
 #include <domain/gfx/rt_cache_keep.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
+#include <domain/gfx/snow_cover.h>
+#include <domain/gfx/standing_water.h>
 #include <domain/gfx/vertex_color.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/gfx/water_live_grid.h>
@@ -31,6 +37,7 @@
 #include <domain/gfx/water_swash.h>
 #include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_reach.h>
+#include <domain/gfx/wet_surface.h>
 #include <domain/gfx/wind.h>
 #include <domain/gfx/wind_place.h>
 
@@ -355,9 +362,19 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // own, joined after R273's (batch 98) but laid before it, at 656, so that R273's row, which only
 // the water modules declare, stays the block's last. 704 since W370's row after R273's: the host's
 // answer at the eye (its flags and depth, two pad words), which only the water modules declare.
-// 720, not 704: the sward vertex's own shade (G245) — the records' address and their count, a pad
-// word — a row of its own that every module declares, laid at 672 before the water modules' rows.
-ENGINE_EXPECT_SIZE(720, 8, gfx::ResolveParams);
+// 720, not 704: the sward vertex's own shade (G245) — the records' address and their count, then
+// R455's `sun_disc_word` — a row that every module declares, at 672 before the water modules' rows.
+// 736, not 720: where a view's glossy block is (R456) — its offset from the lights and three pad
+// words — a row of its own that every module declares, laid at 688 before the water modules' rows.
+// 752, not 736: each mesh's own canopy (G304) — the table's address, the meshes it covers and the
+// near casters' radius — a row of its own at 704, before the water modules' two as G250's is.
+ENGINE_EXPECT_SIZE(752, 8, gfx::ResolveParams);
+// One per view of a frame that draws glossy reflections (R456; glossy_reflect.slang mirrors it):
+// this frame's motion and last frame's visibility, the phase, the form and the pairs' bound.
+ENGINE_EXPECT_SIZE(32, 8, gfx::GlossyFrame);
+// G304: a mesh's canopy, whole and undrawn, each over Campbell's denominator: two floats read as a
+// float2 by the resolve's `canopy_leaf_area`.
+ENGINE_EXPECT_SIZE(8, 4, gfx::CanopyArea);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);
@@ -382,6 +399,11 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // The wet ground's reach table's header (R330), after the last shore record, mirrored by
 // wet_reach.slang's `WetReach`: a multiple of 16, so the cells after it stay aligned with it.
 ENGINE_EXPECT_SIZE(48, 4, gfx::WetReach);
+// The wet surfaces' record, words and bands (W408), mirrored by wet_surface.slang: each one entry of
+// the material table, so each is a `ResolveMaterial`'s 128 bytes.
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceRecord);
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceWords);
+ENGINE_EXPECT_SIZE(128, 4, gfx::WetSurfaceBand);
 // One mesh's vertex colours (R244), behind the imported stream, read as four words by
 // material.slang's `vertex_color_tint`.
 ENGINE_EXPECT_SIZE(16, 4, gfx::VertexColorRun);
@@ -509,6 +531,25 @@ ENGINE_EXPECT_SIZE(128, 8, gfx::TerrainRecord);
 static_assert(offsetof(gfx::TerrainRecord, mask) == 32);
 // W85: the formation block's address in two of the pad words, read as `uint2 formation` at 80.
 static_assert(offsetof(gfx::TerrainRecord, formation) == 80);
+// W409: the standing water's address in two more, read as `uint2 standing_water` at 88; and the
+// block at the head of that buffer (standing_water.h), mirrored by standing_water.slang.
+static_assert(offsetof(gfx::TerrainRecord, standing_water) == 88);
+ENGINE_EXPECT_SIZE(32, 4, gfx::StandingWaterParams);
+// The scene's snow on things (snow_cover.h, W410), a row of the material table where a scene lays it,
+// bit-cast as the record above is and so a ResolveMaterial's size; and a material's own hold, one a
+// row of the table where any mesh states one. Read per pixel by snow_cover.slang.
+ENGINE_EXPECT_SIZE(128, 8, gfx::SnowCover);
+ENGINE_EXPECT_SIZE(16, 4, gfx::SnowHold);
+static_assert(offsetof(gfx::SnowCover, holds) == 48);
+// A detail map's record (renderer.md, "A detail map"; R468, 2026-12-23): one material-table entry no
+// cluster names, bit-cast into the table and read by detail_map.slang as its own struct. The word at
+// a material's `flags` is kept zero, the inverse means are the row at 64 and the levels' mean
+// squares the three from 80, which the shader reads as float4s.
+ENGINE_EXPECT_SIZE(128, 4, gfx::DetailMapRecord);
+static_assert(offsetof(gfx::DetailMapRecord, zero) == 44);
+static_assert(offsetof(gfx::DetailMapRecord, slope_square) == 48);
+static_assert(offsetof(gfx::DetailMapRecord, inverse_mean) == 64);
+static_assert(offsetof(gfx::DetailMapRecord, level_square) == 80);
 // The world formation's block (formation.h, W85), GPU-mirrored by formation.slang: one per scene,
 // read per banded pixel. 98,624 bytes (W94; 928 as W85 left it): a 192-byte head — the origin and
 // the two directions as int64 (the precision argument), the folds, the two lateral fields and the
@@ -560,6 +601,27 @@ static_assert(offsetof(gfx::OverheadParams, eye_cell) == 8);
 static_assert(offsetof(gfx::OverheadParams, first) == 16);
 static_assert(offsetof(gfx::OverheadParams, base) == 24);
 static_assert(offsetof(gfx::OverheadParams, cells) == 32);
+// A lamp's picture (lamp_picture.h, R459), mirrored in material.slang: the light array's own step,
+// which is how a light finds its record, and four rows of 16 bytes as the shader reads them.
+ENGINE_EXPECT_SIZE(64, 4, gfx::LampPicture);
+static_assert(offsetof(gfx::LampPicture, widths_a_slope) == 12);
+static_assert(offsetof(gfx::LampPicture, v_axis) == 16);
+static_assert(offsetof(gfx::LampPicture, scale) == 32);
+static_assert(offsetof(gfx::LampPicture, offset) == 40);
+static_assert(offsetof(gfx::LampPicture, open) == 48);
+static_assert(offsetof(gfx::LampPicture, kind) == 52);
+static_assert(offsetof(gfx::LampPicture, image) == 56);
+static_assert(offsetof(gfx::LampPicture, sampler_slot) == 60);
+// The decals' block (decal.h, R467), mirrored in decal.slang: its header, then a box each, whose
+// fields stand where decal.slang's `DecalBox` reads them. The renderer's block is behind the
+// lights; both are multiples of 16, so the grid behind them starts on a boundary of its own.
+ENGINE_EXPECT_SIZE(16, 4, gfx::DecalHeader);
+ENGINE_EXPECT_SIZE(64, 4, gfx::DecalBox);
+static_assert(offsetof(gfx::DecalHeader, grid) == 4);
+static_assert(offsetof(gfx::DecalBox, material) == 48);
+static_assert(offsetof(gfx::DecalBox, opacity) == 52);
+static_assert(offsetof(gfx::DecalBox, cos_full) == 56);
+static_assert(offsetof(gfx::DecalBox, cos_none) == 60);
 
 // The RHI's own vocabulary (rhi.h, docs/subsystems/gfx.md "The RHI surface and the backend
 // surface"). A handle carries the bits of the Vulkan handle it replaced, so it is that handle's 8

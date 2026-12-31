@@ -91,7 +91,8 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
   const float ray_bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
   g_fade_pixel = p;
   const float3 origin = s.position + (foliage ? ray_side(s.geometric, sun) : s.geometric) * ray_bias;
-  const bool blocked = shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
+  const float3 aimed = disc_aimed(params, 0u, sun);  // R455: the disc's middle but for its switch
+  const bool blocked = shadow_ray_blocked(params, k_shadow_sun, origin, aimed, 1e30);
   return (pair << 1) | (blocked ? 1u : 0u);
 }
 
@@ -114,8 +115,9 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
 // by its own model (`k_diagnose_pass_water`; the water asks its own rays) — the shaded view only,
 // since the shadow view and a measurement stop read the bit for water too. A pixel whose shading
 // normal cannot face the sun asks nothing in the resolve; the pass proves that only for a material
-// that perturbs nothing — no normal map, no layered ground, no ground detail, not foliage — whose
-// shading normal is the interpolated one turned to the triangle's side, and traces every other.
+// that perturbs nothing — no normal map, no layered ground, no ground detail, no detail map (R468),
+// not foliage — whose shading normal is the interpolated one turned to the triangle's side, and
+// traces every other.
 // A pixel that asks nothing reads 0, lit, which the resolve never reads.
 //
 // **Beside the half pass** (R288): on a frame the half pass also runs — a frame wider than 2.5:1,
@@ -179,8 +181,12 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   const float3 sun = params->sun.xyz;
   const bool foliage = material_is_foliage(material);
   // 512: k_material_terrain_layers, whose name only the terrain variant includes.
-  const bool perturbs = foliage || material.normal_texture != k_no_texture ||
-                        (material.flags & (512u | k_material_ground_detail)) != 0u;
+  // Snow on things (W410) bends the normal of what it lies on, whatever the material says, and a
+  // scene with decals (R467) may turn any surface's, so its pass traces every pixel it would prove.
+  const bool perturbs = foliage || k_scene_snow || k_scene_decals != 0u ||
+                        material.normal_texture != k_no_texture ||
+                        (material.flags & (512u | k_material_ground_detail)) != 0u ||
+                        material_detail_map(material);  // R468: false at compile without one
   if (!perturbs) {
     const float3 n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;
     // A margin, not 0: the resolve's own test is the same expression in a fragment stage, which the
@@ -197,7 +203,7 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
 #ifdef RESOLVE_SUN_ALTERNATE
   g_sun_asked = true;
 #endif
-  return shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
+  return shadow_ray_blocked(params, k_shadow_sun, origin, disc_aimed(params, 0u, sun), 1e30);
 }
 
 #ifndef RESOLVE_SUN_ALTERNATE

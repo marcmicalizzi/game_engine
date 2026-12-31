@@ -53,6 +53,12 @@ engine_module(NAME renderer LAYER systems
           # R441: a range given back takes its pending copies with it (pending_copies.h).
           src/pending_copies.cpp
           src/water_refract.cpp src/surface_reflect.cpp src/reflect_far.cpp
+          # R455: the sun's shadow by a point of its disc, its switch and the frame's word.
+          src/sun_disc.cpp
+          # R456: the glossy reflections' blocks, one a view a frame, behind the resolve's.
+          src/glossy_frames.cpp
+          # R459: the picture a lamp throws, read from the scene, its image built, its record written.
+          src/lamp_picture.cpp
           # R330: the wet ground's reach table, built as a scene's shore records are uploaded.
           src/water_reach.cpp
           # W370: what an eye under a body's surface sees, its switch and its constant.
@@ -61,6 +67,12 @@ engine_module(NAME renderer LAYER systems
           src/water_march.cpp
           # R244: the meshes' vertex colours, collected at the load and uploaded behind the streams.
           src/vertex_colors.cpp
+          # W410: the ground's snow on the scene's meshes: the switch, a mesh's word and the record.
+          src/snow_cover.cpp
+          # R467: a scene's projected decals, read, checked and written behind a frame's lights.
+          src/scene_decals.cpp
+          # R468: a detail map on a mesh material: its declaration and its images, and its records.
+          src/material_detail.cpp src/gpu_scene_detail.cpp
           # W133: whitecaps and wind streaks on open water: the switch and the pipelines' constant.
           src/water_caps.cpp
           # W387: the baked channels' wave held to a flume's table, a switch on the water modules.
@@ -78,6 +90,8 @@ engine_module(NAME renderer LAYER systems
           src/gi_read_one.cpp
           # W445: the least width a ray's hit samples at, and the density the bound takes with it.
           src/texture_hit_floor.cpp
+          # W408: a surface the rain has wet: the kinds, the record in the table, the constant.
+          src/wet_surfaces.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
           # R162: the sun's ray on alternating pixels, under renderer.shadow.sun_alternate.
@@ -90,6 +104,10 @@ engine_module(NAME renderer LAYER systems
           src/accumulation_switch.cpp
           # R391: the white balance, a frame pass under renderer.display.white.
           src/white_balance_pass.cpp
+          # R473: a lens's scattered light, a frame pass under renderer.display.glare.
+          src/glare_pass.cpp
+          # R478: the edge filter's views to the encode, a frame pass under renderer.edge_filter.
+          src/edge_filter_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
           # R383: the list as descriptions, what create_pipelines creates (scene_pipeline_descs.h).
@@ -120,15 +138,21 @@ engine_module(NAME renderer LAYER systems
           src/gpu_scene_morph.cpp src/static_shapes.cpp
           # R25: what a morphing instance's spheres are padded by, from the weights set, and which
           # instances hold a static shape cache.
-          src/morph_bound.cpp src/shape_cache.cpp)
+          src/morph_bound.cpp src/shape_cache.cpp
+          # W409: the ground's hollows, the water that stands in them and its map (standing_water.h).
+          src/standing_water.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
 # shaders/frame_encode.slang), which includes domain/gfx's display.slang by its path; the texture
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
 # includes sky.slang for the sky's blocks; a live water body's fitted levels (W241), which includes
-# nothing.
-engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
+# nothing. frame_encode_edges.slang is the encode compiled again with the edge filter in it (R478);
+# frame_encode_look.slang the encode with a look (R472), which includes look.slang, and
+# frame_encode_look_edges.slang that one compiled again with the filter in it.
+engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/frame_encode_edges.slang
+               shaders/frame_encode_look.slang shaders/frame_encode_look_edges.slang
+               shaders/accumulate.slang
                shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang
-               shaders/live_fit.slang)
+               shaders/live_fit.slang shaders/glare.slang)
 if(TARGET engine_shaders_renderer)
   target_link_libraries(engine_renderer PRIVATE engine_shaders_renderer)
 endif()
@@ -142,10 +166,15 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/atlas_lod_tests.cpp tests/vertex_id_tests.cpp
                     tests/shadow_caster_tests.cpp tests/flythrough_tests.cpp
                     tests/table_room_tests.cpp
+                    # R473: a lens's scattered light, its law, its chain and its pass.
+                    tests/glare_tests.cpp
                     tests/visibility_tie_tests.cpp tests/rt_capacity_tests.cpp
                     # R577: the memory sample on the chain's routes beside the worker's.
                     tests/rt_memory_path_tests.cpp
                     tests/world_translation_tests.cpp tests/hdr_output_tests.cpp
+                    # R478: the edge filter's rule on the CPU over words drawn by hand, no device;
+                    # and drawn, held to that rule pixel by pixel.
+                    tests/edge_filter_tests.cpp tests/edge_filter_frame_tests.cpp
                     # R154: sampling over time's inputs (the offset, the motion pass, off is exact).
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
                     # R425: a changed static shape, told a frame place at a time.
@@ -178,11 +207,21 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/projected_material_tests.cpp
                     # R261: an instance's tint, in every reader of a surface's colour.
                     tests/instance_tint_tests.cpp
+                    # W408: a surface the rain has wet, in every reader, and a dry scene's bytes.
+                    tests/wet_surfaces_tests.cpp
+                    # W410: the ground's snow on the scene's meshes, and nothing without the switch.
+                    tests/snow_on_things_tests.cpp
+                    # R467: projected decals, read, refused, and drawn alike by every reader.
+                    tests/decal_scene_tests.cpp
+                    # R468: a detail map on a mesh material, declared, loaded and drawn.
+                    tests/material_detail_tests.cpp
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp tests/lamp_shadow_map_tests.cpp
                     # R389: a lamp's photometric web, read, carried and drawn.
                     tests/lamp_web_tests.cpp
                     # R464: a lamp's temperature, and one that casts no shadow; no device.
                     tests/lamp_kelvin_shadow_tests.cpp
+                    # R459: a lamp's picture, read, carried and drawn.
+                    tests/lamp_picture_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
                     # R346: the reference path tracer lights the frame's lamps.
@@ -193,6 +232,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/surface_reflect_tests.cpp
                     # R253: the mirror cut's switch, and the least of an image; no device.
                     tests/reflect_switch_tests.cpp
+                    # R456: and one between a mirror and a matte (the switch; the band on a card).
+                    tests/glossy_reflect_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
                     # R276: the far field's top level kept from frame to frame, from a cell's corner.
@@ -307,6 +348,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/terrain_footprint_tests.cpp
                     # The world formation on the ground (W85): bands across the dip, none without.
                     tests/formation_scene_tests.cpp
+                    # Puddles (W409): the hollows of a lattice of heights, the level in each and the
+                    # default without them, no device; then a cambered street drawn, on a card.
+                    tests/standing_water_tests.cpp
                     # A scene's `.flora.json` mesh through the mesh-generator registry: built and
                     # read back where the flora capability is, refused with its sentence where not.
                     tests/flora_scene_tests.cpp tests/authored_scene_tests.cpp tests/cooked_load_tests.cpp
@@ -362,6 +406,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/scene_facts_tests.cpp
                     # R4 stage 1: the Hi-Z and the depth image made only for a frame that reads them.
                     tests/frame_targets_tests.cpp
+                    # R455: the frame's word of the sun's disc and its switch; no device.
+                    tests/sun_disc_word_tests.cpp
                     # R168: the eye's adaptation's model on the CPU (exposure.h); no device.
                     tests/exposure_model_tests.cpp)
 if(TARGET engine::ruins)
@@ -408,6 +454,8 @@ if(TARGET engine::sky)
        # Where the sky's bands come from and what the output encode's dither leaves of them: the
        # erg's sky at its slowest hours in float, 8- and 10-bit targets, measured along its lines.
        tests/banding_tests.cpp
+       # R455: the penumbra a sampled disc settles to, against the reference and in closed form.
+       tests/sun_disc_scene_tests.cpp
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
        tests/exposure_tests.cpp
        # R391: the white balance, off, declared and from the sky.
@@ -417,6 +465,9 @@ if(TARGET engine::sky)
        tests/light_reach_tests.cpp
        # R586: a bounce's hit with too little stored light asks the sky by a ray.
        tests/gi_hit_sky_tests.cpp
+       # R472: the look: whose it is, off and unnamed the frame to the byte, and the encode's
+       # picture against the CPU mirror's (gfx's look_tests.cpp holds the curve itself).
+       tests/look_tests.cpp
        # W350: a lit region's glow through the renderer, and its switch's elevation on the mirror
        # held to domain/sky's constant.
        tests/sky_glow_scene_tests.cpp

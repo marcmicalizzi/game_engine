@@ -42,15 +42,19 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/handoff_band.h>
+#include <systems/renderer/look.h>
 #include <systems/renderer/page_sward.h>
 #include <systems/renderer/pair_account.h>  // mesh_casters
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
 #include <systems/renderer/texture_hit_floor.h>
+#include <systems/renderer/wet_surfaces.h>
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
@@ -62,6 +66,7 @@
 #include <mutex>
 #include <optional>
 #include <renderer_log.h>
+#include <scene_decals.h>
 #include <scene_fire.h>
 #include <scene_water.h>
 #include <schemas/scene.h>
@@ -742,6 +747,7 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
   out.textures = std::move(container_data.textures);  // where the built textures are, if any
   // What a host seats an instance of it by (G201 stage 2; section 42): none but a tree's.
   out.seat = container_data.seat;
+  out.leaf_area = container_data.leaf_area;         // section 59 (G304): none for most
   out.perches = std::move(container_data.perches);  // section 43 (A43): declared perches, if any
   out.doors = std::move(container_data.doors);      // section 53 (S91): declared leaves, if any
   // Sections 56 to 58 (G225): the named parts, in the clusters' order as read.
@@ -3008,6 +3014,15 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       error = path + ": sky.white_degree must be within [0, 1]";
       return false;
     }
+    // Its look (R472; renderer.md, "The look") is the renderer's too, and is one curve only while
+    // its numbers leave each other room.
+    if (file.sky->look.has_value()) {
+      if (const char* refusal = gfx::look_refusal(look_numbers(*file.sky->look));
+          refusal != nullptr) {
+        error = path + ": sky.look." + refusal;
+        return false;
+      }
+    }
     out.sky = *file.sky;
     // The scene's wind (gfx.md, "The wind a scene names"; W136), checked here so a wind nobody can
     // draw refuses the file.
@@ -3027,6 +3042,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   if (!read_scene_fires(file, path, out, error)) return false;
   // The lamps (`engine.scene.Lamp`, R86): steady lights placed and lit as the fires' are.
   if (!read_scene_lamps(file, path, out, error)) return false;
+  if (!read_wet_surfaces(file, path, out, error)) return false;  // W408: the rain's wetness
   // Where on the Earth it is (`engine.scene.Georeference`, W186): its form checked, carried for
   // tools, and never read by anything that draws.
   if (file.georeference.has_value()) {
@@ -3130,6 +3146,32 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
                                projected, entry.space == scene::MeshProjectionSpace::World,
                                static_cast<u32>(tile_mm + 0.5))});
     }
+    if (!read_mesh_wetting(mesh.wetting, where, info.wetting, error)) return false;  // W408
+    // W410: how its materials hold snow.
+    if (!read_mesh_snow(mesh, where, info, error)) return false;
+    for (const scene::MeshMaterialDetail& entry : mesh.detail) {  // R468
+      const auto beside = [&dir](const std::string& image) {
+        return image.empty() || io::is_absolute_path(image) || dir.empty()
+                   ? image
+                   : io::join_path(dir, image);
+      };
+      MaterialDetail detail;
+      detail.material = entry.material;
+      detail.base_color = beside(entry.base_color);
+      detail.normal = beside(entry.normal);
+      detail.roughness = beside(entry.roughness);
+      detail.repeats = entry.repeats;
+      detail.normal_scale = entry.normal_scale;
+      detail.colour_strength = entry.colour_strength;
+      detail.roughness_strength = entry.roughness_strength;
+      detail.fade_start = entry.fade_start;
+      detail.fade_end = entry.fade_end;
+      if (const char* refused = check_material_detail(detail)) {
+        error = where + ": detail." + refused;
+        return false;
+      }
+      info.detail.push_back(std::move(detail));
+    }
     if (mesh.caster_policy.has_value()) {  // T151: the mesh's own word on how it casts
       const scene::MeshCasterPolicy& casters = *mesh.caster_policy;
       if (casters.cascades.has_value() && *casters.cascades > gfx::k_max_shadow_cascades) {
@@ -3211,7 +3253,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       FireDesc lamp;
       std::string why;
       if (!read_lamp(*prop.lamp, lamp, &why) ||
-          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why)) {  // R389
+          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why) ||  // R389
+          !read_lamp_picture(*prop.lamp, dir, out.lamp_pictures, out.lamp_slides, lamp, &why)) {
         error = where + " (\"" + prop.name + "\"): lamp: " + why;
         return false;
       }
@@ -3230,6 +3273,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         io::is_absolute_path(prop.mesh) || dir.empty() ? prop.mesh : io::join_path(dir, prop.mesh));
     out.mesh_info.push_back(std::move(info));
   }
+  // The decals (`engine.scene.Decal`, R467), whose materials the props above hold.
+  if (!read_scene_decals(file, path, out, error)) return false;
   // A ground time asked of a file with no terrain is a question with nothing to answer it, and
   // reading the scene anyway would hand back a picture that silently ignored it.
   if (options.ground_time_s.has_value() && !file.terrain.has_value()) {
@@ -3259,6 +3304,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     out.terrain.provider = t.provider;
     out.terrain.materials = t.materials;
     out.terrain.formation = file.formation;
+    out.terrain.standing_water = t.standing_water;
     if (out.terrain.materials.has_value()) {
       for (auto& layer : out.terrain.materials->layers) {
         for (auto* p :
@@ -3481,6 +3527,11 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // executable does not carry planned nothing (`plan_scene_ground` asks only the ones it has), and
   // nothing expands here to refuse it: the caller names such entries (`SceneGround::not_carried`).
   if (options.ground_only) return true;
+  // W409: the puddles' numbers in their ranges; the hollows themselves are the upload's to find.
+  if (!check_standing_water(out.terrain, &error)) {
+    error = path + ": " + error;
+    return false;
+  }
   // **The masks before the placements** (T122; tileset.md, "What a load refuses before it
   // builds"): the level cooked here, over the ground just made, so a tile naming more layers than
   // its budget or a level over `resident_mib` is refused now and not after every entry has been
@@ -3512,6 +3563,9 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   }
   for (u32 i = 0; i < file.lamps.size() && i < out.lamps.size(); ++i) {
     if (file.lamps[i].ground) out.lamps[i].position.y += ground_at_world(file.lamps[i].position);
+  }
+  for (u32 i = 0; i < file.decals.size() && i < out.decals.size(); ++i) {
+    if (file.decals[i].ground) out.decals[i].position.y += ground_at_world(file.decals[i].position);
   }
 
   // The file's own instances and its scatters', the run a streamed world may hand to the
@@ -3945,6 +3999,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   }
   if (!check_scene_tints(resolved, error)) return false;
   if (!check_instance_grid(resolved, error)) return false;
+  // R459: the images the lamps throw, before any geometry is read, since one that does not decode
+  // refuses the scene.
+  for (LampSlide& slide : resolved.lamp_slides) {
+    if (!build_lamp_slide(slide, resolved.ddc, resolved.cache, &error)) return false;
+  }
   out.tinted = !resolved.tints.empty();  // R261: as the early compile read it, before any is taken
   out.tail_tints.clear();
   // **Content classes, before any geometry is read** (C64; renderer.md, "Content classes at
@@ -4093,11 +4152,49 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
           flags[k] & geometry::k_material_sampling_projection_mask;
     }
   }
+  // Its word on how they take water (W408; schema `Mesh.wetting`), held to the file's own materials
+  // here and laid by the upload (`fill_wet_surfaces`).
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (resolved.mesh_info[m].wetting.empty() || admission.load[m] == 0) continue;
+    const SourceMesh& source = out.sources[m];
+    Vector<f32> porosity;
+    porosity.resize(std::min<u32>(source.file_materials, source.data.materials.size()), -1.0f);
+    std::string why;
+    if (!apply_mesh_wetting(resolved.mesh_info[m].wetting, porosity, why)) {
+      error = resolved.mesh_info[m].name + ": " + why;
+      return false;
+    }
+  }
+  // Its word on how its materials hold snow (W410; schema `Mesh.snow`): refused here, by the same
+  // rule, whether or not the ground lays any; the upload reads it.
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (resolved.mesh_info[m].snow.empty() || admission.load[m] == 0) continue;
+    const SourceMesh& source = out.sources[m];
+    Vector<SceneMeshInfo::MaterialSnow> held;
+    std::string why;
+    if (!apply_mesh_snow(resolved.mesh_info[m].snow,
+                         std::min<u32>(source.file_materials, source.data.materials.size()), held,
+                         why)) {
+      error = resolved.mesh_info[m].name + ": " + why;
+      return false;
+    }
+  }
+  // R468: and its word on a second set of maps over them (`Mesh.detail`; material_detail.h).
+  for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
+    if (admission.load[m] == 0) continue;
+    if (!assign_detail_maps(resolved.mesh_info[m].detail, out.sources[m], out, error)) {
+      error = resolved.mesh_info[m].name + ": " + error;
+      return false;
+    }
+  }
   out.load.meshes_ms = static_cast<f64>(time::monotonic_ns() - meshes_start_ns) / 1.0e6;
   // **Every instance through the one door** (C64), before a texture is read or a mesh merged: a
   // mesh nothing admitted draws leaves as its proxy box, its images with it. Free when nothing in
   // the scene is classified.
   admission_after_meshes(resolved, out, admission, dags, tables);
+  out.load.decals_omitted = drop_refused_decals(  // R467: a decal goes with its prop
+      resolved.decals,
+      std::span<const u32>(admission.proxy_of.data(), admission.proxy_of.size()));
   // Every mesh's textures at once: one identity per distinct image, a built one trusted from its
   // header, the rest built on the same pool (`prepare_scene_textures`). Before the authored forms
   // below copy the records, so a form carries its mesh's keys. The caps a scene's density asks of
@@ -4106,6 +4203,17 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   bound_scene_textures(resolved, {dags.data(), dags.size()}, out.sources);  // R172
   prepare_scene_textures(resolved, out.sources, identities, &*pool, out.load, &admission.image_hash,
                          &out.categories);
+  // R468: the detail maps' images, by the same pass and into the same cache, counted apart: the
+  // load's report is of its meshes' own textures. Nothing with none held.
+  {
+    Vector<SourceMesh> detail_images;
+    detail_map_carrier(resolved, out, detail_images);
+    if (!detail_images.empty()) {
+      SceneLoadReport detail_report;
+      prepare_scene_textures(resolved, detail_images, identities, &*pool, detail_report);
+      finish_detail_maps(resolved, detail_images, out);
+    }
+  }
   // The ground the hemisphere ambient's lower half carries: the mean of what the terrain draws
   // (R185; `terrain_ground_albedo`), or the neutral grey without one (renderer.md, "The ground's
   // albedo is a scene value"). Once, here, from what the scene already holds — **before the release
@@ -4507,12 +4615,16 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   }
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
+  out.surface_wetness = resolved.surface_wetness;
   out.wind = resolved.wind;
   out.medium = resolved.medium;
   out.props = resolved.props;
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
-  out.lamp_webs = resolved.lamp_webs;  // R389
+  out.lamp_webs = resolved.lamp_webs;          // R389
+  out.lamp_pictures = resolved.lamp_pictures;  // R459
+  out.lamp_slides = std::move(resolved.lamp_slides);
+  out.decals = resolved.decals;  // R467
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
   out.live_water_start = resolved.live_water_start;      // R266

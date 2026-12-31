@@ -1125,6 +1125,77 @@ TEST_CASE("cluster file: a seat round-trips, and a mesh without one writes no se
   CHECK(from_disk.seat.radius_m == 0.41f);
 }
 
+// G304 (geometry.md, "Leaf area"): a stand's drawn and canopy leaf area are one 4-byte record of
+// section 59, written only when a canopy is stated, so a container without one is the bytes it was.
+// Done wrongly — written for every mesh, or read under another kind — the hash or the values fail.
+TEST_CASE("cluster file: a leaf area round-trips, and a mesh stating none writes no section") {
+  const test::TempDir tmp("engine_cluster_file");
+  ClusterFileData data;
+  Vector<u32> indices;
+  make_fixture(data, indices);
+  std::string error;
+  const u64 before = cluster_file_hash(data);
+  // A drawn area with no canopy is no statement: the record a law reads is the canopy's.
+  data.leaf_area = make_leaf_area(1.5, 0.0);
+  CHECK_FALSE(data.has_leaf_area());
+  CHECK(cluster_file_hash(data) == before);
+
+  data.leaf_area = make_leaf_area(3.53, 4.0);  // G237's tall fescue, drawn against its canopy
+  CHECK(data.has_leaf_area());
+  CHECK(data.leaf_area.drawn_centi == 353);
+  CHECK(data.leaf_area.canopy_centi == 400);
+  CHECK(cluster_file_hash(data) != before);
+  const std::string path = tmp.file("stand.clusters");
+  REQUIRE_MESSAGE(write_cluster_file(path, data, &error), error);
+  ClusterFileData read;
+  REQUIRE_MESSAGE(read_cluster_file(path, read, &error), error);
+  CHECK(read.has_leaf_area());
+  CHECK(read.leaf_area.drawn_centi == 353);
+  CHECK(read.leaf_area.canopy_centi == 400);
+  CHECK(cluster_file_hash(read) == cluster_file_hash(data));
+  CHECK(static_cast<u32>(ClusterSection::LeafArea) == 59u);
+  CHECK(std::string(cluster_section_name(59u)) == "leaf_area");
+
+  // A record that states no canopy is a file nobody's writer makes: refused, not read as none.
+  std::string bytes;
+  REQUIRE(io::read_file(path, bytes) == io::Status::Ok);
+  ClusterFileSection section;
+  const usize record_at = find_section(bytes, ClusterSection::LeafArea, section);
+  REQUIRE(record_at != 0);
+  CHECK(section.element_size == 4u);
+  CHECK(section.element_count == 1u);
+  std::string barren = bytes;
+  const ClusterFileLeafArea no_canopy{353, 0};
+  patch(barren, static_cast<usize>(section.offset), &no_canopy, sizeof(no_canopy));
+  rehash(barren);
+  ClusterFileData refused;
+  CHECK_FALSE(read_cluster_file_memory(view(barren), refused, &error));
+  CHECK(error.find("leaf_area") != std::string::npos);
+  // Nor is a record of another size read as the first bytes of one.
+  std::string halved = bytes;
+  section.element_size = 2;
+  section.element_count = 2;
+  patch(halved, record_at, &section, sizeof(section));
+  rehash(halved);
+  CHECK_FALSE(read_cluster_file_memory(view(halved), refused, &error));
+  CHECK(error.find("leaf_area") != std::string::npos);
+}
+
+// The rounding and the ends of `make_leaf_area`: hundredths to the nearest, an index past the u16
+// held rather than wrapped, and what is not a number or not above zero is no record.
+TEST_CASE("cluster file: a leaf area is held to its u16 and never wraps") {
+  CHECK(make_leaf_area(0.186, 4.0).drawn_centi == 19);
+  CHECK(make_leaf_area(0.0, 4.0).drawn_centi == 0);
+  CHECK(make_leaf_area(0.0, 4.0).canopy_centi == 400);
+  CHECK(make_leaf_area(1e9, 1e9).drawn_centi == 65500);
+  CHECK(make_leaf_area(1e9, 1e9).canopy_centi == 65500);
+  CHECK(make_leaf_area(2.0, -1.0).canopy_centi == 0);
+  CHECK(make_leaf_area(2.0, -1.0).drawn_centi == 0);
+  const f64 nan = std::numeric_limits<f64>::quiet_NaN();
+  CHECK(make_leaf_area(nan, 4.0).drawn_centi == 0);
+  CHECK(make_leaf_area(2.0, nan).canopy_centi == 0);
+}
+
 // C62 (geometry.md, "Content classes"): section 54 keeps the classes module's record as bytes,
 // written only when there is one, so an unclassified container is the bytes it was; 53 is the
 // door leaves' (S91).

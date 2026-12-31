@@ -72,6 +72,11 @@ struct ReferenceSettings {
   // every one a vertex with a ray each: the same mean with no selection noise, at a ray each that
   // reaches the vertex. A comparison's knob, reached only from this struct: no host sets it.
   bool one_lamp = false;
+  // **The sun and the moon as discs** (`gfx::k_pt_sun_disc`, R455): each vertex's shadow ray to a
+  // point of the disc the sky draws, so shadows soften with distance and the picture is what
+  // `renderer.shadow.sun_disc` settles to. Off (the default), the hard edge of the disc's middle.
+  // Under a sky alone. A comparison's knob, as `one_lamp` is.
+  bool sun_disc = false;
   u64 frame_index = 0;  // drives the light orbit, exactly as a capture's frame number does
   // The frame's clocks, exactly as a frame's `FrameDesc::world_time_s` and `sky_time_s`: both
   // integrators light with the sun at the same place on its arc (lighting.h, "The sun's day") and
@@ -121,15 +126,19 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
 // census's rays, reach_rays.h): that frame's structures, lists, lights, sky, water and ground, at
 // `camera` and `settings`' clocks, at the renderer's size. `block` is host-visible, a
 // `gfx::PathTraceParams` with a `gfx::GroundDetailParams` behind it, and `lights` host-visible with
-// room for `k_frame_lights`: the lights and the ground's detail are written here, and the block
-// itself is the caller's to write once it has named what its module writes (`accum`, `output`,
-// `coverage`, all zero here) and the samples (`spp`, `sample_base`).
+// `trace_lights_bytes` of room: the lights, the scene's decals behind them (R467) and the ground's
+// detail are written here, and the block itself is the caller's to write once it has named what its
+// module writes (`accum`, `output`, `coverage`, all zero here) and the samples (`spp`,
+// `sample_base`).
 gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer,
                                         const Camera& camera, const ReferenceSettings& settings,
                                         const gfx::BufferResource& block,
                                         const gfx::BufferResource& lights);
 // The constants a path tracing pipeline over this scene is made with; `wet` for the wet module.
 gfx::Specialization trace_specialization(GpuScene& scene, SceneRenderer& renderer, bool wet);
+// The bytes of `lights` above: `k_frame_lights`, and the renderer's room for decals behind them,
+// where the constants of `trace_specialization` say the block is.
+u64 trace_lights_bytes(SceneRenderer& renderer) noexcept;
 
 class ReferenceRenderer {
  public:

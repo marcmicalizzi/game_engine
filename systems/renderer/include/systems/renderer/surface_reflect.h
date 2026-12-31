@@ -81,4 +81,17 @@ bool transmit_share_enabled() noexcept;
 // without one draws without its coat.
 bool clear_coat_enabled() noexcept;
 
+// `renderer.reflect.glossy` (R456; renderer.md, "Glossy reflections between a mirror and a matte";
+// gfx/glossy_reflect.h), **0 by default**: 0 off, and nothing of it is marked, compiled or written;
+// 1 the band from a mirror's roughness to 0.40 traces, a sample of the lobe where the accumulation
+// has a history and one ray down the lobe's middle where it has none; 2 the sample at every pixel
+// whatever the history, which is the cost's flight and grain on a screen; 3 the middle at every
+// pixel. The load reads it (the materials marked, the pipelines' constant, the blocks' room), so
+// turning it on takes effect at the next load; turned off, the frame's blocks go at once.
+u32 surface_glossy_mode() noexcept;
+bool surface_glossy_enabled() noexcept;
+// The roughness under which a load marks a material as one that may reflect
+// (`gfx::set_may_reflect`): the mirror's end, or the glossy band's with the switch on.
+f32 surface_reflect_roughness_end() noexcept;
+
 }  // namespace engine::renderer

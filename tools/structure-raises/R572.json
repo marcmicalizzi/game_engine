@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R572",
+  "reason": "the optional terms of R455 to R478 and W408 to W410 brought into one tree: two lines of the frame's recording, and what the renderer page says of those terms past what each row's own file records, R572's section on each term written out once among them",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/renderer.md": 4134,
+    "page:docs/subsystems/gfx.md": -88,
+    "page:docs/subsystems/flora.md": -21
+  }
+}

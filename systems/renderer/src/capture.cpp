@@ -72,7 +72,8 @@ std::string codes_json(const CapturedFrame& frame, std::string_view light_file) 
                 gfx::display_encoding_name(frame.encoding), h.domain, h.bits,
                 static_cast<f64>(frame.white_nits));
   return std::string(head) + "\"distinct\":" + distinct + "],\"min\":" + lowest +
-         "],\"max\":" + highest + "],\"counts\":" + counts + "]}\n";
+         "],\"max\":" + highest + "],\"counts\":" + counts + "]" +
+         (frame.edge_filter ? ",\"edge_filter\":true}\n" : "}\n");  // R478; absent when off
 }
 
 // The header of a measured channel (T242): `words` f32 a pixel named by `channels`, measured as

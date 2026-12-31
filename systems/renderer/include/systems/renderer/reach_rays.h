@@ -12,7 +12,8 @@
 // ray is traced whatever `renderer.gi.mode` says, in directions drawn afresh, and every light that
 // reaches a hit has a shadow ray, where a pixel's are capped (`renderer.shadow.light_rays`). Fewer:
 // the world-space cache's own rays, a smooth surface's or water's reflection and refraction as
-// passes of their own, and a wet film's are not traced. **A shadow ray names the one occluder it
+// passes of their own, and a wet film's are not traced. Under `renderer.shadow.sun_disc` a ray to
+// the sun goes to a point of its disc, the whole disc's in a frame that narrows it too. **A shadow ray names the one occluder it
 // stopped on**, as the frame's does, not every one along it.
 //
 // **The frame is traced as it was flown**, where the reference tracer asks for one of its own (no

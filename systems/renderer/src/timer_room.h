@@ -7,10 +7,11 @@
 // `FrameGpu::timer_zones_lost`. What holds the sum is `timer_capacity_tests.cpp`, whose table names
 // every zone of the fullest frame of one view, checks the sum against it exactly, and draws that
 // frame and requires none lost. The terms:
-// - 72, the first view and what a frame has once, counted on 2026-12-27 (R547): 70 in the fullest
+// - 74, the first view and what a frame has once, counted on 2026-12-27 (R547): 72 in the fullest
 //   frame, the vertex path's with rays near, the maps far and every pass that is off by default,
-//   and 2 of the three load tables below, which are not to spare. 13 for the frame passes: the
-//   medium's four, the rain's two, the accumulation's two, one each for the exposure, the white
+//   and 2 of the three load tables below, which are not to spare. 15 for the frame passes: the
+//   medium's four and its shafts' two (R465, which a frame with maps never opens: the room is one
+//   sum), the rain's two, the accumulation's two, one each for the exposure, the white
 //   balance, the collision, the textures' feedback and the encode. 11 for the uploads and the
 //   tables: the upload, the two copies of a room that moves its meshes (R222), the tables' carry,
 //   numbering, copy and expansion, the meshes' bounds, the nodes' measure, the morph shapes' cache,
@@ -26,6 +27,7 @@
 //   3; the fourth is the third load table's.
 // - 1, the live bodies' fit (W241): one zone a frame whatever the views, in a scene that has one.
 // - 1, the bounce's hits (R564, `renderer.gi.split`): one zone, every view's dispatch in it.
+// - 1, the glare (R473, `renderer.display.glare`): one zone for its whole run, every image and view.
 // - `k_max_frame_steps`: a zone a frame step (frame_step.h).
 // - `k_resolve_classes` a view with the frame's zones on: a zone a class's draw (R406).
 //
@@ -48,7 +50,7 @@ inline constexpr u32 k_sky_load_table_zones = 3;
 
 // The zones a frame of `views` views has room for; `published` is `renderer.frame.zones`.
 constexpr u32 timer_room(u32 views, bool published) noexcept {
-  return 72 + 16 * (views - 1) + 4 + 1 + 1 + k_max_frame_steps +
+  return 74 + 16 * (views - 1) + 4 + 1 + 1 + 1 + k_max_frame_steps +
          (published ? gfx::k_resolve_classes * views : 0u);
 }
 

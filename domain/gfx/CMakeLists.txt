@@ -97,7 +97,7 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp src/pipeline_queue.cpp src/pipeline_runner.cpp src/pipeline_swap.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/rt_cache_keep.cpp
-          src/image_chunks.cpp src/light_grid.cpp src/wind_place.cpp
+          src/image_chunks.cpp src/light_grid.cpp src/decal.cpp src/wind_place.cpp
           # R495: a buffer or an image refused its memory, for a test (memory_refusal.h).
           src/memory_refusal.cpp
           # T417: the record of a run's pipeline requests (pipeline_record.h).
@@ -142,6 +142,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # The output encode's CPU side (display.h): steps, the noise, the dither's ends, and a
           # 10-bit capture's reduction to 8 bits; no device.
           tests/display_tests.cpp
+          # The look's curve (look.h, look_reference.h, R472): its slopes, a grey to the bit, the hue
+          # ramps beside the per-channel shoulder's, and the codes of a dark ramp; no device.
+          tests/look_tests.cpp
           # A shading rate by region's sides and windows (visibility_resolve.h, R126); no device.
           tests/half_rate_tests.cpp
           # The world-space cache's key, levels and stride (gi_cache.h, R69); no device.
@@ -180,6 +183,9 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # That share as the shader runs it (highlight_horizon.h, R539): the f32 form against the
           # chosen one in double, its guards and its ends; no device.
           tests/highlight_horizon_twin_tests.cpp
+          # A shadow ray's point on the sun's or the moon's disc (sun_disc.h, sun_disc_reference.h,
+          # R455): on the disc, its light's spread and moments over a cycle; no device.
+          tests/sun_disc_tests.cpp
           # The sky mirror's direct and diffuse light on level ground against published clear-sky
           # models (sky_reference.h, R182); no device.
           tests/sky_balance_tests.cpp
@@ -206,6 +212,8 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           # A ray marched through a frame's own depth: what it meets, what it refuses and how its
           # answer runs out, over made-up depths (depth_march.h, R462); no device.
           tests/depth_march_tests.cpp
+          # A decal's box, its block and its blend (decal.h, decal_reference.h, R467); no device.
+          tests/decal_tests.cpp
           # The pipeline queue's rules through a fake compiler (pipeline_queue.h, R402); no
           # device.
           tests/pipeline_queue_tests.cpp
@@ -214,7 +222,20 @@ engine_module_tests(NAME gfx PARTS 2 CONFIG_INVARIANT
           tests/pipeline_swap_tests.cpp
           # A live body's flow drawn on its surface, by its reference in double
           # (water_live_detail_reference.h, R274); no device.
-          tests/water_live_detail_tests.cpp)
+          tests/water_live_detail_tests.cpp
+          # Glossy reflections: the band's weights, the lobe's sample and its sequence, by their
+          # reference in double (glossy_reference.h, R456); no device.
+          tests/glossy_tests.cpp
+          # The puddles' map as a pixel reads it (standing_water.h, W409): the f32 lookup the shader
+          # runs against the lattice in exact arithmetic, its edge from two eyes; no device.
+          tests/standing_water_tests.cpp
+          # The ground's snow on a boulder, a roof and a log, by its reference in double
+          # (snow_cover_reference.h, W410); no device.
+          tests/snow_cover_tests.cpp
+          # A detail map's fade against its mirror in double: what it draws and what it hands to the
+          # roughness sum to the map's mean at every footprint (detail_map_reference.h, R468); no
+          # device.
+          tests/detail_map_tests.cpp)
 
 # Shaders used by the RHI's own tests: the first .slang through the toolchain.
 engine_shaders(NAME gfx_tests
@@ -226,6 +247,13 @@ engine_shaders(NAME gfx_tests
           # R462: the depth march over a made-up buffer.
           shaders/depth_march_probe.slang
           shaders/gi_key_probe.slang
+          # W408: a wet surface's term and what it reads of the material table.
+          shaders/wet_surface_probe.slang
+          shaders/standing_water_probe.slang  # W409
+          # W410: snow_cover.slang's arithmetic alone, held to its reference in double.
+          shaders/snow_cover_probe.slang
+          # R468: the detail map's share, slope and roughness, the shader's own functions.
+          shaders/detail_map_probe.slang
           # R303: the pool pass at its old group width, held to the shipped module's bytes.
           shaders/deform_group128.slang
           # R190: the structure cache's overflow kept by a key of the scene, with its two instance
@@ -287,11 +315,14 @@ if(TARGET engine_gfx_tests)
                                           tests/gi_key_probe_tests.cpp
                                           tests/water_shading_tests.cpp tests/terrain_material_tests.cpp
                                           tests/water_live_ground_tests.cpp
-                                          tests/wet_ground_tests.cpp
+                                          tests/wet_ground_tests.cpp tests/wet_surface_tests.cpp
+                                          tests/standing_water_probe_tests.cpp
+                                          tests/snow_cover_probe_tests.cpp
                                           tests/stochastic_material_tests.cpp
                                           tests/formation_tests.cpp
                                           # R462: the depth march on a card against its mirror.
-                                          tests/depth_march_probe_tests.cpp)
+                                          tests/depth_march_probe_tests.cpp
+                                          tests/detail_map_shading_tests.cpp)
   # ENGINE_SOURCE_DIR is where the morph test looks for the Khronos samples tools/fetch-samples.ps1
   # fetches into content/samples (through tests/support/test_paths.h, so a bundle made with
   # -WithSamples finds its own copy); without them that case says so and passes.

@@ -53,7 +53,7 @@ A scene asks for rain in its sky:
 Each of these is a limit of this stage, stated so that a picture is read rightly:
 
 - One lean for every size, where small drops lean further.
-- Drops and veil are lit by an open sky everywhere, and lamps and the sun are not shadowed on them. Lamps do not light the veil.
+- Drops and veil are lit by an open sky everywhere, and lamps and the sun are not shadowed on them. Lamps do not light the veil. A lamp that throws [a picture](renderer.md#a-lamps-picture) (R459) lights the drops as if it threw none: the pass is not given the constant that reads one.
 - A wall does not shelter its lee from driven rain.
 - The wind is the free one, not the place's (W218); the wind's own turning moves the lattice with it.
 - Looking within about a tenth of a degree of along the fall, columns are parallel to the ray and draw nothing.

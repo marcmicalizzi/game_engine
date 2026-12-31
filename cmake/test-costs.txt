@@ -196,6 +196,7 @@ gfx shader_library_tests.cpp 4  # b108-msvc-debug
 gfx water_live_detail_tests.cpp 3  # b108-msvc-debug
 gfx depth_march_tests.cpp 2  # b108-msvc-debug
 gfx gi_cache_key_tests.cpp 2  # b108-msvc-debug
+gfx glossy_tests.cpp 2  # estimate, R456 (2026-12-27), to measure
 gfx light_grid_tests.cpp 2  # b108-msvc-debug
 gfx render_graph_tests.cpp 2  # b108-msvc-debug
 gfx sampling_tests.cpp 2  # b108-msvc-debug
@@ -333,6 +334,7 @@ renderer texture_tests.cpp 38  # b109b-msvc-debug
 renderer timer_capacity_tests.cpp 38  # b109b-msvc-debug
 renderer sky_scene_tests.cpp 37  # b109b-msvc-debug
 renderer streaming_tests.cpp 31  # b109b-msvc-debug
+renderer glossy_reflect_tests.cpp 33  # estimate, R456 (2026-12-27), to measure
 renderer handoff_tests.cpp 30  # b109b-msvc-debug
 renderer mesh_texture_tests.cpp 30  # b109b-msvc-debug
 renderer world_translation_tests.cpp 29  # b109b-msvc-debug

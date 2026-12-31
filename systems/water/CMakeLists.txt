@@ -39,9 +39,10 @@ engine_module_tests(NAME water PARTS 6
           tests/wet_ground_scene_tests.cpp
           tests/refract_scene_tests.cpp
           # T454: the cases that compile pipelines of their own on a cold card, a file each: the
-          # reflected bank of sand, the eye under the water, and a coloured bed under it.
+          # reflected bank of sand, the eye under the water, and a coloured bed under it; R467: a
+          # decal on what stands there.
           tests/reflect_bank_tests.cpp tests/water_eye_scene_tests.cpp
-          tests/vertex_colour_bed_tests.cpp
+          tests/vertex_colour_bed_tests.cpp tests/decal_bed_tests.cpp
           # S107: ground outside an outline is dry ground, whatever its height.
           tests/dry_bank_scene_tests.cpp
           # R151: the resolve by pixel class on a basin, the ground by the module without water.
@@ -101,11 +102,16 @@ engine_module_tests(NAME water PARTS 6
           tests/whitecap_tests.cpp
           # R344: the reference path tracer's wet ground against the resolve's.
           tests/wet_reference_scene_tests.cpp
+          # W408: the wet band a body states on a wall that stands in it, read, laid and drawn.
+          tests/wet_wall_tests.cpp
+          # W408: a wet slab seen under the pool's water, from over it and from in it.
+          tests/wet_slab_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   # refract_scene_tests.cpp and water_eye_scene_tests.cpp hold the light under the water to gfx's
-  # double-precision water reference (S86, W370), which lives with gfx's tests;
+  # double-precision water reference (S86, W370), and decal_bed_tests.cpp a decal to its decals'
+  # (R467), which live with gfx's tests;
   # wind_scene_tests.cpp opens its device through the renderer's test profile (test_device.h).
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)

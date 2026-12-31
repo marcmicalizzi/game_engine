@@ -16,6 +16,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/terrain.h>
+#include <systems/volumetrics/sun_volume.h>
 #include <systems/volumetrics/volumetrics.h>
 
 #include <algorithm>
@@ -24,6 +25,9 @@
 #include <schemas/volumetrics.h>
 #include <shaders/medium.spv.h>
 #include <shaders/medium_fog.spv.h>
+#include <shaders/medium_fog_shafts.spv.h>
+#include <shaders/medium_shafts.spv.h>
+#include <shaders/sun_volume_trace.spv.h>
 
 namespace engine::volumetrics {
 
@@ -51,6 +55,19 @@ tunables::Int fire_light_samples{"volumetrics.fire.light_samples", 12, 2, 64,
 tunables::Float fire_light_depths{
     "volumetrics.fire.light_depths", 5.0, 0.5, 40.0,
     "Slice depths at the fire, across the ray, the per-pixel light covers."};
+
+// The shafts under traced shadows (R465, volumetrics.md "Shafts under traced shadows"): read once,
+// when a pass is made.
+tunables::Bool shafts_on{"volumetrics.shafts.on", false,
+                         "Shadow the medium's sun with rays where the frame's shadows are traced."};
+tunables::Float shafts_cell{"volumetrics.shafts.cell_m", 0.25, 0.125, 1.0,
+                            "The finest level's cell, metres; taken down to a power of two."};
+tunables::Int shafts_cells{"volumetrics.shafts.cells", 64, 64, 128,
+                           "Cells a side of a level of the sun's volume: 64 or 128."};
+tunables::Int shafts_levels{"volumetrics.shafts.levels", 6, 1, 6,
+                            "Levels of the sun's volume, each twice as wide as the last."};
+tunables::Int shafts_refresh{"volumetrics.shafts.refresh_frames", 1, 1, 8,
+                             "Frames in which every cell is asked once: 1 (no history), 2, 4, 8."};
 
 // The cascaded maps' depth bias for a froxel, in texels of the cascade it reads: no receiver
 // plane, so a few texels for the point's own surface.
@@ -1072,6 +1089,26 @@ struct MediumPass::Pipelines {
   u64 push[renderer::k_max_views] = {};
 };
 
+// The shafts under traced shadows (R465): the volume's two passes, the fill that reads it, and what
+// they keep. `create` makes the pipelines and the cells, the first frame that draws them the
+// per-slot blocks and the tiles.
+struct MediumPass::Shafts {
+  SunVolumeDesc desc;
+  gfx::ComputePipeline tiles;
+  gfx::ComputePipeline trace;
+  gfx::ComputePipeline fill;
+  gfx::BufferResource cells;            // two words for every 32 cells: blocked, known
+  gfx::BufferResource farthest;         // every view's tiles
+  Vector<gfx::BufferResource> params_;  // per frame slot: one SunVolumeParams
+  SunVolumeState state;
+  u64 block = 0;  // this frame's block, which the pass bodies push
+  struct FillPush {
+    u64 params = 0;
+    u64 volume = 0;
+  };
+  FillPush fill_push[renderer::k_max_views];
+};
+
 MediumPass::MediumPass() noexcept = default;
 MediumPass::~MediumPass() { destroy(); }
 
@@ -1172,6 +1209,45 @@ bool MediumPass::create(const gfx::Device& device, renderer::SceneRenderer& rend
     destroy();
     return false;
   }
+  if (shafts_on.get()) options_.shafts = true;
+  if (options_.shafts && device.features().ray_query && device.features().acceleration_structure) {
+    if (options_.shaft_cell_m <= 0.0f) options_.shaft_cell_m = static_cast<f32>(shafts_cell.get());
+    if (options_.shaft_cells == 0) options_.shaft_cells = static_cast<u32>(shafts_cells.get());
+    if (options_.shaft_levels == 0) options_.shaft_levels = static_cast<u32>(shafts_levels.get());
+    if (options_.shaft_refresh == 0) {
+      options_.shaft_refresh = static_cast<u32>(shafts_refresh.get());
+    }
+    shafts_ = std::make_unique<Shafts>();
+    shafts_->desc = sun_volume_desc(options_.shaft_cell_m, options_.shaft_cells,
+                                    options_.shaft_levels, options_.shaft_refresh);
+    const gfx::Shader* trace = nullptr;
+    const gfx::Shader* fill = nullptr;
+    shaders.add_embedded("sun_volume_trace", shaders::k_sun_volume_trace_spirv,
+                         shaders::k_sun_volume_trace_spirv_size);
+    // The fill with the volume, and with the water fog where this pass draws one (R466).
+    const char* fill_name = fogged_ ? "medium_fog_shafts" : "medium_shafts";
+    if (fogged_) {
+      shaders.add_embedded(fill_name, shaders::k_medium_fog_shafts_spirv,
+                           shaders::k_medium_fog_shafts_spirv_size);
+    } else {
+      shaders.add_embedded(fill_name, shaders::k_medium_shafts_spirv,
+                           shaders::k_medium_shafts_spirv_size);
+    }
+    trace = shaders.get("sun_volume_trace", error);
+    if (trace != nullptr) fill = shaders.get(fill_name, error);
+    if (trace == nullptr || fill == nullptr ||
+        !gfx::create_compute_pipeline(device, trace->module, "sun_volume_tiles_main", sets,
+                                      sizeof(u64), shafts_->tiles, error) ||
+        !gfx::create_compute_pipeline(device, trace->module, "sun_volume_trace_main", sets,
+                                      sizeof(u64), shafts_->trace, error) ||
+        !gfx::create_compute_pipeline(device, fill->module, "froxel_fill_main", sets,
+                                      sizeof(Shafts::FillPush), shafts_->fill, error) ||
+        !gfx::create_buffer(device, sun_volume_bytes(shafts_->desc), k_address, false,
+                            shafts_->cells, error)) {
+      destroy();
+      return false;
+    }
+  }
   if (!renderer.add_frame_pass(renderer::FramePassStage::AfterResolve, &MediumPass::record_thunk,
                                this, "medium", error)) {
     destroy();
@@ -1217,7 +1293,17 @@ void MediumPass::destroy() noexcept {
       for (gfx::BufferResource& b : plumes_->cell_buffers)
         gfx::destroy_buffer(*device_, b);
     }
+    if (shafts_ != nullptr) {
+      gfx::destroy_compute_pipeline(*device_, shafts_->tiles);
+      gfx::destroy_compute_pipeline(*device_, shafts_->trace);
+      gfx::destroy_compute_pipeline(*device_, shafts_->fill);
+      if (shafts_->cells.buffer.valid()) gfx::destroy_buffer(*device_, shafts_->cells);
+      if (shafts_->farthest.buffer.valid()) gfx::destroy_buffer(*device_, shafts_->farthest);
+      for (gfx::BufferResource& b : shafts_->params_)
+        gfx::destroy_buffer(*device_, b);
+    }
   }
+  shafts_.reset();
   plumes_.reset();
   pipelines_.reset();
   params_.clear();
@@ -1415,6 +1501,54 @@ bool MediumPass::ensure_buffers(const renderer::FramePassContext& context, std::
   const u64 grids = (sources_ & k_source_fire) != 0 ? 2u : 1u;
   return gfx::create_buffer(*device_, cells * 8 * views_ * grids, k_address, false, froxels_,
                             error);
+}
+
+// The volume's frame (R465): this slot's block, and whether there is one. False with no error where
+// the frame's sun is not traced, has maps, or is under the horizon, and the base fill draws; the
+// answers held are then forgotten, since no frame keeps them up.
+bool MediumPass::prepare_shafts(const renderer::FramePassContext& c, bool& run,
+                                std::string* error) {
+  run = c.traced.on && !c.cascades && c.sun_direction.y > k_sun_volume_low_sun &&
+        (sources_ & (k_source_dust | k_source_plumes | k_source_fire | k_source_fog)) != 0;
+  if (!run) {
+    shafts_->state.valid = false;
+    return true;
+  }
+  if (shafts_->params_.size() != c.frames_in_flight) {
+    for (gfx::BufferResource& b : shafts_->params_)
+      gfx::destroy_buffer(*device_, b);
+    shafts_->params_.clear();
+    shafts_->params_.resize(c.frames_in_flight);
+    for (gfx::BufferResource& b : shafts_->params_) {
+      if (!gfx::create_buffer(*device_, sizeof(SunVolumeParams), k_address, true, b, error))
+        return false;
+    }
+  }
+  if (!shafts_->farthest.buffer.valid() &&
+      !gfx::create_buffer(*device_, sizeof(f32) * k_sun_tiles * renderer::k_max_views, k_address,
+                          false, shafts_->farthest, error)) {
+    return false;
+  }
+  SunVolumeParams p{};
+  // A pixel at a slice's near side reads the slice's middle, and its columns' neighbours: one slice.
+  p.sun.w = std::exp(std::log(options_.far_m / options_.near_m) /
+                     static_cast<f32>(options_.froxels_z));
+  sun_volume_layout(shafts_->desc, c.sun_direction, c.eye, shafts_->state, p);
+  p.near_m = options_.near_m;
+  p.view_count = std::min(c.view_count, k_sun_volume_max_views);
+  p.cells = shafts_->cells.address;
+  p.tiles = shafts_->farthest.address;
+  for (u32 v = 0; v < p.view_count; ++v) {
+    sun_volume_view(c.views[v], options_.froxels_x, options_.froxels_y, p.view[v]);
+    shafts_->fill_push[v].params = pipelines_->push[v];
+    shafts_->fill_push[v].volume = shafts_->params_[c.slot].address;
+  }
+  // The first view's block. Of what the shadow query reads there, only the solid-by-distance rule's
+  // length and side columns are a view's; the volume is one for every view and takes the first's.
+  p.resolve = c.views[0].resolve;
+  shafts_->block = shafts_->params_[c.slot].address;
+  std::memcpy(shafts_->params_[c.slot].mapped, &p, sizeof(p));
+  return true;
 }
 
 f64 MediumPass::corner_height(i64 x, i64 z) {
@@ -1665,10 +1799,57 @@ bool MediumPass::record(const renderer::FramePassContext& c, std::string* error)
           timer->end(cb);
         });
   }
+  // The sun's visibility in the air under traced shadows (R465): the tiles of each view's farthest
+  // surface, then the rays, which the fill reads. No pass, no import and the base fill without it.
+  bool run_shafts = false;
+  if (shafts_ != nullptr && !prepare_shafts(c, run_shafts, error)) return false;
+  stats_.shafts = run_shafts;
+  Shafts* shafts = run_shafts ? shafts_.get() : nullptr;
+  gfx::RgBuffer rg_sun{};
+  if (shafts != nullptr) {
+    rg_sun = graph.import_buffer("medium sun", shafts->cells, gfx::PipelineStage::ComputeShader,
+                                 gfx::MemoryAccess::ShaderRead | gfx::MemoryAccess::ShaderWrite);
+    const gfx::RgBuffer rg_tiles = graph.import_buffer(
+        "medium sun tiles", shafts->farthest, gfx::PipelineStage::ComputeShader,
+        gfx::MemoryAccess::ShaderRead | gfx::MemoryAccess::ShaderWrite);
+    graph.add_pass(
+        "medium sun tiles", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) {
+          b.read(visibility, gfx::Access::ComputeRead);
+          b.write(rg_tiles, gfx::Access::ComputeWrite);
+        },
+        [shafts, timer, bindless, views](gfx::CommandList cb, gfx::RenderGraph&) {
+          timer->begin(cb, "medium");
+          cb.bind_pipeline(gfx::BindPoint::Compute, shafts->tiles.pipeline);
+          bindless->bind(cb, gfx::BindPoint::Compute);
+          cb.push_constants(shafts->tiles.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
+                            &shafts->block);
+          cb.dispatch(k_sun_tiles_x, k_sun_tiles_y, views);
+          timer->end(cb);
+        });
+    graph.add_pass(
+        "medium sun volume", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) {
+          b.read(rg_tiles, gfx::Access::ComputeRead);
+          renderer::read_traced_shadows(c, b);
+          b.write(rg_sun, gfx::Access::ComputeReadWrite);
+        },
+        [shafts, timer, bindless](gfx::CommandList cb, gfx::RenderGraph&) {
+          timer->begin(cb, "medium");
+          cb.bind_pipeline(gfx::BindPoint::Compute, shafts->trace.pipeline);
+          bindless->bind(cb, gfx::BindPoint::Compute);
+          cb.push_constants(shafts->trace.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
+                            &shafts->block);
+          const u32 side = shafts->desc.side;
+          cb.dispatch(side * (side / 32u), side / 2u, shafts->desc.levels);  // a group a word
+          timer->end(cb);
+        });
+  }
   graph.add_pass(
       "medium fill", gfx::PassKind::Compute,
       [&](gfx::PassBuilder& b) {
         b.write(rg_froxels, gfx::Access::ComputeWrite);
+        if (rg_sun.valid()) b.read(rg_sun, gfx::Access::ComputeRead);
         if (rg_cloud_shadow.valid()) b.read(rg_cloud_shadow, gfx::Access::ComputeRead);
         if (sky) {
           b.read(sky_transmittance, gfx::Access::ComputeRead);
@@ -1676,14 +1857,21 @@ bool MediumPass::record(const renderer::FramePassContext& c, std::string* error)
         }
         if (atlas.valid()) b.read(atlas, gfx::Access::SampledRead);
       },
-      [pipes, timer, bindless, views, gx, gy, gz, skip](gfx::CommandList cb, gfx::RenderGraph&) {
+      [pipes, shafts, timer, bindless, views, gx, gy, gz, skip](gfx::CommandList cb,
+                                                               gfx::RenderGraph&) {
         timer->begin(cb, "medium");
-        cb.bind_pipeline(gfx::BindPoint::Compute, pipes->fill.pipeline);
+        cb.bind_pipeline(gfx::BindPoint::Compute,
+                         shafts != nullptr ? shafts->fill.pipeline : pipes->fill.pipeline);
         bindless->bind(cb, gfx::BindPoint::Compute);
         for (u32 v = 0; v < views; ++v) {
           if (skip[v]) continue;
-          cb.push_constants(pipes->fill.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
-                            &pipes->push[v]);
+          if (shafts != nullptr) {
+            cb.push_constants(shafts->fill.layout, gfx::ShaderStage::Compute, 0,
+                              sizeof(Shafts::FillPush), &shafts->fill_push[v]);
+          } else {
+            cb.push_constants(pipes->fill.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
+                              &pipes->push[v]);
+          }
           cb.dispatch(gx, gy, gz);
         }
         timer->end(cb);

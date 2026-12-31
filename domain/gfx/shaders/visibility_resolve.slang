@@ -55,6 +55,8 @@
 #include "alpha_mask.slang"
 #include "brdf.slang"
 #include "canopy.slang"
+#include "decal.slang"
+#include "detail_map.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "highlight_horizon.slang"
@@ -62,6 +64,7 @@
 #include "material.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sun_disc.slang"
 #include "sward_card.slang"
 #include "sward_shade.slang"
 #ifdef RESOLVE_WATER
@@ -78,7 +81,8 @@
 // the visibility buffer. A **Panini** view goes one step further: its region holds a wider
 // rectilinear picture, and `panini_x`/`source_x`/`panini_d` map each output pixel back into it.
 //
-// Read through a device address; mirrors gfx::ResolveParams (608 bytes).
+// Read through a device address; mirrors gfx::ResolveParams (752 bytes; a module without water ends
+// at 720).
 struct ResolveParams {
   float4 sky;     // rgb, shown for empty pixels and the hemisphere ambient's upper half
   float4 sun;     // xyz normalized direction towards the light, w intensity
@@ -243,7 +247,8 @@ struct ResolveParams {
   float sward_contact_thickness_m;
   float sward_contact_reach_m;
   // The canopy's own attenuation (gfx::ResolveParams::sward_motion, canopy_*; G250): 0 is off.
-  // Before R273's row, which only the water modules declare and which stays the block's last.
+  // Before R273's and W370's rows, which only the water modules declare and which stay the block's
+  // last.
   uint64_t sward_motion;
   float canopy_lai_over_d;
   uint sward_motion_vertices;
@@ -251,12 +256,25 @@ struct ResolveParams {
   // row for the reason G250's is.
   uint64_t sward_shade;
   uint sward_shade_vertices;
-  uint sward_shade_pad;
+  // The frame's point of the sun's and the moon's disc (gfx::ResolveParams::sun_disc_word; R455).
+  uint sun_disc_word;
+  // Bytes from `lights` to the view's GlossyFrame (gfx::ResolveParams::glossy_frame; R456), 0 none.
+  // Every module names the row, so it stands before R273's.
+  uint glossy_frame;
+  uint glossy_pad0;
+  uint glossy_pad1;
+  uint glossy_pad2;
+  // Each mesh's own canopy (gfx::ResolveParams::canopy_areas; G304), gfx::CanopyArea as a float2:
+  // x the whole canopy, y what the mesh leaves undrawn; 0 is no table. The radius: the sun rays'.
+  uint64_t canopy_areas;
+  uint canopy_area_count;
+  float canopy_caster_m;
 #ifdef RESOLVE_WATER
   // Thin live water on the ground (gfx::ResolveParams::water_live; R273): this frame's copy of the
   // live bodies' grids (water.slang, `WaterLiveRecord`) and their count. Only the water modules
-  // name the row; it is the block's last, so the plain ones end before it. `water_live_flags`:
-  // `k_water_live_relief` where the terrain's layers carry a relief (R273, 2026-12-16).
+  // name the row; it and W370's below are the block's last, so the plain ones end before them.
+  // `water_live_flags`: `k_water_live_relief` where the terrain's layers carry a relief (R273,
+  // 2026-12-16).
   uint64_t water_live;
   uint water_live_count;
   uint water_live_flags;
@@ -389,6 +407,9 @@ static const uint k_diagnose_canopy = 2147483648u;
 // the ambient along the lobe, and 2 (R539) the sky and the ground by the share of the lobe on each
 // side of the horizon (highlight_horizon.slang). Every test of it names the values it is for.
 [vk::constant_id(458)] const uint k_highlight_occlusion = 0u;
+// gfx::k_spec_sun_disc (R455): 0 aims every sun and moon ray at the disc's middle and the driver
+// folds the sample, its read of the frame's word and its arithmetic out (`disc_aimed`).
+[vk::constant_id(455)] const uint k_sun_disc = 0u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -923,6 +944,26 @@ float hybrid_weight(ResolveParams* params, float3 position) {
   return (d - traced) / band;
 }
 
+// **Where a light's ray is aimed** (R455; sun_disc.slang; docs/experiments/sun-disc-shadows.md):
+// `direction`, or with the constant and a frame's word the pixel's and the frame's point of the
+// sun's disc (`owner` 0) or of the moon's lit part (a directional light of the array, which under a
+// sky is the moon alone). A scene that names no sky has no disc and keeps the middle. Only the ray
+// turns: the surface's offset, the side a leaf's ray leaves from, the shading and the maps take the
+// light's own direction. The pixel is `g_fade_pixel`, which the half pass sets to its block's own,
+// so a pixel's ray is one ray whichever pass asks it.
+float3 disc_aimed(ResolveParams* params, uint owner, float3 direction) {
+  if (k_sun_disc == 0u) return direction;
+  const uint word = params->sun_disc_word;
+  if (word == 0u || params->sky_params == 0) return direction;
+  SkyParams* sky = (SkyParams*)params->sky_params;
+  const float2 xi = sun_disc_xi(word, g_fade_pixel);
+  const float share = sun_disc_share(word);
+  if (owner == 0u) return sun_disc_direction(sky, direction, xi, share);
+  ResolveLight* lights = (ResolveLight*)params->lights;
+  if (lights[owner - 1u].direction_type.w < 1.5) return direction;
+  return moon_disc_direction(sky, direction, xi, share);
+}
+
 // `given` (R283, the sun pass): the ray's answer is `given_blocked`, which the sun pass found for
 // this pixel with this function's own origin and `shadow_ray_blocked`, so no ray is asked here; the
 // maps and the blend are the same. Every caller passes `given` from the specialization constant, so
@@ -940,7 +981,8 @@ float shadow_visibility_given(ResolveParams* params, uint bit, uint owner, float
   float ray = given_blocked ? 0.0 : 1.0;
   if (!given) {
     const float3 origin = position + geometric * offset;
-    ray = shadow_ray_blocked(params, bit, origin, direction, t_max) ? 0.0 : 1.0;
+    const float3 aimed = disc_aimed(params, owner, direction);
+    ray = shadow_ray_blocked(params, bit, origin, aimed, t_max) ? 0.0 : 1.0;
   }
   if (maps_share <= 0.0) return ray;
   return lerp(ray, map_visibility(params, owner, position, geometric), maps_share);
@@ -1038,28 +1080,94 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
   return 1.0;
 }
 
+// **Whether the maps answer for the drawn blades here** (G304): the cascade `cascade_visibility`
+// samples for this surface is one of the `nearest` an instance's caster policy casts into (0: every
+// cascade). Its containment test, line for line — the lift, the depth range, the footprint's base —
+// and no gather: the two are kept in step, or the law and the maps disagree in a band one footprint
+// wide at the cascade's edge. No cascade holds the surface: nothing is drawn there, none.
+bool canopy_blades_mapped(ShadowMapParams* maps, uint nearest, float3 position, float3 geometric) {
+  const float res = float(maps->resolution);
+  const float lift =
+      maps->normal_offset * saturate(1.0 - dot(geometric, maps->light_dir.xyz));
+  const uint cascades = nearest == 0u ? maps->cascade_count : min(nearest, maps->cascade_count);
+  for (uint c = 0; c < cascades; ++c) {
+    const ShadowCascade cascade = maps->cascades[c];
+    const float3 lifted = position + geometric * (lift * cascade.texel_world);
+    const float4 clip = mul(cascade.view_proj, float4(lifted, 1.0));
+    if (clip.z < 0.0 || clip.z > 1.0) continue;
+    const float2 t = float2((clip.x * 0.5 + 0.5) * res, (0.5 - clip.y * 0.5) * res) - 0.5;
+    const float2 base = floor(t);
+    if (base.x < 1.0 || base.y < 1.0 || base.x > res - 3.0 || base.y > res - 3.0) continue;
+    return true;
+  }
+  return false;
+}
+// The share of this pixel's sun query in which its instance's drawn blades cast, 0 to 1: the split
+// `shadow_visibility_given` makes, over where each implementation has the blades. The rays meet
+// them inside `canopy_caster_m` of the instance's origin (`near_field_caster`, the top level's own
+// test); the maps hold them in the cascades their policy names. `geometric`: the shadow query's.
+float canopy_drawn_cast(ResolveParams* params, InstanceDesc instance, float3 position,
+                        float3 geometric) {
+  if ((params->shadow_flags & k_shadow_sun) == 0u) return 0.0;
+  float maps_share = 0.0;
+  if ((params->shadow_flags & k_shadow_cascades) != 0u) {
+    maps_share = (params->shadow_flags & k_shadow_hybrid) != 0u ? hybrid_weight(params, position)
+                                                                : 1.0;
+  }
+  float cast = 0.0;
+  if (maps_share < 1.0 && near_field_caster(instance, params->canopy_caster_m,
+                                            instance_from_eye(instance, params->eye))) {
+    cast = 1.0 - maps_share;
+  }
+  if (maps_share > 0.0 && params->shadow_maps != 0) {
+    ShadowMapParams* maps = (ShadowMapParams*)params->shadow_maps;
+    // The instance flags hold n + 1 for the n nearest, 0 for every cascade; n = 0 casts into none.
+    const uint policy = (instance.flags & k_instance_cascade_mask) >> k_instance_cascade_shift;
+    if (maps->light == 0u && policy != 1u &&
+        canopy_blades_mapped(maps, policy == 0u ? 0u : policy - 1u, position, geometric)) {
+      cast += maps_share;
+    }
+  }
+  return cast;
+}
+// The leaf area over Campbell's denominator this pixel's law takes (gfx::canopy_leaf_area,
+// operation for operation): a mesh that states its canopy takes its own, less the blades it draws
+// in the share of the sun query where they cast; one that states none, the scene's.
+float canopy_leaf_area(ResolveParams* params, InstanceDesc instance, float3 position,
+                       float3 geometric) {
+  if (params->canopy_areas == 0 || instance.mesh >= params->canopy_area_count) {
+    return params->canopy_lai_over_d;
+  }
+  const float2 area = ((float2*)params->canopy_areas)[instance.mesh];
+  if (!(area.x > 0.0)) return params->canopy_lai_over_d;
+  return area.x + (area.y - area.x) * canopy_drawn_cast(params, instance, position, geometric);
+}
 // **The canopy's own attenuation** (G250, G249 candidate a; gfx::ResolveParams::sward_motion and
 // canopy_*; canopy.slang; docs/experiments/grass-shadows-g249.md, "12. The canopy's own attenuation
 // (G250)"). A drawn sward carries 0.07 to 3.53 of its canopy's 1.5 to 4.0 leaf area (the kinds:
 // grass-kinds.md, section 6), so the sun reaches most of their bases as it reaches no real
-// sward's; beside the near casters the switch is refused (`sward_canopy_lai`). A field-kind pixel
+// sward's; beside the near casters the scene's one number is refused (`sward_canopy_lai`), and only
+// a mesh that states its own drawn and whole leaf area takes the law (G304). A field-kind pixel
 // (the caster policy's `{false, 1, true}`) whose mesh carries a motion contract takes the sun times
-// the gap law for the leaf area above it:
-// the canopy's, `canopy_lai_over_d`, times its patch's density share where the point stands
-// (`handoff_density_at`, G272 and G278), times the share of it above the point, `1 - h`, h the
-// point's arc fraction along its blade (the motion record's high half, 0 at the root and 1 at the
-// tip: leaf area spread evenly over the height, the page's stand-in), at the sun's elevation over
-// the patch's own plane (its mesh's +y through the instance). A mesh whose three corners carry no
-// record (a rigid field species: litter) asks nothing, nor does a pixel with the switch at 0: both
-// return exactly 1, so the sun they multiply keeps its bytes. It reads the frame's posed triangle
-// only for the point's place in the patch; the share above is the rest record's, which travels
-// with the blade as it bends.
-float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+// the gap law for the leaf area above it: the canopy's, `canopy_leaf_area`'s, times its patch's
+// density share where the point stands (`handoff_density_at`, G272 and G278), times the share of it
+// above the point, `1 - h`, h the point's arc fraction along its blade (the motion record's high
+// half, 0 at the root and 1 at the tip: leaf area spread evenly over the height, the page's
+// stand-in), at the sun's elevation over the patch's own plane (its mesh's +y through the
+// instance). A mesh whose three corners carry no record (a rigid field species: litter) asks
+// nothing, nor does a pixel with the switch at 0: both return exactly 1, so the sun they multiply
+// keeps its bytes. It reads the frame's posed triangle only for the point's place in the patch; the
+// share above is the rest record's, which travels with the blade as it bends. `position` and
+// `geometric` are the shadow query's, for where the drawn blades cast.
+float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b,
+                   float3 position, float3 geometric) {
   // gfx::k_resolve_diagnose_canopy: a pipeline made with the leaf area at 0 folds all of this out.
   if ((k_resolve_diagnose & k_diagnose_canopy) == 0u) return 1.0;
-  if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
+  if (params->sward_motion == 0) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   if ((instance.flags & field) != field) return 1.0;
+  const float lai_over_d = canopy_leaf_area(params, instance, position, geometric);
+  if (!(lai_over_d > 0.0)) return 1.0;
   // A vertex past the stream's records (one the load did not upload) reads as no contract.
   const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
   if (last >= params->sward_motion_vertices) return 1.0;
@@ -1074,8 +1182,8 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
   const float share = handoff_density_at(instance, in_mesh.xz);
   const float3 up =
       normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
-  return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
-                    dot(up, params->sun.xyz), saturate(1.0 - height));
+  return canopy_gap(lai_over_d * share, k_canopy_chi, dot(up, params->sun.xyz),
+                    saturate(1.0 - height));
 }
 
 // **The sward vertex's own shade** (G245; sward_shade.slang; docs/experiments/grass-kinds.md, "The
@@ -2184,13 +2292,33 @@ BrdfSurface wet_lit(BrdfSurface surface, float film_light, float cos_view, float
 #ifdef RESOLVE_WATER
   if (film_light > 0.0)
     surface.diffuse_keep *= wet_ground_film_light(film_light, dot(surface.normal, l), cos_view);
+#else
+#ifdef MATERIAL_TERRAIN
+  // W409: standing water is the one film of a module without the water stage.
+  if (k_scene_standing_water && film_light > 0.0)
+    surface.diffuse_keep *= wet_ground_film_light(film_light, dot(surface.normal, l), cos_view);
+#endif
 #endif
   return surface;
 }
 
+#ifdef MATERIAL_TERRAIN
+// **What a puddle mirrors where no ray is traced** (W409; terrain.md, "Standing water"): the sky
+// along the mirrored view, or the stand-in's two halves, which is what the mirror ray's own miss
+// reads (surface_reflect.slang), so a pixel past the ray's reach in roughness or share meets the
+// ones that trace.
+float3 standing_water_sky(ResolveParams* params, SkyParams* sky, bool has_sky, BrdfSurface surface) {
+  const float3 r = reflect(-surface.view, surface.normal);
+  if (has_sky) return sky_environment(sky, (SkyFrame*)sky->frame, r);
+  return environment_radiance(params->sky.rgb,
+                              ground_radiance(params->sky.rgb, params->ground.rgb, params->sun), r);
+}
+#endif
+
 #ifndef RESOLVE_HALF_PASS
 #ifdef RESOLVE_RAY_SHADOWS
 #include "surface_reflect.slang"  // R71: a smooth surface reflects the scene
+#include "glossy_reflect.slang"   // R456: and one between a mirror and a matte
 #endif
 #include "resolve_class.slang"
 
@@ -2382,6 +2510,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // R287's rung: the material's layers out, a measurement's wrong picture.
   if (diagnosed(k_diagnose_layers)) {
     material.flags &= ~(512u | k_material_ground_detail | k_material_mipped | k_material_projected);
+    // R468: a layer too. By its class: the bit is a water's depth map's.
+    if (material_detail_map(material)) material.flags &= ~k_material_detail_map;
     material.albedo_texture = k_no_texture;
     material.metallic_roughness_texture = k_no_texture;
     material.normal_texture = k_no_texture;
@@ -2494,6 +2624,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // term"); now one or the other.
   MaterialSample sampled;
   float3 terrain_normal = s.normal;
+  // W409: the puddle here (standing_water.slang). Zero, and folded out, without the scene's
+  // constant.
+  StandingWater pool = (StandingWater)0;
+  if (k_scene_standing_water && (material.flags & k_material_terrain_layers) != 0) {
+    pool = standing_water_at(geo, material, s.position);
+    if ((params->shadow_flags & k_shadow_wet_film_off) != 0) wet_film = -1.0;
+    standing_water_wet(pool, wet_s, wet_film);
+    if (wet_film < 0.0) pool.cover = 0.0;  // darkened, and no film: `renderer.water.wet_film`
+  }
   if ((material.flags & k_material_terrain_layers) != 0) {
     wet_applied = true;
     float3 dp_dx;
@@ -2523,10 +2662,30 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     albedo = sward_shade_albedo(albedo, shade.chlorophyll, shade.age);
     vertex_sky = shade.sky;
   }
-  if (params->mode == 7) return float4(display_encode(albedo), 1.0);
+  // R468: the material's detail map (detail_map.slang), its colour here, its normal and its
+  // roughness where the base's are made below. The footprint is the base mapping's own; a base
+  // read at level 0 has not asked for its derivatives, so they are asked for here. Without the
+  // scene's constant none of it is compiled.
+  const bool detail_mapped = material_detail_map(material);
+  DetailMap detail_map = (DetailMap)0;
+  if (detail_mapped) {
+    float2 detail_dx = duv_dx;
+    float2 detail_dy = duv_dy;
+    if (!projected && (material.flags & k_material_mipped) == 0) {
+      screen_uv_gradients_at(geo, tri, at, detail_dx, detail_dy);
+      detail_dx = material_duv(material, detail_dx * material.uv_scale);
+      detail_dy = material_duv(material, detail_dy * material.uv_scale);
+    }
+    detail_map = detail_map_at(geo, instance, material, tri, at.b, s.normal, projected, projection,
+                               uv, detail_dx, detail_dy);
+    albedo = detail_map_colour(detail_map, albedo);
+  }
 #ifdef MATERIAL_TERRAIN
+  // W410: where the scene lays snow on things, the Albedo view is after it, below.
+  if (params->mode == 7 && !k_scene_snow) return float4(display_encode(albedo), 1.0);
   float3 shading_normal = terrain_normal;
 #else
+  if (params->mode == 7) return float4(display_encode(albedo), 1.0);
   float3 shading_normal = s.normal;
 #endif
   if (material.normal_texture != k_no_texture && projected) {
@@ -2540,6 +2699,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
           apply_normal_map_grad(material, uv, duv_dx, duv_dy, s.normal, tangent, bitangent);
     }
   }
+  if (detail_mapped) shading_normal = detail_map_normal(detail_map, shading_normal, s.normal);
   // A shading normal that ended up behind the surface — the far side of thin two-sided geometry,
   // whose vertex normals are the near side's — is turned to the camera's side, as the reference
   // path tracer turns it to the side its ray came from. It matters more since `brdf_eval` clamps
@@ -2564,9 +2724,35 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // the reconstruction's own derivatives, from the triangle, as the UV's are. Only a material that
   // carries it, and only when the frame hands over its block; everything else reads what it read.
   float roughness = sampled.roughness;
-  if (sampled.normal_filter) {
+  float metallic = sampled.metallic;
+  // R468: the detail's own roughness and the slope its fade took from the normal, a part of the
+  // material as the base's texels are, so before anything laid over it and the mesh's own spread.
+  if (detail_mapped) roughness = detail_map_roughness(detail_map, roughness, params->mode != 12);
+  bool filtered = sampled.normal_filter;
+  float filter_share = 1.0;
+  // **The scene's decals** (R467; decal.slang) over the surface's own material and under
+  // everything that lies on the ground or wets it. Before the geometric filter below, which then
+  // widens the blended lobe by the share of it that asks to be: a decal's roughness is filtered as
+  // its own material's is, and its edge is no step in the filter. Not on water, whose colour is no
+  // surface's, nor on a sward's card, which stands for blades. Folded out without the constant.
+  if (k_scene_decals != 0u && !card_law && (material.flags & k_material_water) == 0u) {
+    DecalFootprint footprint = decal_footprint_level0();
+    screen_position_gradients_at(tri, at, footprint.dx, footprint.dy);
+    DecalSurface decal = decal_surface(albedo, roughness, metallic, shading_normal, filtered);
+    decals_blend(params->lights, params->materials, s.position,
+                 dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal, footprint, false, true,
+                 decal);
+    albedo = decal.albedo;
+    roughness = decal.roughness;
+    metallic = decal.metallic;
+    shading_normal = decal_lit_side(decal.normal, s.geometric);
+    filter_share = decal.normal_filter;
+    filtered = filter_share > 0.0;
+  }
+  if (filtered) {
+    const float alpha2 = screen_geometric_alpha2_at(geo, instance, tri, at);
     roughness = brdf_filter_roughness(roughness, 0.0,
-                                      screen_geometric_alpha2_at(geo, instance, tri, at));
+                                      k_scene_decals != 0u ? filter_share * alpha2 : alpha2);
   }
   // The card law's leaves are spread already, so the spread of the baked normals does not widen the
   // lobe a second time: the blades' own roughness, but for a card with a roughness map, whose
@@ -2598,6 +2784,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     roughness = ground.roughness;
   }
   if (params->mode == 9) return float4(0.0, 0.0, 0.0, 1.0);
+#ifdef MATERIAL_TERRAIN
+  // W409: the water's level surface, over the ground's own detail and before the film's top, whose
+  // cosine is the level's.
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal, roughness,
+                       metallic);
+#endif
   // A film's share and the view's cosine with its normal, for each direct light's way in (W164,
   // `wet_lit`): no film, a constant, in a module without the water stage.
   float film_light = 0.0;
@@ -2623,19 +2816,77 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     wet_bed = wet_ground_untop(albedo, film_light);
     albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
   }
+#else
+#ifdef MATERIAL_TERRAIN
+  // W409: the same top for the one film a module without the water stage has.
+  if (k_scene_standing_water && wet_s > 0.0) {
+    film_light = wet_ground_film(wet_s, wet_film);
+    film_cos_view = max(dot(shading_normal, normalize(-from_eye)), k_min_n_dot_v);
+    albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
+  }
+#endif
+#endif
+  // W408: a surface the rain or a waterline has wet, last of what the material gives.
+  if (k_scene_wet) {
+    WetSurface wet = wet_surface_of(geo, instance, entry.y, tri, at.b, s.position, albedo,
+                                    roughness, metallic);
+#ifdef RESOLVE_WATER
+    // W370: from an eye in the water, what is under the level is lit as a refracted hit is.
+    if (eye_wet) wet = wet_surface_under_water(wet, roughness);
+#endif
+    albedo = wet.albedo;
+    roughness = wet.roughness;
+  }
+#ifdef MATERIAL_TERRAIN
+  // Snow on things (W410; snow_cover.slang), over all the material, its detail and its wetness made,
+  // and none where a body wets the surface. The Albedo view shows the ground's snow, so it waits for
+  // this too.
+  if (k_scene_snow) {
+    if (!card_law) {
+      float3 dp_dx;
+      float3 dp_dy;
+      screen_position_gradients_at(tri, at, dp_dx, dp_dy);
+      SnowSurface laid;
+      laid.albedo = albedo;
+      laid.roughness = roughness;
+      laid.metallic = metallic;
+      laid.emissive = sampled.emissive;
+      laid.normal = shading_normal;
+      const float snow = snow_on_surface<k_snow_read_pixel>(
+          geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0 - saturate(wet_s),
+          s.position, s.normal, s.geometric, dp_dx, dp_dy, length(from_eye), params->mode != 12,
+          screen_geometric_alpha2_at(geo, instance, tri, at), laid);
+      if (snow > 0.0) {
+        albedo = laid.albedo;
+        roughness = laid.roughness;
+        metallic = laid.metallic;
+        sampled.emissive = laid.emissive;
+        shading_normal = laid.normal;
+        film_light *= 1.0 - snow;
+#ifdef RESOLVE_WATER
+        wet_bed = lerp(wet_bed, albedo, snow);
+#endif
+        snow_fade_material(material, snow);
+      }
+    }
+    if (params->mode == 7) return float4(display_encode(albedo), 1.0);
+  }
 #endif
   // Everything the material gave, so none of it is left out of the stage's time.
   if (g_stop == k_stop_material) {
     return float4(lerp(albedo, shading_normal * 0.5 + 0.5, 0.25) + sampled.emissive,
-                  roughness * (1.0 - 0.5 * sampled.metallic));
+                  roughness * (1.0 - 0.5 * metallic));
   }
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = shading_normal;
   surface.view = normalize(-from_eye);
   surface.roughness = roughness;
-  surface.metallic = sampled.metallic;
+  surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R270: 1 unless its switch is on
 #ifdef RESOLVE_RAY_SHADOWS
   // R235: a pane seen through keeps 1 - t of its diffuse lobe (brdf.slang), which every light and
@@ -2699,8 +2950,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                         foliage || card_law ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
                         ray_bias, params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
-                                  pixel) *                  // G249
-                    sward_canopy(params, instance, tri, at.b);  // G250
+                                  pixel) *  // G249
+                    sward_canopy(params, instance, tri, at.b, s.position,  // G250, G304
+                                 foliage || card_law ? ray_side(s.geometric, params->sun.xyz)
+                                                     : s.geometric);
     return float4(v, v, v, 1.0);
   }
 
@@ -2787,7 +3040,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                                     sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
                                               s.geometric, pixel) *
-                                sward_canopy(params, instance, tri, at.b);  // G250
+                                sward_canopy(params, instance, tri, at.b, s.position,  // G250, G304
+                                             foliage || card_law
+                                                 ? ray_side(s.geometric, params->sun.xyz)
+                                                 : s.geometric);
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays
@@ -2954,18 +3210,71 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       // declared reflectance's where a material states one (R234; brdf.slang), as below.
       float3 reflected = ambient;
       const float3 share = brdf_env_specular_of(surface, n_dot_v);
-      if (k_scene_reflect && surface_reflect_material(material)) {
-        reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
+      float left = 0.0;  // R456: the share a glossy pixel leaves the ambient
+#ifdef MATERIAL_TERRAIN
+      // **A puddle mirrors by the same ray** (W409; terrain.md, "Standing water"), leaving the
+      // water's level and not the ground under it, with the sky along the mirrored view, not the
+      // hemisphere, wherever none leaves. One call for both kinds of pixel, so the module holds one
+      // ray. The pool's share is counted as traced either way: it is no part of the ambient that an
+      // occlusion map darkens.
+      const bool pooled = k_scene_standing_water && pool.cover > 0.0;
+      Surface mirror_at = s;
+      reflected = along_lobe;  // R458: the light the ray's own fade ends in, below
+      if (pooled) {
+        reflected = lerp(along_lobe, standing_water_sky(params, sky, has_sky, surface), pool.cover);
+        mirror_at.position.y += pool.depth_m;
+        mirror_at.geometric = float3(0.0, 1.0, 0.0);
       }
+      if (k_scene_reflect && (pooled || surface_reflect_material(material))) {
+        // R456's band is the other pixels': water is a mirror, and what a glossy pixel leaves goes
+        // to the ambient, where a puddle's goes to the sky above.
+        if (k_scene_glossy && !pooled) {
+          reflected = glossy_reflection(params, mirror_at, surface, share, ray_bias, reflected, left,
+                                        traced);
+        } else {
+          reflected =
+              surface_reflection(params, mirror_at, surface, share, ray_bias, reflected, traced);
+        }
+      }
+      if (pooled) traced = true;
+#else
+      if (k_scene_reflect && surface_reflect_material(material)) {
+        // `along_lobe`, the light the highlight takes: `ambient` itself but under R458's switch.
+        if (k_scene_glossy) {
+          reflected =
+              glossy_reflection(params, s, surface, share, ray_bias, along_lobe, left, traced);
+        } else {
+          reflected = surface_reflection(params, s, surface, share, ray_bias, along_lobe, traced);
+        }
+      }
+#endif
       if (traced) {
         // The traced share is added after the occlusion map, which darkens what the ambient
         // brings and not what the ray saw (below).
         indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic));
         traced_specular = reflected * share;
+        // What a glossy pixel leaves the ambient (R456): the ambient under the map, or under R458's
+        // switch the light along the lobe, which has the opening's share in it and goes past it, as
+        // the pixel past the band takes it below.
+        if (k_scene_glossy) {
+          if (k_highlight_occlusion == 1u || k_highlight_occlusion == 2u) {
+            traced_specular += along_lobe * share * left;
+          } else {
+            indirect += ambient * share * left;
+          }
+        }
       } else
 #endif
       indirect = ambient * (brdf_env_albedo(surface, n_dot_v) * (1.0 - surface.metallic) +
                             brdf_env_specular_of(surface, n_dot_v));
+#ifdef MATERIAL_TERRAIN
+#ifndef RESOLVE_RAY_SHADOWS
+      // W409: with no ray to trace, the puddle mirrors the sky in its share.
+      if (k_scene_standing_water && pool.cover > 0.0)
+        indirect += brdf_env_specular_of(surface, n_dot_v) * pool.cover *
+                    (standing_water_sky(params, sky, has_sky, surface) - ambient);
+#endif
+#endif
     }
     float openness = 1.0;  // R458 reads what the two lines below multiplied by
     if (material.occlusion_texture != k_no_texture) {
@@ -2985,7 +3294,15 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       if (!traced)
 #endif
       {
-        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, along_lobe,
+        float3 highlight = along_lobe;
+#ifdef MATERIAL_TERRAIN
+#ifndef RESOLVE_RAY_SHADOWS
+        // W409: a puddle's share has its mirror already (above), so there it is the ambient's own.
+        if (k_scene_standing_water)
+          highlight = lerp(along_lobe, ambient * (openness * vertex_sky), pool.cover);
+#endif
+#endif
+        indirect = highlight_indirect(surface, n_dot_v, indirect, ambient, highlight,
                                       openness * vertex_sky);
       }
     }
@@ -3002,7 +3319,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.
+#ifdef MATERIAL_TERRAIN
+    if ((k_scene_reflect || k_scene_standing_water) && traced) indirect += traced_specular;  // W409
+#else
     if (k_scene_reflect && traced) indirect += traced_specular;
+#endif
     // R235: what lies behind a pane seen through, in the share its surface does not reflect
     // (surface_reflect.slang, `surface_through`), after the occlusion map as the traced share is.
     if (k_scene_transmit && transmission > 0.0) {
@@ -3042,6 +3363,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         params->light_grid != 0 && !lights_out ? params->lights + uint64_t(params->light_grid)
                                                : uint64_t(0),
         light_count, s.position);
+    // R459: the pixel's step over the surface, which a lamp's picture is filtered by; nothing else
+    // reads it, and with no picture in the scene it is not worked out.
+    float3 light_dp_dx = float3(0.0);
+    float3 light_dp_dy = float3(0.0);
+    if (k_scene_lamp_pictures) screen_position_gradients_at(tri, at, light_dp_dx, light_dp_dy);
     uint i;
     // **A cap on the shadow rays a pixel traces** (renderer.md; R213, after Ward's adaptive shadow
     // testing, 1991, with the pixel's own tests for his history): where more finite lights reach
@@ -3086,7 +3412,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 light_dir;
         float3 radiance;
         float light_distance;
-        if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
+        if (!light_sample(lights[i], light_ask(params->lights, i, light_dp_dx, light_dp_dy),
+                          s.position, light_dir, radiance, light_distance)) {
+          continue;
+        }
         if (!(card_law || (foliage ? foliage_lights(material, surface, light_dir)
                                    : dot(surface.normal, light_dir) > 0.0))) {
           continue;
@@ -3129,7 +3458,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 light_dir;
       float3 radiance;
       float light_distance;
-      if (!light_sample(lights[i], s.position, light_dir, radiance, light_distance)) continue;
+      if (!light_sample(lights[i], light_ask(params->lights, i, light_dp_dx, light_dp_dy),
+                        s.position, light_dir, radiance, light_distance)) {
+        continue;
+      }
       if (has_sky && lights[i].direction_type.w >= 1.5) {
         radiance = sky_light_at(sky, s.position, light_dir, radiance);
       }
@@ -3234,7 +3566,11 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // radiance there (R129's traced reflection where the module traces) by water's Fresnel, in
     // place of the cosine-weighted hemisphere's by the BSDF's. Then the swash's foam over the lit
     // pixel, as S94 laid it. The water stage's: a measurement that skips it skips this too.
-    const float film_w = wet_s > 0.0 ? wet_ground_film(wet_s, wet_film) : 0.0;
+    float film_w = wet_s > 0.0 ? wet_ground_film(wet_s, wet_film) : 0.0;
+#ifdef MATERIAL_TERRAIN
+    // W409: a puddle's share has its mirror already (above); what a shore's film adds is the rest.
+    if (k_scene_standing_water) film_w = max(film_w - pool.cover, 0.0);
+#endif
     // **Under a lifted body's sheet the ground is that body's thin water** (S102, second pass;
     // water.md, "One sheet"; water.slang, `water_sheet_over_ground`): what `water_pixel_volume`
     // draws at no depth, by the same two functions — the level surface's Fresnel and glitter at
@@ -3300,7 +3636,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         held = along_lobe * lobe_spec;
         if (k_scene_coat && coat.weight > 0.0) held *= 1.0 - coat.share;
 #ifdef RESOLVE_RAY_SHADOWS
-        if (k_scene_reflect && traced) held = traced_specular;  // the coat's share is in it already
+        // The coat's share is in it already. Not over a puddle (W409), whose mirror is in it too:
+        // `film_w` left the puddle its share, so the film takes the ground's highlight alone.
+#ifdef MATERIAL_TERRAIN
+        if (!(k_scene_standing_water && pool.cover > 0.0))
+#endif
+        if (k_scene_reflect && traced) held = traced_specular;
 #endif
       }
       color = max(color + film_w * (mirrored - held), float3(0.0));

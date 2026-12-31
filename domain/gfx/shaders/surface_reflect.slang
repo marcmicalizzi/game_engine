@@ -90,15 +90,17 @@ bool surface_reflect_material(ResolveMaterial material) {
 // grazes the plane, continuous with its neighbours, instead of dropping to the ambient.
 static const float k_reflect_graze = 0.01;
 
-// What a ray met, shaded by `shade_hit` and seen through the air along the ray; `path_m` is the
-// eye's distance to the ray's origin, which with the ray's length gives its width at the hit (the
-// texture level).
-float3 surface_seen(ResolveParams* params, RayDesc ray, SceneHit hit, float path_m) {
-  const float3 dir = ray.Direction;
-  // The ray's width at the hit, as the water's: this view's pixel angle times the whole path.
+// This view's pixel angle: a ray's width a metre of its whole path, as the water's.
+float surface_pixel_angle(ResolveParams* params) {
   const float p11 = length(params->view_proj[1].xyz);
-  const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
-  float3 radiance = shade_hit(params, ray, hit, angle * (path_m + hit.t), true, 0u);
+  return 2.0 / max(p11 * float(params->height), 1e-6);
+}
+
+// What a ray met, shaded by `shade_hit` and seen through the air along the ray; `footprint_m` is
+// the ray's width at the hit (the texture level).
+float3 surface_seen_at(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m) {
+  const float3 dir = ray.Direction;
+  float3 radiance = shade_hit(params, ray, hit, footprint_m, true, 0u);
   if (params->sky_params != 0) {
     SkyParams* sky_params = (SkyParams*)params->sky_params;
     float3 inscatter = float3(0.0);
@@ -107,6 +109,12 @@ float3 surface_seen(ResolveParams* params, RayDesc ray, SceneHit hit, float path
     radiance = radiance * transmittance + inscatter;
   }
   return radiance;
+}
+
+// The same for a ray a pixel wide: `path_m` is the eye's distance to the ray's origin, which with
+// the ray's length and the pixel's angle gives its width at the hit.
+float3 surface_seen(ResolveParams* params, RayDesc ray, SceneHit hit, float path_m) {
+  return surface_seen_at(params, ray, hit, surface_pixel_angle(params) * (path_m + hit.t));
 }
 
 // ---- a reflection's far field (R260; docs/experiments/reflection-reach.md, "The far field") ----

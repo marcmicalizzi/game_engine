@@ -507,6 +507,17 @@ static const uint k_ray_mask_camera = 0xfau;  // gfx::k_ray_mask_camera: not bit
 uint instance_ray_mask(uint flags) {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }
+// **Whether a field-kind instance is a caster near the eye** (G249 candidate d; gfx::
+// near_field_caster, operation for operation): the caster policy's untraced-at-rest pair, its
+// origin (`instance_from_eye`) nearer the eye than `radius_m`; never with a radius of 0. One
+// function for its three readers — the top-level mask, G269's caster cut and the canopy's law
+// (G304), which takes the drawn blades' leaf area off exactly where the first two make them cast —
+// so none can disagree.
+bool near_field_caster(InstanceDesc instance, float radius_m, float3 from_eye) {
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  return radius_m > 0.0 && (instance.flags & field) == field &&
+         dot(from_eye, from_eye) < radius_m * radius_m;
+}
 // ---- the hand-off by distance (gfx::k_instance_handoff_*, cluster_cull.h; G136) -----------------
 // Flags bits 8-9: 1 the near form of a patch placed twice, 2 its far form; `band` [from, to) the
 // distances, centimetres, over which they hand over; bits 10-31 the load-in stamp, the frame count

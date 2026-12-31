@@ -102,6 +102,69 @@ TEST_CASE("renderer: a scene's pipeline list is named by what keys its pipelines
   SceneDesc tinted = hills;
   tinted.tints.push_back(InstanceTint{0, 1});
   CHECK(scene_pipeline_list_key(tinted, resolved, k_target) != key);
+  // So is a lamp that throws a picture (R459), beside the same lamp throwing none.
+  REQUIRE(resolved.settings.scene_lights);
+  SceneDesc lamped = hills;
+  FireDesc projector;
+  projector.lamp = true;
+  projector.direction = Vec3{0.0f, -1.0f, 0.0f};
+  lamped.lamps.push_back(projector);
+  const u64 with_lamp = scene_pipeline_list_key(lamped, resolved, k_target);
+  lamped.lamps.back().picture = 1u;
+  CHECK(scene_pipeline_list_key(lamped, resolved, k_target) != with_lamp);
+  // A surface the rain has wet (W408) is another resolve too, and takes both a wetness and a
+  // material that is said to take it.
+  SceneDesc rained = hills;
+  rained.surface_wetness = 1.0f;
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) == key);
+  rained.mesh_info.resize(rained.meshes.size());
+  REQUIRE_FALSE(rained.mesh_info.empty());
+  rained.mesh_info[0].wetting.push_back(SceneMeshInfo::MaterialWetting{-1, 0.326f});
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) != key);
+  rained.surface_wetness = 0.0f;
+  CHECK(scene_pipeline_list_key(rained, resolved, k_target) == key);
+  // Standing water (W409) is another again, where a terrain is there to hold it; how much stands
+  // and where is the map's, and keys nothing.
+  SceneDesc puddled = hills;
+  puddled.terrain.standing_water.emplace();
+  puddled.terrain.standing_water->amount_mm = 5.0f;
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) == key);
+  puddled.terrain.enabled = true;
+  const u64 with_puddles = scene_pipeline_list_key(puddled, resolved, k_target);
+  puddled.terrain.standing_water->amount_mm = 20.0f;
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) == with_puddles);
+  puddled.terrain.standing_water.reset();
+  CHECK(scene_pipeline_list_key(puddled, resolved, k_target) != with_puddles);
+  // So is the ground's snow on things (W410), and where its line stands keys nothing.
+  SceneDesc snowy = hills;
+  snowy.terrain.enabled = true;
+  snowy.terrain.materials.emplace();
+  snowy.terrain.masks.emplace();
+  snowy.terrain.masks->priors.emplace();
+  const u64 bare = scene_pipeline_list_key(snowy, resolved, k_target);
+  snowy.terrain.masks->priors->snow_on_things = true;
+  const u64 with_snow = scene_pipeline_list_key(snowy, resolved, k_target);
+  CHECK(with_snow != bare);
+  snowy.terrain.masks->priors->snowline_m = 500.0f;
+  CHECK(scene_pipeline_list_key(snowy, resolved, k_target) == with_snow);
+  // So is a decal (R467), whichever it is: the constant says only where the scene's are.
+  SceneDesc painted = hills;
+  painted.decals.push_back(DecalDesc{});
+  const u64 with_decal = scene_pipeline_list_key(painted, resolved, k_target);
+  CHECK(with_decal != key);
+  painted.decals.push_back(DecalDesc{});
+  CHECK(scene_pipeline_list_key(painted, resolved, k_target) == with_decal);
+  // So is a detail map (R468), with its switch on at the load: off, what the file lays names nothing.
+  {
+    SceneDesc detailed = hills;
+    detailed.mesh_info.resize(detailed.meshes.size());
+    REQUIRE_FALSE(detailed.mesh_info.empty());
+    detailed.mesh_info.back().detail.push_back(MaterialDetail{});
+    CHECK(scene_pipeline_list_key(detailed, resolved, k_target) == key);
+    const ScopedTunable detail("renderer.material.detail_map", "true");
+    CHECK(scene_pipeline_list_key(detailed, resolved, k_target) != key);
+    CHECK(scene_pipeline_list_key(hills, resolved, k_target) == key);
+  }
   // Whitecaps (W133) are water's: the switch names nothing on dry ground.
   {
     const ScopedTunable caps("renderer.water.whitecaps", "true");

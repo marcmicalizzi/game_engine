@@ -31,6 +31,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace engine::gfx {
@@ -377,6 +378,7 @@ struct ResolveMaterial {
   //   stochastic     z's bits the four means                             `set_stochastic`
   //   transmission   w the factor                                        `set_transmission`
   //   clear coat     w's bits its strength and roughness                 `set_clear_coat`
+  //   detail map     w's bits, or a coated one's z's, its record's index `set_detail_map`
   //   terrain root   z's bits its record's table index                   `set_terrain_root`
   //   terrain layer  weight, porosity, rotation, mean height             `set_terrain_layer`
   //   water          amplitude, wavelength, chop, shore_m                `set_water_material`
@@ -509,8 +511,12 @@ struct TerrainRecord {
   // block, read by a layer with `k_material_terrain_formation`; zero is none. Two of the eight pad
   // words this record always had, so a scene without a formation uploads the bytes it did.
   u64 formation = 0;
-  // Six pad words, and four more since the entry grew to 128 bytes (R234's `specular`), all zero.
-  u32 pad[10] = {};
+  // Water standing in the ground's hollows (W409; `StandingWaterParams`, standing_water.h): the
+  // device address of its buffer, zero for none. Two more of the pad words, so a scene that states
+  // none uploads the bytes it did.
+  u64 standing_water = 0;
+  // Four pad words, and four more since the entry grew to 128 bytes (R234's `specular`), all zero.
+  u32 pad[8] = {};
 };
 static_assert(sizeof(TerrainRecord) == sizeof(ResolveMaterial),
               "a terrain record is one material-table entry");
@@ -661,10 +667,12 @@ inline constexpr bool material_surface_class(u32 flags) noexcept {
 }
 // `least_roughness` is the least the roughness map's G can give at the bound's level (1 without a
 // map; 0 for a map whose bound is unknown, which keeps the variant rather than lose a reflection).
-inline void set_may_reflect(ResolveMaterial& material, f32 least_roughness) noexcept {
+// `end`: the roughness under which a pixel may trace, the mirror's unless a load draws the glossy
+// band past it (R456; glossy_reflect.h's `k_glossy_end`).
+inline void set_may_reflect(ResolveMaterial& material, f32 least_roughness,
+                            f32 end = k_reflect_roughness_end) noexcept {
   material.flags &= ~k_material_may_reflect;
-  if (material_surface_class(material.flags) &&
-      material.albedo.w * least_roughness < k_reflect_roughness_end)
+  if (material_surface_class(material.flags) && material.albedo.w * least_roughness < end)
     material.flags |= k_material_may_reflect;
 }
 // Whether a material row may trace a reflection: the surface class with the bit.
@@ -758,6 +766,13 @@ inline constexpr u32 k_spec_scene_transmit = 235u;
 // material keeps 1 - t of its diffuse lobe wherever it is shaded, with or without a ray through
 // it. Unset, it is 0 and every surface keeps the whole.
 inline constexpr u32 k_spec_transmit_share = 270u;
+// **A detail map** (R468; renderer.md, "A detail map"; detail_map.slang): bit 6 of the flags word, a
+// bit of the surface class (the class table below). A second set of maps — a normal, a colour, a
+// roughness, any of them — tiled over the material's own mapping at a scale of its own and faded by
+// the pixel's footprint, whose lost slope widens the roughness. The material names its
+// `DetailMapRecord`, a table entry no cluster names, by the absolute index in the bits of one word
+// of `uv_offset` (`detail_map_word`, below).
+inline constexpr u32 k_material_detail_map = 1u << 6;
 // **A clear coat** (R469; gfx.md, "A clear coat"; brdf.slang, "a clear coat"): bit 7 of the flags
 // word, a bit of the surface class (the class table below), set by `set_clear_coat` where a material
 // states `KHR_materials_clearcoat` at a factor over zero. Its strength and its roughness, each 0 to
@@ -766,8 +781,9 @@ inline constexpr u32 k_spec_transmit_share = 270u;
 // it is a normal finite float whatever it carries and no copy of the record may flush or quiet it.
 // An alpha-tested material and one that is seen through hold numbers of their own in that word and
 // are refused, as another class's material is: each is drawn as it was. Call it after
-// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`. The answer is
-// null, or the reason nothing changed.
+// `set_uv_transform`, `set_alpha_mask`, `set_foliage_optics` and `set_transmission`, and before
+// `set_detail_map`: the coat says which word a detail map's index is in, so a material that has one
+// already is refused whole. The answer is null, or the reason nothing changed.
 inline constexpr u32 k_material_coat = 1u << 7;
 inline constexpr u32 k_coat_roughness_base = 0x80u;
 inline constexpr u32 k_coat_roughness_steps = 32511u;  // 0x7f7f less the base: under all ones
@@ -782,6 +798,8 @@ inline const char* set_clear_coat(ResolveMaterial& material, f32 factor, f32 rou
   // Another class's bit 7 is its own (the water's open body): it is left as it is.
   if (!material_surface_class(material.flags))
     return "a water, terrain-root or foliage material is drawn by its own class";
+  if ((material.flags & k_material_detail_map) != 0u)
+    return "a detail map is laid after the coat, which says where its record's index is kept";
   material.flags &= ~k_material_coat;
   if ((material.flags & k_material_alpha_mask) != 0u)
     return "an alpha-tested material's factor alpha is in the coat's word";
@@ -809,6 +827,101 @@ inline Vec2 material_coat(const ResolveMaterial& material) noexcept {
 // (`GpuScene::has_coated_materials`), which it has only when loaded with
 // `renderer.material.clear_coat` on, and to no pipeline otherwise. Unset, it is false.
 inline constexpr u32 k_spec_scene_coat = 469u;
+// The specialization constant detail_map.slang's `k_scene_detail_map` is: given, true, to the
+// resolve's, the sun pass's and the reference path tracer's pipelines where the scene holds one
+// (`renderer.material.detail_map` on and one declared), and to no pipeline otherwise, so a scene
+// with none compiles what it compiled. The water's reflection pass takes it with the resolve's word
+// and reads no detail. Unset, it is false.
+inline constexpr u32 k_spec_scene_detail_map = 468u;
+// The largest footprint the fade may end at, repeats of the detail a pixel: a pixel that covers a
+// whole repeat has nothing of the pattern left to draw.
+inline constexpr f32 k_detail_map_most_footprint = 1.0f;
+// The levels past the first whose mean squared slope a record holds: a 4096-texel map's whole chain.
+inline constexpr u32 k_detail_map_levels = 12;
+
+// **A detail map's record**, one material-table entry (128 bytes) no cluster names, mirrored in
+// detail_map.slang. The word at a material's `flags` (offset 44) is zero and stays zero: a reader
+// that walked the table without asking which entries are materials would see one that asks nothing.
+struct DetailMapRecord {
+  u32 normal_texture = k_no_texture;     // BC5: x and y, z rebuilt
+  u32 colour_texture = k_no_texture;     // sRGB, sampled linear
+  u32 roughness_texture = k_no_texture;  // the roughness in G, as a metallic-roughness map's
+  u32 sampler = 0;                       // repeating and trilinear, the three maps' one
+  f32 repeats = 1.0f;        // of the detail in one repeat of the base mapping
+  f32 normal_texels = 1.0f;  // each map's longer side, in texels
+  f32 colour_texels = 1.0f;
+  f32 roughness_texels = 1.0f;
+  f32 fade_start = 0.0f;  // repeats of the detail a pixel: whole up to here ...
+  f32 fade_end = 1.0f;    // ... and gone from here on, no map read
+  f32 normal_scale = 1.0f;
+  u32 zero = 0;             // a material's `flags`
+  f32 slope_square = 0.0f;  // the normal map's mean squared slope, `normal_scale` in it
+  f32 colour_strength = 1.0f;
+  f32 roughness_strength = 1.0f;
+  f32 pad0 = 0.0f;
+  // rgb 1 / the colour's mean, w 1 / the roughness's; `detail_map_inverse_mean`, 0 for a black one.
+  Vec4 inverse_mean{1.0f, 1.0f, 1.0f, 1.0f};
+  // The mean squared slope of the normal map's levels 1 to 12, `normal_scale` in it; past the last
+  // level the map has, that level's, which is what the sampler reads there.
+  f32 level_square[k_detail_map_levels] = {};
+};
+static_assert(sizeof(DetailMapRecord) == sizeof(ResolveMaterial),
+              "a detail map's record is one material-table entry");
+static_assert(offsetof(DetailMapRecord, zero) == offsetof(ResolveMaterial, flags),
+              "a record's word at a material's flags is the one kept zero");
+inline ResolveMaterial pack_detail_map_record(const DetailMapRecord& record) noexcept {
+  return std::bit_cast<ResolveMaterial>(record);
+}
+// **Where a material keeps its record's index**: the bits of `uv_offset.w`, or of `uv_offset.z` on
+// a coated material, whose coat has the other (3 or 2, `Vec4`'s index). The one place the rule is
+// written in C++; the shader's is detail_map.slang's `detail_map_record_index`.
+inline usize detail_map_word(const ResolveMaterial& material) noexcept {
+  return material_coated(material) ? 2u : 3u;
+}
+// Gives a material row the record at `record_index`. Null when it took it, else the reason, the row
+// unchanged. Call it last, after `set_uv_transform`, `set_alpha_mask`, `set_projection`,
+// `set_transmission`, `set_clear_coat` and `set_stochastic`: an alpha-tested material has both of
+// the words above and a pane has `w`, so they are refused. A coat has `w` and a stochastic material
+// `z`: either alone leaves the index the other, and only a material that is both is refused.
+// `repeats` is the record's: the world form's mapping is known modulo one base tile alone
+// (`projection_phase_mm`), so a detail that does not repeat a whole number of times in one would
+// break at every cell's border.
+inline const char* set_detail_map(ResolveMaterial& material, u32 record_index,
+                                  f32 repeats) noexcept {
+  if (!material_surface_class(material.flags))
+    return "a water, terrain-root or foliage material is drawn by its own class";
+  if ((material.flags & k_material_alpha_mask) != 0u)
+    return "an alpha-tested material keeps its mask in the word the record's index takes";
+  if (material_transmits(material))
+    return "a pane that is seen through keeps its factor in the word the record's index takes";
+  if (material_coated(material) && (material.flags & k_material_stochastic) != 0u)
+    return "its clear coat and its stochastic means keep both words the record's index could take";
+  if (!(repeats > 0.0f)) return "the detail repeats no time in the base mapping";
+  if (material_projected(material) && (material.flags & k_material_projected_world) != 0u &&
+      repeats != static_cast<f32>(static_cast<u32>(repeats)))
+    return "a world-projected material's detail repeats a whole number of times in its tile";
+  material.flags |= k_material_detail_map;
+  material.uv_offset[detail_map_word(material)] = std::bit_cast<f32>(record_index);
+  return nullptr;
+}
+// Whether a material row draws a detail map, and the table index of its record.
+inline bool material_detail_map(const ResolveMaterial& material) noexcept {
+  return material_surface_class(material.flags) && (material.flags & k_material_detail_map) != 0u;
+}
+inline u32 detail_map_record_index(const ResolveMaterial& material) noexcept {
+  return std::bit_cast<u32>(material.uv_offset[detail_map_word(material)]);
+}
+// The squared slope of a detail normal map's texel at a strength of 1, `x` and `y` in -1..1:
+// detail_map.slang's `detail_map_slope`, its floor on the rebuilt z included. The mean over a
+// level's texels, times the strength's square, is the record's `slope_square` or `level_square`.
+inline f64 detail_map_slope_square(f64 x, f64 y) noexcept {
+  const f64 flat = x * x + y * y;
+  const f64 z_square = 1.0 - flat;
+  return flat / (z_square > 1.0 / 256.0 ? z_square : 1.0 / 256.0);
+}
+// 1 over a colour's or a roughness's mean, and 0 for a mean of a thousandth or less: such a channel
+// is black, a factor over it says nothing, and the shader leaves the base's channel as it is.
+inline f32 detail_map_inverse_mean(f32 mean) noexcept { return mean > 0.001f ? 1.0f / mean : 0.0f; }
 // Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
 // it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
 // R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`
@@ -905,8 +1018,9 @@ inline void set_alpha_mask(ResolveMaterial& material, f32 cutoff, f32 factor_alp
 // colour's r, g, b and of the mean roughness, each factor included and clamped to 0..1 (the root
 // spends the eight bits where a dark rock's colour is). That word is an alpha-tested material's
 // cutoff, so an alpha-tested material is refused; so is a water material and a terrain root, whose
-// `uv_offset` is theirs. Call it after `set_uv_transform`, which clears the word. (The bit is
-// defined above `set_alpha_mask`, which clears it.)
+// `uv_offset` is theirs, and a coated material that already keeps its detail map's index there
+// (`detail_map_word`). Call it after `set_uv_transform`, which clears the word, and before
+// `set_detail_map`. (The bit is defined above `set_alpha_mask`, which clears it.)
 inline u32 pack_stochastic_means(Vec3 mean_colour, f32 mean_roughness) noexcept {
   const auto byte = [](f32 v) -> u32 {
     const f32 clamped = v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f;  // a NaN reads 0
@@ -917,12 +1031,13 @@ inline u32 pack_stochastic_means(Vec3 mean_colour, f32 mean_roughness) noexcept 
 }
 
 // Marks `material` stochastic with its means, or refuses (false, nothing changed) an alpha-tested,
-// water or terrain-root material.
+// water or terrain-root material, or a coated one with a detail map.
 inline bool set_stochastic(ResolveMaterial& material, Vec3 mean_colour,
                            f32 mean_roughness) noexcept {
   if ((material.flags & (k_material_alpha_mask | k_material_water | k_material_terrain_layers)) !=
       0)
     return false;
+  if (material_coated(material) && material_detail_map(material)) return false;
   material.flags |= k_material_stochastic;
   material.uv_offset.z = std::bit_cast<f32>(pack_stochastic_means(mean_colour, mean_roughness));
   return true;
@@ -1222,9 +1337,9 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //   water    6-8 (depth map, open, spectrum), 10 (a channel's clasts, W172), 11 (the ripples,
 //            W338), 12 (the gusts over them, W338), 18 (live, R265), 20-23 (shore, channel,
 //            plunge, volume)
-//   surface  7 (a clear coat, R469), 19 (may reflect, R71), 20 (seen through, R235; 21 kept for its
-//            map's stage), 22-23 (projected, in the world's space; R236), on a material with no
-//            class marker: not water, no terrain root, no foliage byte
+//   surface  6 (a detail map, R468), 7 (a clear coat, R469), 19 (may reflect, R71), 20 (seen
+//            through, R235; 21 kept for its map's stage), 22-23 (projected, in the world's space;
+//            R236), on a material with no class marker: not water, no terrain root, no foliage byte
 //            (`material_surface_class`)
 //   free     none outside a class
 //
@@ -1266,11 +1381,15 @@ static_assert((k_material_water_flags & k_material_common_flags) == 0,
               "a water flag is a common flag's bit: readers that ask no class would misread it");
 inline constexpr u32 k_material_surface_flags = k_material_may_reflect | k_material_transmits |
                                                 k_material_projected | k_material_projected_world |
-                                                k_material_coat;
-static_assert(std::popcount(k_material_surface_flags) == 5, "two surface flags share a bit");
+                                                k_material_coat | k_material_detail_map;
+static_assert(std::popcount(k_material_surface_flags) == 6, "two surface flags share a bit");
 static_assert((k_material_coat & (k_material_water_flags | k_material_terrain_flags)) ==
                   k_material_water_open,
               "R469's bit is the water class's open bit, and only that: the class tells them apart");
+static_assert((k_material_detail_map & k_material_water_flags) == k_material_water_depth_map &&
+                  (k_material_detail_map & k_material_terrain_flags) == 0,
+              "R468's bit is the water class's depth map's, and no terrain layer's: the class tells "
+              "the two apart");
 // R235's bit by name rather than the mask's count, so another row's surface bits join the mask
 // without editing these: bit 20, in the mask, apart from R71's bit 19, no common bit, the water
 // class's shore (only the class tells them apart) and no terrain bit.
@@ -1541,7 +1660,7 @@ inline constexpr u32 k_resolve_stops = 8;
 // pixel — straight into the target's codes, for a capture to count. A measurement, never a picture.
 inline constexpr u32 k_resolve_count_rays = 0x100u;
 
-// Mirrors ResolveParams in visibility_resolve.slang. 720 bytes.
+// Mirrors ResolveParams in visibility_resolve.slang. 752 bytes.
 struct ResolveParams {
   Vec4 sky{};  // rgb shown for empty pixels, and the hemisphere ambient's upper half
   Vec4 sun{};  // xyz normalized direction towards the light, w intensity
@@ -1882,21 +2001,44 @@ struct ResolveParams {
   // a u32 a vertex as the clusters name it (scene-wide, or its page pool's when the scene streams:
   // G313), 0 for none; `sward_shade_vertices`, how many, past which a vertex is neutral. Read by
   // every resolve module, and only by a pipeline made with `k_spec_sward_shade`, or with
-  // `k_spec_sward_card_law`, which tells a card by them (G305). The last word is pad. A new 16-byte
-  // row at 672, laid before R273's as G250's is, so that the rows only the water modules declare
-  // stay the block's last: the block grew from 704 to 720 bytes.
+  // `k_spec_sward_card_law`, which tells a card by them (G305). A new 16-byte row at 672, laid
+  // before R273's as G250's is, so that the rows only the water modules declare stay the block's
+  // last: the block grew from 704 to 720 bytes.
   u64 sward_shade = 0;
   u32 sward_shade_vertices = 0;
-  u32 sward_shade_pad = 0;
+  // **The frame's point of the sun's and the moon's disc** (R455; sun_disc.h, `pack_sun_disc`), the
+  // row's pad word until then: 0, the default, is the disc's middle. Read only by a pipeline made
+  // with `k_spec_sun_disc`.
+  u32 sun_disc_word = 0;
+  // **Where this view's glossy block is** (R456; glossy_reflect.h; renderer.md, "Glossy reflections
+  // between a mirror and a matte"): bytes from `lights` to the view's `gfx::GlossyFrame`, and 0,
+  // the default, for none. Read only by a pipeline made with `k_spec_scene_glossy`. The other three
+  // words are pad. A new 16-byte row at 688, which every module declares, so it is laid before
+  // R273's as G245's is: the block grew from 720 to 736 bytes.
+  u32 glossy_frame = 0;
+  u32 glossy_pad0 = 0;
+  u32 glossy_pad1 = 0;
+  u32 glossy_pad2 = 0;
+  // **Each mesh's own canopy, less the blades it draws where they cast** (G304; canopy.h,
+  // `CanopyArea`; docs/experiments/grass-shadows-g249.md, "What the mend took"): `canopy_areas`, a
+  // `CanopyArea` a mesh, 0 for none; `canopy_area_count`, the meshes it covers, past which a mesh
+  // states none; `canopy_caster_m`, the radius inside which this frame's sun rays meet the drawn
+  // blades (`TlasReferenceParams::field_caster_m`), 0 where no ray does (a rasterized picture's
+  // chain leaves them out). All zero, the default, is G250's law as it was. A new 16-byte row at
+  // 704, after R456's and before R273's for the reason G250's is: the block grew from 736 to 752
+  // bytes.
+  u64 canopy_areas = 0;
+  u32 canopy_area_count = 0;
+  f32 canopy_caster_m = 0.0f;
   // **Thin live water on the ground** (R273; water-shading.md, "Thin live water on the ground"):
   // this frame's copy of the scene's live bodies' `WaterLiveGrid` records (water_live_grid.h, its
   // last words the body's instance, its water material and the scene's terrain mesh) and their
   // count; 0 and 0 for none. Read only by the resolve's water modules under the diagnose word's
   // `k_resolve_diagnose_water_live`, and by the classify pass. A new 16-byte row: the block grew
-  // from 656 to 672 bytes, and the row sits at 688 since G250's and G245's. `water_live_flags`
-  // (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where the scene's
-  // terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off), so a ground
-  // pixel's film takes its knee there; 0 reads no layer.
+  // from 656 to 672 bytes, and the row sits at 720 since G250's, G245's, R456's and G304's.
+  // `water_live_flags` (the row's last word, its pad until 2026-12-16): `k_water_live_relief` where
+  // the scene's terrain layers carry a relief (R273, behind `renderer.water.live_relief_mm`, off),
+  // so a ground pixel's film takes its knee there; 0 reads no layer.
   u64 water_live = 0;
   u32 water_live_count = 0;
   u32 water_live_flags = 0;
@@ -1921,7 +2063,7 @@ struct ResolveParams {
   // and no live grid included, where nothing else names the terrain's mesh. Read only by the traced
   // water modules where `k_spec_water_refract_objects` is set, and by every water module where
   // `k_spec_water_underwater` is, to light the bed as a bed (water_eye.slang). The row's last word,
-  // its pad until 2026-12-20; the block stays 704 bytes.
+  // its pad until 2026-12-20; the block stayed the 704 bytes it was then.
   u32 water_ground_mesh = 0;
 };
 // `ResolveParams::water_ground_mesh` for a scene whose terrain mesh is `terrain_mesh`
@@ -1957,7 +2099,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 720);
+static_assert(sizeof(ResolveParams) == 752);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's

@@ -11,10 +11,14 @@
 #include <core/math/world.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/glossy_reflect.h>
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/snow_cover.h>
+#include <domain/gfx/standing_water.h>
+#include <domain/gfx/sun_disc.h>
 #include <domain/gfx/sward_card.h>
 #include <domain/gfx/sward_shade.h>
 #include <domain/gfx/vertex_color.h>
@@ -22,6 +26,7 @@
 #include <domain/gfx/water_whitecaps.h>
 #include <domain/gfx/wet_ground.h>
 #include <domain/gfx/wet_reach.h>
+#include <domain/gfx/wet_surface.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/water_reach.h>
@@ -434,7 +439,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-eight in all, and there is room.
+  // being set, or that takes another's place, is named; the last count is all of them, and there is
+  // room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -443,7 +449,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
           "renderer.ambient.highlight=off,renderer.textures.hit_floor=false,"
-          "renderer.gi.resolve_read_one=false");
+          "renderer.gi.resolve_read_one=false,renderer.reflect.glossy=0");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -478,6 +484,12 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_sward_card_law);
   REQUIRE(tunables::apply_overrides("renderer.ambient.highlight=along_lobe"));
   adds(gfx::k_spec_highlight_occlusion);
+  // Every module's whose shadows are traced: R455's switch (off), as the load read it.
+  full.sun_disc = true;
+  adds(gfx::k_spec_sun_disc);
+  // A scene that may reflect: R456's switch (off).
+  REQUIRE(tunables::apply_overrides("renderer.reflect.glossy=1"));
+  adds(gfx::k_spec_scene_glossy);
   // A live body's water: W365's and R274's switches (off).
   REQUIRE(tunables::apply_overrides("renderer.water.live_flume_slope=true"));
   adds(gfx::k_spec_water_live_flume);
@@ -498,6 +510,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   adds(gfx::k_spec_transmit_share);
   full.coat = true;  // R469: a material with a clear coat, loaded with its switch on
   adds(gfx::k_spec_scene_coat);
+  full.lamp_pictures = true;  // R459: a lamp of the scene throws a picture
+  adds(gfx::k_spec_scene_lamp_pictures);
   // R253's switch (0), on every traced module where a material may reflect.
   REQUIRE(tunables::apply_overrides("renderer.reflect.cut_m=100"));
   adds(gfx::k_spec_reflect_cut);
@@ -510,6 +524,16 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // R585's switch (off), on every traced module.
   REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=true"));
   adds(gfx::k_spec_gi_resolve_read_one);
-  CHECK(fullest.count == 28u);
+  full.wet = true;  // W408: a surface the rain or a waterline has wet
+  adds(gfx::k_spec_scene_wet);
+  full.standing_water = true;  // W409: the terrain states puddles
+  adds(gfx::k_spec_scene_standing_water);
+  full.snow = true;  // W410: the ground's snow lies on the scene's meshes
+  adds(gfx::k_spec_scene_snow);
+  full.decals = true;  // R467: the scene lists a decal
+  adds(gfx::k_spec_scene_decals);
+  full.detail_map = true;  // R468: a material wears a detail map
+  adds(gfx::k_spec_scene_detail_map);
+  CHECK(fullest.count == 36u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

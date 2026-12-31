@@ -1,3 +1,4 @@
+#include <domain/gfx/glossy_reflect.h>
 #include <domain/gfx/reflect_cut.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
@@ -52,6 +53,15 @@ tunables::Int coat{
     "highlight over the surface that takes from the surface what it reflects: 0 off, the default "
     "(the surface without its coat, as before, and nothing of this compiled); 1 on from the next "
     "load (renderer.md, A clear coat; R469)"};
+// Off by default (R456's first stage lands switched off): read at the load, as the switch above.
+tunables::Int glossy{
+    "renderer.reflect.glossy", 0, 0, 3,
+    "A surface between a mirror and a matte (roughness 0.1 to 0.4: satin metal, worn stone, "
+    "varnish, damp paving) reflects the scene through one ray a pixel where the resolve traces: 0 "
+    "off, the default (nothing of it compiled); 1 a sample of the lobe where the engine's "
+    "accumulation has a history and the lobe's middle where it has none; 2 the sample at every "
+    "pixel, a measurement; 3 the middle at every pixel. Read at the load (renderer.md, Glossy "
+    "reflections between a mirror and a matte; R456)"};
 
 }  // namespace
 
@@ -88,5 +98,13 @@ u32 surface_transmit_flags() noexcept {
 bool transmit_share_enabled() noexcept { return share.get() != 0; }
 
 bool clear_coat_enabled() noexcept { return coat.get() != 0; }
+
+u32 surface_glossy_mode() noexcept { return static_cast<u32>(glossy.get()); }
+
+bool surface_glossy_enabled() noexcept { return glossy.get() != 0; }
+
+f32 surface_reflect_roughness_end() noexcept {
+  return surface_glossy_enabled() ? gfx::k_glossy_end : gfx::k_reflect_roughness_end;
+}
 
 }  // namespace engine::renderer

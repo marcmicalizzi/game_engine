@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R467",
+  "reason": "Projected decals: the scene root lists them, the renderer places their block and hands it to every reader, and the two pages say what a decal changes, where it lies and what a scene with none pays",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 3,
+    "renderer.gpu_scene_h.lines": 5,
+    "schemas.scene_root.fields": 1,
+    "page:docs/subsystems/renderer.md": 10317,
+    "page:docs/subsystems/gfx.md": 440
+  }
+}

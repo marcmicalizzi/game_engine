@@ -10,6 +10,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/look.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
@@ -878,6 +879,38 @@ tunables::Float display_white_degree{
     "The degree of adaptation D of the white renderer.display.white names: 1 discounts the white "
     "completely, as a camera's white balance does; 0 not at all. Not read under scene, whose white "
     "brings its own degree (read at load)"};
+// **Glare** (R473; glare_pass.h; renderer.md, "Glare"; docs/experiments/glare-grounding.md).
+// Indexed by `Glare`.
+constexpr const char* k_glare_choices[] = {"off", "lens"};
+tunables::Enum<Glare> display_glare{
+    "renderer.display.glare", Glare::Off, k_glare_choices,
+    "Spread the finished picture's light before the display's curve, every pixel's by the same "
+    "share and with no threshold: off, nothing (no pass, the frame to the byte); lens, as the "
+    "surfaces of a camera's lens scatter it (renderer.md, Glare; read at load)"};
+tunables::Int display_glare_surfaces{
+    "renderer.display.glare_surfaces", 12, 0, 40,
+    "The lens's surfaces under renderer.display.glare=lens, two for each element: each scatters "
+    "0.18 % of the light that meets it, so 12, the median of the lenses the law was measured on, "
+    "scatter 2.1 % (glare-grounding.md; read at load)"};
+// The edge filter (R478; edge_filter_pass.h; docs/experiments/one-frame-edge-filter.md).
+tunables::Bool edge_filter{
+    "renderer.edge_filter", false,
+    "Smooth the staircase of silhouettes, leaves' cut outlines and creases in one frame: the edges "
+    "are found in the visibility buffer and mixed in the output encode, and nothing inside one "
+    "triangle is touched, so text and texture stay as drawn (false: no pass, the frame to the "
+    "byte). Stands aside under renderer.reconstruction.accumulation and a reconstruction provider, "
+    "and on --raster direct (renderer.md, The edge filter; read at load)"};
+// **The look** (R472; gfx/look.h; renderer.md, "The look"): whether a run draws one. The numbers are
+// the scene's and data, so there is no tunable for them.
+enum class RunLook : u8 { Off = 0, On, Scene };
+constexpr const char* k_display_look_choices[] = {"off", "on", "scene"};
+tunables::Enum<RunLook> display_look{
+    "renderer.display.look", RunLook::Scene, k_display_look_choices,
+    "The look: a toe, a contrast and a shoulder on a colour's largest channel, and a bright "
+    "colour's way to white at constant hue, in place of the per-channel shoulder. scene, the look "
+    "the scene file names, and nothing where it names none (no linear image, the frame to the "
+    "byte); off, none, whatever the scene names; on, the scene's, or the default numbers where it "
+    "names none (renderer.md, The look; read at load)"};
 // The engine's own accumulation (accumulation_pass.h; renderer.md, "Sampling over time: the
 // accumulation"; R158). Indexed by `Accumulation`.
 constexpr const char* k_accumulation_choices[] = {"off", "on", "mean"};
@@ -1360,6 +1393,24 @@ const char* gi_split_refused(const ResolvedSettings& out) noexcept {
   return nullptr;
 }
 
+// **Whether the frame has a look, and whose numbers** (R472; renderer.md, "The look"): none where
+// the run says `off` or the path has no linear image to encode from; the scene's where it names one;
+// the default numbers where the run says `on` over a scene that names none. Numbers that make no
+// curve were refused with the file, and here, where data came another way, they are no look.
+void resolve_look(RasterMode raster, const SceneData* data, ResolvedSettings& out) {
+  const RunLook run = display_look.get();
+  if (raster == RasterMode::Direct || run == RunLook::Off) return;
+  const bool named = data != nullptr && data->sky.has_value() && data->sky->look.has_value();
+  if (!named && run != RunLook::On) return;
+  const gfx::LookNumbers numbers = named ? look_numbers(*data->sky->look) : gfx::LookNumbers{};
+  if (const char* refusal = gfx::look_refusal(numbers); refusal != nullptr) {
+    ENGINE_LOG_WARN(log_renderer, "look refused", log::field("reason", refusal));
+    return;
+  }
+  out.look = true;
+  out.look_numbers = numbers;
+}
+
 }  // namespace
 
 // What `resolve_settings` gives these with the accumulation on, from the same tunables; the case
@@ -1552,6 +1603,12 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       s.raster != RasterMode::Direct ? reconstruction_accumulation.get() : Accumulation::Off;
   // The white balance (R391, R400): a frame pass, so not on the direct path either.
   resolve_white(s.raster, scene, out);
+  // The glare (R473), a frame pass too.
+  if (s.raster != RasterMode::Direct) {
+    out.glare = display_glare.get();
+    out.glare_surfaces = static_cast<u32>(display_glare_surfaces.get());
+  }
+  resolve_look(s.raster, scene, out);
   // A provider named outright (R159): `engine` is the accumulation; any other turns it off and the
   // inputs on, and the renderer finds it in the registry at load.
   std::memset(out.reconstruction_provider, 0, sizeof(out.reconstruction_provider));
@@ -1575,6 +1632,11 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // Whichever side the load draws: a switch in play asks too (R496).
   out.accumulation_reserve_bytes =
       static_cast<u64>(reconstruction_accumulation_reserve_mib.get()) << 20;
+  // The edge filter (R478): a frame pass, and one frame's own picture alone — where frames are
+  // sampled over time the word under a pixel is one offset's, and the picture is not. The inputs
+  // by themselves are such a picture still, one frame at an offset.
+  out.edge_filter = edge_filter.get() && s.raster != RasterMode::Direct &&
+                    out.accumulation == Accumulation::Off && out.reconstruction_provider[0] == '\0';
   out.reconstruction_phases = out.accumulation != Accumulation::Off
                                   ? static_cast<u32>(reconstruction_phases.get())
                                   : k_sample_phases;

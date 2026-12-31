@@ -14,6 +14,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/look.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -28,6 +29,10 @@ struct SceneData;
 // How primary visibility is produced. `Direct` draws mesh shaders straight to color with a
 // depth buffer and has no visibility buffer, so it has no id or depth capture either.
 enum class RasterMode : u8 { Direct, Hardware, Software, Auto, Vertex, RayTrace };
+
+// Whose scatter spreads a bright source's light over the picture (glare.h; R473): nothing's, or a
+// camera lens's.
+enum class Glare : u8 { Off, Lens };
 
 // How the sun (and, traced, the point lights) cast shadows (docs/subsystems/renderer.md,
 // "Shadows"). `RayTraced` is a ray query per light against the frame's own acceleration
@@ -552,6 +557,23 @@ struct ResolvedSettings {
   gfx::DisplayWhite white = gfx::DisplayWhite::Off;
   f32 white_degree = 1.0f;
   bool white_by_scene = false;
+  // **Glare** (R473; renderer.md, "Glare"): the law the finished picture's light is spread by
+  // (`renderer.display.glare`) and the lens's surfaces (`renderer.display.glare_surfaces`), both
+  // read at load. Off on the direct path, which has no frame passes to carry it.
+  Glare glare = Glare::Off;
+  u32 glare_surfaces = 0;
+  // **The edge filter** (`renderer.edge_filter`, off, read at load; R478; renderer.md, "The edge
+  // filter"): the encode mixes the two sides of a silhouette's staircase, found in the visibility
+  // buffer. Off on the direct path, which has neither, and wherever the picture is sampled over
+  // time (`accumulation`, `reconstruction_provider`).
+  bool edge_filter = false;
+  // **The look** (R472; renderer.md, "The look"): whether the frame is encoded through the look's
+  // curve in place of the per-channel shoulder, and its numbers. The scene's (`Sky::look`) under
+  // `renderer.display.look`'s default, and the defaults of `gfx::LookNumbers` where the run asks for
+  // one and the scene names none. Read at load. Off on the direct path, which has no linear image.
+  // The numbers are meaningless, and the defaults, while `look` is false.
+  bool look = false;
+  gfx::LookNumbers look_numbers;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one
