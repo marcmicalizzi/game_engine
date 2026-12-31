@@ -224,6 +224,14 @@ tile its centre falls in, as one instance of one recipe mesh (`<ddc>/bridges/bri
 never written: the recipe travels with the tile), its reach the footprint's; `expand` lists all of
 them in the layer's order. The mesh generator **`bridge`** builds a recipe.
 
+**A tile is the same in every ring of a streamed world, and the generator says so** (T540):
+`representation` answers one number, so this entry never asks for a tile to be built again when it
+changes ring ([world](world.md#a-ring-change-rewrites-the-forms-in-place)). Until 2026-12-30 it had
+no answer, which means every ring its own. A tile is built once for all its entries, so one that
+also holds an entry drawn by ring is built again all the same, its bridge with it: a sward's, a
+ruin's, or the scene's own instances, whose entry numbers every ring whether or not their mesh
+changes.
+
 ## Determinism
 
 Every decision is whole millimetres: the profile's interpolation and every member are integer
@@ -293,6 +301,8 @@ recipe (the same size again), and a bridge's mesh exists only while its tile is 
 - A tile hands the plan of every bridge that reaches it, and a point of the tile is under a deck by
   the tile's shapes exactly when it is by the whole read's, at 250 mm over nine tiles round a
   bridge on four tiles' corner; the hook hands `Fill` edits only (`… a tile hands the plan …`).
+- A tile is the same in every ring, placement, recipe and shape, and `representation` answers every
+  ring with the number `tile` says it drew (`… a tile is the same in every ring …`, T540).
 - The approaches the hook plans are the command's pasted ones read back from text, field for
   field, and the two tile sets are the same ground to the bit, and raised where the approaches are
   (`bridges ground plan: …`, `tests/ground_plan_tests.cpp`, compiled where the tile set is).

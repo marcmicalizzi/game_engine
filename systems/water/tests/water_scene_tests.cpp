@@ -3,7 +3,8 @@
 // its shading, a scene without the block the scene it was, a refusal with a sentence; and on a GPU
 // the oasis pool's captures — with and without the block they differ only where the pool is, the
 // same frame twice is the same bytes, and the sun two hours on moves what the pool shows. A load
-// that keeps nothing leaves no file and draws the same water (W458; no device).
+// that keeps nothing leaves no file and draws the same water (W458; no device), a live state's grid
+// at its finest level as ever (W461; no device).
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -307,6 +308,86 @@ TEST_CASE("water: a load that keeps nothing leaves its root empty and draws the 
   error.clear();
   CHECK_FALSE(load_scene(mixed, refused, error));
   CHECK(error.find("was handed as its bytes") != std::string::npos);
+}
+
+namespace {
+
+// A live state's grid, 64 by 64 cells of half a metre, over the renderer's own ground: enough
+// triangles for several levels, were they built. Nothing gives it a state here.
+constexpr const char* k_grid_basin = R"([{"name": "basin", "level_m": 0.2,
+  "shape": {"grid": {"corner": [-16, 0, -16], "nx": 64, "nz": 64, "cell_m": 0.5}},
+  "wave_amplitude_m": 0}])";
+
+// The clusters of a loaded scene's mesh, the source's own and the coarser ones built over them.
+struct Levels {
+  u32 finest = 0;
+  u32 coarser = 0;
+};
+
+Levels levels_of(const SceneData& data, u32 mesh) {
+  Levels levels;
+  const geometry::ClusterMeshPart& part = data.parts[mesh];
+  for (u32 c = 0; c < part.cluster_count; ++c)
+    ++(data.lod.lod[part.first_cluster + c].level == 0 ? levels.finest : levels.coarser);
+  return levels;
+}
+
+}  // namespace
+
+// **A grid body handed as its bytes draws at its finest level** (W461, of W226 and W458;
+// scene_gen.md, "A mesh drawn at its finest level"): its rest pose is flat, so a coarse level's
+// error says nothing of the state the pool lifts it to. The generator says so beside the mesh, and
+// the load builds one level whether the `.glb` is a file or, with nothing kept, bytes in memory.
+// No device.
+TEST_CASE("water: a grid body handed as its bytes is built at its finest level alone") {
+  const test::TempDir tmp("water_scene_handed_grid");
+  const std::string path = tmp.file("scene.json");
+  REQUIRE(write_text(path, scene_text(k_grid_basin)));
+  std::string error;
+
+  // The file's road, which is what the handed one must equal.
+  SceneDesc cached;
+  cached.ddc = tmp.file("kept");
+  REQUIRE_MESSAGE(read_scene_file(path, cached, error), error);
+  REQUIRE(cached.meshes.size() == 2);  // the basin and the terrain
+  REQUIRE(cached.recipes.empty());
+  SceneData filed;
+  REQUIRE_MESSAGE(load_scene(cached, filed, error), error);
+  REQUIRE(filed.parts.size() == 2);
+  const Levels from_file = levels_of(filed, 0);
+  REQUIRE(from_file.finest > 1u);
+
+  SceneDesc bare;
+  bare.ddc = tmp.file("none");
+  bare.cache = false;
+  REQUIRE_MESSAGE(read_scene_file(path, bare, error), error);
+  REQUIRE(bare.meshes.size() == 2);
+  REQUIRE(bare.recipes.size() == 1);  // the basin's bytes: the road this case is about
+  REQUIRE(bare.mesh_info[0].water.has_value());
+  REQUIRE_FALSE(bare.mesh_info[0].water->live_levels);  // W241's switch, which asks for the levels
+
+  // The premise: the same bytes with the generator's word taken off them do get coarser levels.
+  SceneDesc unsaid = bare;
+  unsaid.mesh_info[0].finest_only = false;
+  SceneData levelled;
+  REQUIRE_MESSAGE(load_scene(unsaid, levelled, error), error);
+  REQUIRE(levelled.parts.size() == 2);
+  const Levels with_levels = levels_of(levelled, 0);
+  REQUIRE(with_levels.coarser > 0u);
+
+  SceneData handed;
+  REQUIRE_MESSAGE(load_scene(bare, handed, error), error);
+  REQUIRE(handed.parts.size() == 2);
+  const Levels from_bytes = levels_of(handed, 0);
+  MESSAGE("the basin: " << from_bytes.finest << " finest clusters and " << from_bytes.coarser
+                        << " coarser from its bytes, " << from_file.finest << " and "
+                        << from_file.coarser << " from its file, " << with_levels.finest << " and "
+                        << with_levels.coarser << " with its levels built");
+  CHECK(bare.mesh_info[0].finest_only);
+  CHECK(from_bytes.coarser == 0u);
+  CHECK(from_bytes.finest == from_file.finest);
+  CHECK(from_bytes.finest == with_levels.finest);
+  CHECK(from_file.coarser == 0u);
 }
 
 // The early compile starts the module the load draws with (renderer.md, "The resolve compiles from
