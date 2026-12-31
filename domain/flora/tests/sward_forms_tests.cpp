@@ -72,7 +72,7 @@ Solved solve(const flora::Sward& p) {
 
 TEST_CASE("sward forms: each recipe's blades stay inside its profile's source range") {
   for (const auto& form : k_forms) {
-    INFO(form.file);
+    INFO(std::string(form.file));
     flora::Sward p = recipe(form.file);
     CHECK(p.species == form.species);
     CHECK((p.tussock_spacing_m > 0) == form.tussock);
@@ -99,7 +99,7 @@ TEST_CASE("sward forms: each recipe's blades stay inside its profile's source ra
 TEST_CASE("sward forms: a tussock's crowns stand at their spacing with ground between them") {
   for (const auto& form : k_forms) {
     if (!form.tussock) continue;
-    INFO(form.file);
+    INFO(std::string(form.file));
     flora::Sward p = recipe(form.file);
     p.fit_lods = false;
     const auto s = solve(p);
@@ -183,7 +183,7 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
                             11444369101545068829ull, 14507553073941486112ull};
   for (u32 i = 0; i < 4; ++i) {
     const auto& form = k_forms[i];
-    INFO(form.file);
+    INFO(std::string(form.file));
     flora::Sward p = recipe(form.file);
     p.density = .25f;
     const auto fitted = solve(p);
@@ -1493,12 +1493,12 @@ TEST_CASE("sward forms: the floor the rule chooses for every profile and meadow 
   // of bent and red fescue grown to a quarter. The table is on the page.
   for (const char* short_one : {"mown.flora.json", "grazed.flora.json", "trodden.flora.json",
                                 "short-sod.flora.json", "short-sod-habit.flora.json"}) {
-    INFO(short_one);
+    INFO(std::string(short_one));
     CHECK(flora::sward_leaf_floor_m(recipe(short_one)) == flora::k_sward_short_leaf_floor_m);
   }
   for (const char* tall_one : {"tall-sod-crown.flora.json", "tall-tussock.flora.json",
                                "short-tussock.flora.json", "dense.flora.json"}) {
-    INFO(tall_one);
+    INFO(std::string(tall_one));
     CHECK(flora::sward_leaf_floor_m(recipe(tall_one)) == flora::k_sward_leaf_floor_m);
   }
 }

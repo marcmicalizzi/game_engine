@@ -132,7 +132,7 @@ TEST_CASE("swapchain: acquire, render, present, resize, capture") {
       REQUIRE(swapchain.resize(window.pixel_width(), window.pixel_height(), &error));
       continue;
     }
-    REQUIRE_MESSAGE(status == gfx::PresentStatus::Ok, swapchain.last_error());
+    REQUIRE_MESSAGE(status == gfx::PresentStatus::Ok, std::string(swapchain.last_error()));
     ++presented;
   }
   CHECK(presented >= 4);

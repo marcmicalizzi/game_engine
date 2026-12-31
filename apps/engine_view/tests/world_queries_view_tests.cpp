@@ -355,20 +355,20 @@ TEST_CASE("engine-view: a module asks the world for casts, supports and the wate
        {"allocate", "tick", "fixed_step", "prop_mesh", "prop_place", "prop_move", "prop_remove",
         "walker_set", "walker_teleport", "graphics_state", "ground_height", "ground_sample",
         "cast_ray", "cast_sphere", "water_at", "supports_near"}) {
-    CAPTURE(ok);
+    CAPTURE(std::string(ok));
     CHECK(num(entries, ok) == 0.0);
   }
   // ABI 13's doors (S91): this scene declares no building, so the walker's collision holds no door
   // and all three answer `NotFound` (1) — the nearest within the farthest radius, then the state
   // and the toggle of the key that left, which no door has.
   for (const char* none : {"door_nearest", "door_state", "door_toggle"}) {
-    CAPTURE(none);
+    CAPTURE(std::string(none));
     CHECK(num(entries, none) == 1.0);
   }
   // ABI 13's wind (W151): engine-view keeps a live wind, so the read, the set back to the mean it
   // read and the gust let go all answer `Ok`.
   for (const char* wind : {"wind_state", "wind_set", "wind_gust"}) {
-    CAPTURE(wind);
+    CAPTURE(std::string(wind));
     CHECK(num(entries, wind) == 0.0);
   }
   for (usize k = 0; k < entries->size(); ++k) {

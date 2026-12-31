@@ -11,7 +11,7 @@ using namespace engine::platform;
 TEST_CASE("cpu_features: detection is sane on x86-64") {
   const CpuFeatures& f = cpu_features();
   MESSAGE("vendor=" << f.vendor << " brand=" << f.brand << " simd=" << f.max_simd_bits()
-                    << (f.hybrid ? " hybrid" : ""));
+                    << std::string(f.hybrid ? " hybrid" : ""));
   CHECK(std::strlen(f.vendor) == 12);
   CHECK(std::strlen(f.brand) > 0);
   // Every x86-64 CPU this engine targets has at least SSE4.2 and POPCNT.

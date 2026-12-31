@@ -662,8 +662,8 @@ void lamp_behind_slab(bool casts) {
         worst = std::max(worst, err);
         if (err > 1.0) {
           MESSAGE("pixel " << px << "," << py << " (first lamp "
-                           << (seen_a == 1 ? "seen" : "hidden") << ") channel " << ch << ": " << got
-                           << " against " << channel(want, ch));
+                           << std::string(seen_a == 1 ? "seen" : "hidden") << ") channel " << ch
+                           << ": " << got << " against " << channel(want, ch));
         }
         CHECK(err <= 1.0);
       }

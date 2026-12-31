@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -702,12 +703,14 @@ TEST_CASE("gi cache key: a cell remembers longer while its light holds still, an
   for (const Change& c : changes) {
     const MemoryRun today = memory_run(false, c.scale, 4242u);
     const MemoryRun longer = memory_run(true, c.scale, 4242u);
-    MESSAGE(c.name << ": an own cell's count " << today.count << " today, " << longer.count
-                   << " with the memory; its mean's variance " << today.still_variance << " and "
-                   << longer.still_variance << " (" << longer.still_variance / today.still_variance
-                   << "); sent back while still " << longer.still_drops << "; the change "
-                   << 100.0 * today.change / 0.245 << " %, settled within a tenth in "
-                   << today.settled << " frames today, " << longer.settled << " with the memory");
+    MESSAGE(std::string(c.name) << ": an own cell's count " << today.count << " today, "
+                                << longer.count << " with the memory; its mean's variance "
+                                << today.still_variance << " and " << longer.still_variance << " ("
+                                << longer.still_variance / today.still_variance
+                                << "); sent back while still " << longer.still_drops
+                                << "; the change " << 100.0 * today.change / 0.245
+                                << " %, settled within a tenth in " << today.settled
+                                << " frames today, " << longer.settled << " with the memory");
     CHECK(today.count == gi_history_cap(11));
     CHECK(longer.count == gi_memory_cap(11));
     CHECK(gi_memory_cap(11) == 4096u);

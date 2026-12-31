@@ -1041,7 +1041,8 @@ TEST_CASE("renderer: without geometryShader the vertex path capacity-draws the s
     const gfx::DeviceFeatures& f = probe.device.features();
     if (!f.geometry_shader || !f.full_draw_index_uint32) {
       MESSAGE("skipped: " << std::string(probe.device.adapter().name) << " has no "
-                          << (f.geometry_shader ? "fullDrawIndexUint32" : "geometryShader"));
+                          << std::string(f.geometry_shader ? "fullDrawIndexUint32"
+                                                           : "geometryShader"));
       return;
     }
   }
@@ -1678,9 +1679,9 @@ TEST_CASE("renderer: occlusion culling's Hi-Z and coverage mask change no pixel"
         if (a.ids[p * k_id_words + w] != b.ids[p * k_id_words + w]) ++surface_mismatch;
     }
     MESSAGE(std::string(view_layout_name(layout))
-            << (retest ? " retest" : "") << " " << k_width << "x" << k_height << ": " << a.covered
-            << " covered px, " << colour_mismatch << " colour differences, " << surface_mismatch
-            << " surface differences");
+            << std::string(retest ? " retest" : "") << " " << k_width << "x" << k_height << ": "
+            << a.covered << " covered px, " << colour_mismatch << " colour differences, "
+            << surface_mismatch << " surface differences");
     CHECK(colour_mismatch == 0);
     CHECK(surface_mismatch == 0);
   }

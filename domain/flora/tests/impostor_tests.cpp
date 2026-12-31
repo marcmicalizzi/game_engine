@@ -1032,7 +1032,7 @@ TEST_CASE("impostor chain: the conifer profiles and the matured conifer build it
         R"({"species":"conifer","tree":{"age_years":40},"conifer":{"height_m":8,)"
         R"("trunk_radius_m":0.15,"crown_radius_m":1.8,"whorls":12,"triangle_budget":20000,)"
         R"("card_bake_px":32,"impostor_px":64}})"}) {
-    CAPTURE(recipe);
+    CAPTURE(std::string(recipe));
     flora::FloraFile file;
     REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
     geometry::ClusterFileData data;
@@ -1195,7 +1195,7 @@ TEST_CASE("impostor bake: a conifer's levels draw its needle mass, no less and n
     const f32 d_with = flora::bake_matched(mesh, levels, kept, look, with, &m_with);
     const f32 d_without = flora::bake_matched(mesh, levels, plain, look, without, &m_without);
     CHECK(plain.coverage_scale == 256u);  // a plain level is one bake, unfitted
-    MESSAGE((k == 0 ? "branch cards" : "star")
+    MESSAGE(std::string(k == 0 ? "branch cards" : "star")
             << ": a plain bake draws " << m_without.kept << " of the needles' coverage (D "
             << d_without << "), the coverage-kept bake " << m_with.kept << " at scale "
             << kept.coverage_scale << "/256 (D " << d_with << ")");
