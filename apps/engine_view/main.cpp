@@ -2062,7 +2062,7 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
 
 // The pipeline cache's directory (gfx.md, "The pipeline cache"): `<ddc>/pipeline-cache` beside the
 // derived data the load reads — the root `--ddc` names, or the one found above the executable —
-// and none with `--no-cache`, which reads and writes no derived data at all.
+// and none with `--no-cache`, which reads no derived data it could make itself and leaves no file.
 std::string pipeline_cache_dir(const Options& options) {
   if (!options.cache) return {};
   return gfx::pipeline_cache_dir(options.ddc.empty()

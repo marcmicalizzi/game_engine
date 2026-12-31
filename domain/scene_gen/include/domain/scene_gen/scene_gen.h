@@ -157,7 +157,7 @@ struct Context {
   // with it), under the path it would have had; a plan or a solve of its own is made again and kept
   // in memory (a plan an entry names by its key is an input made ahead, and is still read); and a
   // file it would read while the scene stands is held instead. An empty `ddc` does not say this: it
-  // only moves the files. The page names the generators that do not ask it yet.
+  // only moves the files. The page names the one generator that does not ask it.
   bool keep = true;
   Ground ground;
   // **The moving ground** (scene_gen.md, "Context::stand"): the surface as it stands now, when a
