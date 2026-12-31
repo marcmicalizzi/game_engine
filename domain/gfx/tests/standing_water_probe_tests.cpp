@@ -4,6 +4,7 @@
 // whose film is that weight and no more. And the same module without the scene's constant, which
 // reads nothing and gives back what it was handed, bit for bit.
 
+#include "raster_path.h"
 #include "standing_water_reference.h"
 
 #include <core/math/math.h>
@@ -35,10 +36,7 @@ TEST_CASE("gfx: a puddle's shader agrees with its double reference, and without 
           "ground") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module =
       gfx::create_shader_module(device, shaders::k_standing_water_probe_spirv,
                                 shaders::k_standing_water_probe_spirv_size, &error);

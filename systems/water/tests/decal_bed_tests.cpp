@@ -1,3 +1,4 @@
+// engine-lint: allow-test-device-profile what is under the water is seen by traced rays alone
 // A decal at a hit under the water, on a GPU (roadmap R467; docs/subsystems/renderer.md,
 // "Projected decals"): the resolve's hit shading under a pool (refract_shot.h) lays a scene's
 // decals over what stands on the bed as the renderer's own cases lay them over a floor, and lays

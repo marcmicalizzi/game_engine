@@ -4,6 +4,7 @@
 // on one the shader against its double mirror (wet_surface_reference.h) and what a point reads of a
 // table laid here.
 
+#include "raster_path.h"
 #include "wet_surface_reference.h"
 
 #include <core/math/math.h>
@@ -122,7 +123,7 @@ struct Probe {
   std::string error;
 
   bool open(const char* entry, u32 groups) {
-    if (!device.create(gfx::DeviceOptions{}, &error)) return false;
+    if (!gfx_test::open_device(device)) return false;
     module = gfx::create_shader_module(device, shaders::k_wet_surface_probe_spirv,
                                        shaders::k_wet_surface_probe_spirv_size, &error);
     REQUIRE_MESSAGE(module.valid(), error);
@@ -173,10 +174,7 @@ TEST_CASE("gfx: the wet surface's term agrees with its double reference") {
   constexpr u32 k_count = 17 * 11 * 6 * 3;  // 3,366
   constexpr u32 k_groups = (k_count + 63) / 64;
   Probe probe;
-  if (!probe.open("term_main", k_groups)) {
-    MESSAGE("no device: " << probe.error);
-    return;
-  }
+  if (!probe.open("term_main", k_groups)) return;
   probe.run(k_count, k_groups);
   const auto* v = static_cast<const Vec4*>(probe.output.mapped);
   f64 worst_albedo = 0.0, worst_roughness = 0.0, worst_topped = 0.0;
@@ -223,10 +221,7 @@ TEST_CASE("gfx: a wet surface reads its word and its waterline from the table") 
   constexpr u32 k_groups = k_count / 64;
   constexpr u32 k_rows = 40;
   Probe probe;
-  if (!probe.open("reach_main", k_groups)) {
-    MESSAGE("no device: " << probe.error);
-    return;
-  }
+  if (!probe.open("reach_main", k_groups)) return;
   gfx::WetSurfaceRecord record;
   record.wetness = 0.25f;
   record.first_word = 1;

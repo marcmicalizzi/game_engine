@@ -1,6 +1,7 @@
 // Snow on things (roadmap W410; docs/subsystems/renderer.md, "Snow on things"): the shader's own
 // arithmetic against snow_cover_reference.h in double, 1,920 m up and a hundred thousand kilometres
 // out, where a rule that formed a world height would be metres wrong.
+#include "raster_path.h"
 #include "snow_cover_reference.h"
 
 #include <core/containers/vector.h>
@@ -25,10 +26,7 @@ namespace ref = snow_ref;
 TEST_CASE("gfx: the shader's snow is the reference's (W410)") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module = gfx::create_shader_module(device, shaders::k_snow_cover_probe_spirv,
                                                 shaders::k_snow_cover_probe_spirv_size, &error);
   REQUIRE_MESSAGE(module.valid(), error);

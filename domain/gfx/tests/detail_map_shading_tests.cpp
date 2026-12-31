@@ -2,6 +2,7 @@
 // filter's own case (terrain_material_tests.cpp, "gfx: normal filtering agrees with the double
 // reference") extended to a second set over the first.
 #include "detail_map_reference.h"
+#include "raster_path.h"
 
 #include <core/math/math.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
@@ -22,10 +23,7 @@ using namespace engine;
 TEST_CASE("gfx: a detail map's fade and its lost slope agree with the double reference") {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) {
-    MESSAGE("no device: " << error);
-    return;
-  }
+  if (!gfx_test::open_device(device)) return;
   const auto module = gfx::create_shader_module(device, shaders::k_detail_map_probe_spirv,
                                                 shaders::k_detail_map_probe_spirv_size, &error);
   REQUIRE_MESSAGE(module.valid(), error);

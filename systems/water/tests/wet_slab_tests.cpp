@@ -1,3 +1,4 @@
+// engine-lint: allow-test-device-profile what is under the water is seen by traced rays alone
 // A wet surface seen under water, on a GPU (roadmap W408; docs/subsystems/materials.md, "A wet
 // surface"): a slab on the bed of a pool (refract_shot.h) in a scene the rain has wet, through the
 // pool's surface and by an eye in it. A file of its own because a wet scene's constant is a

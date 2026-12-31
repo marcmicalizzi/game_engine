@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <string>
+#include <test_gpu_device.h>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -34,7 +35,7 @@ struct Gpu {
   bool rays = false;
   Gpu() {
     std::string error;
-    if (!device.create(gfx::DeviceOptions{}, &error)) {
+    if (!test::open_device(device, error)) {
       why = "no Vulkan device: " + error;
       return;
     }
