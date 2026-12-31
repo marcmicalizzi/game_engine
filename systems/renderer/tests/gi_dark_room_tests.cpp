@@ -822,21 +822,28 @@ TEST_CASE("gi dark room: the mask is off by default and is given where the light
   REQUIRE(resolved.shadows);
   REQUIRE(resolved.gi_mode == GiMode::Bounce);
   const ScenePipelineOptions options{};
-  for (const bool wet : {false, true}) {
+  // Dry and wet, each with the bounce in one pass and in two (R564, `renderer.gi.split`), whose
+  // second pass lights the hits: bit 4 acts there and not in the pass that traces.
+  for (const u32 form : {0u, 1u, 2u, 3u}) {
+    const bool wet = (form & 1u) != 0u;
+    const bool split = (form & 2u) != 0u;
     CAPTURE(wet);
+    CAPTURE(split);
+    ResolvedSettings asked = resolved;
+    asked.gi_split = split;
     ScenePipelineFacts facts;
     facts.water = wet;
     facts.terrain = wet;
     facts.water_reflect_pass = wet;  // so that pass's pipeline is described too
     const Vector<ScenePipelineDesc> without =
-        describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+        describe_scene_pipelines(facts, asked, options, gfx::Format::R8G8B8A8Unorm);
     for (const MaskRow& row : k_mask_rows) {
       CAPTURE(row.mask);
       const std::string value = text_of(u64{row.mask});
       const ScopedTunable terms("renderer.debug.dark_room_terms", value.c_str());
       CHECK(dark_room_terms_tunable() == row.mask);
       const Vector<ScenePipelineDesc> with =
-          describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+          describe_scene_pipelines(facts, asked, options, gfx::Format::R8G8B8A8Unorm);
       REQUIRE(with.size() == without.size());  // no pipeline is made that was not
       u32 given = 0;
       for (u32 i = 0; i < with.size(); ++i) {
@@ -848,6 +855,7 @@ TEST_CASE("gi dark room: the mask is off by default and is given where the light
         CHECK(dark_room_terms_of(was) == 0u);
         const bool lit = with[i].slot == ScenePipelineSlot::resolve ||
                          with[i].slot == ScenePipelineSlot::gi_sample ||
+                         with[i].slot == ScenePipelineSlot::gi_shade ||
                          with[i].slot == ScenePipelineSlot::water_reflect;
         if (!lit) {
           CHECK(same_constants(now, was));
@@ -860,7 +868,7 @@ TEST_CASE("gi dark room: the mask is off by default and is given where the light
         CHECK(same_constants(now, expected));
         CHECK(dark_room_terms_of(now) == row.mask);
       }
-      CHECK(given == (wet ? 3u : 2u));
+      CHECK(given == 2u + (wet ? 1u : 0u) + (split ? 1u : 0u));
     }
   }
 

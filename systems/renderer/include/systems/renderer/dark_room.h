@@ -11,8 +11,9 @@
 namespace engine::renderer {
 
 // `renderer.debug.dark_room_terms`, **0 by default**, 0 to `gfx::k_dark_room_all`. Read each time a
-// pipeline of the resolve's family or the bounce's sample pipeline is chosen, never by a frame, so
-// it is set before the renderer is made and held while it draws: changed under a live one it
+// pipeline of the resolve's family, the bounce's sample pipeline or, under `renderer.gi.split`, its
+// hits' is chosen, never by a frame, so it is set before the renderer is made and held while it
+// draws: changed under a live one it
 // reaches only what is made after (a shader reload, a facts set of the pipeline queue, a change of
 // settings). A renderer's creation logs one warning where it is not 0; those later ones log none.
 u32 dark_room_terms_tunable() noexcept;
