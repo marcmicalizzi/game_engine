@@ -1,4 +1,5 @@
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/log/log.h>
 #include <domain/gfx/adapter.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 
 namespace engine::gfx {
 
@@ -112,10 +114,20 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
     }
   }
 
-  u32 extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, nullptr);
-  Vector<VkExtensionProperties> extensions(extension_count);
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, extensions.data());
+  // The one reading of them, for this list and for the requirements table below (roadmap T533). An
+  // adapter whose extensions could not be listed is still reported, with none of them present, and
+  // hides no other: the log says it, and so does a blocking reason of the verdict.
+  Vector<VkExtensionProperties> extensions;
+  const VkResult extensions_read =
+      detail::read_list(extensions, [&](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(device, nullptr, count, entries);
+      });
+  if (extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_gfx, "an adapter's extensions could not be listed",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", std::string_view(info.name)),
+                    log::field("result", result_name(extensions_read)));
+  }
   for (const char* wanted : k_extensions) {
     bool present = false;
     for (const VkExtensionProperties& e : extensions) {
@@ -147,9 +159,12 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
   // whole point: a report from a machine nobody here owns is the answer creation would have
   // given, and not a second implementation of it that can drift.
   DeviceCaps caps;
-  read_device_caps(device, caps);
+  read_device_caps(device, {extensions.data(), extensions.size()}, caps);
   evaluate_requirements(caps, info.requirements);
-  device_verdict(caps, {info.requirements.data(), info.requirements.size()}, info.verdict);
+  std::string_view unlisted;
+  if (extensions_read != VK_SUCCESS) unlisted = result_name(extensions_read);
+  device_verdict(caps, {info.requirements.data(), info.requirements.size()}, info.verdict,
+                 unlisted);
   info.tier = hardware_tier(caps);
 }
 

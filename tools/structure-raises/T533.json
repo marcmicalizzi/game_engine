@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T533",
+  "reason": "gfx.md: how a device's creation, the display probe and the swapchain read each list they ask the driver for, and what each does when one fails (T527, T529, T532, T533); protocol.md: gpu.adapters' verdict where a card's extensions cannot be listed (T533); the experiments index: the row of the design the choice was made from (T531). One file for the four rows, because the tool writes one for a tree",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 3265,
+    "page:docs/subsystems/protocol.md": 73,
+    "page:docs/experiments/README.md": 280
+  }
+}

@@ -1,3 +1,5 @@
+#include "vulkan_list.h"
+
 #include <core/log/log.h>
 #include <core/platform/thread.h>
 #include <domain/gfx/backend/vulkan/swapchain.h>
@@ -86,10 +88,17 @@ bool Swapchain::create_chain(std::string* error) {
   // Format (SwapchainDesc::color_bits): a UNORM format in the sRGB non-linear colour space, 10 bits
   // a channel where asked for and offered, the preferred 8-bit one otherwise, and the surface's
   // first format only when it offers none of them.
-  u32 format_count = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, &format_count, nullptr);
-  Vector<VkSurfaceFormatKHR> formats(format_count);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, &format_count, formats.data());
+  Vector<VkSurfaceFormatKHR> formats;
+  const VkResult formats_read =
+      detail::read_list(formats, [&](u32* count, VkSurfaceFormatKHR* entries) {
+        return vkGetPhysicalDeviceSurfaceFormatsKHR(h.physical, desc_.surface, count, entries);
+      });
+  if (formats_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: the surface's formats could not be listed",
+                     log::field("result", result_name(formats_read)));
+    set_error(error, "vkGetPhysicalDeviceSurfaceFormatsKHR", formats_read);
+    return false;
+  }
   if (formats.empty()) {
     if (error != nullptr) *error = "Swapchain: the surface offers no formats";
     return false;
@@ -152,10 +161,17 @@ bool Swapchain::create_chain(std::string* error) {
   color_space_ = chosen.colorSpace;
 
   // Present mode.
-  u32 mode_count = 0;
-  vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, &mode_count, nullptr);
-  Vector<VkPresentModeKHR> modes(mode_count);
-  vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, &mode_count, modes.data());
+  Vector<VkPresentModeKHR> modes;
+  const VkResult modes_read = detail::read_list(modes, [&](u32* count, VkPresentModeKHR* entries) {
+    return vkGetPhysicalDeviceSurfacePresentModesKHR(h.physical, desc_.surface, count, entries);
+  });
+  if (modes_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_swapchain,
+                     "swapchain refused: the surface's present modes could not be listed",
+                     log::field("result", result_name(modes_read)));
+    set_error(error, "vkGetPhysicalDeviceSurfacePresentModesKHR", modes_read);
+    return false;
+  }
   auto offers = [&](VkPresentModeKHR m) {
     for (const VkPresentModeKHR mode : modes) {
       if (mode == m) return true;
@@ -265,6 +281,9 @@ bool Swapchain::create_chain(std::string* error) {
   VkSwapchainKHR chain = VK_NULL_HANDLE;
   if (const VkResult r = vkCreateSwapchainKHR(h.device, &info, nullptr, &chain); r != VK_SUCCESS) {
     set_error(error, "vkCreateSwapchainKHR", r);
+    // The failed call retired the old chain all the same, and the next one may not be handed a
+    // retired chain (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933).
+    destroy_chain();
     return false;
   }
   destroy_chain();  // the old chain (retired through oldSwapchain) and its views/semaphores
@@ -275,13 +294,40 @@ bool Swapchain::create_chain(std::string* error) {
   // A recreated chain (a resize) is a new swapchain object, and the metadata was the old one's.
   if (has_metadata_) apply_hdr_metadata();
 
-  u32 count = 0;
-  vkGetSwapchainImagesKHR(h.device, swapchain_, &count, nullptr);
-  Vector<VkImage> raw(count);
-  vkGetSwapchainImagesKHR(h.device, swapchain_, &count, raw.data());
+  // The chain's images (roadmap T529): one the driver did not write would be null, and Vulkan does
+  // not define a view of it. Of this list a part is no answer, though `read_list` takes it for one:
+  // an acquire may give the index of an image that was left out, and `image` and `view` would be
+  // read past their ends. So the call's own result is kept, where VK_INCOMPLETE is a refusal, and
+  // the count to hold the list to. The old chain is gone by here, so a refusal leaves none, and
+  // `create` forgets the device right after it, so the new one is destroyed here or never.
+  Vector<VkImage> raw;
+  u32 chain_images = 0;
+  VkResult images_read = VK_SUCCESS;
+  detail::read_list(raw, [&](u32* room, VkImage* entries) {
+    images_read = vkGetSwapchainImagesKHR(h.device, swapchain_, room, entries);
+    if (entries == nullptr) chain_images = *room;
+    return images_read;
+  });
+  if (images_read != VK_SUCCESS || raw.empty() || raw.size() < chain_images) {
+    ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: its images could not all be listed",
+                     log::field("call", "vkGetSwapchainImagesKHR"),
+                     log::field("result", result_name(images_read)),
+                     log::field("listed", raw.size()), log::field("images", chain_images));
+    if (error != nullptr) {
+      *error = "Swapchain: vkGetSwapchainImagesKHR listed " + std::to_string(raw.size()) +
+               " of the chain's " + std::to_string(chain_images) +
+               " images: " + result_name(images_read);
+    }
+    destroy_chain();
+    return false;
+  }
+  const u32 count = raw.size();
   images_.resize(count);
   views_.resize(count);
   render_finished_.resize(count);
+  // A failure below leaves no chain either, and for the same reason (roadmap T532). What was made
+  // for the images before it stands in these arrays, the rest of them null, so `destroy_chain`
+  // destroys what stands there and then the chain.
   for (u32 i = 0; i < count; ++i) {
     ImageResource& image = images_[i];
     image = ImageResource{};
@@ -299,6 +345,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateImageView(h.device, &view, nullptr, &image_view);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateImageView(swapchain)", r);
+      destroy_chain();
       return false;
     }
     views_[i] = vk::wrap(image_view);
@@ -308,6 +355,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateSemaphore(h.device, &semaphore, nullptr, &finished);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateSemaphore(render finished)", r);
+      destroy_chain();
       return false;
     }
     render_finished_[i] = vk::wrap(finished);
@@ -546,8 +594,11 @@ bool Swapchain::resize(u32 width, u32 height, std::string* error) {
 }
 
 PresentStatus Swapchain::acquire(SemaphoreHandle signal, u32& image_index, u64 timeout_ns) {
-  ENGINE_VERIFY(swapchain_ != VK_NULL_HANDLE, "Swapchain::acquire: not created");
-  if (desc_.width == 0 || desc_.height == 0) return PresentStatus::OutOfDate;
+  ENGINE_VERIFY(device_ != nullptr, "Swapchain::acquire: not created");
+  // No chain is a resize refused after the old one was gone (roadmap T532). It is out of date like
+  // any other, so a host that went on resizes again, which makes a chain or says why not.
+  if (swapchain_ == VK_NULL_HANDLE || desc_.width == 0 || desc_.height == 0)
+    return PresentStatus::OutOfDate;
   const VkResult r = vkAcquireNextImageKHR(device_->handles().device, swapchain_, timeout_ns,
                                            vk::native(signal), VK_NULL_HANDLE, &image_index);
   if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) return PresentStatus::Ok;

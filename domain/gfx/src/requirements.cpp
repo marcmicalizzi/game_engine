@@ -514,12 +514,19 @@ std::string ray_tracing_degradation(const DeviceCaps& caps) {
 }
 
 void device_verdict(const DeviceCaps& caps, std::span<const DeviceRequirement> rows,
-                    DeviceVerdict& out) {
+                    DeviceVerdict& out, std::string_view unlisted) {
   out = DeviceVerdict{};
   for (const DeviceRequirement& row : rows) {
     if (row.level != RequirementLevel::Required || row.pass) continue;
     append_reason(out.blocking, row.name + std::string(": needs ") + row.needed +
                                     ", this device reports " + row.found + " — " + row.why);
+  }
+  if (!unlisted.empty()) {
+    append_reason(out.blocking,
+                  "vkEnumerateDeviceExtensionProperties: " + std::string(unlisted) +
+                      " — the device's extensions could not be listed, so what it can do past the "
+                      "core features is not known, and Device::create() refuses a device whose "
+                      "list fails.");
   }
   out.usable = out.blocking.empty();
   out.tier = out.usable ? hardware_tier(caps) : "none";
