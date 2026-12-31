@@ -2373,9 +2373,8 @@ far away at 4K); and the decoded path's capture is byte-identical to the parent 
 ### Snow on things
 
 **The ground's snow, laid on the scene's meshes face by face** (roadmap W410, 2026-12-23, its first
-stage; the figures: [snow on things](../experiments/snow-on-things.md)). Off by default. **Written and
-not yet built, drawn or measured**: what this section says the device cases hold, they have still to
-hold.
+stage; the figures: [snow on things](../experiments/snow-on-things.md)). Off by default. **Not
+measured**.
 
 **The switch is the ground's own statement.** `terrain.masks.priors.snow_on_things` stands beside the
 snowline, blend, aspect, pole and steepest angle the masks lay the ground's snow by, and the cover
@@ -2425,7 +2424,8 @@ the material table pushed only where the switch is on — its first, or its seco
 (`gfx::SnowHold`, 16 bytes a row) have a buffer only where a mesh states one. `ResolveParams` has no new word, there is no new pass
 and no new binding. Every branch stands behind the specialization constant `k_scene_snow`, false
 unless a pipeline sets it, and only the terrain modules hold the code. `snow_on_things_tests.cpp`
-holds the constant's absence, the table's length and the picture's bytes.
+holds the constant's absence, the table's length, the picture's bytes and, still to run on a card, a
+snowed top, drawn and path traced, to a block of the layer's own material.
 
 **Limits of this stage.**
 

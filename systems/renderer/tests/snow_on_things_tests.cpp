@@ -29,7 +29,9 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -128,8 +130,14 @@ void put_f32(std::vector<u8>& out, f32 v) {
   put_u32(out, bits);
 }
 
-// A unit cube of one dark red material, as a GLB of the case's own.
-bool write_block(const std::string& path) {
+// What a block is made of: a dark red, unless a case says otherwise.
+struct BlockLook {
+  Vec3 colour{0.4f, 0.05f, 0.04f};
+  f32 roughness = 0.9f;
+};
+
+// A unit cube of one material, as a GLB of the case's own.
+bool write_block(const std::string& path, const BlockLook& look = {}) {
   const Vec3 face[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
   const Vec3 side[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}};
   std::vector<u8> bin;
@@ -155,11 +163,19 @@ bool write_block(const std::string& path) {
   for (u32 i = 0; i < 6; ++i)
     for (const u32 c : {0u, 1u, 2u, 0u, 2u, 3u})
       put_u32(bin, i * 4 + c);
+  // Nine digits, so that each number is read back as the float it is.
+  char made_of[160];
+  std::snprintf(made_of, sizeof(made_of),
+                R"(%.9g,%.9g,%.9g,1],"metallicFactor":0,"roughnessFactor":%.9g)",
+                static_cast<double>(look.colour.x), static_cast<double>(look.colour.y),
+                static_cast<double>(look.colour.z), static_cast<double>(look.roughness));
   std::string json =
-      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
-      R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,)"
-      R"("material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[)"
-      R"(0.4,0.05,0.04,1],"metallicFactor":0,"roughnessFactor":0.9}}],"accessors":[)"
+      std::string(
+          R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+          R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,)"
+          R"("material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[)") +
+      made_of +
+      R"(}}],"accessors":[)"
       R"({"bufferView":0,"componentType":5126,"count":24,"type":"VEC3",)"
       R"("min":[-0.5,-0.5,-0.5],"max":[0.5,0.5,0.5]},)"
       R"({"bufferView":1,"componentType":5126,"count":24,"type":"VEC3"},)"
@@ -216,6 +232,22 @@ SceneDesc snowy_scene(const test::TempDir& tmp, bool on, const std::string& flue
   priors.snow_on_things = on;
   desc.terrain.masks.emplace();
   desc.terrain.masks->priors = priors;
+  return desc;
+}
+
+// The same scene with the switch off and the block made of what the switch lays on it: the ground's
+// snow layer, its colour and its roughness read from the scene's own palette. The layer has no map
+// and no response, so where the cover is whole the two blocks are one surface.
+SceneDesc snow_twin(const test::TempDir& tmp, const std::string& flue) {
+  SceneDesc desc = snowy_scene(tmp, false, flue);
+  REQUIRE(desc.terrain.materials.has_value());
+  bool written = false;
+  for (const scene::TerrainMaterialLayer& layer : desc.terrain.materials->layers) {
+    if (layer.name != desc.terrain.masks->priors->snow) continue;
+    REQUIRE(layer.tint.has_value());
+    written = write_block(tmp.file("block.glb"), {*layer.tint, layer.roughness_factor});
+  }
+  REQUIRE(written);
   return desc;
 }
 
@@ -655,7 +687,44 @@ TEST_CASE("snow on things: a wet block keeps its wet sides under the snow on its
   CHECK(side[1].most[0] + 15u < side[0].most[0]);
 }
 
-// Turns red with the snow left out of either picture: a white top against a red one.
+// What the drawn case below rests on, with no device: the block of its twin reaches the renderer
+// with the colour and the roughness of the row of the ground's materials the cover reads
+// (`SnowCover::layer`), and is as plain a surface. Turns red with either typed apart from the
+// scene's.
+TEST_CASE("snow on things: the twin's block is made of the snow layer's own material") {
+  const test::TempDir tmp("renderer_snow_twin");
+  REQUIRE(tmp.ok());
+  gfx::SnowCover cover;
+  std::string error;
+  REQUIRE_MESSAGE(pack_scene_snow(snowy_scene(tmp, true, "").terrain, 0, cover, &error), error);
+  const SceneDesc desc = snow_twin(tmp, "");
+  CHECK_FALSE(scene_snow_on(desc.terrain));
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  REQUIRE(data.terrain_mesh < data.sources.size());
+  const auto& ground = data.sources[data.terrain_mesh].data.materials;
+  REQUIRE(cover.layer < ground.size());
+  const assets::Material& snow = ground[cover.layer];
+  REQUIRE(snow.name == "snow");
+  REQUIRE(data.sources[data.instances[k_block].mesh].data.materials.size() == 1u);
+  const assets::Material& block = data.sources[data.instances[k_block].mesh].data.materials[0];
+  const assets::Material& flue = data.sources[data.instances[k_flue].mesh].data.materials[0];
+  REQUIRE_FALSE(flue.base_color.x == snow.base_color.x);  // a block as it is written is another
+  CHECK(block.base_color.x == snow.base_color.x);
+  CHECK(block.base_color.y == snow.base_color.y);
+  CHECK(block.base_color.z == snow.base_color.z);
+  CHECK(block.roughness == snow.roughness);
+  CHECK(block.metallic == 0.0f);
+  for (const assets::Material* m : {&snow, &block}) {
+    CHECK(m->base_color_image == -1);
+    CHECK(m->metallic_roughness_image == -1);
+    CHECK(m->normal_image == -1);
+  }
+}
+
+// On the block's top the frame's snow is what the frame draws of a block made of snow, and the path
+// tracer's what the path tracer draws of it, each to a code, so the two lay one and the same. Turns
+// red with the snow left out of either picture, a white top against a red one, or read otherwise.
 TEST_CASE("snow on things: the reference path tracer draws the snow the frame does") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -668,12 +737,15 @@ TEST_CASE("snow on things: the reference path tracer draws the snow the frame do
   RenderSettings settings;
   settings.shadows = ShadowMode::RayTraced;
   settings.lights = false;
-  ReferenceFrame traced[2];
-  CapturedFrame shot[2];
-  for (const u32 on : {0u, 1u}) {
+  ReferenceFrame traced[3];  // the switch off, on, and the twin
+  CapturedFrame shot[3];
+  const std::string flue = R"(,"snow":[{"hold":0}])";
+  constexpr u32 k_twin = 2;
+  for (const u32 on : {0u, 1u, k_twin}) {
+    const SceneDesc desc =
+        on == k_twin ? snow_twin(tmp, flue) : snowy_scene(tmp, on == 1u, flue);
     Rig rig;
-    if (!rig.build(gpu.device, snowy_scene(tmp, on == 1u, R"(,"snow":[{"hold":0}])"), settings,
-                   true)) {
+    if (!rig.build(gpu.device, desc, settings, true)) {
       REQUIRE_MESSAGE(rig.unavailable, rig.error);
       MESSAGE("skipped: " << rig.error);
       return;
@@ -685,31 +757,74 @@ TEST_CASE("snow on things: the reference path tracer draws the snow the frame do
     REQUIRE_MESSAGE(rig.reference.render(eye(), rs, traced[on], &rig.error), rig.error);
     REQUIRE_MESSAGE(rig.shoot(gfx::ResolveMode::Shaded, shot[on]), rig.error);
   }
-  image::Image a;
-  image::Image b;
-  a.width = b.width = shot[1].width;
-  a.height = b.height = shot[1].height;
-  a.channels = b.channels = 4;
-  a.pixels = traced[1].color;
-  b.pixels = shot[1].color;
-  image::FloatImage map;
-  std::string error;
-  REQUIRE_MESSAGE(image::flip(a, b, map, image::FlipOptions{}, &error), error);
-  const f32 mean = image::pool_mean(map);
-  MESSAGE("FLIP mean, resolve against the path tracer over snowy things: " << mean);
-  CHECK(mean < 0.05f);  // the masked ground's own bound (terrain_materials_tests.cpp)
-  // The mean forgives a small block, so the block's top is asked in both, against its bare self.
+  // **No bound is held on the whole picture.** Until 2026-12-31 it was 0.05, the masked ground's
+  // (terrain_materials_tests.cpp), and that ground is flat with nothing standing on it. Here two
+  // boxes stand on white ground and the frame's bounce light is off, so the path tracer's sky is
+  // blocked by the boxes and the frame's is not (renderer.md, "Indirect light: the world-space
+  // cache"): the two pictures part round the boxes and on their sides whatever the snow does, and
+  // on a card that day the mean was 0.0817. Nor could it miss the snow, for the block's top is
+  // about a hundredth of the picture. So both pairs are printed, with snow on things and without,
+  // and once a card has printed both the first may be held to the second and a margin.
+  const auto flip_mean = [&](u32 on) {
+    image::Image a;
+    image::Image b;
+    a.width = b.width = shot[on].width;
+    a.height = b.height = shot[on].height;
+    a.channels = b.channels = 4;
+    a.pixels = traced[on].color;
+    b.pixels = shot[on].color;
+    image::FloatImage map;
+    std::string error;
+    REQUIRE_MESSAGE(image::flip(a, b, map, image::FlipOptions{}, &error), error);
+    return image::pool_mean(map);
+  };
+  const f32 snowed = flip_mean(1);
+  const f32 bare = flip_mean(0);
+  MESSAGE("FLIP mean, resolve against the path tracer: " << snowed << " with snow on things, "
+                                                         << bare << " without");
+  // The block's top: its pixels that face up in the frame. Its inner ones have four such
+  // neighbours: at the top's edge a rasterized corner and a ray may take the top and a side, and
+  // the sides of the block and of its twin are two colours.
+  const u32 width = shot[1].width;
+  const u32 height = shot[1].height;
+  REQUIRE(shot[1].color.size() == usize{width} * height * 4);
+  REQUIRE(shot[k_twin].ids == shot[1].ids);
+  const auto top = [&](u32 p) {
+    return shot[1].ids[u64{p} * k_id_words] == k_block && shot[1].normals[p * 3 + 1] >= 250u;
+  };
   u64 sums[2][2] = {};
   u32 pixels = 0;
-  for (u32 p = 0; p < shot[1].color.size() / 4; ++p) {
-    if (shot[1].ids[u64{p} * k_id_words] != k_block || shot[1].normals[p * 3 + 1] < 250u) continue;
+  u32 inner = 0;
+  u32 worst[2] = {};  // the most an inner pixel's channel is off its twin's: the frame, the tracer
+  for (u32 p = 0; p < width * height; ++p) {
+    if (!top(p)) continue;
     ++pixels;
     for (const u32 on : {0u, 1u}) {
       sums[0][on] += shot[on].color[p * 4 + 1];
       sums[1][on] += traced[on].color[p * 4 + 1];
     }
+    const u32 x = p % width;
+    const u32 y = p / width;
+    if (x == 0 || y == 0 || x + 1 == width || y + 1 == height) continue;
+    if (!top(p - 1) || !top(p + 1) || !top(p - width) || !top(p + width)) continue;
+    ++inner;
+    for (u32 c = 0; c < 3; ++c) {
+      const auto step = [&](const Vector<u8>& a, const Vector<u8>& b) {
+        return static_cast<u32>(
+            std::abs(static_cast<i32>(a[p * 4 + c]) - static_cast<i32>(b[p * 4 + c])));
+      };
+      worst[0] = std::max(worst[0], step(shot[1].color, shot[k_twin].color));
+      worst[1] = std::max(worst[1], step(traced[1].color, traced[k_twin].color));
+    }
   }
+  MESSAGE("the block's top, " << pixels << " pixels and " << inner
+                              << " of them inner: snow against its twin, worst " << worst[0]
+                              << " codes in the frame and " << worst[1] << " in the path tracer");
   REQUIRE(pixels > 200u);
+  REQUIRE(inner > 200u);
+  CHECK(worst[0] <= 1u);
+  CHECK(worst[1] <= 1u);
+  // And each against its bare self.
   CHECK(sums[0][1] > sums[0][0] + u64{pixels} * 20u);
   CHECK(sums[1][1] > sums[1][0] + u64{pixels} * 20u);
 }
