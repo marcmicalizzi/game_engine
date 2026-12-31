@@ -630,6 +630,91 @@ TEST_CASE(
   CHECK(error.find("approach_grade_permille") != std::string::npos);
 }
 
+TEST_CASE("bridges: a tile is the same in every ring and the generator says so") {
+  // T540 (bridges.md, "In a scene"): the world builds a tile again at a ring change where an entry
+  // on it has no `representation` or answers the two rings differently. The answer must be one
+  // number, and it is right only while a tile is the same in every ring, so both are held here.
+  Layer layer;
+  layer.seed = 5;
+  layer.crossings.push_back(stream(6000, 900, 0, 0, 32000, 32000));  // on four tiles' corner
+  layer.crossings.push_back(stream(3000, 800, 0, 0, 5000, 7000));
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement("bridges");
+  REQUIRE(desc != nullptr);
+  constexpr u32 k_rings = 3;
+  scene::WorldRings rings;
+  rings.tile_size = 32.0f;
+  for (u32 r = 0; r < k_rings; ++r) {
+    scene::WorldRing ring;
+    ring.radius = 1.5f + 2.0f * static_cast<f32>(r);
+    rings.rings.push_back(ring);
+  }
+  scene_gen::Context context;
+  context.tile_size = 32.0f;
+  context.ddc = "unused-ddc";
+  context.world = &rings;
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(desc->open(schema::to_json(layer), context, &state, &error), error);
+  // The premise: a tile with a bridge of its own and the plan of another's to hand.
+  scene_gen::Placements middle;
+  REQUIRE(desc->tile(state, {0, 0}, context, middle, &error));
+  REQUIRE(middle.instances.size() == 1);
+  REQUIRE(middle.shapes.size() == 2);
+
+  const auto same_shape = [](const scene_gen::Footprint& a, const scene_gen::Footprint& b) {
+    if (a.x_mm != b.x_mm || a.z_mm != b.z_mm || a.radius != b.radius || a.shape != b.shape ||
+        a.point_count != b.point_count)
+      return false;
+    for (u32 i = 0; i < a.point_count; ++i)
+      if (a.points[i].x_mm != b.points[i].x_mm || a.points[i].z_mm != b.points[i].z_mm)
+        return false;
+    return true;
+  };
+  for (i32 tz = -1; tz <= 1; ++tz)
+    for (i32 tx = -1; tx <= 1; ++tx) {
+      CAPTURE(tx);
+      CAPTURE(tz);
+      context.ring = scene_gen::k_no_ring;
+      scene_gen::Placements none;
+      REQUIRE(desc->tile(state, {tx, tz}, context, none, &error));
+      for (u32 r = 0; r < k_rings; ++r) {
+        CAPTURE(r);
+        context.ring = static_cast<u8>(r);
+        scene_gen::Placements one;
+        REQUIRE(desc->tile(state, {tx, tz}, context, one, &error));
+        REQUIRE(one.instances.size() == none.instances.size());
+        REQUIRE(one.meshes.size() == none.meshes.size());
+        REQUIRE(one.shapes.size() == none.shapes.size());
+        CHECK(one.kind == none.kind);
+        for (u32 i = 0; i < one.instances.size(); ++i) {
+          const scene_gen::Placement& a = one.instances[i];
+          const scene_gen::Placement& b = none.instances[i];
+          CHECK(a.id == b.id);
+          CHECK(a.mesh == b.mesh);
+          CHECK(a.position == b.position);
+          CHECK(a.rotation == b.rotation);
+          CHECK(a.scale == b.scale);
+        }
+        for (u32 i = 0; i < one.meshes.size(); ++i) {
+          CHECK(one.meshes[i].path == none.meshes[i].path);
+          CHECK(one.meshes[i].recipe == none.meshes[i].recipe);
+        }
+        for (u32 i = 0; i < one.shapes.size(); ++i)
+          CHECK(same_shape(one.shapes[i], none.shapes[i]));
+      }
+    }
+
+  // Null, as it was, is every ring its own: each ring change then builds the tile again.
+  REQUIRE(desc->representation != nullptr);
+  for (u32 r = 0; r < k_rings; ++r) {
+    CAPTURE(r);
+    context.ring = static_cast<u8>(r);
+    CHECK(desc->representation(state, context) == middle.kind);  // what `tile` says it drew
+  }
+  desc->close(state);
+}
+
 TEST_CASE("bridges: the same bytes on every toolchain, pinned") {
   // Pinned on MSVC (x64, msvc-debug) 2026-11-11; GCC and Clang at v3 and GCC at v2 reproduce them.
   // The fourth, stringers over 7 m, moved with P70 (2026-12-25): its logs are 353 mm through where

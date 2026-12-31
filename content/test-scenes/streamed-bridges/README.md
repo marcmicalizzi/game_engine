@@ -45,3 +45,9 @@ that the second builds, whose first lists then grow in the second: a timing, and
 the wait a tile should be built twice in the first pass, which grows both sides of its lists with or
 without T497's mend, so this flight shows that the rule holds. What shows the mend is the case in
 `tile_meshes_tests.cpp`, "a tile built again after it was let go allocates nothing as it is taken".
+
+**It is the post that has a tile built again as it changes ring, and not the bridge.** A tile is
+built again where any entry on it draws the two rings as different ones. The scene's own instances
+say that of every two rings, though a post is one mesh in both; a bridge's tile is the same in every
+ring, and its generator says so (roadmap T540). Without the posts a tile here would be built once a
+pass, and the flight would show T497's mend as well as the rule.

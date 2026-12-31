@@ -298,6 +298,12 @@ bool tile(void* state, scene_gen::TileCoord t, const scene_gen::Context& context
   return true;
 }
 
+// **One representation for every ring** (T540; bridges.md, "In a scene"): `tile` reads neither
+// `Context::ring` nor `Context::world`, so a tile that changes ring is the tile it was, and this
+// entry asks for none to be built again. A form by ring, if a bridge ever takes one, is numbered
+// here and in `Placements::kind`.
+u8 representation(const void*, const scene_gen::Context&) noexcept { return 0; }
+
 bool expand(void* state, const scene_gen::Context&, scene_gen::Placements& out, std::string*) {
   out.clear();
   const Entry& e = *static_cast<Entry*>(state);
@@ -339,7 +345,7 @@ constexpr scene_gen::PlacementGeneratorDesc k_generator{.name = "bridges",
                                                         .meshes = nullptr,
                                                         .tile = tile,
                                                         .occupies = occupies,
-                                                        .representation = nullptr,
+                                                        .representation = representation,
                                                         .tile_meshes = true,
                                                         .tile_meshes_masked = false,
                                                         .plan_ground = plan_ground,
