@@ -10,6 +10,7 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/decals.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
@@ -111,6 +112,7 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   scene_lamp_pictures_specialize(out, facts.lamp_pictures);  // R459: the lamps lighting that hit
   scene_wet_specialize(out, facts.wet);  // W408: a wet wall bounces its wet colour
   decals_specialize(out, facts.decals);                           // R467: the hit's decals
+  dark_room_specialize(out);  // R576's diagnosis: the hit fallback's sky share; 0 sets nothing
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
   return out;
 }

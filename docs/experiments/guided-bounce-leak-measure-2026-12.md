@@ -1,6 +1,6 @@
 # A leak measure for the guided bounce, sharp to a pixel (R578)
 
-A design page, 2026-12-28. Nothing on it is built, compiled or flown. The tree is cited at `8799892c1` unless another commit is named. A statement with a source is marked [1] to [12] (Sources, at the end); **a statement marked (own) is this page's own reasoning**, and so is all arithmetic. The tree's figures are from the flight of 2026-12-28.
+A design page, 2026-12-28. Of what is on it only the first stage is built (section 7), and nothing is flown. The tree is cited at `8799892c1` unless another commit is named. A statement with a source is marked [1] to [12] (Sources, at the end); **a statement marked (own) is this page's own reasoning**, and so is all arithmetic. The tree's figures are from the flight of 2026-12-28.
 
 In one paragraph: the leak case compares two pictures that no longer share their rays once the guide is on, so a pixel's difference is a re-draw's noise. More re-draws (way A) measure that noise but do not remove it, and cost about a thousand frames for a bound estimated at 9 to 52 times today's allowance. Holding the guide fixed (way B) restores the pair, but needs three seams in the engine and tests a mode other than the one written. A third way (C) needs no pair: **give the lamp a colour the sky and the sun cannot mix**, and read the lamp's light out of the one picture. It needs no seam in the engine and no extra renderer frame, only work in the test. By estimate it sees a leak of 1.1 to 1.4 % of a pixel's light (9 to 11 of today's allowances) at a false red of at most 1 in 1,000 a view, which misses this page's own target of 1 % narrowly. It is recommended here and not chosen; the rounding floor under that estimate has not been measured.
 
@@ -219,7 +219,29 @@ The smallest thing worth flying, in the leak case alone:
 
 Only then the check: a dark pixel's product is at most the reference picture's own product there (for the same green lamp), plus the capture's rounding, plus the 2^-12 for light too faint to test, plus 5.2 times **the floor of the noisiest kind of pixel, not the room's pooled figure**: the larger of **the last row of section 4's table for C ("One cell still filling, the worst step, white light", 2.0e-03)** and the largest spread the null shows in any class. By today's estimate that finds a leak of 1.1 to 1.4 % and so misses the 1 % target narrowly; held on the picture at twice the lamp as well, at 5.3 in place of 5.2, it would meet it. The planted pixel stays in the case, so its arithmetic is held and not only claimed.
 
-It adds no renderer frames to the guided mode, and one reference. Drawing the unguided mode with the green lamp once as well would show how much of the floor is the memory's rounding.
+It adds no renderer frames to the guided mode, and one reference. Drawing the unguided mode with the green lamp once as well would show how much of the floor comes with the memory, the guide and the measured read together.
+
+### The first stage is written (2026-12-29)
+
+The five steps above are in `systems/renderer/tests/gi_leak_tests.cpp` (`say_the_lamps_colour`), at the end of the 6 m case's guided mode and of its mode lit through walls. **It was built on 2026-12-31 and has not been run, so no figure on this page is measured yet**, and none will be until a run on a card. It prints and holds nothing. Only what the reading rests on is required, among it the tint at right angles to white and to the sky, grey surfaces, a neutral ground, no named sky, one lamp, every room in the picture and some light in a dark one.
+
+**It draws more than the line above says.** That line had the green lamp take the white one's place; the case's checks stay as they are, on the white lamp, so the green pictures stand beside them: two in the guided mode (the lamp, and twice it), one in the mode lit through walls, 64 frames each, 192 in all, and one reference with its picture of no bounce. The null costs nothing: it is the case's own lamp-down picture, whose lamp is white and so in the plane as well.
+
+What it prints, and the question each answers:
+
+| Printed | Question |
+|---|---|
+| A KIND OF PIXEL: for the null, the green lamp and twice it, the mean, the spread, the furthest and that over the spread, by room, face and doubling of light | The floor by class; whether the null is centred on zero; the tails, to about 4 deviations |
+| The same for the mode lit through walls, which has no memory, no guide and no measured read | How much of the floor comes with those three together: the two nulls' difference, which cannot be laid to the memory alone |
+| KINDS LEFT OUT: the classes under 30 pixels, with their counts and spreads | What the cut below removed |
+| LINES OF 16: how much of the pixels' spread a line's mean keeps, 0.25 if they are independent | How far neighbours share the floor |
+| THE FLOOR: the noisiest class and the bound it would give | Whether 2.0e-03 was too small an estimate |
+| Each picture and dark room: the pixels past that bound, the most one shows, the line with the most | Nothing in the guided mode, or a leak; both rooms far over in the mode lit through walls |
+| THE LAMP'S COLOUR: each room's gain in red, green and blue, and the one picture's reading | Whether the colour survives the cache, and the guide |
+| THE REFERENCE: the green lamp's beside the white one's scaled, whole and with no bounce, and the renderer's own | Whether the scaled one can stand in |
+| A LEAK PLANTED: 1.4 % in a pixel, 0.5 % along a line of 16 | The bound's arithmetic, and nothing else |
+
+The bound printed is the larger of 2.0e-03 and the null's noisiest class, times 5.2 (5.3 for twice the lamp), plus 1/1,430 and 1/4,096. The noisiest class is taken from those of 30 pixels or more: a spread over n pixels is uncertain by about 1/sqrt(2(n - 1)) of itself, 71 % at two pixels and 13 % at thirty, so a tiny class could be the noisiest by chance. With no class that large the bound rests on 2.0e-03 alone and no leak is planted. It leaves out the reference's own reading, which is printed beside it. The line's is 5.45 floors, times what a line's mean keeps, and never under a quarter. A reading at twice the lamp is of twice the lamp: half of it is today's.
 
 ## 8. What stays open
 

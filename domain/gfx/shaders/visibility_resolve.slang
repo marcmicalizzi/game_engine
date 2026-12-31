@@ -3116,13 +3116,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                                s.position, card_law ? card.normal : s.normal);
       }
-      ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
-                              params->gi_cell_scale, params->eye, s.position,
-                              length(s.position - params->camera.xyz),
-                              card_law ? card.normal : s.normal, ambient,
-                              scene_ambient_seed(g_fade_pixel, params->gi_frame,
-                                                 k_ambient_seed_surface),
-                              crown);
+      // `<1>`: the resolve's own surface, the one R576's diagnosis takes terms from.
+      ambient = scene_ambient_of<1>(params->gi_cells, params->gi_flags, params->gi_count,
+                                    params->gi_cell_scale, params->eye, s.position,
+                                    length(s.position - params->camera.xyz),
+                                    card_law ? card.normal : s.normal, ambient,
+                                    scene_ambient_seed(g_fade_pixel, params->gi_frame,
+                                                       k_ambient_seed_surface),
+                                    crown);
 #ifdef TERRAIN_PARTS_OUT
       // R224: what the pixel's own read did, in place of its colour (gi_cache.slang). Here, before
       // a reflection's hit reads the cache through the same function.
@@ -3675,6 +3676,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #else
     if (distance > 0.0) sky_aerial(sky, to_surface / distance, distance, inscatter, transmittance);
 #endif
+    // R576's diagnosis (material.slang): what the air scatters in out, what it takes out kept.
+    if (dark_room_out(k_dark_room_air)) inscatter = float3(0.0);
     color = color * transmittance + inscatter;
     color = color * sky_exposure((SkyFrame*)sky->frame);
   }

@@ -6,6 +6,7 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/highlight_occlusion.h>
@@ -296,6 +297,7 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           sward_card_law_specialize(folded.specialization);  // G305: the same
           // R458: the same.
           highlight_occlusion_specialize(folded.specialization);
+          dark_room_specialize(folded.specialization);  // R576's diagnosis: the same
           // R585: on every class of a resolve that traces.
           gi_resolve_read_one_specialize(folded.specialization, resolved_.shadows);
           // R461: on every class of a resolve that traces nothing.

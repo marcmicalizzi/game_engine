@@ -20,6 +20,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
@@ -1177,6 +1178,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.reason = "the early compile found no module: " + missing;
         stats_.done = true;
       }
+      stats_.key.dark_room = dark_room_terms_of(choice.specialization);  // R576: what it is given
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
@@ -1291,6 +1293,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.snow != stats_.key.snow) add("snow");  // W410
       if (key.decals != stats_.key.decals) add("decals");  // R467
       if (key.detail_map != stats_.key.detail_map) add("detail_map");  // R468
+      if (key.dark_room != stats_.key.dark_room) add("dark_room");  // R576
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

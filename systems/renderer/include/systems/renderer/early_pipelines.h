@@ -321,6 +321,9 @@ struct ResolveKey {
   bool snow = false;                // W410's (`gfx::k_spec_scene_snow`)
   bool decals = false;  // R467's (`gfx::k_spec_scene_decals`)
   bool detail_map = false;  // R468's (`gfx::k_spec_scene_detail_map`)
+  // R576's mask (`gfx::k_spec_dark_room_terms`), a diagnosis's: 0 for every picture meant to be
+  // looked at. Here so that a pipeline with a term out is never handed to a renderer without one.
+  u32 dark_room = 0;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

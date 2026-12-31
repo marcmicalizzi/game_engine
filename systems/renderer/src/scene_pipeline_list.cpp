@@ -8,6 +8,7 @@
 #include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/decals.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gi_read_one.h>
@@ -137,6 +138,9 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   scene_snow_specialize(out.specialization, facts.snow);  // W410
   decals_specialize(out.specialization, facts.decals);    // R467: on every module, with a decal
   detail_map_specialize(out.specialization, facts.detail_map);  // R468: on every module
+  // R576 (`renderer.debug.dark_room_terms`, 0), a diagnosis: every module declares it; at 0 nothing
+  // is set.
+  dark_room_specialize(out.specialization);
   return out;
 }
 

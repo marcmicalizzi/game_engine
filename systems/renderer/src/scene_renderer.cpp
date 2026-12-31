@@ -20,6 +20,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/caster_volume.h>
 #include <systems/renderer/crown_priors.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/eye_shell.h>
 #include <systems/renderer/gi_preroll.h>
@@ -1070,6 +1071,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if (resolved.gi_diagnose != 0u) {  // R431: said once, as the word is
     ENGINE_LOG_WARN(log_renderer, "terms out of the bounce's sample pass: a wrong picture by design",
                     log::field("renderer.gi.diagnose", resolved.gi_diagnose));
+  }
+  if (const u32 terms = dark_room_terms_tunable(); terms != 0u) {  // R576: said once, as above
+    ENGINE_LOG_WARN(log_renderer, "terms out of what lights a surface: a wrong picture by design",
+                    log::field("renderer.debug.dark_room_terms", terms));
   }
   height_ = desc.height;
   // R283 S2: a Panini view samples its source off the pixel's centre, which the pass cannot know,
@@ -2529,7 +2534,8 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .standing_water = standing_water_stated(scene_->data().terrain),  // W409
                     .snow = scene_->has_snow_cover(),                    // W410
                     .decals = decals_.any(),                             // R467
-                    .detail_map = scene_->has_detail_maps()};            // R468
+                    .detail_map = scene_->has_detail_maps(),             // R468
+                    .dark_room = dark_room_terms_tunable()};             // R576
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
