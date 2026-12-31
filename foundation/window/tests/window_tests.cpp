@@ -394,6 +394,63 @@ TEST_CASE("window: fullscreen round-trips on a hidden window and is refused for 
   window::shutdown();
 }
 
+TEST_CASE("window: a minimized window has no size and a loop rests on it") {
+  // Window::minimized, the sizes under it and Window::rest_unsized (window.md, "A minimized
+  // window"; roadmap T541). With no window there is no size either, and the rest is a sleep.
+  window::Window none;
+  CHECK_FALSE(none.minimized());
+  const i64 before = time::monotonic_ns();
+  CHECK(none.rest_unsized());
+  CHECK(time::monotonic_ns() - before >= 5'000'000);
+
+  std::string error;
+  if (!window::init(&error)) {
+    MESSAGE("no display: " << error);
+    return;
+  }
+  window::WindowDesc desc;
+  desc.title = "engine minimized test";
+  desc.width = 96;
+  desc.height = 64;
+  desc.hidden = true;
+  desc.vulkan = false;
+  window::Window window;
+  if (!window.create(desc, &error)) {
+    MESSAGE("cannot create a window here: " << error);
+    window::shutdown();
+    return;
+  }
+  const u32 width = window.pixel_width();
+  const u32 height = window.pixel_height();
+  REQUIRE_MESSAGE(width >= 96, "premise: the window has a size to lose");
+  REQUIRE_MESSAGE(height >= 64, "premise: the window has a size to lose");
+  CHECK_FALSE(window.minimized());
+  CHECK_FALSE(window.rest_unsized());  // a window with a size is never waited on
+#if ENGINE_PLATFORM_WINDOWS
+  // The style bit is the state the platform reads back, and setting it alone moves and shows
+  // nothing: the window stays hidden and keeps the size it was made at.
+  const HWND hwnd = static_cast<HWND>(window.os_handle());
+  const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
+  (void)::SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_MINIMIZE);
+  REQUIRE_MESSAGE(::IsIconic(hwnd) != 0, "premise: the platform calls the window minimized");
+  CHECK(::IsWindowVisible(hwnd) == 0);
+  CHECK(window.minimized());
+  CHECK(window.pixel_width() == 0);
+  CHECK(window.pixel_height() == 0);
+  CHECK(window.rest_unsized());
+  // Back: the size it had, with no event polled in between, so the next turn draws at it.
+  (void)::SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+  REQUIRE_MESSAGE(::IsIconic(hwnd) == 0, "premise: the platform calls the window restored");
+  CHECK_FALSE(window.minimized());
+  CHECK(window.pixel_width() == width);
+  CHECK(window.pixel_height() == height);
+  CHECK_FALSE(window.rest_unsized());
+#endif
+  window.destroy();
+  CHECK_FALSE(window.minimized());
+  window::shutdown();
+}
+
 TEST_CASE("window: a child window sits in its parent, moves, and reports through its parent") {
   // WindowDesc::parent (window.md, "Child windows"): a rectangle inside the parent's client area,
   // movable with set_rect, whose events come out of the parent's poll marked `child`. Both hidden

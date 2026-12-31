@@ -29,6 +29,10 @@ namespace {
 
 bool g_initialized = false;
 
+// How long `Window::rest_unsized` sleeps: short enough that a window that comes back, or a request
+// its host answers between turns, waits about a frame of a 60 Hz display, and no more.
+constexpr u32 k_unsized_rest_ms = 10;
+
 // **Child windows** (WindowDesc::parent). SDL3 has no child window in the platform's sense: its
 // "parent" makes an owned top-level window (a popup, a tooltip, a modal) that is not clipped by the
 // parent's client area and does not move inside it. So on Windows the child is a plain WS_CHILD
@@ -1140,6 +1144,22 @@ void Window::refresh_pixel_size() noexcept {
   if (handle_ != nullptr) SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(handle_), &w, &h);
   pixel_width_ = w > 0 ? static_cast<u32>(w) : 0;
   pixel_height_ = h > 0 ? static_cast<u32>(h) : 0;
+}
+
+bool Window::minimized() const noexcept {
+  if (handle_ == nullptr) return false;
+#if defined(_WIN32)
+  // The window's own state, which its surface's size goes by, and not a flag kept from messages.
+  return IsIconic(hwnd_of(handle_)) != 0;
+#else
+  return (SDL_GetWindowFlags(static_cast<SDL_Window*>(handle_)) & SDL_WINDOW_MINIMIZED) != 0;
+#endif
+}
+
+bool Window::rest_unsized() const noexcept {
+  if (pixel_width() != 0 && pixel_height() != 0) return false;
+  SDL_Delay(k_unsized_rest_ms);
+  return true;
 }
 
 void* Window::os_handle() const noexcept {

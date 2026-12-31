@@ -5823,8 +5823,7 @@ int run_view(int argc, char** argv) {
           exit_code = fail("resize", error);
           break;
         }
-        if (window.pixel_width() > 0 && window.pixel_height() > 0 &&
-            !view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
+        if (!view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
           exit_code = fail("targets", error);
           break;
         }
@@ -5887,7 +5886,8 @@ int run_view(int argc, char** argv) {
           exit_code = fail("acquire", swapchain.last_error());
           break;
         }
-        resize_pending = true;  // minimized or out of date: try again next loop
+        resize_pending = true;        // minimized or out of date: try again next loop
+        (void)window.rest_unsized();  // T541: only a window with no size, so never a drawn frame
         continue;
       }
       const i64 after_waits = time::monotonic_ns();
