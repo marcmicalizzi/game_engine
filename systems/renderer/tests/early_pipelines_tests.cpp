@@ -6,7 +6,8 @@
 // one that made its own draws. Each device has a pipeline cache of the case's own, so the counts
 // are the device's creations and not another run's cache. Since G237 and R267: a sward's blades are
 // foliage exactly when the load makes them so, and the stochastic module is guessed both ways
-// round.
+// round. Since R590: a switch changed after the early compile's choice is another key, named by its
+// constant.
 
 #include "test_device.h"
 
@@ -16,8 +17,13 @@
 #include <domain/assets/mesh_generator.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/flora_species.h>
+#include <domain/gfx/depth_march.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/reflect_cut.h>
+#include <domain/gfx/sward_card.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/materials/materials.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
@@ -27,6 +33,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
@@ -1431,7 +1438,106 @@ std::string stochastic_pack(const test::TempDir& tmp, const std::string& role = 
   return dir;
 }
 
+// R590: a switch the resolve's choice reads when it is asked, at two values, over content that
+// makes the choice read it; the facts of the two are the same.
+struct ConstantRow {
+  const char* tunable;
+  const char* before;
+  const char* after;
+  u32 id;  // the constant that is another
+  bool water;
+  bool reflect;
+  bool shadows;
+};
+constexpr ConstantRow k_constant_rows[] = {
+    // Held by one of the two alone.
+    {"renderer.ambient.highlight", "off", "along_lobe", gfx::k_spec_highlight_occlusion, false,
+     false, false},
+    {"renderer.sward.card_law", "false", "true", gfx::k_spec_sward_card_law, false, false, false},
+    {"renderer.water.refract_objects", "true", "false", gfx::k_spec_water_refract_objects, true,
+     false, true},
+    {"renderer.reflect.cut_m", "0", "40", gfx::k_spec_reflect_cut, false, true, true},
+    // Held by both, with two values.
+    {"renderer.ambient.highlight", "along_lobe", "horizon", gfx::k_spec_highlight_occlusion, false,
+     false, false},
+    {"renderer.water.march_steps", "16", "24", gfx::k_spec_water_march, true, false, false}};
+
 }  // namespace
+
+// R590: the key the early compile and the renderer's creation share holds every constant the
+// pipeline is given, so a switch changed between the two is another key and the pipeline made under
+// the old one is not handed over. No device: the keys are filled here, from the choice both sides
+// ask, so this holds the choice and the comparison and stays green with both sides' fill taken out.
+// That each side does fill its key is the next case's alone, which needs a device.
+TEST_CASE("renderer: the early compile's key holds every constant its pipeline is given") {
+  for (const ConstantRow& row : k_constant_rows) {
+    CAPTURE(std::string(row.tunable));  // as text: a bare `const char*` prints its address
+    CAPTURE(std::string(row.after));
+    ScenePipelineFacts facts;
+    facts.water = row.water;
+    facts.reflect = row.reflect;
+    const ScopedTunable before(row.tunable, row.before);
+    const ResolvePipelineChoice early = resolve_pipeline_choice(facts, row.shadows, 0u);
+    const ResolvePipelineChoice again = resolve_pipeline_choice(facts, row.shadows, 0u);
+    const ScopedTunable after(row.tunable, row.after);
+    const ResolvePipelineChoice asked = resolve_pipeline_choice(facts, row.shadows, 0u);
+    // The premise: one module, so nothing the key held before says the two are not one pipeline.
+    REQUIRE(std::string(early.module) == asked.module);
+
+    ResolveKey started;
+    started.module = early.module;
+    started.constants = early.specialization;
+    ResolveKey same = started;
+    same.constants = again.specialization;
+    CHECK(started == same);
+    CHECK(differing_constants(started.constants, same.constants).empty());
+    ResolveKey other = started;
+    other.constants = asked.specialization;
+    CHECK_FALSE(started == other);
+    // Named by its id, from either side, and nothing else is.
+    const std::string named = "constant " + std::to_string(row.id);
+    CHECK(differing_constants(started.constants, other.constants) == named);
+    CHECK(differing_constants(other.constants, started.constants) == named);
+  }
+}
+
+// R590, on a device: the switch changed after the worker made its choice. The renderer makes its
+// own pipeline, the line says which constant it was, and the picture is the one a renderer with no
+// early compile draws. Red with the key's constants left out on both sides, by the count, the
+// reason and the compiles: whether this scene's picture shows the switch is not asked.
+TEST_CASE("renderer: a switch changed after the early compile's choice is another pipeline") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  EarlyPipelines early;
+  std::string error;
+  REQUIRE_MESSAGE(early.start(gpu.device, named_variant(gpu.device), std::string(), &error), error);
+  // The choice is made once the worker's reads are done: only then is the switch moved.
+  REQUIRE(early.stats_after_reads().read);
+  const ScopedTunable highlight("renderer.ambient.highlight", "along_lobe");
+
+  Rig rig;
+  REQUIRE_MESSAGE(rig.load(gpu.device), rig.error);
+  CapturedFrame drawn;
+  REQUIRE_MESSAGE(rig.render(gpu.device, &early, drawn), rig.error);
+  const std::string module = early.stats().key.module;
+  early.destroy();  // the untaken compile run to its end, before it is counted
+  const EarlyPipelines::Stats stats = early.stats();
+  CHECK_FALSE(stats.taken);
+  CHECK(stats.mismatched == 1);
+  CHECK_MESSAGE(stats.reason.find("differs in constant 458") != std::string::npos, stats.reason);
+  const Compiles compiles = resolve_compiles(gpu.device, module);
+  CHECK(compiles.early == 1);
+  CHECK(compiles.at_creation == 1);
+
+  CapturedFrame alone;
+  REQUIRE_MESSAGE(rig.render(gpu.device, nullptr, alone), rig.error);
+  REQUIRE_FALSE(alone.color.empty());
+  REQUIRE(alone.color.size() == drawn.color.size());
+  CHECK(std::memcmp(alone.color.data(), drawn.color.data(), alone.color.size()) == 0);
+}
 
 // G237: a sward's blades are foliage to the early compile exactly when the load makes them so — the
 // switch on, a two-sided material that declares no optics, in a container its generator section

@@ -77,6 +77,9 @@ static const uint k_gi_out_shell = 16u;
 // `renderer.gi.hit_read_one`, off; gfx::k_gi_sample_read_one). In the constant for the constant's
 // reason: the walk it replaces leaves the program.
 static const uint k_gi_hit_read_one = 32u;
+// Nor is this (R591; `renderer.gi.hit_two_levels`, off; gfx::k_gi_sample_two_levels): a hit's own
+// walk of the ladder stops at its second level.
+static const uint k_gi_hit_two_levels = 64u;
 bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
 // The shell's test, for gi_split.slang too: the word is read in this file alone.
 bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
@@ -450,7 +453,7 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   const bool foliage = crown > 0.0;
   if (foliage) harmonics *= crown;
   float3 ambient = fallback ? harmonics * gi_openness(query.CommittedRayT()) : float3(0.0);
-  // R576's diagnosis (material.slang): the sky's share out, `fallback` and so the ladder kept.
+  // R576's diagnosis (material.slang): the sky's share out.
   if (dark_room_out(k_dark_room_fallback)) ambient = float3(0.0);
   const uint hit_level =
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
@@ -458,7 +461,9 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
     const uint read_level =
         foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level;
-    const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u);
+    // R591: the ladder's length is a switch of its own, whatever stands in under the ladder.
+    const uint ladder = gi_term_out(k_gi_hit_two_levels) ? 2u : k_gi_ladder;
+    const uint read_levels = foliage ? k_gi_crown_read_levels : ladder;
     if (gi_term_out(k_gi_hit_read_one)) {  // R562
       uint rng = rng_seed(g_fade_pixel, gi_now(params), 0x5bd1e995u);
       taken = gi_read_one(params, hit.position, read_level, read_levels, hit.normal, foliage, rng,
