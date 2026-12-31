@@ -1008,14 +1008,15 @@ TEST_CASE("fly camera: the display pacer waits further back when frames miss, an
   pacer.waited(t, false);
   wait(10);
   CHECK(pacer.misses() == before);
-  CHECK(pacer.should_wait());
+  u64 id = 0;  // every turn here presented, so every call has an id of its own
+  CHECK(pacer.should_wait(id));
   // ...and two running stop the waiting for k_blind frames, so a window nobody can see is not
   // held to a timeout a frame.
   pacer.waited(t += 4 * refresh, false);
   pacer.waited(t += 4 * refresh, false);
   for (u32 i = 0; i < view::DisplayPacer::k_blind; ++i)
-    CHECK_FALSE(pacer.should_wait());
-  CHECK(pacer.should_wait());
+    CHECK_FALSE(pacer.should_wait(++id));
+  CHECK(pacer.should_wait(++id));
 
   // With no refresh from the swapchain the pacer takes the median of its own waits' intervals,
   // and counts nothing missed until it has one.
@@ -1028,6 +1029,53 @@ TEST_CASE("fly camera: the display pacer waits further back when frames miss, an
   CHECK(estimated.misses() == 0);
   estimated.waited(t += 3 * refresh, true);
   CHECK(estimated.misses() == 2);
+}
+
+TEST_CASE("fly camera: the display pacer measures nothing across turns that present nothing") {
+  // A minimized window's turns (roadmap T541): each rests 12 ms and presents nothing, on a display
+  // whose refresh is shorter than that.
+  const i64 ms = 1'000'000;
+  const i64 refresh = 5 * ms;
+  const i64 rest = 12 * ms;
+  const u32 turns = 200;
+  // What the turns look like to a pacer that waits on them: work that does not fit.
+  view::DisplayPacer waited(refresh);
+  i64 t = ms;
+  for (u32 i = 0; i < turns; ++i)
+    waited.waited(t += rest, true);
+  REQUIRE_MESSAGE(waited.depth() == 2, "premise: rests waited on send the pacer deeper");
+  REQUIRE_MESSAGE(waited.misses() > 0, "premise: rests waited on count as misses");
+
+  // The loop's own order: the swapchain's last present id says whether to wait. A new id is a turn
+  // that presented, whatever the present answered, and it is waited for.
+  view::DisplayPacer pacer(refresh);
+  u64 id = 0;
+  t = ms;
+  for (u32 i = 0; i < 100; ++i) {
+    CHECK(pacer.should_wait(++id));
+    pacer.waited(t += refresh, true);
+  }
+  // The same id again is a turn that presented nothing.
+  for (u32 i = 0; i < turns; ++i) {
+    CHECK_FALSE(pacer.should_wait(id));
+    t += rest;
+  }
+  // Back: the next present is waited for, and the gap before it is not held against it.
+  for (u32 i = 0; i < 100; ++i) {
+    CHECK(pacer.should_wait(++id));
+    pacer.waited(t += refresh, true);
+  }
+  CHECK(pacer.misses() == 0);
+  CHECK(pacer.depth() == 1);
+  CHECK(pacer.switches() == 0);
+  // The last presents of a window on its way down time out and stop the waiting; the way back
+  // starts it again.
+  pacer.waited(t += 10 * refresh, false);
+  pacer.waited(t += 10 * refresh, false);
+  const bool waits_on = pacer.should_wait(++id);
+  REQUIRE_MESSAGE(!waits_on, "premise: two waits that timed out stop the waiting");
+  CHECK_FALSE(pacer.should_wait(id));
+  CHECK(pacer.should_wait(++id));
 }
 
 TEST_CASE("fly camera: --present's names, and display times by present id") {

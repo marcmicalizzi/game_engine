@@ -466,7 +466,8 @@ struct SchemaDescribeResult @version(1) {
 
 /// Result of `gpu.adapters`: every Vulkan physical device the loader exposes.
 struct AdaptersResult @version(1) {
-  /// False when no Vulkan loader or no 1.3 instance is available; `error` says why.
+  /// False when no Vulkan loader or no 1.3 instance is available, or its devices could not be
+  /// listed; `error` says why.
   available: bool = false
   error: string
   adapters: engine.gfx.AdapterInfo[]
@@ -476,9 +477,10 @@ struct AdaptersResult @version(1) {
 /// every display output Windows reports, with its luminances and the formats and colour spaces a
 /// window on it is offered. Read with hidden windows and no device; changes no display setting.
 struct DisplaysResult @version(1) {
-  /// False where the probe cannot run — no Vulkan loader, or a platform without DXGI (the probe
-  /// is Windows-only; engine-view's summary reports its own window's offers anywhere) — and
-  /// `error` says why.
+  /// False where the probe cannot run — no Vulkan loader, an instance that could not be made or
+  /// whose extensions or devices could not be listed, or a platform without DXGI (the probe is
+  /// Windows-only; engine-view's summary reports its own window's offers anywhere) — and `error`
+  /// says why.
   available: bool = false
   error: string
   /// The loader has VK_EXT_swapchain_colorspace, without which a surface lists sRGB alone.

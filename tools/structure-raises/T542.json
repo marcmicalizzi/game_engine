@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T542",
+  "reason": "T542: what a refused swapchain still is and why it was refused, beside the rule for its formats it belongs to (498 bytes); and T543, on the same page: a list of devices cut short is an answer to the adapters' report too, and is said (456 bytes)",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -10,
+    "page:docs/subsystems/gfx.md": 954,
+    "page:docs/subsystems/scene_gen.md": -2
+  }
+}
