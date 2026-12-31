@@ -5633,7 +5633,7 @@ int run_view(int argc, char** argv) {
       // covered window) cost two timeouts, and then the pacer stops waiting for a while.
       i64 paced_ns = 0;
       u32 paced_depth = 0;
-      if (pace_display && pacer.should_wait()) {
+      if (pace_display && pacer.should_wait(swapchain.last_present_id())) {
         // Depth 1 waits for the last present, depth 2 for the one before it (view::DisplayPacer).
         const u64 last = swapchain.last_present_id();
         paced_depth = pacer.depth();
@@ -5823,8 +5823,7 @@ int run_view(int argc, char** argv) {
           exit_code = fail("resize", error);
           break;
         }
-        if (window.pixel_width() > 0 && window.pixel_height() > 0 &&
-            !view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
+        if (!view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
           exit_code = fail("targets", error);
           break;
         }
@@ -5887,7 +5886,8 @@ int run_view(int argc, char** argv) {
           exit_code = fail("acquire", swapchain.last_error());
           break;
         }
-        resize_pending = true;  // minimized or out of date: try again next loop
+        resize_pending = true;        // minimized or out of date: try again next loop
+        (void)window.rest_unsized();  // T541: only a window with no size, so never a drawn frame
         continue;
       }
       const i64 after_waits = time::monotonic_ns();
