@@ -1,10 +1,10 @@
 # Would keeping the ground's composed layers near the eye pay? (R485)
 
-**State, 2026-12-28: the question set out from the code and from figures the tree already holds; a count written, not built or run; nothing timed here.** No design is chosen or drawn up on this page.
+**State, 2026-12-28: the question set out from the code and from figures the tree already holds; a count of texels, built and run on 2026-12-30; nothing timed here.** No design is chosen or drawn up on this page.
 
 - **What it could return.** The layered ground is 0.86 ms of the forest's resolve standing and 0.76 walking (timed). A window of kept texels serves only the pixels inside it: by arithmetic, about 80 % of a level ground's pixels at 16 m round the eye and 18 % at 4 m, so at most about 0.60 ms and 0.14 ms of the walk, before anything is paid for.
 - **What it would hold.** From 12 MB (4 m at 8 mm a texel) to 49 GB (32 m at 1 mm), at 12 bytes a texel. The sizes that look like today's ground near the eye are in the gigabytes.
-- **What motion refills.** At a slow walk little (230,000 texels a frame at 16 m and 2 mm, 7 % of the pixels served); at the overlook's flight more than the frame's ground pixels. The count is there to replace these averages.
+- **What motion refills.** At a slow walk little (230,000 texels a frame at 16 m and 2 mm, 7 % of the pixels served); at the overlook's flight more than the frame's ground pixels. These are averages; [the count](#the-count) has the frames.
 - **What time refills.** Nothing the layers read has a clock today. Rain, lying snow and trails, none of them built on the ground, would each change that.
 - **What is not known** is the ground's term where it is dearest, on four textured layers. Only a card can say, and the row closes or goes on by it ([below](#what-closes-the-row-and-what-would-open-a-design)).
 
@@ -106,7 +106,7 @@ The speeds, from the committed paths' keys (distance over the ground between two
 | `streamed-forest/camera-path.json` | 566 m in 12 s, 47 m/s at 60 | 786 mm | 8.8 M |
 | `desert-overlook/camera-path.json` | 160 m in 3 s, 53 m/s at 60 | 890 mm | 7.5 M |
 
-Against the 3.30 M pixels such a window serves: a walk composes 7 to 36 % as many texels as it saves pixels, and the flights two to three times as many. A flight is mostly higher than the window is wide, so it would keep no such window; it is in the table for a fast case. The worst committed path is not there: `fast-flight.json` crosses at 450 m/s by its own description, 15 m a frame, about 120 M texels along an axis, and the count will print it. The forest walk the 0.76 ms was timed on is not in the tree (it belongs to the staging outside it), so no figure here is of that walk.
+Against the 3.30 M pixels such a window serves: a walk composes 7 to 36 % as many texels as it saves pixels, and the flights two to three times as many. A flight is mostly higher than the window is wide, so it would keep no such window; it is in the table for a fast case. The worst committed path is not there: `fast-flight.json` crosses at 450 m/s by its own description, 15 m a frame, about 120 M texels along an axis, and the count has it at 131 M. The forest walk the 0.76 ms was timed on is not in the tree (it belongs to the staging outside it), so no figure here is of that walk.
 
 **Everything else.** *Stale* is the right answer to an earlier moment: it can be kept a while and refreshed. *Wrong* is the answer to another question: refreshing does not help.
 
@@ -136,7 +136,17 @@ To read it, build the world's tests and run `build/<preset>/systems/world/engine
 
 | path | the eye a frame, median and most | shared at 16 m, median and worst | new texels at 16 m and 2 mm, median and most |
 |---|---|---|---|
-| each of the nine | **not run** | **not run** | **not run** |
+| `desert-overlook/camera-path.json` | 435 mm, 946 mm | 98.53 %, 96.86 % | 3.74 M, 8.03 M |
+| `desert-erg/walk-path.json` | 25 mm, 30 mm | 99.90 %, 99.87 % | 0.24 M, 0.32 M |
+| `streamed-forest/camera-path.json` | 667 mm, 902 mm | 97.10 %, 96.04 % | 7.42 M, 10.1 M |
+| `streamed-forest/fast-flight.json` | 14,908 mm, 14,982 mm | 48.83 %, 44.87 % | 131 M, 141 M |
+| `grove/camera-path.json` | 105 mm, 130 mm | 99.58 %, 99.45 % | 1.07 M, 1.41 M |
+| `elder-grove/camera-path.json` | 60 mm, 184 mm | 99.75 %, 99.33 % | 0.62 M, 1.69 M |
+| `forest-litter/camera-path.json` | 62 mm, 166 mm | 99.80 %, 99.47 % | 0.51 M, 1.34 M |
+| `ground-by-place/camera-path.json` | 458 mm, 1,131 mm | 98.07 %, 96.20 % | 4.92 M, 9.72 M |
+| `village/camera-path.json` | 20 mm, 26 mm | 99.93 %, 99.90 % | 0.16 M, 0.26 M |
+
+The figures are the case's own print in `msvc-debug` on 2026-12-30, the shares of the 2 mm window. Each is over a whole path, so a path that walks and flies (`fast-flight.json`) or circles and walks (`grove`) has one line for both. At 16 m and 2 mm the two slow walks bring in 5 and 7 % of the 3.30 M pixels served in the median frame, and no path but the three flights and `ground-by-place` reaches that number in any frame.
 
 **How to read it.** Not by the share. The share is `(1 - dx/2R)(1 - dz/2R)` but for whole texels: 97 % at 16 m for the overlook's fastest segment, by its average, though more texels enter there than the window serves pixels. Read the **new texels a frame** against the ground pixels the window serves.
 
