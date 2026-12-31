@@ -268,7 +268,7 @@ std::string rock_file_name(const Rock& rock) {
 }
 
 bool kind_meshes(const Layer& layer, std::string_view dir, Vector<scene_gen::PlacementMesh>& out,
-                 std::string* error, std::string_view host_ddc) {
+                 std::string* error, std::string_view host_ddc, bool keep) {
   // Where the rocks go: where the layer says; else the host's derived-data root (`--ddc`, handed
   // down as `scene_gen::Context::ddc`), so a scene in a game repository writes them where its host
   // keeps derived data, as the water's meshes do; else the repository's root (`<repo>/ddc/scatter`,
@@ -289,7 +289,11 @@ bool kind_meshes(const Layer& layer, std::string_view dir, Vector<scene_gen::Pla
       mesh.path = resolve(dir, kind.mesh);
     } else {
       mesh.path = io::join_path(rock_dir, rock_file_name(*kind.rock));
-      if (!io::exists(mesh.path)) {
+      if (!keep) {
+        const Vector<u8> bytes = rock_glb(*kind.rock);
+        mesh.stand_for_file(
+            std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+      } else if (!io::exists(mesh.path)) {
         if (io::make_directories(rock_dir) != io::Status::Ok) {
           if (error != nullptr) *error = "cannot create " + rock_dir;
           return false;

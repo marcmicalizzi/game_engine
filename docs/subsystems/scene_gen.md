@@ -141,7 +141,8 @@ The proofs: `tests/scene_gen_tests.cpp` asks a sawtooth ground of millimetres at
 - **A mesh handed in place of its file is measured as the file is** (W459): `PlacementMesh::stand_for_file` leaves its `reach` under zero (`k_reach_measured`), so the entries after it are handed the footprints a cached load hands them. A generator that never wrote a file still states its reach.
 - **The routes and the channels ask it** (W459): the plan is made again and kept in memory. `routes_tests.cpp` and `channels_tests.cpp` hold the treads, cuts and pieces to a keeping host's, and the named plan.
 - **The writers of recipes ask it** (W459), the cliffs, the ledges, the walls, the caves and the meadow: each recipe's bytes are handed, under the name its file would have had. A layer that names a directory of its own for them (`recipes`, `meshes`) gets no file there either: the load was told to leave none.
-- **Two writers do not ask it yet, and still write under the flag** (W459): the scatter's rocks and the files of a `tiles` ground.
+- **The scatter's rocks ask it** (W459), as the water does: the `.glb`'s bytes are handed.
+- **One writer cannot ask it yet, and still writes under the flag** (W460): a `tiles` ground, whose set and masks are files read tile by tile while the ground stands. A terrain sampler makes the provider's context itself, so the word does not reach it, and a load makes many samplers over one set, which has to be held once for the load's length: a design of its own. A set built ahead (`tiles.manifest`) is an input and is read.
 - **What holds it**, with no device: `water_scene_tests.cpp` ("a load that keeps nothing leaves its root empty and draws the same water") loads two pools and a brook with the cache on, requires three `.glb` and three `.depth`, and with it off finds nothing under the root or beside the scene, the same depth maps and the same triangles; `channel_tests.cpp` holds the handed bytes to the files'.
 
 ## Earlier placements

@@ -265,9 +265,10 @@ class Placer {
 // That directory is the layer's `meshes` when it names one; else `<ddc>/scatter` under the host's
 // derived-data root (`scene_gen::Context::ddc`, `--ddc`) when `ddc` is not empty; else the
 // checkout's root found by walking up from `dir`; else `scatter` beside the scene (scatter.md,
-// "What a layer is").
+// "What a layer is"). With `keep` false (`scene_gen::Context::keep`; W459) a rock's bytes are
+// handed under the name its file would have had, and no file is looked for or written.
 bool kind_meshes(const Layer& desc, std::string_view dir, Vector<scene_gen::PlacementMesh>& out,
-                 std::string* error, std::string_view ddc = {});
+                 std::string* error, std::string_view ddc = {}, bool keep = true);
 
 // The procedural rock as positions, normals and indices; and as a GLB.
 struct RockMesh {
