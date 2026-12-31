@@ -572,6 +572,12 @@ TEST_CASE("edge filter: with a display look on, both are drawn") {
 // is that picture's. Had the mix come first the picture would be the look of the mixed radiance,
 // which the case works out from the linear light and has to find another picture before it holds
 // anything.
+//
+// **The stand-in sky's clear is mixed from the linear image's**, for no look is on it. It is kept
+// as a half float twice, in the linear image at its own light and in the target at 200 / 80 of it,
+// and the two round apart. The shader mixes the first, and a pixel it does not mix keeps the
+// second, so the case reads each where the shader does and holds the two to each other by
+// themselves.
 TEST_CASE("edge filter: a display look tones each pixel before the mix") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -603,10 +609,24 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
 
   const gfx::LookTerms terms = gfx::look_terms(gfx::LookNumbers{});
   const f32 ceiling = gfx::k_default_peak_nits / gfx::k_default_paper_white_nits;
-  // The pixel and its neighbours' shares of one picture's light.
-  const auto mixed = [](const CapturedFrame& from, const EdgeWeights& w, u32 p, f64 out[3]) {
+  const auto empty = [&look_alone](u32 p) { return look_alone.ids[p * k_id_words + 1] == k_no_id; };
+  // Whether the clear is in a pixel's mix: the pixel itself is empty, or one it takes from is.
+  const auto takes_clear = [&empty](const EdgeWeights& w, u32 p) {
+    return w.sum() > 0.0f &&
+           (empty(p) || (w.above > 0.0f && empty(p - k_width)) ||
+            (w.below > 0.0f && empty(p + k_width)) || (w.left > 0.0f && empty(p - 1)) ||
+            (w.right > 0.0f && empty(p + 1)));
+  };
+  // The pixel and its neighbours' shares of one picture's light. In a mix the clear is the linear
+  // image's, whose bits `radiance` holds: its target is the same format, cleared to the same light.
+  const auto mixed = [&radiance, &empty](const CapturedFrame& from, const EdgeWeights& w, u32 p,
+                                         f64 out[3]) {
+    const bool mixes = w.sum() > 0.0f;
     for (u32 c = 0; c < 3; ++c) {
-      const auto light = [&](u32 pixel) { return static_cast<f64>(from.light[pixel * 3 + c]); };
+      const auto light = [&](u32 pixel) {
+        const CapturedFrame& held = mixes && empty(pixel) ? radiance : from;
+        return static_cast<f64>(held.light[pixel * 3 + c]);
+      };
       out[c] = light(p) * (1.0 - static_cast<f64>(w.sum()));
       if (w.above > 0.0f) out[c] += static_cast<f64>(w.above) * light(p - k_width);
       if (w.below > 0.0f) out[c] += static_cast<f64>(w.below) * light(p + k_width);
@@ -614,8 +634,11 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
       if (w.right > 0.0f) out[c] += static_cast<f64>(w.right) * light(p + 1);
     }
   };
-  // How far a light is from the one wanted, past the two half floats' rounding: the bound of the
-  // linear radiance's case, below.
+  // How far a light is from the one wanted, past two stores to a half float: the bound of the
+  // linear radiance's case, below. The two are a surface's in the look's own picture, which the
+  // shader's tap has not been through, and the mixed pixel's. The clear's tap adds none, since both
+  // sides read the same half ("a mix with the clear reads the half the shader reads",
+  // edge_filter_tests.cpp, has the arithmetic).
   const auto apart = [](const f64 got[3], const f64 want[3]) {
     f64 most = 0.0;
     for (u32 c = 0; c < 3; ++c) {
@@ -629,11 +652,36 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
       out[c] = static_cast<f64>(from.light[p * 3 + c]);
   };
 
+  // **The clear as the target shows it** is the clear the taps read, neither exposed, balanced nor
+  // toned: one light stored twice, at its own scale and at 200 / 80 of it. A half's last place is
+  // 2^(e-10) for a value in [2^e, 2^(e+1)), so at most 1 / 1,024 of the value at either scale. A
+  // store to the nearest errs by half a place, so two by 1 / 1,024 of the light between them; one
+  // that cuts falls short by under a place, both the same way, so the two are under 1 / 1,024 apart
+  // again. (Both are one format's clear, so a card does both alike.) The floor takes the bound's
+  // being a part of the stored light and not of the true one, under 2^-20 of it, and the scaling's
+  // own rounding. That is `apart`'s bound, reached another way.
+  u32 skies = 0;
+  u32 clear_off = 0;
+  f64 clear_most = 0.0;
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    if (!empty(p)) continue;
+    ++skies;
+    f64 read[3];
+    f64 kept[3];
+    at(radiance, p, read);
+    at(look_alone, p, kept);
+    clear_off += apart(read, kept) > 0.0 ? 1u : 0u;
+    for (u32 c = 0; c < 3; ++c)
+      clear_most = std::max(clear_most, std::fabs(read[c] - kept[c]));
+  }
+
   const Vector<Verdict> verdicts = judge(look_alone);
   u32 settled = 0;        // mixed, and the answer hangs on no rounding and no tie
   u32 other_order = 0;    // of those, the ones the look of the mix would show another light
+  u32 against = 0;        // mixed with the clear, and the answer hangs on no rounding
   u32 wrong = 0;          // off the CPU's mix of the look's own picture
   u32 wrong_settled = 0;  // of those, the ones that hang on no rounding
+  u32 wrong_clear = 0;    // off the mix, and the clear is in it
   u32 smoothed = 0;       // settled, and not the light the look alone draws
   u32 alone = 0;          // pixels no edge is beside
   u32 toned = 0;          // of those, the ones not the light the filter alone draws
@@ -654,6 +702,9 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
     worst = std::max(worst, miss);
     wrong += miss > 0.0 ? 1u : 0u;
     wrong_settled += miss > 0.0 && !verdict.hanging ? 1u : 0u;
+    const bool clear_in = takes_clear(verdict.weights, p);
+    wrong_clear += miss > 0.0 && clear_in ? 1u : 0u;
+    against += clear_in && !verdict.hanging ? 1u : 0u;
     if (verdict.alone) {
       ++alone;
       at(filter_alone, p, other);
@@ -680,9 +731,18 @@ TEST_CASE("edge filter: a display look tones each pixel before the mix") {
                                << smoothed << " under the look, and the look " << toned
                                << " of the " << alone << " pixels no edge is beside; "
                                << doubts(verdicts));
+  // Off pixels that all have the clear in their mix point at how it is kept; others, at the rule,
+  // the look or the order.
+  MESSAGE("of the " << wrong << " off, " << wrong_clear << " have the clear in their mix, as "
+                    << against << " mixed pixels have; the target's clear is off the linear one at "
+                    << clear_off << " of " << skies << " empty pixels, at most "
+                    << clear_most << " apart");
   REQUIRE(settled > 0);
   REQUIRE(other_order > 0);  // the two orders are two pictures here
   REQUIRE(alone > 0);
+  REQUIRE(against > 0);
+  REQUIRE(skies > 0);
+  CHECK(clear_off == 0);
   CHECK(wrong_settled == 0);
   CHECK(smoothed > 0);
   CHECK(toned > 0);
