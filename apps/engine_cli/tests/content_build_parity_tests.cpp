@@ -8,10 +8,11 @@
 // The repository's pack is `<repo>/content/materials`, found by walking up from the executable to
 // the directory holding AGENTS.md (`materials::default_pack_dir`), and a test may not write into
 // the repository. So the test makes a repository of its own in its scratch directory — an
-// AGENTS.md, a pack of three roles with a striped map each, and copies of the two executables
+// AGENTS.md, a pack of five roles with a striped map each, and copies of the two executables
 // under `bin/` — and the copies find that pack as the installed ones find the real one. The palm
 // is the cooked-load test's (systems/renderer/tests/cooked_load_tests.cpp) at the palm's smallest
-// budget, 2,000 triangles. No GPU.
+// budget, 2,000 triangles. The conifer (G369) is the one of engine-content's pack tests, whose far
+// cards are baked from the pack's images, so their bytes are in its key. No GPU.
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <foundation/image/png.h>
@@ -90,14 +91,16 @@ bool write_stripes(const std::filesystem::path& path, u8 a, u8 b) {
   return f.good();
 }
 
-// The palm's three roles, every map a file of its own (the cooked-load test's pack).
+// The palm's three roles (the cooked-load test's pack) and the conifer's two, every map a file of
+// its own.
 // `bark_classes`, when given, is the bark role's `content_classes` (C62): a pack set's entry
 // declaring a class.
 void write_pack(const std::filesystem::path& dir, const char* bark_classes = nullptr) {
-  const char* roles[] = {"palm/bark", "palm/frond", "palm/skirt"};
+  const char* roles[] = {"palm/bark", "palm/frond", "palm/skirt", "conifer/bark",
+                         "conifer/needles"};
   const char* maps[] = {"base_color", "normal", "roughness", "metallic", "height"};
   std::string pack = R"({"format":"engine.materials.pack/1","name":"t","version":"1","roles":{)";
-  for (u32 r = 0; r < 3; ++r) {
+  for (u32 r = 0; r < 5; ++r) {
     std::filesystem::create_directories(dir / roles[r]);
     pack += std::string(r > 0 ? "," : "") + "\"" + roles[r] +
             R"(":{"tile_m":0.25,"normal_convention":"opengl",)";
@@ -188,6 +191,85 @@ TEST_CASE("content build: build-all and content.build give one manifest's palm t
   const bool same = a == b;  // not the bytes themselves into a failure's message
   CHECK_MESSAGE(
       same, "the two hosts' containers differ: " << a.size() << " and " << b.size() << " bytes");
+}
+
+// G369 (content_build.md, "A generated mesh is not a derived step"): the palm above takes no image
+// into its hash, and a conifer does, so `content.build` refused one whose needles are in the pack
+// for as long as the hash was taken with no pack (G363): "the generator built under another
+// identity than it hashed". The host is asked first, so a refusal here is its own.
+TEST_CASE("content build: content.build builds a conifer that bakes its pack's needles") {
+  const test::TempDir tmp("cli_content_bake");
+  REQUIRE(tmp.ok());
+  const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
+  const std::filesystem::path repo = tmp.native() / "repo";
+  std::filesystem::create_directories(repo / "bin");
+  REQUIRE(write_text(repo / "AGENTS.md", "a repository of the test's own\n"));
+  const std::filesystem::path materials = repo / "content" / "materials";
+  write_pack(materials);
+  const std::filesystem::path content = repo / "bin" / exe_name("engine-content");
+  const std::filesystem::path host = repo / "bin" / exe_name("engine-host");
+  std::filesystem::copy_file(test::app_path(ENGINE_CONTENT_PATH), content);
+  std::filesystem::copy_file(test::app_path(ENGINE_HOST_PATH), host);
+  REQUIRE(write_text(
+      repo / "tree.flora.json",
+      R"({"species":"conifer","conifer":{"height_m":8,"trunk_radius_m":0.15,"crown_radius_m":1.8,)"
+      R"("whorls":12,"triangle_budget":20000,"card_bake_px":32,"impostor_px":64}})"));
+  for (const char* side : {"cli", "host"}) {
+    std::filesystem::create_directories(repo / side);
+    REQUIRE(write_text(repo / side / "meshes.json",
+                       R"({"meshes":[{"source":"../tree.flora.json","output":"tree.clusters"}]})"));
+  }
+
+  // content.build's one output: its status, and its key into `key`.
+  const auto by_host = [&](u64& key) {
+    const Run r =
+        run({test::app_path(ENGINE_APP_PATH), "--host", host.string(), "--compact", "content.build",
+             "{\"manifest\":" + json_string((repo / "host" / "meshes.json").generic_string()) +
+                 ",\"stats\":false}"});
+    REQUIRE_MESSAGE(r.exit_code == 0, r.out);
+    JsonValue result;
+    REQUIRE_MESSAGE(parse_json(r.out, result).ok, r.out);
+    const JsonValue* outputs = result.find("outputs");
+    REQUIRE_MESSAGE((outputs != nullptr && outputs->size() == 1), r.out);
+    const JsonValue* status = (*outputs)[0].find("status");
+    const JsonValue* build_key = (*outputs)[0].find("build_key");
+    REQUIRE_MESSAGE((status != nullptr && build_key != nullptr), r.out);
+    REQUIRE_MESSAGE(status->as_string() != "failed", r.out);
+    REQUIRE(build_key->get_u64(key));
+    return std::string(status->as_string());
+  };
+  u64 host_key = 0;
+  CHECK(by_host(host_key) == "built");
+
+  // The premise: what it wrote names both of the tree's sets by the pack's own names.
+  const std::string b = read_bytes(repo / "host" / "tree.clusters");
+  REQUIRE(b.find("pack:conifer/bark/base_color.png") != std::string::npos);
+  REQUIRE(b.find("pack:conifer/needles/base_color.png") != std::string::npos);
+
+  // build-all makes the same container under the same key.
+  const Run by_cli = run({content.string(), "build-all", (repo / "cli" / "meshes.json").string()});
+  REQUIRE_MESSAGE(by_cli.exit_code == 0, by_cli.out);
+  JsonValue line;
+  REQUIRE(parse_json(by_cli.out.substr(0, by_cli.out.find('\n')), line).ok);
+  u64 cli_key = 0;
+  REQUIRE(line.find("build_key") != nullptr);
+  REQUIRE(line.find("build_key")->get_u64(cli_key));
+  CHECK(host_key == cli_key);
+  const std::string a = read_bytes(repo / "cli" / "tree.clusters");
+  REQUIRE(!a.empty());
+  const bool same = a == b;  // not the bytes themselves into a failure's message
+  CHECK_MESSAGE(
+      same, "the two hosts' containers differ: " << a.size() << " and " << b.size() << " bytes");
+
+  // Asked again it is up to date, and with the needles' colour written over under an unchanged
+  // pack it is not: the image's bytes are in the key the host takes.
+  u64 again_key = 0;
+  CHECK(by_host(again_key) == "skipped");
+  CHECK(again_key == host_key);
+  REQUIRE(write_stripes(materials / "conifer/needles/base_color.png", 200, 90));
+  u64 repainted_key = 0;
+  CHECK(by_host(repainted_key) == "built");
+  CHECK(repainted_key != host_key);
 }
 
 // C62 (content_build.md, "Content classes"): a generated mesh is the join of the pack sets its key

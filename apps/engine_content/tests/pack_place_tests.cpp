@@ -4,7 +4,8 @@
 // installed one finds the real one (the content-build parity test's way). What one built the other
 // skips and would have written byte for byte; no file it wrote says where the pack stood; and the
 // images it names are found where the pack stands now, the first place gone. And a recipe that
-// bakes the pack's images is hashed with the pack it is built with (roadmap G363). No GPU.
+// bakes the pack's images is hashed with the pack it is built with (roadmap G363; a wetland plant's
+// too, G369). No GPU.
 #if ENGINE_CONTENT_FLORA
 
 #include <core/json/json.h>
@@ -71,11 +72,12 @@ std::string bytes_of(const std::string& path) {
   return bytes;
 }
 
-// The palm's three roles and the conifer's two, every map a 16 x 16 image of its own.
+// The palm's three roles, the conifer's two and the reed's two, every map a 16 x 16 image of its
+// own.
 void write_pack(const std::string& dir, const char* version) {
-  constexpr u32 k_roles = 5;
-  const char* roles[k_roles] = {"palm/bark", "palm/frond", "palm/skirt", "conifer/bark",
-                                "conifer/needles"};
+  constexpr u32 k_roles = 7;
+  const char* roles[k_roles] = {"palm/bark",       "palm/frond", "palm/skirt", "conifer/bark",
+                                "conifer/needles", "reed/dead",  "reed/leaf"};
   const char* maps[] = {"base_color", "normal", "roughness", "metallic", "height"};
   std::string pack = std::string(R"({"format":"engine.materials.pack/1","name":"t","version":")") +
                      version + R"(","roles":{)";
@@ -293,6 +295,72 @@ TEST_CASE("engine-content build-all: a conifer that bakes its pack's needles bui
   CHECK(source_hash == tree.source_hash);
   CHECK(build_key == tree.build_key);
 }
+
+#if ENGINE_CONTENT_WETLAND
+
+// G369: the wetland's plants take their pack's images into their source hash too, `<species>/dead`
+// and `<species>/leaf`, so the hash without the pack that refused the conifer refused them. The
+// last build is after one of those images was written over under an unchanged pack: were the bytes
+// not in the hash, it would be up to date.
+TEST_CASE("engine-content build-all: a wetland plant that bakes its pack's leaf builds once") {
+  const test::TempDir tmp("engine_content_wetland_bake");
+  REQUIRE(tmp.ok());
+  const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
+  const std::string content = make_repository(tmp, "here");
+
+  // The premise: the pack has both of the plant's roles.
+  const std::string materials_dir = tmp.file("here/content/materials");
+  const materials::Pack* pack = materials::pack_at(materials_dir);
+  REQUIRE(pack != nullptr);
+  REQUIRE(materials::find_role(pack, "reed/dead") != nullptr);
+  REQUIRE(materials::find_role(pack, "reed/leaf") != nullptr);
+
+  REQUIRE(io::write_file(tmp.file("reed.wetland.json"),
+                         R"({"species":"reed","seed":1,"collider":false})") == io::Status::Ok);
+  const std::string manifest = tmp.file("plants.json");
+  const std::string entry = R"({"source":"reed.wetland.json","output":"reed.clusters"})";
+  REQUIRE(io::write_file(manifest, "{\"meshes\":[" + entry + "]}") == io::Status::Ok);
+
+  const Run built = run({content, "build-all", manifest});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.out);
+  CHECK_MESSAGE(count(built, "built") == 1, built.out);
+
+  // It took the pack's images: a colour, a normal and a roughness for each of its two materials.
+  geometry::ClusterFileData reed;
+  std::string error;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(tmp.file("reed.clusters"), reed, &error), error);
+  u32 pack_images = 0;
+  for (const std::string& path : reed.image_paths)
+    pack_images += materials::is_pack_image(path) ? 1u : 0u;
+  REQUIRE(pack_images == 6);
+
+  // The second run finds it up to date.
+  const Run again = run({content, "build-all", manifest});
+  REQUIRE_MESSAGE(again.exit_code == 0, again.out);
+  CHECK_MESSAGE(count(again, "skipped") == 1, again.out);
+  CHECK_MESSAGE(count(again, "built") == 0, again.out);
+
+  // And `build`, the hash's other caller, makes it under the same identity.
+  const std::string alone = tmp.file("alone.clusters");
+  const Run single = run({content, "build", tmp.file("reed.wetland.json"), alone});
+  REQUIRE_MESSAGE(single.exit_code == 0, single.out);
+  u64 source_hash = 0, build_key = 0;
+  REQUIRE_MESSAGE(geometry::read_cluster_file_identity(alone, source_hash, build_key, &error),
+                  error);
+  CHECK(source_hash == reed.source_hash);
+  CHECK(build_key == reed.build_key);
+
+  // The leaf's colour written over with another of the pack's maps, its manifest as it was.
+  const std::string leaf = io::join_path(materials_dir, "reed/leaf/base_color.png");
+  const std::string other = bytes_of(io::join_path(materials_dir, "reed/leaf/height.png"));
+  REQUIRE(bytes_of(leaf) != other);
+  REQUIRE(io::write_file(leaf, other) == io::Status::Ok);
+  const Run repainted = run({content, "build-all", manifest});
+  REQUIRE_MESSAGE(repainted.exit_code == 0, repainted.out);
+  CHECK_MESSAGE(count(repainted, "built") == 1, repainted.out);
+}
+
+#endif  // ENGINE_CONTENT_WETLAND
 
 TEST_CASE("engine-content info: a pack's image that is not here is counted and named") {
   const test::TempDir tmp("engine_content_pack_info");

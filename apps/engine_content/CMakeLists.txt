@@ -266,6 +266,10 @@ endif()
 
 if(TARGET engine::wetland)
   target_link_libraries(engine_engine_content PRIVATE engine::wetland)
+  if(TARGET engine_engine_content_tests)
+    # The wetland case of the pack's tests (G369) builds a reed through the app.
+    target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_WETLAND=1)
+  endif()
 endif()
 
 if(TARGET engine::landform)
