@@ -2279,7 +2279,10 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .whitecaps = water_whitecaps_held(scene_->data()),   // W133
                     .coat = scene_->has_coated_materials(),              // R469
                     .unshadowed = resolved_.shadows && unshadowed_lamps_,  // R464
-                    .dark_room = dark_room_terms_tunable()};               // R576
+                    .dark_room = dark_room_terms_tunable(),                // R576
+                    .constants = resolve_pipeline_choice(pipeline_facts(), resolved_.shadows,
+                                                         resolve_diagnose_)
+                                     .specialization};  // R590
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made

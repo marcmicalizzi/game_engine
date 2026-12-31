@@ -19,9 +19,10 @@
 //     SceneRenderer::Desc rd;  rd.early = &early;  renderer.create(device, scene, ..., rd);
 //
 // **A wrong guess costs a compile, never a picture.** The early compile and the renderer's creation
-// share one key (`ResolveKey`): the module's name and its SPIR-V's hash, the colour format, the
-// foliage specialization and the bindless set's clamped capacity (`GpuScene::bindless_config`). A
-// renderer whose key differs — the content had a flag the file did not name — makes its own
+// share one key (`ResolveKey`): the module's name and its SPIR-V's hash, the colour format, every
+// specialization constant with its value (R590) and the bindless set's clamped capacity
+// (`GpuScene::bindless_config`). A renderer whose key differs — the content had a flag the file did
+// not name, or a switch read when a pipeline is made was changed in between — makes its own
 // pipeline as it always did, and the early one is destroyed untaken.
 
 #include <core/base/macros.h>
@@ -30,6 +31,7 @@
 #include <core/json/json_value.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -300,8 +302,19 @@ struct ResolveKey {
   // R576's mask (`gfx::k_spec_dark_room_terms`), a diagnosis's: 0 for every picture meant to be
   // looked at. Here so that a pipeline with a term out is never handed to a renderer without one.
   u32 dark_room = 0;
+  // R590: every constant the pipeline is given, with its value. The facts above say which constants
+  // the content asks for; a dozen more are switches read when a pipeline is chosen
+  // (`resolve_pipeline_choice`), and one changed between the early compile and the renderer's
+  // creation is another pipeline though every fact agrees. A switch added there is in the key with
+  // no line of its own here.
+  gfx::Specialization constants;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
+
+// The constants that are not the same in `a` and `b`, by id ("constant 253, constant 458"): held by
+// one alone, or by both with two values. Empty where they agree. For the line that says why an
+// early pipeline was not taken.
+std::string differing_constants(const gfx::Specialization& a, const gfx::Specialization& b);
 
 // The worker is a `std::thread` of its own, not a job on the job system's pools: it is one
 // blocking driver call that lasts minutes cold, which would hold a pool's worker (and whatever the
@@ -320,7 +333,7 @@ class EarlyPipelines {
     f64 seconds = 0.0;        // the compile's wall time, on its worker
     ResolveKey key;
     // Why nothing was started, or what the last mismatched key differed in ("module", "hash",
-    // "format", "foliage", "layout"), or why the compile failed; empty otherwise.
+    // "format", "foliage", "constant 458", "layout"), or why the compile failed; empty otherwise.
     std::string reason;
     // R263: the record that said `reflect` (`DeclarationReads::reflect_record`), empty otherwise.
     // A renderer that asks with `reflect` false proves it wrong, and `take` removes it, so a record
