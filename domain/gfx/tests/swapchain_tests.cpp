@@ -160,7 +160,7 @@ class CallsScope {
 // A window that is never shown, a device that presents and the surface between them, taken down in
 // their order on every way out of a case. A case's swapchain is declared after it.
 struct Presenter {
-  window::Window window;
+  window::Window frame;
   gfx::Device device;
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   bool windows = false;  // the window system was started
@@ -172,7 +172,7 @@ struct Presenter {
     if (surface != VK_NULL_HANDLE)
       window::vulkan::destroy_surface(device.handles().instance, surface);
     device.destroy();
-    window.destroy();
+    frame.destroy();
     if (windows) window::shutdown();
   }
 
@@ -194,7 +194,7 @@ struct Presenter {
     window_desc.width = 160;
     window_desc.height = 120;
     window_desc.hidden = true;
-    if (!window.create(window_desc, &error)) {
+    if (!frame.create(window_desc, &error)) {
       MESSAGE("skipped: cannot create a window here: " << error);
       return false;
     }
@@ -204,15 +204,15 @@ struct Presenter {
     if (!gfx_test::open_device(device, options)) return false;
     REQUIRE(device.features().presentation);
     REQUIRE_MESSAGE(
-        window::vulkan::create_surface(window, device.handles().instance, surface, &error), error);
+        window::vulkan::create_surface(frame, device.handles().instance, surface, &error), error);
     return true;
   }
 
   gfx::SwapchainDesc chain_desc() const {
     gfx::SwapchainDesc out;
     out.surface = surface;
-    out.width = window.pixel_width();
-    out.height = window.pixel_height();
+    out.width = frame.pixel_width();
+    out.height = frame.pixel_height();
     return out;
   }
 };
