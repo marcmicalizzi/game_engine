@@ -18,6 +18,14 @@ void set_error(std::string* error, const char* what, VkResult result) {
   if (error != nullptr) *error = std::string(what) + " failed: " + result_name(result);
 }
 
+// The same with a line in the log, as the lists that refuse a chain have one of their own: the
+// caller has the sentence, and may be at a point where nobody prints it (roadmap T542).
+void refuse(std::string* error, const char* call, VkResult result) {
+  ENGINE_LOG_ERROR(log_swapchain, "swapchain refused: a call for it failed",
+                   log::field("call", call), log::field("result", result_name(result)));
+  set_error(error, call, result);
+}
+
 // The clock time::monotonic_ns() reads (core/time/src/clock.cpp), read here directly because gfx
 // does not depend on the time module for one call: display times are handed out on it so a
 // caller can subtract them from its own frame timestamps.
@@ -68,6 +76,9 @@ bool Swapchain::create(const Device& device, const SwapchainDesc& desc, std::str
   }
   device_ = &device;
   desc_ = desc;
+  // A resize refused after its old chain went leaves an object that may be created again with no
+  // `destroy` between, on a device that may have no vkSetHdrMetadataEXT (roadmap T542).
+  has_metadata_ = false;
   if (!create_chain(error)) {
     device_ = nullptr;
     return false;
@@ -75,13 +86,17 @@ bool Swapchain::create(const Device& device, const SwapchainDesc& desc, std::str
   return true;
 }
 
+// What the object says of its chain (format, colour space, mode, extent, ids and timing) is worked
+// out beside it and taken once the new chain stands: a refusal before that leaves the old chain
+// presenting, and its images are as they were (roadmap T542). `offered_` is the surface's answer
+// and not the chain's, so it is taken as it comes.
 bool Swapchain::create_chain(std::string* error) {
   const Handles& h = device_->handles();
   VkSurfaceCapabilitiesKHR caps{};
   if (const VkResult r =
           vkGetPhysicalDeviceSurfaceCapabilitiesKHR(h.physical, desc_.surface, &caps);
       r != VK_SUCCESS) {
-    set_error(error, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    refuse(error, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
     return false;
   }
 
@@ -157,8 +172,8 @@ bool Swapchain::create_chain(std::string* error) {
     if (pick == nullptr) pick = offered(VK_FORMAT_R8G8B8A8_UNORM);
   }
   const VkSurfaceFormatKHR chosen = pick != nullptr ? *pick : formats[0];
-  format_ = vk::wrap(chosen.format);
-  color_space_ = chosen.colorSpace;
+  const Format new_format = vk::wrap(chosen.format);
+  const VkColorSpaceKHR new_color_space = chosen.colorSpace;
 
   // Present mode.
   Vector<VkPresentModeKHR> modes;
@@ -178,27 +193,27 @@ bool Swapchain::create_chain(std::string* error) {
     }
     return false;
   };
-  mode_ = VK_PRESENT_MODE_FIFO_KHR;
+  VkPresentModeKHR new_mode = VK_PRESENT_MODE_FIFO_KHR;
   if (desc_.present_mode != VK_PRESENT_MODE_MAX_ENUM_KHR) {
     if (offers(desc_.present_mode)) {
-      mode_ = desc_.present_mode;
+      new_mode = desc_.present_mode;
     } else {
       ENGINE_LOG_WARN(log_swapchain, "the surface does not offer the present mode asked for; FIFO",
                       log::field("asked", static_cast<u32>(desc_.present_mode)));
     }
   } else if (!desc_.vsync) {
     if (offers(VK_PRESENT_MODE_MAILBOX_KHR)) {
-      mode_ = VK_PRESENT_MODE_MAILBOX_KHR;
+      new_mode = VK_PRESENT_MODE_MAILBOX_KHR;
     } else if (offers(VK_PRESENT_MODE_IMMEDIATE_KHR)) {
-      mode_ = VK_PRESENT_MODE_IMMEDIATE_KHR;
+      new_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
     }
   }
 
   // Present ids, waits and display timing: asked for, enabled on the device, and offered by this
   // surface (VK_KHR_get_surface_capabilities2's query, which the device only enables them with).
-  ids_ = false;
-  wait_ = false;
-  timing_ = false;
+  bool with_ids = false;
+  bool with_wait = false;
+  bool with_timing = false;
   if ((desc_.timing || desc_.present_wait) && h.present_id2) {
     VkPresentTimingSurfaceCapabilitiesEXT timing_caps{};
     timing_caps.sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT;
@@ -216,28 +231,29 @@ bool Swapchain::create_chain(std::string* error) {
     surface_info.surface = desc_.surface;
     if (vkGetPhysicalDeviceSurfaceCapabilities2KHR(h.physical, &surface_info, &caps2) ==
         VK_SUCCESS) {
-      ids_ = id_caps.presentId2Supported == VK_TRUE;
-      wait_ = desc_.present_wait && ids_ && h.present_wait2 &&
-              wait_caps.presentWait2Supported == VK_TRUE;
-      timing_ =
-          desc_.timing && ids_ && h.present_timing &&
+      with_ids = id_caps.presentId2Supported == VK_TRUE;
+      with_wait = desc_.present_wait && with_ids && h.present_wait2 &&
+                  wait_caps.presentWait2Supported == VK_TRUE;
+      with_timing =
+          desc_.timing && with_ids && h.present_timing &&
           timing_caps.presentTimingSupported == VK_TRUE &&
           (timing_caps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT) != 0;
     }
   }
 
   // Extent: the surface dictates it when it reports a fixed size; otherwise the window's.
+  Extent2D new_extent;
   if (caps.currentExtent.width != 0xFFFFFFFFu) {
-    extent_ = vk::wrap(caps.currentExtent);
+    new_extent = vk::wrap(caps.currentExtent);
   } else {
-    extent_.width = desc_.width < caps.minImageExtent.width   ? caps.minImageExtent.width
-                    : desc_.width > caps.maxImageExtent.width ? caps.maxImageExtent.width
-                                                              : desc_.width;
-    extent_.height = desc_.height < caps.minImageExtent.height   ? caps.minImageExtent.height
-                     : desc_.height > caps.maxImageExtent.height ? caps.maxImageExtent.height
-                                                                 : desc_.height;
+    new_extent.width = desc_.width < caps.minImageExtent.width   ? caps.minImageExtent.width
+                       : desc_.width > caps.maxImageExtent.width ? caps.maxImageExtent.width
+                                                                 : desc_.width;
+    new_extent.height = desc_.height < caps.minImageExtent.height   ? caps.minImageExtent.height
+                        : desc_.height > caps.maxImageExtent.height ? caps.maxImageExtent.height
+                                                                    : desc_.height;
   }
-  if (extent_.width == 0 || extent_.height == 0) {
+  if (new_extent.width == 0 || new_extent.height == 0) {
     if (error != nullptr) *error = "Swapchain: zero-sized surface";
     return false;
   }
@@ -247,10 +263,10 @@ bool Swapchain::create_chain(std::string* error) {
   if (caps.maxImageCount != 0 && image_count > caps.maxImageCount) image_count = caps.maxImageCount;
 
   VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-  transfer_src_ = false;
+  bool new_transfer_src = false;
   if (desc_.transfer_src && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
     usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    transfer_src_ = true;
+    new_transfer_src = true;
   }
   if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0) {
     usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -258,14 +274,14 @@ bool Swapchain::create_chain(std::string* error) {
 
   VkSwapchainCreateInfoKHR info{};
   info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-  if (ids_) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
-  if (wait_) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
-  if (timing_) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
+  if (with_ids) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
+  if (with_wait) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+  if (with_timing) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
   info.surface = desc_.surface;
   info.minImageCount = image_count;
-  info.imageFormat = vk::native(format_);
-  info.imageColorSpace = color_space_;
-  info.imageExtent = vk::native(extent_);
+  info.imageFormat = vk::native(new_format);
+  info.imageColorSpace = new_color_space;
+  info.imageExtent = vk::native(new_extent);
   info.imageArrayLayers = 1;
   info.imageUsage = usage;
   info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -275,12 +291,12 @@ bool Swapchain::create_chain(std::string* error) {
   info.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0
                             ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                             : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-  info.presentMode = mode_;
+  info.presentMode = new_mode;
   info.clipped = VK_TRUE;
   info.oldSwapchain = swapchain_;
   VkSwapchainKHR chain = VK_NULL_HANDLE;
   if (const VkResult r = vkCreateSwapchainKHR(h.device, &info, nullptr, &chain); r != VK_SUCCESS) {
-    set_error(error, "vkCreateSwapchainKHR", r);
+    refuse(error, "vkCreateSwapchainKHR", r);
     // The failed call retired the old chain all the same, and the next one may not be handed a
     // retired chain (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933).
     destroy_chain();
@@ -288,6 +304,14 @@ bool Swapchain::create_chain(std::string* error) {
   }
   destroy_chain();  // the old chain (retired through oldSwapchain) and its views/semaphores
   swapchain_ = chain;
+  format_ = new_format;
+  color_space_ = new_color_space;
+  mode_ = new_mode;
+  ids_ = with_ids;
+  wait_ = with_wait;
+  timing_ = with_timing;
+  extent_ = new_extent;
+  transfer_src_ = new_transfer_src;
   ++chains_;
   chain_first_id_ = present_id_ + 1;
   if (timing_) setup_timing();
@@ -344,7 +368,7 @@ bool Swapchain::create_chain(std::string* error) {
     VkImageView image_view = VK_NULL_HANDLE;
     if (const VkResult r = vkCreateImageView(h.device, &view, nullptr, &image_view);
         r != VK_SUCCESS) {
-      set_error(error, "vkCreateImageView(swapchain)", r);
+      refuse(error, "vkCreateImageView(swapchain)", r);
       destroy_chain();
       return false;
     }
@@ -354,7 +378,7 @@ bool Swapchain::create_chain(std::string* error) {
     VkSemaphore finished = VK_NULL_HANDLE;
     if (const VkResult r = vkCreateSemaphore(h.device, &semaphore, nullptr, &finished);
         r != VK_SUCCESS) {
-      set_error(error, "vkCreateSemaphore(render finished)", r);
+      refuse(error, "vkCreateSemaphore(render finished)", r);
       destroy_chain();
       return false;
     }
