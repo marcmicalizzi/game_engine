@@ -1,4 +1,5 @@
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/log/log.h>
 #include <domain/gfx/adapter.h>
@@ -112,10 +113,19 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
     }
   }
 
-  u32 extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, nullptr);
-  Vector<VkExtensionProperties> extensions(extension_count);
-  vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, extensions.data());
+  // An adapter whose extensions could not be listed is still reported, with none of them present:
+  // `info` has no place for a failure, so the log says it.
+  Vector<VkExtensionProperties> extensions;
+  const VkResult extensions_read =
+      detail::read_list(extensions, [&](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(device, nullptr, count, entries);
+      });
+  if (extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_gfx, "an adapter's extensions could not be listed",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", std::string_view(info.name)),
+                    log::field("result", result_name(extensions_read)));
+  }
   for (const char* wanted : k_extensions) {
     bool present = false;
     for (const VkExtensionProperties& e : extensions) {

@@ -2,6 +2,7 @@
 // and their luminances, the display configuration for the SDR white level, and a hidden Win32
 // window per output for the surface Vulkan is asked about.
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/log/log.h>
 #include <domain/gfx/adapter.h>
@@ -124,6 +125,16 @@ std::string number(u32 value) {
   return text;
 }
 
+// A list of a device's offers that could not be read is reported empty, and this line is what tells
+// it from a device that offers nothing: the answer has no place for a failure.
+void warn_unread(const char* call, const SurfaceOffers& offers, VkResult result) {
+  if (result == VK_SUCCESS) return;
+  ENGINE_LOG_WARN(log_display_probe, "a list of a device's offers could not be read",
+                  log::field("call", call),
+                  log::field("adapter", std::string_view(offers.adapter)),
+                  log::field("result", result_name(result)));
+}
+
 // One hidden window's surface, asked of every device.
 void offers_on(VkInstance instance, PFN_vkCreateWin32SurfaceKHR create_surface,
                const Vector<VkPhysicalDevice>& devices, const DisplayOutput& output,
@@ -164,33 +175,39 @@ void offers_on(VkInstance instance, PFN_vkCreateWin32SurfaceKHR create_surface,
           offers.supported = can == VK_TRUE;
       }
       if (offers.supported) {
-        u32 format_count = 0;
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, nullptr);
-        Vector<VkSurfaceFormatKHR> formats(format_count);
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, formats.data());
-        for (u32 i = 0; i < format_count; ++i) {
+        Vector<VkSurfaceFormatKHR> formats;
+        const VkResult formats_read =
+            detail::read_list(formats, [&](u32* count, VkSurfaceFormatKHR* entries) {
+              return vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, count, entries);
+            });
+        warn_unread("vkGetPhysicalDeviceSurfaceFormatsKHR", offers, formats_read);
+        for (const VkSurfaceFormatKHR& offered : formats) {
           SurfaceOffer offer;
-          offer.format = format_name(vk::wrap(formats[i].format));
-          offer.format_value = static_cast<u32>(formats[i].format);
-          offer.color_space = color_space_name(vk::wrap(formats[i].colorSpace));
-          offer.color_space_value = static_cast<u32>(formats[i].colorSpace);
+          offer.format = format_name(vk::wrap(offered.format));
+          offer.format_value = static_cast<u32>(offered.format);
+          offer.color_space = color_space_name(vk::wrap(offered.colorSpace));
+          offer.color_space_value = static_cast<u32>(offered.colorSpace);
           offers.formats.push_back(std::move(offer));
         }
-        u32 mode_count = 0;
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, nullptr);
-        Vector<VkPresentModeKHR> modes(mode_count);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, modes.data());
-        for (u32 i = 0; i < mode_count; ++i) {
-          const char* name = present_mode_name(modes[i]);
+        Vector<VkPresentModeKHR> modes;
+        const VkResult modes_read =
+            detail::read_list(modes, [&](u32* count, VkPresentModeKHR* entries) {
+              return vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, count, entries);
+            });
+        warn_unread("vkGetPhysicalDeviceSurfacePresentModesKHR", offers, modes_read);
+        for (const VkPresentModeKHR mode : modes) {
+          const char* name = present_mode_name(mode);
           offers.present_modes.push_back(name != nullptr ? std::string(name)
-                                                         : number(static_cast<u32>(modes[i])));
+                                                         : number(static_cast<u32>(mode)));
         }
-        u32 ext_count = 0;
-        vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, nullptr);
-        Vector<VkExtensionProperties> exts(ext_count);
-        vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, exts.data());
-        for (u32 i = 0; i < ext_count; ++i) {
-          if (std::strcmp(exts[i].extensionName, "VK_EXT_hdr_metadata") == 0)
+        Vector<VkExtensionProperties> exts;
+        const VkResult exts_read =
+            detail::read_list(exts, [&](u32* count, VkExtensionProperties* entries) {
+              return vkEnumerateDeviceExtensionProperties(physical, nullptr, count, entries);
+            });
+        warn_unread("vkEnumerateDeviceExtensionProperties", offers, exts_read);
+        for (const VkExtensionProperties& ext : exts) {
+          if (std::strcmp(ext.extensionName, "VK_EXT_hdr_metadata") == 0)
             offers.hdr_metadata = true;
         }
       }
@@ -270,10 +287,21 @@ bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace, std:
   if (!display_outputs(out, error)) return false;
   if (!vulkan_available(error)) return false;
 
-  u32 available_count = 0;
-  vkEnumerateInstanceExtensionProperties(nullptr, &available_count, nullptr);
-  Vector<VkExtensionProperties> available(available_count);
-  vkEnumerateInstanceExtensionProperties(nullptr, &available_count, available.data());
+  Vector<VkExtensionProperties> available;
+  const VkResult available_read =
+      detail::read_list(available, [](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(nullptr, count, entries);
+      });
+  if (available_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_display_probe,
+                     "displays not probed: the instance's extensions could not be listed",
+                     log::field("result", result_name(available_read)));
+    if (error != nullptr) {
+      *error = std::string("vkEnumerateInstanceExtensionProperties failed: ") +
+               result_name(available_read);
+    }
+    return false;
+  }
   const auto has = [&](const char* name) {
     for (const VkExtensionProperties& e : available) {
       if (std::strcmp(e.extensionName, name) == 0) return true;

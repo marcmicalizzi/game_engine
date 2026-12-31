@@ -7,7 +7,10 @@
 // device — a 2014 Kepler laptop, say — is precisely the machine this report exists for, so the
 // query that describes it must not be the thing that breaks on it.
 
+#include "vulkan_list.h"
+
 #include <core/containers/vector.h>
+#include <core/log/log.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 
 #include <cstring>
@@ -15,6 +18,8 @@
 namespace engine::gfx {
 
 namespace {
+
+ENGINE_LOG_CATEGORY_DEFINE(log_caps, "gfx.device_caps");
 
 u32 flag(VkBool32 value) noexcept { return value == VK_TRUE ? 1u : 0u; }
 
@@ -30,10 +35,19 @@ void read_device_caps(VkPhysicalDevice physical, DeviceCaps& out) {
   out.api_version = VK_API_VERSION_MAJOR(api) * 1000u + VK_API_VERSION_MINOR(api);
 
   // ---- extensions ----
-  u32 extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
-  Vector<VkExtensionProperties> extensions(extension_count);
-  vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, extensions.data());
+  // A device whose extensions could not be listed has none here, and the log says why: `out` has no
+  // place for a failure. `Device::create` lists them once more itself, and a failure there refuses.
+  Vector<VkExtensionProperties> extensions;
+  const VkResult extensions_read =
+      detail::read_list(extensions, [&](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(physical, nullptr, count, entries);
+      });
+  if (extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_caps, "a device's extensions could not be listed",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", base_properties.deviceName),
+                    log::field("result", result_name(extensions_read)));
+  }
   auto has = [&](const char* name) {
     for (const VkExtensionProperties& e : extensions) {
       if (std::strcmp(e.extensionName, name) == 0) return true;
