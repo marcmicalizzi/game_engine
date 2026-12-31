@@ -1,9 +1,10 @@
 # A filter of one frame's edges, grounded and designed
 
-2026-12-23, roadmap R478. **Read and designed, and a first stage written and never compiled, run or
-measured.** With the accumulation off, which is the default, a picture has no smoothing of any kind:
-the visibility buffer keeps one triangle a pixel. Every method [the temporal page](temporal-sampling.md)
-weighs needs frames. This page asks what one frame can give, reads the published filters of one
+2026-12-23, roadmap R478. **Read and designed, and a first stage built, not measured.** On
+2026-12-31 it was built, its cases run without a device and its drawn cases on a card; one of them
+failed by its own reference and is mended, and no card has run the mended case. With the
+accumulation off, which is the default, a picture has no smoothing of any kind: the visibility
+buffer keeps one triangle a pixel. Every method [the temporal page](temporal-sampling.md) weighs needs frames. This page asks what one frame can give, reads the published filters of one
 frame, chooses a form for this renderer and says what has to be measured before it is worth a
 default. The second half of the row, a mild sharpening after a reconstruction, is a later stage:
 [below](#what-is-left-for-a-later-stage) says where it would sit, and nothing of it is written.

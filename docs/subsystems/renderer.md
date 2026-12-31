@@ -4170,7 +4170,8 @@ reproduces the stage-1 read, so every lever was judged on its own against the re
   **A hit's read that starts coarser** (R588, `renderer.gi.hit_coarse_start`, off;
   `gi_hit_levels_up`): the hit reads from the coarsest level whose cell is no wider than a quarter of
   the ray that met it, and still up to the ladder's own top. A hit 4 m off, on the finest level, reads
-  one level (20 cm) in place of four; one half a metre off starts two levels up, at 10 cm. **It has
+  one level (20 cm) in place of four; one half a metre off starts two levels up, at 10 cm. The top is
+  `renderer.gi.hit_two_levels`' to set: with it on a hit starts one level up at most. **It has
   not been judged by the leak and dark-room cases and cannot be a default before it is**: a wider
   cell holds both sides of more walls, and a hit sent up a level has already been seen to make a dim
   room brighter than it is (the shader's note at `gi_read_one`). No card has drawn it.
@@ -6601,7 +6602,7 @@ module's basin case ([the measurement](../experiments/resolve-in-passes.md#a-cla
 
 ### The edge filter
 
-**One frame's staircases, smoothed in the encode** (2026-12-23, roadmap R478's first stage, **written and never compiled, run or measured**; `edge_filter.h`, `src/edge_filter_pass.h`, `shaders/edge_filter.slang`). `renderer.edge_filter`, off, read at load. The sources read, the form and why, what it cannot do and what has to be measured before a default are [the filter's page](../experiments/one-frame-edge-filter.md); this section is what is built.
+**One frame's staircases, smoothed in the encode** (2026-12-23, roadmap R478's first stage, **built and not measured**: run without a device on 2026-12-31 and drawn on a card that day, where one case failed by its own reference; no card has run it as mended; `edge_filter.h`, `src/edge_filter_pass.h`, `shaders/edge_filter.slang`). `renderer.edge_filter`, off, read at load. The sources read, the form and why, what it cannot do and what has to be measured before a default are [the filter's page](../experiments/one-frame-edge-filter.md); this section is what is built.
 
 - **An edge is read from the visibility buffer's word and never from a colour**: a pixel drawn beside one not drawn; a step in depth that neither side's slope explains, by more than a footprint of the nearer surface; or two planes that meet at more than 30 degrees. Two pixels of one triangle are no edge, so what is painted on a surface, letters too, is not mixed ("What unchanged means", below). A shadow's border and a highlight's rim are no edge either, and stay stepped.
 - **A pixel's share of its neighbour** is the area a straight line cuts from it, the line guessed from the length of the staircase's step and the way each end turns, at most `k_edge_reach` (8) pixels away each way. A lone pixel, a level line, a box's corner and a bump take nothing. All a pixel takes is at most a half.

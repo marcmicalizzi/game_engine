@@ -8,7 +8,7 @@
 - **What time refills.** Nothing the layers read has a clock today. Rain, lying snow and trails, none of them built on the ground, would each change that.
 - **What is not known** is the ground's term where it is dearest, on four textured layers. Only a card can say, and the row closes or goes on by it ([below](#what-closes-the-row-and-what-would-open-a-design)).
 
-Every figure below is either one a page of the tree states, given with its page, its line on 2026-12-30 and its kind (**timed**: interleaved or repeated on a card, with what weakens it said beside it; **single flight**; **counted**; **inferred**), or **arithmetic** of this page, shown. The shader lines it cites are those of the files as they stood on main at `208bb144a` (2026-12-29), and later rows have moved them: `visibility_resolve.slang`'s 2456 was at 2587 on 2026-12-31.
+Every figure below is either one a page of the tree states, given with its page, its line on 2026-12-30 and its kind (**timed**: interleaved or repeated on a card, with what weakens it said beside it; **single flight**; **counted**; **inferred**), or **arithmetic** of this page, shown. The lines it cites, of shaders, sources, schemas and pages alike, are those of the files as they stood on main at `208bb144a` (2026-12-29), and later rows have moved some of them: `visibility_resolve.slang`'s 2456 was at 2587 on 2026-12-31.
 
 ## The question, and what was refused before
 
