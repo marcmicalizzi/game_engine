@@ -9,9 +9,12 @@
 
 #include <core/containers/vector.h>
 #include <core/math/math.h>
+#include <domain/gfx/display.h>
 #include <domain/gfx/view_ray.h>
+#include <foundation/image/exr.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/edge_filter.h>
+#include <systems/renderer/lighting.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/view_set.h>
 
@@ -447,6 +450,90 @@ TEST_CASE("edge filter: a pixel loads eight words where nothing meets, and never
   CHECK(most > 8);
   CHECK(most <= k_edge_max_loads);
   CHECK(outside == 0);  // up to the view's own border, no word past it is asked for
+}
+
+// How a drawn case has to read the stand-in sky's clear on an scRGB target ("edge filter: a display
+// look tones each pixel before the mix", edge_filter_frame_tests.cpp), by the arithmetic of the
+// stores alone. The clear is kept as a half float twice: in the linear image at its own light,
+// which is what a tap reads, and in the target at 200 / 80 of it, which is what a pixel nobody
+// mixes shows. The case's bound is two stores: the surface's in the unfiltered picture and the
+// mixed pixel's. A reference that takes the clear from the target brings a third. It is outside the
+// bound where the store of a drawn pixel cuts, and by as much as a card has shown where a clear's
+// does too. One that takes the clear from the linear image is inside, whether a card rounds a
+// clear, or a drawn pixel, to the nearest or cuts it.
+TEST_CASE("edge filter: a mix with the clear reads the half the shader reads") {
+  // What a half float holds of a positive value: the nearest, or the last one not over it.
+  const auto stored = [](f32 value, bool cut) {
+    const u16 half = image::half_from_f32(value);
+    const f32 nearest = image::f32_from_half(half);
+    if (!cut || nearest <= value) return nearest;
+    return image::f32_from_half(static_cast<u16>(half - 1u));
+  };
+  REQUIRE(stored(1.0f, true) == 1.0f);
+  REQUIRE(stored(1.0f + 0.75f / 1024.0f, false) == 1.0f + 1.0f / 1024.0f);
+  REQUIRE(stored(1.0f + 0.75f / 1024.0f, true) == 1.0f);
+  const f32 scale = gfx::k_default_paper_white_nits / gfx::k_scrgb_unit_nits;
+  REQUIRE(scale == 2.5f);  // a power of two would store the two clears alike
+  const auto shown = [scale](f32 in_target) { return static_cast<f64>(in_target / scale); };
+  const auto bound = [](f64 want) { return want / 1024.0 + 1e-5; };  // the drawn case's
+
+  constexpr f64 k_drawn_worst = 0.000573748;  // what a card's 28 pixels were off by, at most
+  constexpr u32 k_grounds = 397;
+  constexpr u32 k_shares = 211;
+  const f32 clear_codes[3] = {k_sky.x, k_sky.y, k_sky.z};
+  for (const bool clear_cuts : {false, true}) {
+    for (const bool pixel_cuts : {false, true}) {
+      CAPTURE(clear_cuts);
+      CAPTURE(pixel_cuts);
+      f64 clears_apart = 0.0;
+      u32 target_off = 0;       // mixes off by a reference that reads the target's clear
+      f64 target_worst = 0.0;   // the most one of them is off
+      u32 linear_off = 0;       // by one that reads the linear image's
+      f64 linear_filled = 0.0;  // the most of its bound a mix takes
+      for (const f32 code : clear_codes) {
+        const f32 light = gfx::sdr_decode(code);
+        const f32 tap = stored(light, clear_cuts);
+        const f64 linear_clear = static_cast<f64>(tap);
+        const f64 target_clear = shown(stored(light * scale, clear_cuts));
+        clears_apart = std::max(clears_apart, std::fabs(linear_clear - target_clear));
+        CHECK(std::fabs(linear_clear - target_clear) <= bound(target_clear));
+        for (u32 g = 0; g < k_grounds; ++g) {
+          // A surface's light as the look shows it, up to paper white.
+          const f32 ground = (static_cast<f32>(g) + 0.5f) / static_cast<f32>(k_grounds);
+          const f64 drawn = shown(stored(ground * scale, pixel_cuts));
+          for (u32 s = 0; s < k_shares; ++s) {
+            const f32 share = (static_cast<f32>(s) + 0.5f) / static_cast<f32>(k_shares);
+            const f64 got =
+                shown(stored((tap * (1.0f - share) + ground * share) * scale, pixel_cuts));
+            const auto mix = [&](f64 clear) {
+              return clear * (1.0 - static_cast<f64>(share)) + drawn * static_cast<f64>(share);
+            };
+            const f64 by_target = std::fabs(got - mix(target_clear));
+            if (by_target > bound(mix(target_clear))) {
+              ++target_off;
+              target_worst = std::max(target_worst, by_target);
+            }
+            const f64 by_linear = std::fabs(got - mix(linear_clear));
+            linear_off += by_linear > bound(mix(linear_clear)) ? 1u : 0u;
+            linear_filled = std::max(linear_filled, by_linear / bound(mix(linear_clear)));
+          }
+        }
+      }
+      const std::string clear_store = clear_cuts ? "cut" : "to the nearest";
+      const std::string pixel_store = pixel_cuts ? "cut" : "to the nearest";
+      MESSAGE("a clear " << clear_store << " and a pixel " << pixel_store << ": the two clears "
+                         << clears_apart << " apart at most; by the target's clear " << target_off
+                         << " of " << 3 * k_grounds * k_shares << " mixes off, worst by "
+                         << target_worst << "; by the linear image's " << linear_off
+                         << " off, at most " << linear_filled << " of the bound");
+      REQUIRE(clears_apart > 0.0);
+      CHECK(linear_off == 0);
+      if (clear_cuts && pixel_cuts) {
+        CHECK(target_off > 0);
+        CHECK(target_worst >= k_drawn_worst);  // so this is enough to be what the card showed
+      }
+    }
+  }
 }
 
 TEST_CASE("edge filter: a view's tangents are its projection's, on its axis, turned and off it") {

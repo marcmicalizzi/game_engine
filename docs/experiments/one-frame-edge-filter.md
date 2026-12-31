@@ -283,6 +283,9 @@ not the word's.
   clamps there, after the matrix to its wider primaries, where a tap cannot repeat it. It takes a peak
   set no higher than paper white, so that the curve is the identity, and light over 50 at a paper white
   of 200 nits. Left as it is.
+- **The stand-in sky's clear on an scRGB target** is up to a half float's last place apart between a tap,
+  which reads the linear image's, and the sky beside it, which is the target's own, since one light is
+  stored at two scales: a comparison reads each where the shader does.
 - **Pixels whose answer a rounding decides.** The rule compares floats in two places and two axes in a
   third, so two devices may answer a few pixels differently. The shader marks the depths' differences so
   that no compiler regroups them ([exact arithmetic](exact-arithmetic-in-shaders.md)); their rounding,
