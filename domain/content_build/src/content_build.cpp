@@ -432,7 +432,7 @@ const assets::MeshGeneratorDesc* generator_for(const std::string& path, std::str
 // apply: the generator's mesh is made the way it is meant to be.
 bool build_generated(const std::string& input, const std::string& output,
                      const MeshOptions& options, u64 source_hash, u64 build_key, BuildResult& out,
-                     Diagnostic& error, const SourceClasses* classes, ImageIdentities* identities) {
+                     Diagnostic& error, const SourceClasses* classes) {
   const i64 start_ns = time::monotonic_ns();
   out.path = output;
   out.source_hash = source_hash;
@@ -453,11 +453,10 @@ bool build_generated(const std::string& input, const std::string& output,
   // A vine's or a cover's host is read through the same seam the renderer's scene reader uses
   // (generator_hosts.h), under these options, so the two build one container.
   const geometry::ClusterLodOptions lod_options = generator_lod_options_of(options);
-  // An image the bake reads through `identities` is held to the hash the table has: one repainted
-  // since it was hashed moves the table, so the generator's identity below differs and the build
-  // stops.
-  GeneratorHosts hosts(input, lod_options, options.page_bytes, options.materials);
-  hosts.set_identities(identities);
+  // No table of a run's hashes here (G368): the identity the generator records is over the files as
+  // the build finds them, never a hash taken before, so an image written over since `source_hash`
+  // was taken gives another identity below, and nothing is written.
+  const GeneratorHosts hosts(input, lod_options, options.page_bytes, options.materials);
   if (!generator->build(bytes, hosts.inputs(), lod_options, options.page_bytes, data, message)) {
     error.rule = "source.unreadable";
     error.message = input + ": " + message;
@@ -1146,10 +1145,9 @@ u64 classified_build_key(const std::string& path, u64 source_hash, const MeshOpt
 
 bool build_one(const std::string& input, const std::string& output, const MeshOptions& options,
                bool strict, jobs::JobSystem* pool, u64 source_hash, u64 build_key, BuildResult& out,
-               Diagnostic& error, const SourceClasses* classes, ImageIdentities* identities) {
+               Diagnostic& error, const SourceClasses* classes) {
   if (!assets::mesh_generator_of(input).empty())
-    return build_generated(input, output, options, source_hash, build_key, out, error, classes,
-                           identities);
+    return build_generated(input, output, options, source_hash, build_key, out, error, classes);
   const i64 start_ns = time::monotonic_ns();
   out.path = output;
   out.source_hash = source_hash;
@@ -1819,11 +1817,9 @@ bool read_manifest(const std::string& path, const MeshOptions& defaults, Vector<
 void run_mesh_task(void* data) {
   MeshTask& task = *static_cast<MeshTask*>(data);
   const ManifestEntry& entry = *task.entry;
-  ImageIdentities own(std::string(), nullptr);  // a task run on its own hashes an image once too
-  ImageIdentities* const images = task.images != nullptr ? task.images : &own;
   u64 source_hash = 0;
   std::string message;
-  if (!source_hash_of(entry.source, entry.options, source_hash, &message, images)) {
+  if (!source_hash_of(entry.source, entry.options, source_hash, &message, task.images)) {
     task.error.rule = "source.unreadable";
     task.error.message = message;
     task.state = TaskState::Failed;
@@ -1864,7 +1860,7 @@ void run_mesh_task(void* data) {
   // manifest is the coarser level and already fills the pool, and one wait per mesh keeps the
   // helper stack shallow. A single mesh run on its own hands its pool down instead.
   task.state = build_one(entry.source, output, entry.options, task.strict, task.pool, source_hash,
-                         key, task.result, task.error, &classes, images)
+                         key, task.result, task.error, &classes)
                    ? TaskState::Built
                    : TaskState::Failed;
 }
@@ -2130,7 +2126,8 @@ void texture_sources_of_container(const std::string& path, const std::string& so
 
 void run_mesh_tasks(std::span<MeshTask> tasks, jobs::JobSystem& pool) {
   // The run's images (G368). No derived-data root and no pack, so no pack index is read or written:
-  // a build hashes the bytes that are there, once a run, and never takes an earlier run's word.
+  // a run hashes the bytes that are there and never takes an earlier run's word. It answers which
+  // entries are up to date; what a build records it hashes for itself (`build_generated`).
   ImageIdentities images(std::string(), nullptr);
   Vector<jobs::Job> job_list;
   job_list.reserve(static_cast<u32>(tasks.size()));

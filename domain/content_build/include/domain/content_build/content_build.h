@@ -436,14 +436,9 @@ u64 classified_build_key(const std::string& path, u64 source_hash, const MeshOpt
 //
 // `classes` is what `read_source_classes` read and `build_key` already holds
 // (`classified_build_key`); its record becomes section 54. Null is a source with no class.
-//
-// `identities`, when given, is the table `source_hash_of` was given (G368): a generator hashes its
-// images again for the identity it records, and takes them from there. The images it bakes are read
-// either way.
 bool build_one(const std::string& input, const std::string& output, const MeshOptions& options,
                bool strict, jobs::JobSystem* pool, u64 source_hash, u64 build_key, BuildResult& out,
-               Diagnostic& error, const SourceClasses* classes = nullptr,
-               ImageIdentities* identities = nullptr);
+               Diagnostic& error, const SourceClasses* classes = nullptr);
 
 // A mesh source's identity: `assets::source_mesh_hash` for a glTF, the generator's hash of what
 // the file says (canonicalized) for a generated mesh, which takes in the bytes of a material
@@ -454,7 +449,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
 //
 // `identities`, when given, is a table of images already hashed (image_identities.h), which those
 // images are asked of: the hash is the same number, and an image the table knows is not read again
-// (G368). Null reads each one.
+// (G368). Null reads each one. `build_one` takes no such table: what it records is hashed from the
+// files as it builds.
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
                     std::string* message, ImageIdentities* identities = nullptr);
 
@@ -596,9 +592,9 @@ struct MeshTask {
   bool force = false;
   // The per-primitive builds' pool; null builds them in sequence (see `build_one`).
   jobs::JobSystem* pool = nullptr;
-  // The run's table of the images its recipes' hashes take in (G368): `run_mesh_tasks` sets it for
-  // the length of the run where the caller left it null. Null in a task run on its own: a table for
-  // that task alone.
+  // The run's table of the images its recipes' source hashes take in (G368): `run_mesh_tasks` sets
+  // it for the length of the run where the caller left it null. Null in a task run on its own: each
+  // image is read.
   ImageIdentities* images = nullptr;
   TaskState state = TaskState::Failed;
   BuildResult result;
@@ -616,10 +612,11 @@ void run_mesh_task(void* data);
 // the per-primitive builds inside a task run in sequence: the manifest is the coarser level and
 // already fills the pool.
 //
-// **An image the run's recipes hash is read for its hash once** (G368; content_build.md, "One hash
-// per image, and a pack's from its manifest"): the tasks share one `ImageIdentities`, which the
-// first to ask fills and the others wait for. It holds hashes of files and nothing of a task, so no
-// result depends on which task asked first; it lives as long as the call and keeps no pack index.
+// **An image the run's recipes hash is read once to say which entries are up to date** (G368;
+// content_build.md, "One hash per image, and a pack's from its manifest"): the tasks share one
+// `ImageIdentities`, which the first to ask fills and the others wait for. It holds hashes of files
+// and nothing of a task, so no result depends on which task asked first; it lives as long as the
+// call and keeps no pack index. An entry that is built reads and hashes its images for itself.
 void run_mesh_tasks(std::span<MeshTask> tasks, jobs::JobSystem& pool);
 
 // ---- derived steps a capability supplies (ADR-0027, "a derived content-build step") -------------

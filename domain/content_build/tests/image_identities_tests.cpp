@@ -201,8 +201,10 @@ namespace {
 std::string g_repaint;
 std::atomic<u32> g_answers{0};
 
-// A generator of the test's own whose key takes in `leaf.png` beside its recipe, as a baked tree's
-// takes in its pack's images, and which asks for it again for the identity its container records.
+// A generator of the test's own whose key takes in `leaf.png` beside its recipe and whose container
+// is made from it, as a baked tree's is from its pack's images. It takes the identity it records
+// **before** it reads the image, the order a vine's host is taken in (`GeneratorHosts::load`), so a
+// hash that is not the file's own as the build finds it is recorded over other bytes.
 bool fixture_bake_hash(std::span<const u8> bytes, u64& out, std::string&) {
   out = hash_bytes(bytes.data(), bytes.size());
   return true;
@@ -222,6 +224,8 @@ bool fixture_bake_hash_with(std::span<const u8> bytes, const assets::MeshGenerat
   }
   return true;
 }
+// What the container says of the image it was made from: a roughness that is its length.
+f32 baked_roughness(usize image_bytes) { return static_cast<f32>(image_bytes) * 0.0625f; }
 // A flat grid of 8 x 8 quads, whatever the recipe says.
 bool fixture_bake_build(std::span<const u8> bytes, const assets::MeshGeneratorInputs& inputs,
                         const geometry::ClusterLodOptions& lod, u32 page_bytes,
@@ -239,10 +243,14 @@ bool fixture_bake_build(std::span<const u8> bytes, const assets::MeshGeneratorIn
     }
   }
   if (!geometry::build_cluster_lod(positions, indices, lod, out.mesh, &error)) return false;
-  out.materials.push_back(geometry::ClusterFileMaterial{});
-  out.cluster_material = Vector<u32>(out.mesh.mesh.clusters.size(), 0u);
   if (!fixture_bake_hash_with(bytes, inputs, out.source_hash, error)) return false;
   out.build_key = assets::generated_mesh_build_key(out.source_hash, inputs, lod, page_bytes);
+  Vector<u8> image;
+  if (!inputs.hosts->read_image(inputs.hosts->context, "leaf.png", image, error)) return false;
+  geometry::ClusterFileMaterial material;
+  material.roughness = baked_roughness(image.size());
+  out.materials.push_back(material);
+  out.cluster_material = Vector<u32>(out.mesh.mesh.clusters.size(), 0u);
   return true;
 }
 constexpr assets::MeshGeneratorDesc k_fixture_bake{.name = "fixturebake",
@@ -291,8 +299,9 @@ Vector<content_build::MeshTask> tasks_of(const Vector<content_build::ManifestEnt
 
 }  // namespace
 
-// The image is read once for every hash the run takes, built and up-to-date entries alike, and each
-// entry comes out as it does on its own: the same identity, key and bytes at any worker count.
+// The image is read once for every source hash the run takes, of entries it builds and of entries
+// that are up to date, and each entry comes out as it does on its own with no table: the same
+// identity, key and bytes at any worker count.
 TEST_CASE("image identities: a manifest's meshes read an image they share once for its hash") {
   REQUIRE(assets::MeshGeneratorRegistry::global().add(k_fixture_bake));
   const test::TempDir tmp("image_identities_run");
@@ -336,10 +345,10 @@ TEST_CASE("image identities: a manifest's meshes read an image they share once f
         REQUIRE(io::read_file(entries[i].output, bytes) == io::Status::Ok);
         CHECK(bytes == expected_bytes[i]);
       }
-      // Asked twice an entry, for its key and for what its container records.
+      // Asked once an entry, for its source hash: its build asks the files and not the table.
       const content_build::ImageIdentities::Counts counts = images.counts();
       CHECK(counts.reads == 1);
-      CHECK(counts.repeats == 2 * k_count - 1);
+      CHECK(counts.repeats == k_count - 1);
     }
     {
       content_build::ImageIdentities images("", nullptr);
@@ -355,9 +364,10 @@ TEST_CASE("image identities: a manifest's meshes read an image they share once f
   }
 }
 
-// What a host's `build-all` or `content.build` runs: no table given. The image is written over
-// right after its first hash is given, so an entry that read the file for itself would take the new
-// bytes' hash; the run holds the first. The next run is a table of its own, and sees the new bytes.
+// What a host's `build-all` or `content.build` runs: no table given. Every entry is built, and run
+// again with the image written over right after its first hash is given: an entry that read the
+// file for itself would take the new bytes' hash and be built, and the run holds the first, so all
+// are up to date by it. The next run is a table of its own, and builds them all from the new bytes.
 TEST_CASE("image identities: a run given no table makes one for its length and no longer") {
   REQUIRE(assets::MeshGeneratorRegistry::global().add(k_fixture_bake));
   const test::TempDir tmp("image_identities_own");
@@ -370,10 +380,17 @@ TEST_CASE("image identities: a run given no table makes one for its length and n
   REQUIRE(make_recipes(tmp, k_count, "out", entries));
   jobs::JobSystem pool(content_build::job_config(1));
 
-  g_repaint = leaf;
-  g_answers = 0;
+  g_repaint.clear();
   Vector<content_build::MeshTask> first = tasks_of(entries, ddc, nullptr);
   content_build::run_mesh_tasks(std::span<content_build::MeshTask>(first.data(), first.size()),
+                                pool);
+  for (u32 i = 0; i < k_count; ++i)
+    REQUIRE_MESSAGE(first[i].state == content_build::TaskState::Built, first[i].error.message);
+
+  g_repaint = leaf;
+  g_answers = 0;
+  Vector<content_build::MeshTask> second = tasks_of(entries, ddc, nullptr);
+  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(second.data(), second.size()),
                                 pool);
   g_repaint.clear();
   std::string now;
@@ -381,17 +398,83 @@ TEST_CASE("image identities: a run given no table makes one for its length and n
   REQUIRE(now == "repainted");  // written over while the run was going
   for (u32 i = 0; i < k_count; ++i) {
     CAPTURE(i);
-    CHECK_MESSAGE(first[i].state == content_build::TaskState::Built, first[i].error.message);
-    CHECK(first[i].result.source_hash == recipe_hash(i, "leaf bytes"));
-    CHECK(first[i].images == nullptr);  // the run's table went with the run
+    CHECK(second[i].state == content_build::TaskState::Skipped);
+    CHECK(second[i].result.source_hash == recipe_hash(i, "leaf bytes"));
+    CHECK(second[i].images == nullptr);  // the run's table went with the run
   }
 
-  Vector<content_build::MeshTask> second = tasks_of(entries, ddc, nullptr);
-  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(second.data(), second.size()),
+  Vector<content_build::MeshTask> third = tasks_of(entries, ddc, nullptr);
+  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(third.data(), third.size()),
                                 pool);
   for (u32 i = 0; i < k_count; ++i) {
     CAPTURE(i);
-    CHECK_MESSAGE(second[i].state == content_build::TaskState::Built, second[i].error.message);
-    CHECK(second[i].result.source_hash == recipe_hash(i, "repainted"));
+    CHECK_MESSAGE(third[i].state == content_build::TaskState::Built, third[i].error.message);
+    CHECK(third[i].result.source_hash == recipe_hash(i, "repainted"));
+  }
+}
+
+// The table never decides what a container records. Two runs share a caller's table, so the second
+// stands for the entries a run reaches after an image it has hashed was written over: their source
+// hashes are the table's old one, their builds find the new bytes, and each is refused with nothing
+// written. Were the build given the table, the old hash would be recorded over the new bytes, and a
+// load whose pack index still held it would trust the container.
+TEST_CASE("image identities: an image written over after its hash is never built under it") {
+  REQUIRE(assets::MeshGeneratorRegistry::global().add(k_fixture_bake));
+  const test::TempDir tmp("image_identities_stale");
+  REQUIRE(tmp.ok());
+  const std::string leaf = tmp.file("leaf.png");
+  const std::string before = "leaf bytes";
+  const std::string after = "repainted";
+  REQUIRE(baked_roughness(before.size()) != baked_roughness(after.size()));
+  REQUIRE(write(leaf, before));
+  const std::string ddc = tmp.file("ddc");
+  constexpr u32 k_count = 4;
+  g_repaint.clear();
+  jobs::JobSystem pool(content_build::job_config(3));
+  content_build::ImageIdentities images("", nullptr);
+  std::string error;
+
+  Vector<content_build::ManifestEntry> early;
+  REQUIRE(make_recipes(tmp, k_count, "early", early));
+  Vector<content_build::MeshTask> built = tasks_of(early, ddc, &images);
+  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(built.data(), built.size()),
+                                pool);
+  for (u32 i = 0; i < k_count; ++i) {
+    CAPTURE(i);
+    REQUIRE_MESSAGE(built[i].state == content_build::TaskState::Built, built[i].error.message);
+    geometry::ClusterFileData data;
+    REQUIRE_MESSAGE(geometry::read_cluster_file(early[i].output, data, &error), error);
+    REQUIRE(data.materials.size() == 1);
+    CHECK(data.source_hash == recipe_hash(i, before));
+    CHECK(data.materials[0].roughness == baked_roughness(before.size()));
+  }
+
+  REQUIRE(write(leaf, after));
+  Vector<content_build::ManifestEntry> late;
+  REQUIRE(make_recipes(tmp, k_count, "late", late));
+  Vector<content_build::MeshTask> stale = tasks_of(late, ddc, &images);
+  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(stale.data(), stale.size()),
+                                pool);
+  for (u32 i = 0; i < k_count; ++i) {
+    CAPTURE(i);
+    CHECK(stale[i].result.source_hash == recipe_hash(i, before));
+    CHECK(stale[i].state == content_build::TaskState::Failed);
+    CHECK_MESSAGE(stale[i].error.message.find("another identity") != std::string::npos,
+                  stale[i].error.message);
+    CHECK_FALSE(io::exists(late[i].output));
+  }
+  CHECK(images.counts().reads == 1);  // no build read an image through the table
+
+  // The next run hashes what is there, and records what it writes under the bytes it is made of.
+  Vector<content_build::MeshTask> next = tasks_of(late, ddc, nullptr);
+  content_build::run_mesh_tasks(std::span<content_build::MeshTask>(next.data(), next.size()), pool);
+  for (u32 i = 0; i < k_count; ++i) {
+    CAPTURE(i);
+    REQUIRE_MESSAGE(next[i].state == content_build::TaskState::Built, next[i].error.message);
+    geometry::ClusterFileData data;
+    REQUIRE_MESSAGE(geometry::read_cluster_file(late[i].output, data, &error), error);
+    REQUIRE(data.materials.size() == 1);
+    CHECK(data.source_hash == recipe_hash(i, after));
+    CHECK(data.materials[0].roughness == baked_roughness(after.size()));
   }
 }
