@@ -284,11 +284,11 @@ std::string channels_dir(std::string_view root) {
 }  // namespace
 
 bool derived_dir(std::string_view ddc, std::string_view scene_dir, std::string& out,
-                 std::string& error) {
+                 std::string& error, bool make) {
   const std::string root = ddc.empty() ? scene_root(scene_dir) : std::string(ddc);
   std::error_code ec;
   out = std::filesystem::absolute(io::join_path(root, "channels"), ec).generic_string();
-  if (ec || io::make_directories(out) != io::Status::Ok) {
+  if (ec || (make && io::make_directories(out) != io::Status::Ok)) {
     error = "channels: cannot make the derived-data directory " + out;
     return false;
   }
@@ -453,10 +453,11 @@ bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, s
   const u64 key = hash_combine(
       hash_combine(hash_combine(layer_hash, context.world_seed), ground_hash), 0x4348504C414Eull);
   bool found = false;
-  if (read(key, found) && out.key == key && out.layer_hash == layer_hash &&
+  if (context.keep && read(key, found) && out.key == key && out.layer_hash == layer_hash &&
       out.seed == context.world_seed)
     return true;
-  // A miss, or a file that is not this plan (a torn write, another version): made again.
+  // A miss, a file that is not this plan (a torn write, another version), or a host that keeps
+  // nothing and so did not look (`Context::keep`; W459): made again.
   out = {};
   error.clear();
   if (!plan_from_lattice(layer, context.ground, context.world_seed, n, error, context.exclusion))
@@ -467,7 +468,7 @@ bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, s
   out.network = std::move(n);
   out.planned = true;
   // Best effort: a directory that cannot be written costs the next load its planning, not this one.
-  (void)io::write_file_atomic(plan_path(dir, key), plan_bytes(out));
+  if (context.keep) (void)io::write_file_atomic(plan_path(dir, key), plan_bytes(out));
   return true;
 }
 
@@ -509,7 +510,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   if (context.stand.present()) return refused(error, k_moving);
   std::string why;
   std::string root;
-  if (!derived_dir(context.ddc, context.dir, root, why)) return refused(error, why);
+  if (!derived_dir(context.ddc, context.dir, root, why, context.keep)) return refused(error, why);
   // **The plan, never made again over cut ground** (channels.md, "One plan"): read from its file
   // when the entry names it or its key is cached, and made here only for an entry that names none,
   // whose ground is then the ground before any cut. The scene's water bodies reach it through the

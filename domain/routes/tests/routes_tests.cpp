@@ -11,6 +11,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -239,6 +240,66 @@ TEST_CASE("routes: one plan, read again and named on its own treads") {
   const std::string bytes = plan_bytes(first);
   CHECK(read_plan(bytes, refused, error));
   CHECK_FALSE(read_plan(std::string_view(bytes).substr(0, bytes.size() / 2), refused, error));
+}
+
+// **A host that keeps nothing** (`Context::keep`; W459; scene_gen.md, "The derived-data root"): the
+// generator plans the treads a keeping host is handed, and neither reads a plan of its own nor
+// leaves one, nor a directory for one. A plan the entry names is an input made ahead: still read,
+// and still refused by name where the root does not hold it.
+TEST_CASE("routes: a host that keeps nothing is handed the same treads and no file is left") {
+  const test::TempDir scratch("routes_keeps_nothing");
+  const scene_gen::PlacementGeneratorDesc* generator =
+      scene_gen::GeneratorRegistry::global().find_placement("routes");
+  REQUIRE(generator != nullptr);
+  RouteLayer p = region(-50, -30, 50, 50);
+  p.routes.push_back(route("a", -44, -20, 40, 40));
+  std::string error;
+  // The treads an entry hands the ground, as text; empty when the entry was refused.
+  const auto treads = [&](const RouteLayer& entry, const std::string& root, bool keep) {
+    scene_gen::Context c;
+    c.ground = ground(hill);
+    c.ddc = root;
+    c.keep = keep;
+    c.tile_size = 16.0f;
+    void* state = nullptr;
+    std::string text;
+    if (!generator->open(schema::to_json(entry), c, &state, &error)) return text;
+    scene_gen::GroundPlan plan;
+    const bool planned = generator->plan_ground(state, c, plan, &error);
+    generator->close(state);
+    REQUIRE_MESSAGE(planned, error);
+    for (const scene::TerrainEdit& edit : plan.edits)
+      text += write_json(schema::to_json(edit));
+    return text;
+  };
+  const std::string kept = scratch.file("kept"), none = scratch.file("none");
+  const std::string written = treads(p, kept, true);
+  REQUIRE_MESSAGE(!written.empty(), error);
+  REQUIRE(test::left_under(kept, ".route-plan") == 1u);  // the premise: a keeping host's file
+
+  const u64 before = plans_made();
+  CHECK((treads(p, none, false) == written));
+  CHECK(plans_made() == before + 1);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));  // nor a directory made for one
+  // It does not look either: over the file the keeping host left, it plans again.
+  CHECK((treads(p, kept, false) == written));
+  CHECK(plans_made() == before + 2);
+
+  // Named by its key: read where the root holds it, refused where it does not.
+  scene_gen::Context c;
+  c.ground = ground(hill);
+  c.keep = false;
+  RoutePlan made;
+  REQUIRE_MESSAGE(ensure_plan(p, c, none, made, error), error);
+  RouteLayer named = p;
+  named.plan = plan_key_text(made.key);
+  const u64 planned = plans_made();
+  CHECK((treads(named, kept, false) == written));
+  CHECK(treads(named, none, false).empty());
+  CHECK(error.find("the entry names is not in") != std::string::npos);
+  CHECK(plans_made() == planned);
+  CHECK(test::left_under(none) == 0u);
 }
 
 // Hostile (T198, fuzzing-design.md's fifth list): a plan's closing hash is not a MAC, and its

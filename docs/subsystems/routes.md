@@ -77,6 +77,8 @@ the host's root does not hold is refused with where it is when the scene's own r
 directory's holds it ("… is not in `<root>/routes`…; it is in `<dir>`, under …"), and is never read from
 there. `engine-content routes` and `bridges` root the plan by the same rule (`--ddc`, else the scene's
 own) and hand `--ddc` to the ground's set; `routes_tests.cpp`'s last case holds the refusals and the read.
+**A load that keeps nothing** plans and leaves no file, and still reads a plan its entry names (W459;
+[the promise](scene_gen.md#the-derived-data-root)).
 
 ### Determinism
 
