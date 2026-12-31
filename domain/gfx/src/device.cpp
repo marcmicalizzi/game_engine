@@ -1139,11 +1139,24 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
                                 vkCmdEndDebugUtilsLabelEXT != nullptr;
 
   // ---- physical device: match the chosen adapter by ids and name ----
+  // Listed again, because a handle belongs to its instance and `enumerate_adapters` destroyed the
+  // one it listed them on. Both results are read (roadmap T527): an element the second call did not
+  // write is a null handle, and Vulkan does not define a query of one. VK_INCOMPLETE is an answer
+  // and not a failure: a device came between the two calls, and the `count` written are valid.
   u32 count = 0;
-  vkEnumeratePhysicalDevices(h.instance, &count, nullptr);
-  Vector<VkPhysicalDevice> physicals(count);
-  vkEnumeratePhysicalDevices(h.instance, &count, physicals.data());
-  for (VkPhysicalDevice p : physicals) {
+  VkResult listed = vkEnumeratePhysicalDevices(h.instance, &count, nullptr);
+  Vector<VkPhysicalDevice> physicals(listed == VK_SUCCESS ? count : 0u);
+  if (!physicals.empty()) {
+    listed = vkEnumeratePhysicalDevices(h.instance, &count, physicals.data());
+  }
+  if (listed != VK_SUCCESS && listed != VK_INCOMPLETE) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the physical devices could not be listed",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(listed)));
+    return fail("vkEnumeratePhysicalDevices", listed);
+  }
+  for (u32 i = 0; i < count && i < physicals.size(); ++i) {
+    const VkPhysicalDevice p = physicals[i];
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(p, &props);
     if (props.vendorID == impl->adapter.vendor_id && props.deviceID == impl->adapter.device_id &&
@@ -1152,9 +1165,14 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
       break;
     }
   }
-  if (h.physical == VK_NULL_HANDLE)
+  if (h.physical == VK_NULL_HANDLE) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the chosen adapter is not among the devices",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("devices", count),
+                     log::field("incomplete", listed == VK_INCOMPLETE));
     return fail("adapter disappeared between enumeration and creation",
                 VK_ERROR_INITIALIZATION_FAILED);
+  }
 
   // ---- queues ----
   u32 family_count = 0;

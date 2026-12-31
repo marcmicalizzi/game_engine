@@ -56,6 +56,7 @@ draws with `ShadowMode::RayTraced` and already skips on a card with no ray queri
 | File | Why |
 |---|---|
 | `domain/gfx/tests/device_tests.cpp` | compares the device with its adapter's own report |
+| `domain/gfx/tests/device_enumeration_tests.cpp` | puts a made-up driver behind the loader's entry points and opens no device (T527) |
 | `domain/gfx/tests/requirements_tests.cpp` | builds machine profiles of its own |
 | `domain/gfx/tests/validation_tests.cpp` | asks for the validation layer and its synchronization checks, and reads what the layer says of a barrier, which no row of the profile bears on (R536) |
 | `systems/water/tests/refract_scene_tests.cpp`, `water_eye_scene_tests.cpp`, `vertex_colour_bed_tests.cpp`, and the probe of their `refract_shot.h` | the refraction ray, the eye under the water and a coloured bed under it, by the traced module |

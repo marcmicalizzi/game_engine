@@ -32,13 +32,15 @@ namespace engine::gfx {
 
 // The outputs and, per Vulkan device, what a hidden window on each is offered.
 // `swapchain_colorspace` says whether the loader had the extension. False, with `error`, when the
-// probe cannot run (no loader, not Windows, DXGI refused); an output whose surface could not be
-// made is reported with no `surfaces`.
+// probe cannot run (no loader or none with a Win32 surface, not Windows, DXGI refused, or Vulkan
+// could not make its instance or list its devices); an output whose surface could not be made is
+// reported with no `surfaces`.
 bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace,
                     std::string* error = nullptr);
 
 // The outputs alone: DXGI and the display configuration, no Vulkan, no window. What a presenting
-// host reads for the display its window is on. False off Windows.
+// host reads for the display its window is on. False off Windows. An adapter's outputs end at the
+// first one DXGI does not give, whatever its reason, so none at all is an answer and not a failure.
 bool display_outputs(Vector<DisplayOutput>& out, std::string* error = nullptr);
 
 // The output whose desktop rectangle holds the point (x, y), else the one at the desktop's origin

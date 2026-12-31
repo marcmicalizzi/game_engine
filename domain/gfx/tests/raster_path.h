@@ -35,9 +35,9 @@
 // way to get there (`apply_overrides` refuses a name that matches no row).
 //
 // The cases that are about a device rather than a picture — `device_tests.cpp`, the profiles of
-// `requirements_tests.cpp` and `validation_tests.cpp` — build their own options and ignore the
-// variable, and say so with the lint's marker (docs/ci/test-device-profile.md). Every other case
-// opens through `open_device`.
+// `requirements_tests.cpp`, `validation_tests.cpp` and `device_enumeration_tests.cpp` — build their
+// own options and ignore the variable, and say so with the lint's marker
+// (docs/ci/test-device-profile.md). Every other case opens through `open_device`.
 
 #include <core/base/types.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>

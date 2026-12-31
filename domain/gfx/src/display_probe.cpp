@@ -210,12 +210,14 @@ bool display_outputs(Vector<DisplayOutput>& out, std::string* error) {
     if (error != nullptr) *error = "CreateDXGIFactory1 failed: no DXGI to ask about the displays";
     return false;
   }
+  // Each list ends at the first call that did not succeed, DXGI_ERROR_NOT_FOUND or any other: only
+  // a call that succeeded filled the pointer.
   IDXGIAdapter1* adapter = nullptr;
-  for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+  for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
     DXGI_ADAPTER_DESC1 adapter_desc{};
     adapter->GetDesc1(&adapter_desc);
     IDXGIOutput* output = nullptr;
-    for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+    for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
       DisplayOutput entry;
       entry.adapter = narrow(adapter_desc.Description);
       IDXGIOutput6* output6 = nullptr;
@@ -306,10 +308,23 @@ bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace, std:
   volkLoadInstanceOnly(instance);
   const auto create_surface = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
       vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
+  // Both results are read, by the rule of `Device::create` (roadmap T527): an element the second
+  // call did not write is a null handle, so the list is cut to what it wrote. VK_INCOMPLETE is an
+  // answer, and no device at all is one too: the outputs are then reported with no offers.
   u32 count = 0;
-  vkEnumeratePhysicalDevices(instance, &count, nullptr);
-  Vector<VkPhysicalDevice> devices(count);
-  if (count > 0) vkEnumeratePhysicalDevices(instance, &count, devices.data());
+  VkResult listed = vkEnumeratePhysicalDevices(instance, &count, nullptr);
+  Vector<VkPhysicalDevice> devices(listed == VK_SUCCESS ? count : 0u);
+  if (!devices.empty()) listed = vkEnumeratePhysicalDevices(instance, &count, devices.data());
+  if (listed != VK_SUCCESS && listed != VK_INCOMPLETE) {
+    ENGINE_LOG_ERROR(log_display_probe, "displays not probed: the devices could not be listed",
+                     log::field("result", result_name(listed)));
+    if (error != nullptr)
+      *error = std::string("vkEnumeratePhysicalDevices failed: ") + result_name(listed);
+    vkDestroyInstance(instance, nullptr);
+    detail::reload_device_instance();  // volk_instance.h
+    return false;
+  }
+  if (count < devices.size()) devices.resize(count);
   if (create_surface != nullptr) {
     for (DisplayOutput& output : out)
       offers_on(instance, create_surface, devices, output, output.surfaces);
