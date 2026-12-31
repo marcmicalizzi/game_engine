@@ -459,7 +459,7 @@ TEST_CASE("instance tint: a load changes the tinted instance's word and nothing 
   CHECK(refusal(bad).find(order) != std::string::npos);
   bad = given;
   bad.grid_instances = 2;
-  CHECK(refusal(bad).find("grid") != std::string::npos);
+  CHECK(refusal(bad).find("tints its own") != std::string::npos);
   bad = given;
   bad.instances[k_near].handoff = scene_gen::k_handoff_near;
   CHECK(refusal(bad).find("hand-off") != std::string::npos);
@@ -490,6 +490,82 @@ TEST_CASE("instance tint: a load changes the tinted instance's word and nothing 
   error.clear();
   CHECK_FALSE(make_instance(plain, late, 0, record, &error));
   CHECK_MESSAGE(error.find("SceneData::tinted") != std::string::npos, error);
+}
+
+// W457: a grid's copies are not the instances a scene's tints name, so the two are refused
+// together, and by the check a host asks before it loads (`check_instance_grid`), which is how
+// `render.load` tells the grid's fault from a file's that does not load. The scene has no `world`:
+// with one the check already refused the grid for what the world streams (R544).
+TEST_CASE("instance tint: a grid over a tinted scene file with no world is refused as a grid") {
+  const test::TempDir tmp("renderer_instance_tint_grid");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_cube(tmp.file("block.glb"), k_stone, 0.9f));
+  std::string error;
+  const auto read_blocks = [&](const char* name, const char* tint, SceneDesc& desc) {
+    const std::string text =
+        std::string(R"({"format":"engine.scene.v1","name":"tint-grid",)"
+                    R"("meshes":[{"name":"block","path":"block.glb"}],"instances":[)"
+                    R"({"mesh":0,"translation":[0,0,0]},{"mesh":0,"translation":[4,0,0])") +
+        tint + "}]}";
+    const std::string path = tmp.file(name);
+    REQUIRE(write_text(path, text));
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    desc.ddc = slashes(tmp.file("ddc"));
+  };
+  SceneDesc tinted;
+  read_blocks("tinted.json", R"(,"tint":[0.5,0.25,1])", tinted);
+  SceneDesc plain;
+  read_blocks("plain.json", "", plain);
+  // What the case rests on: one file tints an instance, the other none, and neither has a world.
+  REQUIRE(tinted.instances.size() == 2u);
+  REQUIRE(tinted.tints.size() == 1u);
+  REQUIRE_FALSE(tinted.world.enabled);
+  REQUIRE(plain.instances.size() == 2u);
+  REQUIRE(plain.tints.empty());
+  REQUIRE_FALSE(plain.world.enabled);
+
+  // Without a grid the tinted scene is taken, and loads with its tint. One copy is no grid.
+  for (const u32 side : {0u, 1u}) {
+    CAPTURE(side);
+    tinted.grid_instances = side;
+    error.clear();
+    CHECK_MESSAGE(check_instance_grid(tinted, error), error);
+  }
+  tinted.grid_instances = 0;
+  {
+    SceneData loaded;
+    REQUIRE_MESSAGE(load_scene(tinted, loaded, error), error);
+    CHECK(loaded.tinted);
+    CHECK(loaded.instances.size() == 2u);
+  }
+
+  // Under one it is refused, and the load's own refusal is the same sentence.
+  tinted.grid_instances = 2;
+  error.clear();
+  CHECK_FALSE(check_instance_grid(tinted, error));
+  const std::string asked = error;
+  CHECK_MESSAGE(asked.find("tints its own") != std::string::npos, asked);
+  CHECK_MESSAGE(asked.find("without a grid") != std::string::npos, asked);
+  {
+    SceneData refused;
+    error.clear();
+    CHECK_FALSE(load_scene(tinted, refused, error));
+    CHECK(error == asked);
+  }
+  // With a world the answer is the same: the tint is asked before what the world streams.
+  tinted.world.enabled = true;
+  error.clear();
+  CHECK_FALSE(check_instance_grid(tinted, error));
+  CHECK(error == asked);
+
+  // A grid over the same scene with no tint is taken as it was: four copies, none of them tinted.
+  plain.grid_instances = 2;
+  error.clear();
+  CHECK_MESSAGE(check_instance_grid(plain, error), error);
+  SceneData gridded;
+  REQUIRE_MESSAGE(load_scene(plain, gridded, error), error);
+  CHECK_FALSE(gridded.tinted);
+  CHECK(gridded.instances.size() == 4u);
 }
 
 TEST_CASE("instance tint: the eye and a pane see the material the product would be") {

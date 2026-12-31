@@ -885,13 +885,16 @@ struct RenderLoadParams @version(7) {
   settings: RenderSettings
   /// n: place the one mesh n x n times with varied rotation and scale; over a `scene` file, its first
   /// mesh in place of the file's instances. Above 1 it is refused for a `scene` file whose `world`
-  /// streams instances of its own, which the copies would replace: load such a scene without a grid.
+  /// streams instances of its own, and for one that tints an instance, which the copies would
+  /// replace: load such a scene without a grid.
   grid_instances: u32 = 0
   /// Heightfield resolution, n x n vertices, when no mesh is named.
   grid: u32 = 257
   /// Derived-data root; empty walks up from the executable to the directory holding AGENTS.md.
   ddc: string
-  /// Read and write <ddc>/clusters/<key>.clusters.
+  /// Whether the load keeps derived data. False: it reads none and leaves no file under any root,
+  /// the scene's own `ddc/` included (docs/subsystems/scene_gen.md, "The derived-data root", which
+  /// names the generators that still write).
   cache: bool = true
   /// Index into the sorted `gpu.adapters` list; used by the first render call of the process.
   adapter: u32 = 0

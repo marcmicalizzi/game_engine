@@ -70,6 +70,7 @@
 #include <scene_fire.h>
 #include <scene_water.h>
 #include <schemas/scene.h>
+#include <span>
 #include <thread>
 #include <utility>
 
@@ -1136,6 +1137,17 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
+  // **A `.glb` handed as its bytes** (W458; scene_gen.md, "The derived-data root"): what a read
+  // that keeps nothing gives in the file's place. There is no file to hash, so neither a cache
+  // entry nor a pin can be answered for it, and a description read one way and loaded the other is
+  // refused.
+  const MeshRecipe* handed_glb = handed_recipe(desc, path);
+  if (handed_glb != nullptr && (desc.cache || expected_hash != 0)) {
+    error = path + " was handed as its bytes by a read that keeps no derived data, and " +
+            (desc.cache ? "this load keeps it: set SceneDesc::cache before the scene is read"
+                        : "the scene names it by its file's hash");
+    return false;
+  }
   if (io::extension(path) == ".clusters") {
     container = path;
     out.cache = "file";
@@ -1213,7 +1225,16 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     return true;
   }
   ENGINE_STARTUP_STAGE("mesh build");  // a miss: the import, the repairs, the DAG, the write
-  if (!assets::load_gltf(path, out.data, &error)) return false;
+  if (handed_glb != nullptr) {
+    const std::span<const u8> bytes(reinterpret_cast<const u8*>(handed_glb->bytes.data()),
+                                    handed_glb->bytes.size());
+    if (!assets::load_gltf_memory(bytes, io::parent_path(path), out.data, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
+  } else if (!assets::load_gltf(path, out.data, &error)) {
+    return false;
+  }
   out.image_dir = std::string(io::parent_path(path));
   out.perches = out.data.perches;  // A43: the perches its nodes declare, as a container's 43
   // The two repairs, exactly where `engine-content build` runs them — after the load, before the
@@ -2762,13 +2783,9 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
 
 // Whether `desc.tints` names the scene's instances in their order, each once, and none with a
 // hand-off, whose bits it would take (R261): what the walks of `stream_authored` and the instance
-// table rest on.
+// table rest on. Asked after `check_instance_grid`, which refuses a grid over any tint at all.
 bool check_scene_tints(const SceneDesc& desc, std::string& error) {
   if (desc.tints.empty()) return true;
-  if (desc.grid_instances > 1) {
-    error = "a grid's instances are the load's own and take no tint (SceneDesc::tints)";
-    return false;
-  }
   for (u32 k = 0; k < desc.tints.size(); ++k) {
     const u32 i = desc.tints[k].instance;
     if (i >= desc.instances.size() || (k > 0 && i <= desc.tints[k - 1].instance)) {
@@ -2791,7 +2808,16 @@ bool check_scene_tints(const SceneDesc& desc, std::string& error) {
 // Asked before any mesh is read, and whatever the settings stream, so a scene is not refused or
 // taken by a setting that has nothing to do with a grid.
 bool check_instance_grid(const SceneDesc& desc, std::string& error) {
-  if (desc.grid_instances <= 1 || !desc.world.enabled || desc.authored_count == 0) return true;
+  if (desc.grid_instances <= 1) return true;
+  // A tint names an instance by its place (R261), and the copies are not the instances named, with
+  // a world or without one (W457).
+  if (!desc.tints.empty()) {
+    error =
+        "a grid's copies replace a scene's instances, and this scene tints its own: load it "
+        "without a grid (SceneDesc::grid_instances)";
+    return false;
+  }
+  if (!desc.world.enabled || desc.authored_count == 0) return true;
   error =
       "a grid's copies replace a scene's instances, and this scene streams its own: load it "
       "without a grid (SceneDesc::grid_instances)";
@@ -3997,8 +4023,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     error = "SceneDesc::mesh_info must be empty or parallel to meshes";
     return false;
   }
-  if (!check_scene_tints(resolved, error)) return false;
   if (!check_instance_grid(resolved, error)) return false;
+  if (!check_scene_tints(resolved, error)) return false;
   // R459: the images the lamps throw, before any geometry is read, since one that does not decode
   // refuses the scene.
   for (LampSlide& slide : resolved.lamp_slides) {

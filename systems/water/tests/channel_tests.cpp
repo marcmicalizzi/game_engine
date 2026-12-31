@@ -822,6 +822,60 @@ TEST_CASE("water channel: the files are the same bytes twice, pinned, and the ge
   CHECK(error.find("cooked before W120: cook again") != std::string::npos);
 }
 
+// `Context::keep` (W458; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed what the generator would have written, byte for byte, under the name it would have had.
+TEST_CASE("water channel: a host that keeps nothing is handed the files' bytes") {
+  const test::TempDir tmp("water_channel_keeps_nothing");
+  const scene_gen::PlacementGeneratorDesc* generator =
+      scene_gen::GeneratorRegistry::global().find_placement(water::k_channel_generator);
+  REQUIRE(generator != nullptr);
+  const scene::WaterChannel block = channel_fixture::step();
+  const auto placed_by = [&](const std::string& root, bool keep, scene_gen::Placements& out) {
+    scene_gen::Context context;
+    context.dir = tmp.path();
+    context.where = "test";
+    context.ddc = root;
+    context.keep = keep;
+    context.ground = channel_fixture::ground();
+    void* state = nullptr;
+    std::string why;
+    REQUIRE_MESSAGE(
+        generator->open(
+            water::channel_generator_params(std::span<const scene::WaterChannel>(&block, 1)),
+            context, &state, &why),
+        why);
+    const bool expanded = generator->expand(state, context, out, &why);
+    generator->close(state);
+    REQUIRE_MESSAGE(expanded, why);
+    REQUIRE(out.meshes.size() == 1);
+  };
+
+  scene_gen::Placements written;
+  placed_by(tmp.file("kept"), true, written);
+  const std::string& glb_path = written.meshes[0].path;
+  std::string glb;
+  std::string map;
+  REQUIRE(io::read_file(glb_path, glb) == io::Status::Ok);
+  REQUIRE(io::read_file(glb_path.substr(0, glb_path.size() - 4) + ".depth", map) ==
+          io::Status::Ok);
+  REQUIRE_FALSE(glb.empty());
+  REQUIRE_FALSE(map.empty());
+  CHECK(written.meshes[0].recipe.empty());
+  CHECK(written.meshes[0].beside.empty());
+
+  scene_gen::Placements handed;
+  placed_by(tmp.file("none"), false, handed);
+  CHECK_FALSE(io::exists(tmp.file("none")));  // no file, and no directory made for one
+  CHECK((handed.meshes[0].recipe == glb));
+  CHECK((handed.meshes[0].beside == map));
+  CHECK(io::file_name(handed.meshes[0].path) == io::file_name(glb_path));
+  CHECK(handed.meshes[0].name == written.meshes[0].name);
+  // Files already there are not what it hands: it does not look.
+  scene_gen::Placements beside_files;
+  placed_by(tmp.file("kept"), false, beside_files);
+  CHECK((beside_files.meshes[0].recipe == glb));
+}
+
 TEST_CASE("water channel: the channel bit is a material flag of its own") {
   gfx::WaterShading shading;
   gfx::ResolveMaterial body;

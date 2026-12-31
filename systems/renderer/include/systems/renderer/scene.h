@@ -716,8 +716,9 @@ struct AuthoredStats {
 
 // What to load: mesh files and instances of them, or one of the procedural scenes above.
 // A mesh handed as its recipe (`scene_gen::PlacementMesh::recipe`; scene_gen.md, "A tile's
-// meshes"): the bytes the mesh generator's file at `path` would hold. The load reads these instead
-// of the file, so a solver's output is never written to be read back.
+// meshes"): the bytes the mesh generator's file at `path` would hold, or the `.glb` there for a
+// load that keeps nothing (W458). The load reads these instead of the file, so a solver's output
+// is never written to be read back.
 struct MeshRecipe {
   std::string path;
   std::string bytes;
@@ -820,7 +821,7 @@ struct SceneDesc {
   Vector<SceneLeaf> leaves;
   // n: n x n copies of mesh 0, varied in rotation and scale, in place of `instances`. Above 1 it is
   // refused over a streamed world's own instances (`authored_count`), which other records name
-  // (R544).
+  // (R544), and over any `tints`, which name them too (W457).
   u32 grid_instances = 0;
   Procedural procedural = Procedural::heightfield;  // which mesh an empty path builds
   // A still authored terrain drawn from tile levels needs only a small material/UV carrier,
@@ -836,7 +837,10 @@ struct SceneDesc {
   geometry::ClusterLodOptions lod;
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
-  bool cache = true;           // read and write <ddc>/clusters/<key>.clusters
+  // Whether the load keeps derived data: false reads none and leaves no file under any root
+  // (scene_gen.md, "The derived-data root", which names what does not follow it yet). Set before
+  // the scene file is read, since the read's generators are told it (`scene_gen::Context::keep`).
+  bool cache = true;
   // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
   // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the
   // worker's path and undeclared facts over after the load (`hand_early_facts`, scene_facts.h).
@@ -1607,8 +1611,10 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error);
 
 // False, and why in `error`, where a grid is asked for over instances a streamed world may take
 // (R544): its copies of mesh 0 replace every placed instance, while the tail, the far forest and
-// the map of the whole read name the file's own by their places. `load_scene` asks it of every
-// caller; a host asks it first, to tell the caller's own mistake from a file that does not load.
+// the map of the whole read name the file's own by their places. False too over a scene that tints
+// an instance, streamed or not, for its tints name them the same way (W457). `load_scene` asks it
+// of every caller; a host asks it first, to tell the caller's own mistake from a file that does not
+// load.
 bool check_instance_grid(const SceneDesc& desc, std::string& error);
 
 // `SceneData::dynamic` from the description alone: a streamed world's instances come and go,

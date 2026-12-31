@@ -148,6 +148,16 @@ struct Context {
   // repository's found from the executable, never the working directory. Every host fills it; a
   // generator handed an empty one refuses by name (`generator_derived_dir`) rather than guess.
   std::string_view ddc;
+  // **Whether the host keeps derived data** (W458; scene_gen.md, "The derived-data root"): the
+  // load's own `cache`, set today by the scene file's two readers of the water alone (every other
+  // context keeps; W459). False: this load reads no derived data and leaves no file, so a generator
+  // neither looks under `ddc` nor writes or makes a directory there. A mesh or a recipe it would
+  // have written is handed as its bytes (`PlacementMesh::recipe`, and `beside` for a file read with
+  // it), under the path it would have had; a plan or a solve of its own is made again and kept in
+  // memory (not a plan an entry names by its key, an input made ahead: W459 decides that); and a
+  // file it would read while the scene stands is held instead. An empty `ddc` does not say this: it
+  // only moves the files. The page names the generators that do not ask it yet.
+  bool keep = true;
   Ground ground;
   // **The moving ground** (scene_gen.md, "Context::stand"): the surface as it stands now, when a
   // host's ground has moved on from the scene's time (the dunes under a time-lapse). A generator
@@ -260,6 +270,11 @@ struct HandoffBand {
 // footprint (`Context::earlier`) before any host has built the mesh; 0 is a point. It is read for
 // a mesh with a recipe only — a file's reach is measured from the file.
 //
+// **A `.glb` is handed the same way by a host that keeps nothing** (`Context::keep`, W458): `path`
+// ends in `.glb` and `recipe` is that file's bytes, which the load imports as it would the file.
+// `beside` is then the bytes of the file that stands beside the mesh under its name, for a mesh
+// that has one (the water's `.depth`); empty when it was written, or there is none.
+//
 // **It has a constructor, so a generator that names a file writes `{path, name, hash}` and is
 // whole.** As an aggregate, the two members a recipe added made every such three-value initialiser
 // in the tree — the sward's, the wetland's, the litter's — a missing-field error on Clang and GCC
@@ -271,8 +286,8 @@ struct HandoffBand {
 // (`geometry::ClusterLodOptions::finest_only`), under a cache key of its own. For a mesh whose
 // coarse levels' errors do not say what they lose — a rest pose another pass moves, which a
 // simplifier measures as flat — so any generator may set it; the reader honours it where it
-// builds a DAG from a glTF and nowhere else (a `.clusters` file and a recipe are built as they
-// say).
+// builds a DAG from a glTF, a `.glb` handed as its bytes included, and nowhere else (a `.clusters`
+// file and a mesh generator's recipe are built as they say).
 //
 // **`leaf_width_m`: how wide the mesh's blades are drawn** (G366; renderer.md, "How wide a blade
 // is"), metres at scale 1, for a mesh posed as a field; 0, the default, says nothing. A mesh knows
@@ -287,6 +302,7 @@ struct PlacementMesh {
   f32 reach = 0.0f;
   bool finest_only = false;
   HandoffBand handoff;  // G246: the band its placements with a hand-off role carry
+  std::string beside;   // W458: the bytes of the file beside a `.glb` handed as its bytes
   f32 leaf_width_m = 0.0f;
 
   PlacementMesh() = default;
