@@ -17,6 +17,7 @@
 //
 // And of the pass split in two (`renderer.gi.split`, R564): where it is refused, and that its
 // shader's list and questions are the header's and the one-pass form's.
+#include <core/log/log.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -26,6 +27,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/settings_swap.h>
+#include <systems/renderer/water_march.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -221,6 +223,123 @@ TEST_CASE("gi one probe: the setting gives the sample pipeline its bit and no ot
   CHECK_FALSE(resolved_on(false).gi_hit_read_one);
   REQUIRE(tunables::apply_overrides("renderer.gi.mode=off"));
   CHECK_FALSE(resolved_on(true).gi_hit_read_one);
+}
+
+// R585. The resolve's own switch for that read: the resolve's constant and never the bounce's,
+// whose passes are described as they were; off by default, and with the cache off no setting at
+// all.
+TEST_CASE("gi one probe: the resolve's setting gives the resolve its constant and no other pass") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.gi.resolve_read_one=false,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce,renderer.gi.resolve_read_one=false"));
+  const ResolvedSettings base = resolved_on(true);
+  REQUIRE(base.gi_mode == GiMode::Bounce);
+  CHECK_FALSE(base.gi_resolve_read_one);  // off by default
+  ScenePipelineFacts facts;
+  facts.water = true;
+  facts.water_reflect_pass = true;  // R380: the pass that reads a hit in the resolve's place
+  const Vector<ScenePipelineDesc> without =
+      describe_scene_pipelines(facts, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=true"));
+  const ResolvedSettings one = resolved_on(true);
+  CHECK(one.gi_resolve_read_one);
+  CHECK_FALSE(one.gi_hit_read_one);  // the hit's is a setting of its own
+  CHECK(one.gi_sample_word() == base.gi_sample_word());
+  CHECK(settings_change(base, one) == SettingsChange::rebuild);  // read at load
+  const Vector<ScenePipelineDesc> with =
+      describe_scene_pipelines(facts, one, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(without.size() == with.size());
+  u32 resolves = 0;
+  u32 passes = 0;
+  for (u32 i = 0; i < with.size(); ++i) {
+    REQUIRE(with[i].slot == without[i].slot);
+    CHECK(times_given(without[i].specialization, gfx::k_spec_gi_resolve_read_one) == 0u);
+    gfx::Specialization expected = without[i].specialization;
+    const bool resolve = with[i].slot == ScenePipelineSlot::resolve;
+    const bool pass = with[i].slot == ScenePipelineSlot::water_reflect;
+    if (resolve || pass) {
+      CHECK(times_given(with[i].specialization, gfx::k_spec_gi_resolve_read_one) == 1u);
+      expected.set(gfx::k_spec_gi_resolve_read_one, 1u);
+      CHECK(with[i].specialization.count == expected.count);
+      resolves += resolve ? 1u : 0u;
+      passes += pass ? 1u : 0u;
+      continue;
+    }
+    CHECK(same_constants(with[i].specialization, expected));
+  }
+  CHECK(resolves == 1u);
+  CHECK(passes > 0u);
+  // Where nothing is traced there is no cache, so no module without rays can have one to read, the
+  // water's march among them (`water_march_module` has none for a resolve that traces); and the
+  // setting asked for there is refused once a resolving, never silently.
+  struct CaptureLog {
+    log::RingSink sink{256};
+    CaptureLog() { log::add_sink(&sink); }
+    ~CaptureLog() { log::remove_sink(&sink); }
+  } capture;
+  const auto refusals = [&](bool traced) {
+    const u64 since = capture.sink.next_sequence();
+    const ResolvedSettings resolved = resolved_on(traced);
+    CHECK((resolved.gi_mode != GiMode::Off) == traced);
+    CHECK(resolved.gi_resolve_read_one == traced);
+    u32 lines = 0;
+    capture.sink.for_each(since, [&](const log::RingSink::Entry& entry) {
+      if (entry.message == "the ambient not read by one probe a level") ++lines;
+    });
+    return lines;
+  };
+  CHECK(refusals(true) == 0u);
+  CHECK(refusals(false) == 1u);
+  REQUIRE(tunables::apply_overrides("renderer.water.march_steps=32"));
+  CHECK(water_march_module(true, false, true, false) != nullptr);
+  CHECK(water_march_module(true, true, true, false) == nullptr);
+  REQUIRE(tunables::apply_overrides("renderer.water.march_steps=0"));
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=off"));
+  CHECK_FALSE(resolved_on(true).gi_resolve_read_one);
+}
+
+// Reads the source tree. The constant is one declaration, the header's id, false in the module, in
+// the one file every reader of the cache's ambient includes; and the read makes no seed of its own.
+TEST_CASE("gi one probe: the shader's constant is the header's and the read seeds nothing") {
+  const std::string dir =
+      test::data_path(ENGINE_SOURCE_DIR "/domain/gfx/shaders", "domain/gfx/shaders");
+  if (!test::path_exists(dir + "/material.slang")) {
+    MESSAGE("no shader sources here (" << dir << "): nothing to read");
+    return;
+  }
+  const std::string id_text = "[vk::constant_id(";
+  u32 ids = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".slang") continue;
+    const std::string name = entry.path().filename().string();
+    for (const std::string& line : read_lines(entry.path().string())) {
+      const std::size_t at = line.find(id_text);
+      if (at == std::string::npos) continue;
+      const bool named = line.find("k_gi_resolve_read_one") != std::string::npos;
+      const bool numbered =
+          std::stoul(line.substr(at + id_text.size())) == gfx::k_spec_gi_resolve_read_one;
+      CHECK(named == numbered);  // the id is this constant's and no other's
+      if (!named) continue;
+      INFO(name);
+      CHECK(name == "material.slang");
+      CHECK(line.find("k_gi_resolve_read_one = false;") != std::string::npos);
+      ++ids;
+    }
+  }
+  CHECK(ids == 1u);
+  // A seed made in here, or kept in a static, would be drawn by one program and not by the other.
+  u32 lines = 0;
+  for (const std::string& line : read_lines(dir + "/gi_read_one.slang")) {
+    const std::string code = line.substr(0, line.find("//"));
+    CHECK(code.find("rng_seed") == std::string::npos);
+    if (code.find("static") != std::string::npos)
+      CHECK(code.find("static const") != std::string::npos);
+    ++lines;
+  }
+  CHECK(lines > 0u);
 }
 
 // Reads the source tree, so a packaged run without one says so and passes nothing.

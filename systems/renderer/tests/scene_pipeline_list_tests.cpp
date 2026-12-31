@@ -22,6 +22,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/live_fit.h>
@@ -267,6 +268,54 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
         }
       }
     }
+  }
+}
+
+// R585 (renderer.md, "One probe a level"): off, no resolve of any tier carries the constant and
+// each word is the one it was; on, a traced resolve's word is the same and that one more, the
+// reflection pass's too, so a hit is read by the pass as the resolve would have read it. A resolve
+// that traces nothing has no cache: its word does not move and the setting is refused by name.
+TEST_CASE(
+    "renderer: the resolve's read by one probe is off and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.gi.resolve_read_one=false"); }
+  } restore;
+  CHECK_FALSE(gi_resolve_read_one_tunable());  // the default
+  const auto one_more = [&](const ResolvePipelineChoice& off, const ResolvePipelineChoice& on) {
+    CHECK(value(off.specialization, gfx::k_spec_gi_resolve_read_one) == ~0u);
+    CHECK(value(on.specialization, gfx::k_spec_gi_resolve_read_one) == 1u);
+    CHECK(on.specialization.count == off.specialization.count + 1u);
+    for (u32 i = 0; i < off.specialization.count; ++i) {
+      const u32 id = off.specialization.ids[i];
+      CHECK(value(on.specialization, id) == off.specialization.values[i]);
+    }
+    CHECK(std::string(on.module) == std::string(off.module));
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.terrain = (bits & 2u) != 0;
+    const bool shadows = (bits & 4u) != 0;
+    REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+    const ResolvePipelineChoice pass_off = water_reflect_pass_choice(facts, 0);
+    CHECK(gi_resolve_read_one_refused(shadows) == nullptr);  // off, nothing is asked
+    REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+    if (shadows) {
+      one_more(off, on);
+    } else {
+      CHECK(on.specialization.count == off.specialization.count);
+      CHECK(value(on.specialization, gfx::k_spec_gi_resolve_read_one) == ~0u);
+    }
+    CHECK((gi_resolve_read_one_refused(shadows) == nullptr) == shadows);
+    one_more(pass_off, water_reflect_pass_choice(facts, 0));
   }
 }
 

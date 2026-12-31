@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R585",
+  "reason": "the resolve's read of the bounce's cache by one probe a level: its section and constant on the renderer's and gfx's pages, its word in the report and the report's row",
+  "date": "2026-12-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/renderer.md": 4487,
+    "page:docs/subsystems/apps.md": 25,
+    "page:docs/subsystems/gfx.md": 537
+  }
+}

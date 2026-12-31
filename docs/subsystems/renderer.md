@@ -4425,16 +4425,63 @@ one machine state, not 1.6 between two: the sample pass +0.48, the resolve +0.37
   share that escaped** is `1 - hits / rays` of `renderer.gi.log`'s line (`GiStats::hits`, 0 with the
   split off): the hits lit, in the ninth word of the counts' copy, which the fold leaves 0. The rays
   from the eye are in `rays` and have no hit to light; the frame records do not carry it.
-  **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one`): the
+  **A hit's read by one probe a level** (R562, `renderer.gi.hit_read_one`, off; `gi_read_one` in
+  `gi_read_one.slang`, which the resolve reads by too under a setting of its own, below): the
   face and the corner are drawn by the weights the full read blends with, up to three times where the
   corner has no cell, then the point's own. **It is a cheaper read and a biased one**, a look to be
   judged against its cost. Two cells of equal weight and light 1, one whole and one with a tenth of
   the samples that read it whole, under a whole coarser cell of light 4: the full read weighs the
-  thin cell by its samples and answers 1.25 (1.05 with `renderer.gi.reveal`, the default); the one
-  probe meets it half the time, sends nine tenths of that up, and answers 2.35 on average. A cell
+  thin cell by its samples and answers 1.25 (1.00 with `renderer.gi.reveal`, the default: the
+  difference shows at 0.985 of the fine level, under a thirty-second is left, `k_gi_read_stop`, and
+  the walk ends before the coarse one); the one probe meets the thin cell
+  half the time, sends nine tenths of that up, and answers 2.35 on average. A cell
   with no sample folded is no cell to it (`gi_find_folded`), as to the full read: whether one made
   in this step stands when a hit asks is the threads' order. The three settings' times, one at a
   time and together: [the bounce in two passes](../experiments/bounce-two-passes-2026-12-28.md).
+
+  **One probe a level** (R585, 2026-12-30; `renderer.gi.resolve_read_one`, **off**, read when the
+  resolve's pipelines are made; `gfx::k_spec_gi_resolve_read_one`): the resolve's own ambient,
+  `scene_ambient`, by that same read in the place of the full one, which looks up 8 to 64 cells a
+  pixel, each a wait on the one before it where its bucket's keys lead to its cell. A pixel draws its
+  face and its cells anew each frame, so what the full read blends inside a frame the accumulation
+  has to average over frames. It covers the pixel's surface, the water's surface over it and what a
+  traced reflection or refraction meets. Off, no pipeline carries the constant and the driver folds
+  the read and its hashes away. **Only the modules that trace hold it.** The cache is filled by traced
+  rays, so with nothing traced `gi_mode` resolves to off, no cache is made and `scene_ambient` returns
+  before any read. A frame resolved by a module without rays, the water's `_march` ones
+  (`renderer.water.march_steps`) among them, can therefore never have a cache to read, and the full
+  read in those modules is text no frame reaches. There the setting is refused: the log says once a
+  load that the ambient is not read by one probe a level, and why. (The read in them took
+  `visibility_resolve_water_terrain_march`'s compile from 1,510 to 1,606 MiB, over the shader pool's
+  line of 1,536, for nothing.) **It has not been drawn on a card here**: a claim of
+  a shorter resolve comes from a small scene on another card and is not repeated as a figure.
+  - **The draws are the same wherever a point is read.** The seed is made where the read is, from the
+    view's pixel, the cache's frame and, for a hit, the instance, cluster and triangle met
+    (`scene_ambient_seed`, `scene_ambient_hit_seed`), so the water's reflection pass (R380) and the
+    resolve draw one hit's cells alike. Neither the hit's entry in the visible list, whose order is no
+    frame's twice, nor the ray's floats, which two programs may round apart, is in it. The state is
+    passed to the read and kept nowhere.
+  - **What it keeps of the full read**: the face's blend, a crown's face and its one-level walk, the
+    confidence a cell is read whole at, the share the harmonics stand in for, and **the reveal**, on
+    the cells drawn: one that is not whole waits for the cell drawn a level up and takes what their
+    difference shows, at no probe more. In the two cells' example above that is 1.21 against the full
+    read's 1.00, where the counts alone answer 2.35 (`gfx::gi_one_probe_blend`; `gi_cache_key_tests.cpp`
+    derives each figure from the read's own constants). A bounce's hit still reads without the
+    reveal, as R562 was built.
+  - **What it does not do.** The measured spread (`renderer.gi.spread`, off) has no part in it: that
+    needs the own level's cells together and the last level's cell on every read, which is the walk
+    this read is made to leave. A level of a few samples is taken by its count alone, where the full
+    read takes less of it again under an eighth of `k_gi_confident`. A corner with no cell is drawn at
+    most three times and then the point's own cell is asked, which is near the full read's division by
+    the weight that is there and not that division. So where cells are young or missing its light is
+    another light and not only a grainier one.
+  - **R224's counters** count it as they count the full read: a probe a look-up, a level a step, and
+    one face, always as the first, since it is drawn and never blended.
+  - **Before it can be a default** its grain has to be looked at in a dark cave, where the bounce is
+    all the light there is and a level above may hold a lit room, and at a cut of the camera, where no
+    frame stands behind the pixel to average with, at 8 and at 10 bits; the leak and grain cases have
+    to hold with it on.
+
 - **The chain's share is the swaying trees between 24 and 48 m behind the eye**: 9,300 clusters
   whose structures are instantiated from the deformed pool every frame. Nearer than 24 m the
   volume's geometry is rigid or already in the frame for the sun. **The volume's reach is 24 m**
@@ -5924,7 +5971,7 @@ The banding test holds every undithered pixel-channel to the float's nearest cod
 
 **The same pass at every pixel: the sun pass** (R283, [the resolve in passes](../experiments/resolve-in-passes.md)). Under `renderer.shadow.sun_pass` (off) `sun_pass_main`, in the same file, asks the sun's ray for every pixel the resolve could ask it for, a thread a pixel, by `half_sun_block`'s rule at each pixel (the pixel's own point at its centre, the same offset, side, masks and hash, through `shadow_ray_blocked`), and writes a bit a pixel behind the half pass's blocks in the view's one buffer (`ResolveParams::half_sun`, `half_rate_blocks` words in: `sun_pass_mask`, R288); the resolve's pipelines are made with `gfx::k_spec_resolve_diagnose`'s sun-pass bit, which takes the pixel's own sun query out of the shader at the driver's compile and reads the bit instead (`shadow_visibility_given`), so the picture is the same bytes. It is refused, with one log line, where the resolve traces no sun ray (the cascades alone, the direct path); the water's own sun rays, a reflection's and the bounce's stay where they are. The same constant's other bits are a measurement's (`renderer.resolve.diagnose`, a wrong picture by design): the page has what each consumer holds. A renderer made with one of those bits logs one warning naming the word, and the word travels with its outputs (`SceneRenderer::resolve_diagnose`, `FlythroughSummary.resolve_diagnose` from version 24, engine-view's report `machine.resolve_diagnose`). The pass leaves a water pixel to the resolve only in the shaded view with no measurement stop before the water, where the water's own model asks its own rays; the shadow view and a stop read its bit for water too, so it traces them there. It is refused, with one log line, under a Panini layout, whose resolve samples its source off the pixel's centre. **On a wide frame the half pass keeps its sides beside it** (R288; until then the sun pass replaced it there, four times the rays in the sides and the pixel's own answer instead of the block's, so the switch moved the owner's 11520×2160 picture): the half pass runs first, as it does with the switch off, and the sun pass after it in a graph pass of its own (`sun pass`, timed in the same `half sun` bucket), reading the blocks the half pass wrote; a pixel whose block was taken for its pair asks nothing there, so the pass traces exactly the pixels the resolve would have traced itself. The resolve tells the two answers apart with `ResolveParams` unchanged (`sun_pass_said_blocked`): `half_sun_answer`, the function the resolve without the switch calls, says whether the pixel's block answers it, and the mask's bit answers every other pixel; a view the half pass leaves at full rate (a frame no wider than 2.5:1, a surround's centre view) names every column full rate, `half_x0` 0 and `half_x1` its width, so there the bit answers alone. **The switch moves no pixel on a wide frame**: `alpha mask: on a wide frame the sun pass keeps the half pass's sides, byte for byte` draws a 3:1 frame with the sides at none, the default third and 0.45, shaded and in the shadow view, from under the quad and above it, the switch off against on, and holds every comparison to 0 pixels, with the 0.45 frame's taken pixels the witness that R283's frame would have moved them. **The half pass's graph with the switch off**: the pass declares the deformed normals' read (D2), which the half pass had left out, so on a frame with deformed receivers the half pass now waits for the frame's normal pass, closing a race main had (its read could come before the write finished); one barrier more than main's graph, and a picture that can differ from main's only where main raced.
 
-**The resolve family's specialization constants** (`gfx::k_max_specialization` is 64 since R501, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty-seven ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253), a baked stream's wave (387), the indirect highlight's occlusion (458), a clear coat (469), a lamp that casts no shadow (464) and the least width of a hit's texture (445). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other fifteen one at a time (`wet_reach_tests.cpp`).
+**The resolve family's specialization constants** (`gfx::k_max_specialization` is 64 since R501, held by `ENGINE_VERIFY` in `gfx/pipeline.h`, which aborts in release too): a resolve pipeline sets at most twenty-eight ([gfx](gfx.md#specialization-constants) counts them), the eight the limit met at R389 (2026-12-14: a scene with all six of the scene facts and a lamp's web sets them all) and W369's `gfx::k_spec_water_refract_objects` on the traced water module's pipelines under `renderer.water.refract_objects` (2026-12-18, on by default since 2026-12-20, so a scene with water sets it wherever the resolve traces; [water](water.md#what-is-under-the-water)), set in `resolve_pipeline_choice` and beside R287's folded class pipelines, the seven water switches below that are off by default (133, 274, 330, 365, 370, 373, 380), the sward's two (245, 305), the scene's vertex colours (244) and tints (261), a pane's share (270), the mirror rays' cut (253), a baked stream's wave (387), the indirect highlight's occlusion (458), a clear coat (469), a lamp that casts no shadow (464), the least width of a hit's texture (445) and the ambient by one probe a level (585). The limit was widened for 369 (the array, `device.cpp`'s storage for it, and `GraphicsPipelineDesc`); two cases without a device count the fullest word, nine with the off switches at their defaults (`refract_scene_tests.cpp`) and twelve with 373, 330 and 370 on, then the other sixteen one at a time (`wet_reach_tests.cpp`).
 
 R461's `gfx::k_spec_scene_lamp_maps` is one more on the resolve's untraced modules, the class fold's included, while `renderer.shadow.lamp_maps` is over 0, and on none by default; a traced module does not declare it and is never given it ([Cascaded shadow maps](#cascaded-shadow-maps), "Lamps in the maps").
 
@@ -5970,6 +6017,7 @@ R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced reso
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 464 | `gfx::k_spec_scene_unshadowed_lamps` | `material.slang` | a lamp that casts no shadow, where the scene lights one and the pipeline traces (R464, 2026-12-25, compiled, not yet drawn on a card; [above](#a-lamp-that-casts-no-shadow)) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
+| 585 | `gfx::k_spec_gi_resolve_read_one` | `material.slang` | the ambient read by [one probe a level](#indirect-light-the-world-space-cache), `renderer.gi.resolve_read_one` (off), 1 on every pipeline and class of a resolve that traces and the water's reflection pass (R585, 2026-12-30, not yet drawn on a card) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 

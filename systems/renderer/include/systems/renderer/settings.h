@@ -517,7 +517,13 @@ struct ResolvedSettings {
   // at random, in place of the eight cells round it: cheaper, and biased. False, the default,
   // leaves the pipeline as it was.
   bool gi_hit_read_one = false;
-  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the two above.
+  // `renderer.gi.resolve_read_one` (R585, gi_read_one.h): the resolve's own reads by the same one
+  // probe. No bit of the word below: the resolve's pipelines carry a constant of their own. False
+  // where nothing is traced, whatever was asked: there is no cache there and the modules, the
+  // water's `_march` ones among them, do not hold the read; the log says it was refused.
+  bool gi_resolve_read_one = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the terms and the hit's
+  // read.
   u32 gi_sample_word() const noexcept {
     return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
   }

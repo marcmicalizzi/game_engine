@@ -534,7 +534,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   if (ambient_full) {
     ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                             params->gi_cell_scale, params->eye, surf.position,
-                            length(surf.position - params->camera.xyz), n, ambient, crown);
+                            length(surf.position - params->camera.xyz), n, ambient,
+                            scene_ambient_hit_seed(g_fade_pixel, params->gi_frame, entry,
+                                                   hit.primitive & 0xff),
+                            crown);
   }
   const float n_dot_v = max(dot(n, surface.view), 0.0);
   const float3 specular = brdf_env_specular_of(surface, n_dot_v);

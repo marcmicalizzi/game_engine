@@ -503,18 +503,28 @@ TEST_CASE("water reflect pass: the mirror, the bed's film and the open sea are t
 // 480 x 320 every pixel samples every frame and the sums are integers
 // (reflect_ambient_scene_tests.cpp, `The floor`). Where they are not, this fixture cannot judge the
 // pass, and that is a finding about the cache to follow before the switch's comparison is read.
-TEST_CASE("water reflect pass: a hit lit by the bounce's cache is the same bytes") {
+//
+// **And by one probe a level** (R585, `renderer.gi.resolve_read_one`): the hit's cells are then
+// drawn at random, by the pass in one form and by the resolve in the other, so the bytes are the
+// same only where both seed the draw from the same pixel, frame and triangle. That the setting
+// reached the picture is held too, or two pictures by the full read would pass for it. Red with a
+// seed taken from anything the two programs do not share, the hit's entry in the visible list for
+// one.
+static void bounce_lit_hit(const char* one_probe) {
   const test::TempDir tmp("water_reflect_pass_bounce");
   Loaded mirror;
   load(tmp, "mirror", shelter("", "", k_mirror), mirror);
   gfx::Device device;
   if (!traced_device(device)) return;
+  ScopedTunable read_one("renderer.gi.resolve_read_one", one_probe);
+  const bool drawn_by_one = std::string(one_probe) == "true";
   const ScopedTunable sweep("renderer.resolve.sweep", "0");
   const ScopedTunable bounce("renderer.gi.mode", "bounce");
   const ScopedTunable lite("renderer.water.reflect_lite", "false");
   const ResolvedSettings resolved =
       resolve(device, mirror.data, ShadowMode::RayTraced, WaterQuality::Low);
   REQUIRE(resolved.gi_mode == GiMode::Bounce);
+  CHECK(resolved.gi_resolve_read_one == drawn_by_one);
   constexpr u32 k_frames = 96;  // the ambient case's: a cell's history six times over
   Drawn off;
   draw(device, mirror, resolved, false, k_plain, k_frames, off);
@@ -522,6 +532,12 @@ TEST_CASE("water reflect pass: a hit lit by the bounce's cache is the same bytes
   draw(device, mirror, resolved, false, k_plain, k_frames, again);
   Drawn on;
   draw(device, mirror, resolved, true, k_plain, k_frames, on);
+  if (drawn_by_one) {
+    read_one.set("false");
+    Drawn whole;
+    draw(device, mirror, resolved, false, k_plain, k_frames, whole);
+    CHECK_FALSE(same_bytes(off.pictures[0].light, whole.pictures[0].light));
+  }
   device.destroy();
   CHECK_FALSE(off.built);
   CHECK(on.built);
@@ -532,6 +548,12 @@ TEST_CASE("water reflect pass: a hit lit by the bounce's cache is the same bytes
     hold(off.pictures[i], on.pictures[i], mirror.water,
          std::string("the bounce, ") + k_plain[i].name);
   CHECK(reflected_pixels(off, mirror.water).body > 2000u);
+}
+TEST_CASE("water reflect pass: a hit lit by the bounce's cache is the same bytes") {
+  bounce_lit_hit("false");
+}
+TEST_CASE("water reflect pass: a hit lit by the cache by one probe a level is the same bytes") {
+  bounce_lit_hit("true");
 }
 
 // **Tier: a device without ray queries**, the TITAN Xp's absences (the `titanxp` profile's rows)

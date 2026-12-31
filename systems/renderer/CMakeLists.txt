@@ -74,6 +74,8 @@ engine_module(NAME renderer LAYER systems
           src/water_live_detail.cpp
           # R458: the indirect highlight's own occlusion, its switch and its constant.
           src/highlight_occlusion.cpp
+          # R585: the resolve's ambient by one probe a level, its switch and its constant.
+          src/gi_read_one.cpp
           # W445: the least width a ray's hit samples at, and the density the bound takes with it.
           src/texture_hit_floor.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp

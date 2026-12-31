@@ -125,6 +125,7 @@ JsonValue report_json(const RunReport& report) {
   machine.set("gi_diagnose", report.gi_diagnose);                          // R431
   machine.set("gi_hit_read_one", report.gi_hit_read_one);                  // R562
   machine.set("gi_split", report.gi_split);                                // R564
+  machine.set("gi_resolve_read_one", report.gi_resolve_read_one);          // R585
   machine.set("device", report.have_device);
   machine.set("os", os_version());
   machine.set("cpu", std::string(platform::cpu_features().brand));

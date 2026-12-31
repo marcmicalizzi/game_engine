@@ -10,6 +10,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/reflect_cut.h>
@@ -433,7 +434,7 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // **The fullest word the resolve can be made with** (gfx.md, "Specialization constants"): every
   // scene fact away from its default, a lamp's web and a live body in the diagnostic word, every
   // switch on. Twelve constants first, then each of the others added alone, so that one that stops
-  // being set, or that takes another's place, is named; twenty-seven in all, and there is room.
+  // being set, or that takes another's place, is named; twenty-eight in all, and there is room.
   struct Restore {
     ~Restore() {
       (void)tunables::apply_overrides(
@@ -441,7 +442,8 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
           "renderer.sward.vertex_shade=false,renderer.sward.card_law=false,"
           "renderer.water.live_flume_slope=false,renderer.water.live_detail=false,"
           "renderer.reflect.cut_m=0,renderer.water.channel_flume=false,"
-          "renderer.ambient.highlight=off,renderer.textures.hit_floor=false");
+          "renderer.ambient.highlight=off,renderer.textures.hit_floor=false,"
+          "renderer.gi.resolve_read_one=false");
     }
   } restore;
   REQUIRE(tunables::apply_overrides("renderer.water.shore_fade=neither"));
@@ -505,6 +507,9 @@ TEST_CASE("wet reach: the switch is off, and moves no pipeline while it is off")
   // W445's switch (off), on every traced module.
   REQUIRE(tunables::apply_overrides("renderer.textures.hit_floor=true"));
   adds(gfx::k_spec_hit_density_floor);
-  CHECK(fullest.count == 27u);
+  // R585's switch (off), on every traced module.
+  REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=true"));
+  adds(gfx::k_spec_gi_resolve_read_one);
+  CHECK(fullest.count == 28u);
   CHECK(fullest.count <= gfx::k_max_specialization);
 }

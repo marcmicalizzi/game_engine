@@ -27,6 +27,7 @@
 #endif
 #include "scene.slang"
 #include "gi_cache.slang"
+#include "gi_read_one.slang"
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_textures[];
 [[vk::binding(2, 0)]] SamplerState g_samplers[];
@@ -1548,9 +1549,41 @@ float3 ambient_radiance(float3 sky, float3 ground, float3 normal) {
 // two up from the point's own, and the one above it only while that one is young — times the
 // prior; and where no level has a sample, the harmonics times the prior, which is the tree's own
 // shade under an open sky. Negative (the default): anything else, read as ever.
+//
+// **One probe a level** (R585, `renderer.gi.resolve_read_one`, off; renderer.md, "One probe a
+// level"): under `k_gi_resolve_read_one` the cells are read by `gi_read_one` (gi_read_one.slang) in
+// the place of `gi_read`, from the state `seed` starts. **Every caller makes the seed where it
+// reads**, by one of the two functions below, from integers that are the same in every program that
+// reads the same point: a hit of the water's reflection is read by the resolve in one form and by a
+// pass of its own in the other, and the two draw the same cells. Unset, both functions are 0 and the
+// constant leaves neither the hashes nor the read in the program. gfx::k_spec_gi_resolve_read_one
+//
+// Only the modules that trace hold it. The cache is filled by traced rays, so where nothing is
+// traced there is none (`ResolvedSettings::gi_mode`) and `scene_ambient` returns before either read:
+// a constant there would add a read nobody reaches to what the module costs to compile.
+#ifdef RESOLVE_RAY_SHADOWS
+[vk::constant_id(585)] const bool k_gi_resolve_read_one = false;
+#else
+static const bool k_gi_resolve_read_one = false;
+#endif
+static const uint k_ambient_seed_surface = 0x3c6ef372u;  // the pixel's own surface
+static const uint k_ambient_seed_water = 0xa54ff53au;    // the water's surface over it
+// A read at the view's pixel: `frame` is the cache's (`ResolveParams::gi_frame`), so a pixel's draws
+// differ from frame to frame and the accumulation averages them.
+uint scene_ambient_seed(uint2 pixel, uint frame, uint salt) {
+  if (!k_gi_resolve_read_one) return 0u;
+  return rng_seed(pixel, frame, salt);
+}
+// A read at what the pixel's ray met: the triangle, by the instance, its cluster and the triangle in
+// it. Not the hit's entry in the frame's visible list, whose order is no frame's twice, and not the
+// ray's floats, which two programs may round apart.
+uint scene_ambient_hit_seed(uint2 pixel, uint frame, uint2 entry, uint triangle) {
+  if (!k_gi_resolve_read_one) return 0u;
+  return rng_seed(pixel, frame, pcg_hash(entry.x ^ pcg_hash(entry.y * 256u + triangle)));
+}
 float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_cell_scale,
                      FrameEye eye, float3 from_eye, float distance, float3 normal,
-                     float3 harmonics, float crown = -1.0) {
+                     float3 harmonics, uint seed, float crown = -1.0) {
   if ((gi_flags & k_gi_read) == 0u || gi_cells == 0) return harmonics;
   float3 ratio;
   uint level = gi_level(distance, gi_cell_scale);
@@ -1566,8 +1599,15 @@ float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_c
   } else if (foliage) {
     level = min(level + k_gi_crown_read, k_gi_levels - 1u);
   }
-  const float taken =
-      gi_read(gi_cells, gi_count, gi_flags, eye, from_eye, level, levels, normal, ratio, foliage);
+  float taken;
+  if (k_gi_resolve_read_one) {
+    uint rng = seed;
+    taken = gi_read_one(gi_cells, gi_count, gi_flags, eye, from_eye, level, levels, normal, foliage,
+                        !foliage && (gi_flags & k_gi_reveal) != 0u, rng, ratio);
+  } else {
+    taken =
+        gi_read(gi_cells, gi_count, gi_flags, eye, from_eye, level, levels, normal, ratio, foliage);
+  }
   if (!(taken > 0.0)) return harmonics;
   // **The far lift** (stage 2, `renderer.gi.far_lift`, a stated lever): a coarse cell (1.6 m at
   // level 6 to 6.4 m at 8, past 400 m) averages a crown's lit and shaded leaves into one value the
