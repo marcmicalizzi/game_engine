@@ -101,7 +101,8 @@ load the whole plan (24 to 32 s on v35).
   is the same one.
 - **An entry on uncut ground names no plan.** `ensure_plan` samples the lattice, keys it, reads
   the file on a hit and plans and writes it on a miss: the first load of a world plans, every
-  load after it reads.
+  load after it reads. A load that keeps nothing plans each time and leaves no file, and still
+  reads a plan its entry names (W459; [the promise](scene_gen.md#the-derived-data-root)).
 - **An entry on cut ground names its plan** (`ChannelLayer.plan`, the 16 hexadecimal digits
   `engine-content channels` prints and writes under `plans`, pasted into the entry's `params`
   beside the `cuts` and the `water_channels`). The cut ground's heights are not what the plan

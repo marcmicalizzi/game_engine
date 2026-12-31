@@ -11,6 +11,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -2547,6 +2548,69 @@ TEST_CASE("channels: an entry that names no plan plans its cuts through the grou
   scene_gen::GroundPlan none;
   REQUIRE(carried.desc->plan_ground(carried.state, cut, none, &error));
   CHECK(none.empty());
+}
+
+// **A host that keeps nothing** (`Context::keep`; W459; scene_gen.md, "The derived-data root"): the
+// entry plans the cuts and hands the pieces a keeping host gets, and neither reads a plan of its
+// own nor leaves one, nor a directory for one. A plan the entry names is an input made ahead: still
+// read, and still refused by name where the root does not hold it.
+TEST_CASE("channels: a host that keeps nothing is handed the same cuts and pieces and no file") {
+  const test::TempDir scratch("channels_keeps_nothing");
+  std::string error;
+  // The cuts an entry plans and the pieces it places, as text; empty when it was refused.
+  const auto laid = [&](const ChannelLayer& entry, const std::string& root, bool keep) {
+    scene_gen::Context c;
+    c.dir = scratch.path();
+    c.ddc = root;
+    c.keep = keep;
+    c.ground = ground(step_pool);
+    c.tile_size = 64;
+    c.world_seed = 7;
+    std::string text;
+    Opened opened;
+    if (!opened.desc->open(schema::to_json(entry), c, &opened.state, &error)) return text;
+    scene_gen::GroundPlan plan;
+    REQUIRE_MESSAGE(opened.desc->plan_ground(opened.state, c, plan, &error), error);
+    for (const scene::TerrainEdit& edit : plan.edits)
+      text += write_json(schema::to_json(edit));
+    scene_gen::Placements whole;
+    REQUIRE_MESSAGE(opened.desc->expand(opened.state, c, whole, &error), error);
+    REQUIRE_FALSE(whole.meshes.empty());
+    for (const scene_gen::PlacementMesh& mesh : whole.meshes)
+      text += mesh.recipe;
+    return text;
+  };
+  const ChannelLayer p = layer();
+  const std::string kept = scratch.file("kept"), none = scratch.file("none");
+  const std::string written = laid(p, kept, true);
+  REQUIRE_MESSAGE(!written.empty(), error);
+  REQUIRE(test::left_under(kept, ".channel-plan") == 1u);  // the premise: a keeping host's file
+
+  const u64 before = plans_made();
+  CHECK((laid(p, none, false) == written));
+  CHECK(plans_made() == before + 1);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));  // nor a directory made for one
+  // It does not look either: over the file the keeping host left, it plans again.
+  CHECK((laid(p, kept, false) == written));
+  CHECK(plans_made() == before + 2);
+
+  // Named by its key: read where the root holds it, refused where it does not.
+  scene_gen::Context c;
+  c.keep = false;
+  c.ground = ground(step_pool);
+  c.tile_size = 64;
+  c.world_seed = 7;
+  ChannelPlan made;
+  REQUIRE_MESSAGE(ensure_plan(p, c, none, made, error), error);
+  ChannelLayer named = p;
+  named.plan = plan_key_text(made.key);
+  const u64 planned = plans_made();
+  CHECK_FALSE(laid(named, kept, false).empty());
+  CHECK(laid(named, none, false).empty());
+  CHECK(error.find("the entry names is not in") != std::string::npos);
+  CHECK(plans_made() == planned);
+  CHECK(test::left_under(none) == 0u);
 }
 
 // ---- W97: bed sediment -------------------------------------------------------------------------

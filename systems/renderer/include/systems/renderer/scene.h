@@ -536,6 +536,9 @@ struct StreamedPlacements {
   // placements consumer, the collision) hands this one, so its plans and recipes are the whole
   // read's, never a root found from where the process was started.
   std::string ddc;
+  // Whether the load keeps derived data (`SceneDesc::cache`, W459): handed on beside the root as
+  // `scene_gen::Context::keep`, so an entry opened again leaves no file the read left out.
+  bool keep = true;
   // For an entry whose placement ids name the whole read's instances (the `authored` entry's: its
   // place in the file's own list plus one), the loaded index of id 1: a placement of id `n` is
   // given `motion_key = motion_key_base + n - 1`, the key the whole read gives it. `~0u`: none.
@@ -809,9 +812,11 @@ struct SceneDesc {
   geometry::ClusterLodOptions lod;
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
-  // Whether the load keeps derived data: false reads none and leaves no file under any root
-  // (scene_gen.md, "The derived-data root", which names what does not follow it yet). Set before
-  // the scene file is read, since the read's generators are told it (`scene_gen::Context::keep`).
+  // Whether the load keeps derived data: false reads none it could make itself and leaves no file
+  // under any root; a plan an entry names by its key is still read, and refused by name when it is
+  // not there (scene_gen.md, "The derived-data root", which names what does not follow it yet). Set
+  // before the scene file is read, since the read's generators are told it
+  // (`scene_gen::Context::keep`).
   bool cache = true;
   // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
   // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the

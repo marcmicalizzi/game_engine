@@ -67,7 +67,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     }
     dir = !ddc.empty() ? io::join_path(ddc, "walls") : resolve(context.dir, "walls");
   }
-  if (io::make_directories(dir) != io::Status::Ok)
+  if (context.keep && io::make_directories(dir) != io::Status::Ok)
     return fail(error, entry->where, "cannot create " + dir);
   Vector<Module> kit;
   kit_recipes(entry->layer, kit);
@@ -79,7 +79,9 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     scene_gen::PlacementMesh mesh;
     mesh.path = io::join_path(dir, name);
     mesh.name = std::string("walls/") + name;
-    if (!io::exists(mesh.path)) {
+    if (!context.keep) {
+      mesh.stand_for_file(text);  // a host that keeps nothing (W459)
+    } else if (!io::exists(mesh.path)) {
       const io::Status status = io::write_file_atomic(mesh.path, text);
       if (status != io::Status::Ok)
         return fail(error, entry->where,

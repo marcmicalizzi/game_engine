@@ -10,8 +10,10 @@
 #include <domain/flora/understory.h>
 #include <domain/geometry/flora_species.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -650,6 +652,57 @@ flora::MeadowSpecies member(const char* species) {
   m.species = species;
   m.mesh = std::string(species) + ".clusters";
   return m;
+}
+
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed the stand-in recipes' bytes under the names their files would have had; a mesh the entry
+// names is a file of the scene's, named either way.
+TEST_CASE("meadow: a host that keeps nothing is handed the stand-ins' bytes") {
+  auto p = four_forms();
+  p.community.push_back(member("trifolium_pratense"));  // its own mesh, and a stand-in far form
+  flora::MeadowSpecies daisy;
+  daisy.species = "leucanthemum_vulgare";  // no mesh named: a stand-in near and far
+  p.community.push_back(daisy);
+  Meadow keeping(&flat, p);
+  REQUIRE(test::left_under(keeping.scratch.path(), ".flora.json") > 0u);  // the premise
+  const auto listed = [&](void* state, const scene_gen::Context& ctx) {
+    Vector<scene_gen::PlacementMesh> meshes;
+    std::string error;
+    REQUIRE_MESSAGE(keeping.gen->meshes(state, ctx, meshes, &error), error);
+    return meshes;
+  };
+  const Vector<scene_gen::PlacementMesh> written = listed(keeping.state, keeping.ctx);
+
+  const test::TempDir scratch("meadow_keeps_nothing");
+  const std::string none = scratch.file("none");
+  scene_gen::Context bare = keeping.ctx;
+  bare.ddc = none;
+  bare.keep = false;
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(keeping.gen->open(schema::to_json(p), bare, &state, &error), error);
+  const Vector<scene_gen::PlacementMesh> handed = listed(state, bare);
+  keeping.gen->close(state);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+  REQUIRE(handed.size() == written.size());
+  u32 stand_ins = 0;
+  for (u32 i = 0; i < handed.size(); ++i) {
+    CAPTURE(i);
+    CHECK(handed[i].name == written[i].name);
+    CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+    CHECK(written[i].recipe.empty());
+    if (!written[i].path.ends_with(".flora.json")) {
+      CHECK(handed[i].recipe.empty());
+      continue;
+    }
+    ++stand_ins;
+    std::string text;
+    REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+    CHECK((handed[i].recipe == text));
+    CHECK(handed[i].reach < 0.0f);
+  }
+  CHECK(stand_ins >= 1u);
 }
 
 TEST_CASE("sward forms: the community's plants take their covers' share, and the cap a tile's") {

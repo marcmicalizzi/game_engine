@@ -362,14 +362,16 @@ std::string plan_path(std::string_view dir, u64 key);
 std::string plan_key_text(u64 key);
 // Where the capability's derived files live: `<ddc>/channels`, `ddc` the host's root when it named
 // one, else the repository's found from `scene_dir`, else `<scene_dir>/ddc` — the rule the
-// generator's recipes always had. Made when it is not there. False with a sentence.
+// generator's recipes always had. Made when it is not there, unless `make` is false, which names it
+// alone (a host that keeps nothing; W459). False with a sentence.
 bool derived_dir(std::string_view ddc, std::string_view scene_dir, std::string& out,
-                 std::string& error);
+                 std::string& error, bool make = true);
 // **The one way to a plan.** `context` is what a generator is handed: its ground, the world's
 // seed, the job system (asked only on a miss) and the exclusion whose water bodies end a link at a
 // shoreline. With `layer.plan` empty: keys the plan from the ground, reads it on a hit, plans and
-// writes it on a miss. With `layer.plan` a key: reads that file and plans nothing, whatever the
-// ground. `dir` is `derived_dir`'s.
+// writes it on a miss; with `context.keep` false it neither looks for the plan nor writes it
+// (scene_gen.md, "The derived-data root"; W459). With `layer.plan` a key: reads that file, whatever
+// `context.keep` says, and plans nothing, whatever the ground. `dir` is `derived_dir`'s.
 bool ensure_plan(const ChannelLayer& layer, const scene_gen::Context& context, std::string_view dir,
                  ChannelPlan& out, std::string& error);
 // The file's bytes for a plan, and a plan from them: the same bytes from every toolchain (integers

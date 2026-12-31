@@ -125,6 +125,7 @@ bool plan_scene_ground(const scene::Scene& file, const std::string& path, const 
   // host's, else the scene's own, as the expansion that opens the same entries hands.
   const std::string root = scene_gen::host_derived_root(out.ddc, dir, true);
   context.ddc = root;
+  context.keep = out.cache;  // whether the load keeps derived data (W459)
   if (out.terrain.enabled) context.ground = unedited.provider().view();
   if (!out.terrain.exclusion.empty()) context.exclusion = &out.terrain.exclusion;
   context.site = &out.terrain.site;

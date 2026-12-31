@@ -492,6 +492,7 @@ scene_gen::Context SceneCollision::context_for(const Entry& entry) const noexcep
   context.dir = entry.source->dir;
   context.where = entry.source->where;
   context.ddc = entry.source->ddc;  // the whole read's root (T119; scene_gen.md)
+  context.keep = entry.source->keep;  // and whether that load keeps derived data (W459)
   if (ground_ != nullptr) context.ground = ground_->view();
   if (!scene_->terrain.exclusion.empty()) context.exclusion = &scene_->terrain.exclusion;
   context.site = &scene_->terrain.site;
