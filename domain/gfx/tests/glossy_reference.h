@@ -20,6 +20,11 @@ inline constexpr double k_steps[4] = {0.8566748838545029, 0.7338918566271260, 0.
 inline constexpr u32 k_pair_free = 0u;
 inline constexpr u32 k_pair_lobe = 1u;
 inline constexpr double k_graze = 0.01;  // surface_reflect.slang's k_reflect_graze
+// The band's edges, the engine's own floats.
+inline constexpr double k_mirror_end = static_cast<double>(gfx::k_glossy_mirror_end);
+inline constexpr double k_lobe_whole = static_cast<double>(gfx::k_glossy_lobe_whole);
+inline constexpr double k_fade_from = static_cast<double>(gfx::k_glossy_fade_from);
+inline constexpr double k_end = static_cast<double>(gfx::k_glossy_end);
 
 struct Pair {
   double u1 = 0.0;
@@ -41,13 +46,11 @@ inline Pair pixel_sequence(u32 x, u32 y, u32 phase, u32 pair) {
 }
 
 inline double spread(double roughness) {
-  return ref::clamp01((roughness - double{gfx::k_glossy_mirror_end}) /
-                      (double{gfx::k_glossy_lobe_whole} - double{gfx::k_glossy_mirror_end}));
+  return ref::clamp01((roughness - k_mirror_end) / (k_lobe_whole - k_mirror_end));
 }
 
 inline double traced_weight(double roughness) {
-  return ref::clamp01((double{gfx::k_glossy_end} - roughness) /
-                      (double{gfx::k_glossy_end} - double{gfx::k_glossy_fade_from}));
+  return ref::clamp01((k_end - roughness) / (k_end - k_fade_from));
 }
 
 inline double lobe_width(double alpha) {
@@ -56,9 +59,7 @@ inline double lobe_width(double alpha) {
 }
 
 inline double middle_weight(double roughness, double width_m, double cell_m) {
-  const double by_lobe =
-      ref::clamp01((double{gfx::k_glossy_end} - roughness) /
-                   (double{gfx::k_glossy_end} - double{gfx::k_glossy_mirror_end}));
+  const double by_lobe = ref::clamp01((k_end - roughness) / (k_end - k_mirror_end));
   const double by_cell =
       cell_m > 0.0 ? ref::clamp01(cell_m / (width_m > 1e-6 ? width_m : 1e-6)) : 0.0;
   return by_lobe > by_cell ? by_lobe : by_cell;

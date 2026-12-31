@@ -79,8 +79,9 @@ TEST_CASE("glossy reflect: the band meets the mirror below and the ambient above
   CHECK(glossy::traced_weight(0.10) == 1.0);
   CHECK(glossy::middle_weight(0.10, 1e9, 0.0) == doctest::Approx(1.0).epsilon(1e-6));
   // The mirror's own end is inside the band's whole part.
-  CHECK(glossy::traced_weight(double{gfx::k_reflect_roughness_end}) == 1.0);
-  CHECK(glossy::spread(double{gfx::k_reflect_roughness_end}) == doctest::Approx(1.0));
+  constexpr double k_mirror_gone = static_cast<double>(gfx::k_reflect_roughness_end);
+  CHECK(glossy::traced_weight(k_mirror_gone) == 1.0);
+  CHECK(glossy::spread(k_mirror_gone) == doctest::Approx(1.0));
   // Above, the ambient alone.
   CHECK(glossy::traced_weight(0.4001) == 0.0);
   CHECK(glossy::traced_weight(1.0) == 0.0);
