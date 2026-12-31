@@ -695,10 +695,13 @@ Test-That 'T524: run by a login bash whose ~/.bash_logout fails: the status is s
     $bare = $LASTEXITCODE
     $codes = @(foreach ($c in @(@(0, 0), @(8, 0), @(0, 1))) { (Invoke-CaseStep $c[0] $c[1] -Login).Code })
   } finally {
-    [Environment]::SetEnvironmentVariable('HOME', $savedHome)
+    # A null given to a .NET string parameter arrives as '', which from .NET 9 on sets an empty variable.
+    if ($null -eq $savedHome) { Remove-Item -LiteralPath 'Env:HOME' -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable('HOME', $savedHome) }
     Remove-Item -Recurse -Force $loginHome -ErrorAction SilentlyContinue
   }
-  $bare -eq 1 -and ($codes -join ' ') -eq '0 8 1'
+  $bare -eq 1 -and ($codes -join ' ') -eq '0 8 1' -and
+    [Environment]::GetEnvironmentVariable('HOME') -ceq $savedHome # as found: unset ($null) is not empty
 }
 Test-That 'T524: run by bash: with the variable empty the step stops before ctest' {
   if (-not $bash) { throw 'no bash to run the step (Git for Windows'' bash, or /bin/bash)' }
