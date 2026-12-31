@@ -10,6 +10,7 @@
 #include <domain/assets/mesh_generator.h>
 #include <domain/content_build/content_build.h>
 #include <domain/content_build/generator_hosts.h>
+#include <domain/content_build/image_identities.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/materials/materials.h>
 #include <domain/texture/material_textures.h>
@@ -452,6 +453,10 @@ bool build_generated(const std::string& input, const std::string& output,
   // A vine's or a cover's host is read through the same seam the renderer's scene reader uses
   // (generator_hosts.h), under these options, so the two build one container.
   const geometry::ClusterLodOptions lod_options = generator_lod_options_of(options);
+  // No table of a run's hashes here (G368): the build hashes the images it reads itself, so a hash
+  // the run took earlier is only compared, below, and never what is recorded. Not covered: a vine's
+  // host is identified and then built, and the two are not compared (`GeneratorHosts::load`), so an
+  // image written over between them is not seen.
   const GeneratorHosts hosts(input, lod_options, options.page_bytes, options.materials);
   if (!generator->build(bytes, hosts.inputs(), lod_options, options.page_bytes, data, message)) {
     error.rule = "source.unreadable";
@@ -503,7 +508,7 @@ bool build_generated(const std::string& input, const std::string& output,
 }  // namespace
 
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
-                    std::string* message) {
+                    std::string* message, ImageIdentities* identities) {
   if (assets::mesh_generator_of(path).empty()) return assets::source_mesh_hash(path, out, message);
   std::string why;
   const assets::MeshGeneratorDesc* generator = generator_for(path, why);
@@ -516,7 +521,8 @@ bool source_hash_of(const std::string& path, const MeshOptions& options, u64& ou
     // Identity only: a host's source hash needs no LOD options. It does need the pack
     // `build_generated` builds with, since a recipe that bakes a pack's image has that image's
     // bytes in its hash, as has one grown over such a host (G363).
-    const GeneratorHosts hosts(path, geometry::ClusterLodOptions{}, 0, options.materials);
+    GeneratorHosts hosts(path, geometry::ClusterLodOptions{}, 0, options.materials);
+    hosts.set_identities(identities);
     if (assets::generated_source_hash(*generator, bytes, hosts.inputs(), out, why)) return true;
     why = path + ": " + why;
   }
@@ -1814,7 +1820,7 @@ void run_mesh_task(void* data) {
   const ManifestEntry& entry = *task.entry;
   u64 source_hash = 0;
   std::string message;
-  if (!source_hash_of(entry.source, entry.options, source_hash, &message)) {
+  if (!source_hash_of(entry.source, entry.options, source_hash, &message, task.images)) {
     task.error.rule = "source.unreadable";
     task.error.message = message;
     task.state = TaskState::Failed;
@@ -2120,15 +2126,23 @@ void texture_sources_of_container(const std::string& path, const std::string& so
 // ---- many meshes -------------------------------------------------------------------------------
 
 void run_mesh_tasks(std::span<MeshTask> tasks, jobs::JobSystem& pool) {
+  // The run's images (G368). No derived-data root and no pack, so no pack index is read or written:
+  // a run hashes the bytes that are there and never takes an earlier run's word. It answers which
+  // entries are up to date; what a build records it hashes for itself (`build_generated`).
+  ImageIdentities images(std::string(), nullptr);
   Vector<jobs::Job> job_list;
   job_list.reserve(static_cast<u32>(tasks.size()));
   jobs::Counter counter;
-  for (MeshTask& task : tasks)
+  for (MeshTask& task : tasks) {
+    if (task.images == nullptr) task.images = &images;
     job_list.push_back(jobs::Job{run_mesh_task, &task, &counter});
+  }
   if (job_list.empty()) return;
   pool.schedule(jobs::Pool::Performance,
                 std::span<const jobs::Job>(job_list.data(), job_list.size()), counter);
   pool.wait(counter);
+  for (MeshTask& task : tasks)
+    if (task.images == &images) task.images = nullptr;
 }
 
 // ---- derived steps ------------------------------------------------------------------------------
