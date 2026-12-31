@@ -56,6 +56,9 @@ angular/vertical repeats. Fallback colours are brown/green, roughness .7,
 nonmetallic and double sided. Pack colour, normal and roughness pixels are
 baked and included in source identity. A pack naming images requires host
 image reads; missing inputs are errors. Generated bitmaps are never committed.
+A reed over a pack that has both its roles, through `engine-content`, is a case
+of `apps/engine_content/tests/pack_place_tests.cpp` (roadmap G369,
+2026-12-31).
 
 Normal pages and the 16-bit mesh grid apply. Double-sided geometry has no
 normal cones. Plants are not attachment hosts and carry no cover-host mask.
