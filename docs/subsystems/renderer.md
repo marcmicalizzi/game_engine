@@ -1386,7 +1386,7 @@ What holds it on a GPU: `tests/flora_scene_tests.cpp`'s "a tree on a tread's edg
 
 **An empty instance list places one mesh, never several** (W444): one mesh gets one identity instance, and `load_scene` refuses a `SceneDesc` of more than one with none named, a grid's too, since a grid is copies of mesh 0. A streamed world's list may be empty: its `streamed` entries' tiles place the meshes, and the load still adds its own instance of mesh 0. A scene file with no `instances`, `scatters`, `ruins` or `placements` gets one instance of each of its own meshes from the reader, and none of a prop's or a generator's; one whose entries place nothing is refused by the same rule.
 
-**The procedural heightfield is a scene's one mesh** (R592): an empty mesh path is the terrain where the scene has one, and the `procedural` mesh otherwise. The terrain and the shredded atlas bring a part and a material; the heightfield brings neither, since its height-banded palette is the GPU scene's own and is made only when it is the whole scene. So `load_scene` refuses it beside any other mesh, naming the entry; until 2026-12-31 such a scene loaded, and the material upload read past the end of its empty part list. It is refused rather than given a default grey part because nothing builds the pair: a scene file's mesh must have a path, and a host's own mesh with none is the only one.
+**The procedural heightfield is a scene's one mesh** (R592): an empty mesh path is the terrain where the scene has one, and the `procedural` mesh otherwise. The terrain and the shredded atlas bring a part and a material; the heightfield brings neither, since its height-banded palette is the GPU scene's own and is made only when it is the whole scene. So `load_scene` refuses it beside any other mesh, naming the entry; until 2026-12-31 such a scene loaded, and the material upload read past the end of its empty part list. It is refused rather than given a default grey part because nothing in the tree builds the pair: a scene file's mesh must have a path, and a host's own mesh with none is the only one.
 
 **The two CPU stages by zone** (W150; [measured](../experiments/load-cpu-stages-2026-11-18.md)): every file instance's ground is asked by place (`scene_gen::heights_by_place`, stage `instance heights`; in the file's order the `tiles` cache read the staging's tiles 2.4 times over), `SceneData::streamed` is moved out of the load's copy rather than copied (the authored entry's tree of every streamed instance), and `stream_authored` names its parts (`authored sway`, `rings`, `set`, `params`).
 
@@ -4218,6 +4218,8 @@ bounce's sample, and to no pipeline at 0. It is read when a pipeline is chosen a
 so it is set before the renderer is made: changed under a live one it reaches only the pipelines made
 after (a shader reload, a set for new facts, a change of settings). The early compile's key holds it
 (`ResolveKey::dark_room`), so a pipeline with a term out is never handed to a renderer without one.
+**Bit 4 is not to be read with `renderer.gi.hit_sky_ray` on** (R586): the sky ray's block writes a
+hit's ambient again after bit 4 took the fallback out; both are off by default.
 The bits reach the surfaces the resolve shades itself. Water, what a reflection's ray meets and what
 a pane shows keep their terms: `scene_ambient` is written out at each of their calls, up to 35 times
 in the largest module, so its tests stand behind a compile-time argument (`scene_ambient_of<1>`, the
