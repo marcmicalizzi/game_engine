@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R592",
+  "reason": "renderer.md says that the procedural heightfield is a scene's one mesh, and why the pair is refused rather than given a default part",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 698
+  }
+}
