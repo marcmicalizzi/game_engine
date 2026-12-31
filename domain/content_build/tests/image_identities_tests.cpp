@@ -1,6 +1,7 @@
 // One hash per source image per load, and a material pack's from its index (image_identities.h;
 // content_build.md, "One hash per image, and a pack's from its manifest"; roadmap W75), and one per
 // run of a manifest's meshes (G368).
+#include <core/containers/vector.h>
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <domain/assets/mesh_generator.h>
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <span>
 #include <string>
+#include <utility>
 
 using namespace engine;
 
