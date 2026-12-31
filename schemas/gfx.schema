@@ -97,10 +97,10 @@ struct AdapterInfo @version(2) {
   /// Device extensions the renderer cares about: present or absent.
   extensions: map<string, bool>
   queue_families: QueueFamilyInfo[]
-  /// Capability tier the *hardware* advertises: "raster", "rt", or "rt-cluster". It says nothing
-  /// about whether the renderer would accept the device; `verdict.tier` says that, and is "none"
-  /// when a required feature or limit is missing, or when the device's extensions could not be
-  /// listed.
+  /// Capability tier the *hardware* advertises: "raster", "rt", or "rt-cluster", or "unknown" when
+  /// the device's extensions, which decide it, could not be listed. It says nothing about whether
+  /// the renderer would accept the device; `verdict.tier` says that, and is "none" when a required
+  /// feature or limit is missing, or when the device's extensions could not be listed.
   tier: string
   /// Every row of the renderer's requirements table, checked against this device.
   requirements: DeviceRequirement[] @since(2)

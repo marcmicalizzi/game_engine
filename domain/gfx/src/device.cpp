@@ -1253,15 +1253,28 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // list that failed refuses the device whatever the table says, so the log has it here; the
   // refusal waits for the table, so that a device short of a Required row is told its rows.
   ExtensionSet device_extensions;
+  bool device_extensions_cut = false;
   const VkResult device_extensions_read = detail::read_list(
-      device_extensions.available, [&](u32* room, VkExtensionProperties* entries) {
+      device_extensions.available,
+      [&](u32* room, VkExtensionProperties* entries) {
         return vkEnumerateDeviceExtensionProperties(h.physical, nullptr, room, entries);
-      });
+      },
+      &device_extensions_cut);
   if (device_extensions_read != VK_SUCCESS) {
     ENGINE_LOG_ERROR(log_device, "device refused: its extensions could not be listed",
                      log::field("call", "vkEnumerateDeviceExtensionProperties"),
                      log::field("adapter", std::string_view(impl->adapter.name)),
                      log::field("result", result_name(device_extensions_read)));
+  }
+  if (device_extensions_cut) {
+    // An answer and no refusal (roadmap T543): what is enabled below was all written by the driver.
+    // What it left out is taken as absent, and neither a picture nor a timing says so.
+    ENGINE_LOG_WARN(log_device,
+                    "the device's extensions were cut short; one it has may be left out",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", std::string_view(impl->adapter.name)),
+                    log::field("result", result_name(VK_INCOMPLETE)),
+                    log::field("listed", device_extensions.available.size()));
   }
   read_device_caps(h.physical,
                    {device_extensions.available.data(), device_extensions.available.size()}, caps_);
