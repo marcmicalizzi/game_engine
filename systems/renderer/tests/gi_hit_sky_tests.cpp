@@ -267,7 +267,7 @@ TEST_CASE("gi hit sky ray: the bounce in one pass and in two draws the same byte
     }
     for (u32 i = 0; i < k_frames; ++i) {
       for (u32 m = 1; m < 3; ++m) {
-        INFO("frame " << i << ", " << (m == 1 ? "two passes" : "one pass again"));
+        INFO("frame " << i << ", " << std::string(m == 1 ? "two passes" : "one pass again"));
         CHECK(apart(flights[0].shots[i], flights[m].shots[i]) == 0u);
         CHECK(flights[m].counts[i].rays == flights[0].counts[i].rays);
         CHECK(flights[m].counts[i].cells == flights[0].counts[i].cells);

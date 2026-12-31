@@ -303,7 +303,7 @@ void judge_penumbra(const gfx::Device& device, bool night) {
   CHECK(ours.lit < 0.95);  // nothing clipped: the shares above are of light
   const f64 apart = worst_apart(ours.share, judge.share);
   const f64 sharp = worst_apart(edge.share, judge.share);
-  MESSAGE((night ? "the moon" : "the sun")
+  MESSAGE(std::string(night ? "the moon" : "the sun")
           << " at " << light.time_s / 3600.0 << " h: the settled penumbra is at most " << apart
           << " of the light from the reference's, whose hard edge is " << sharp
           << "; the closed form is " << worst_apart(judge.share, judge.expected)
