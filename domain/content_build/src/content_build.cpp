@@ -453,9 +453,10 @@ bool build_generated(const std::string& input, const std::string& output,
   // A vine's or a cover's host is read through the same seam the renderer's scene reader uses
   // (generator_hosts.h), under these options, so the two build one container.
   const geometry::ClusterLodOptions lod_options = generator_lod_options_of(options);
-  // No table of a run's hashes here (G368): the identity the generator records is over the files as
-  // the build finds them, never a hash taken before, so an image written over since `source_hash`
-  // was taken gives another identity below, and nothing is written.
+  // No table of a run's hashes here (G368): the build hashes the images it reads itself, so a hash
+  // the run took earlier is compared below and never recorded for its own sake. Not covered: a
+  // vine's host is identified and then built, and the two are not compared (`GeneratorHosts::load`),
+  // so an image written over between them is not seen.
   const GeneratorHosts hosts(input, lod_options, options.page_bytes, options.materials);
   if (!generator->build(bytes, hosts.inputs(), lod_options, options.page_bytes, data, message)) {
     error.rule = "source.unreadable";
