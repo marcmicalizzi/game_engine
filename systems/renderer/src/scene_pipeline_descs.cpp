@@ -88,6 +88,15 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   return out;
 }
 
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   const ResolvedSettings& resolved) noexcept {
+  gfx::Specialization out =
+      scene_gi_sample_specialization(facts, diagnose, resolved.gi_sample_word());
+  if (resolved.gi_hit_sky_ray) out.set(gfx::k_spec_gi_hit_sky_ray, 1u);  // R586
+  if (resolved.gi_hit_coarse_start) out.set(gfx::k_spec_gi_hit_coarse_start, 1u);  // R588
+  return out;
+}
+
 Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& facts,
                                                    const ResolvedSettings& resolved,
                                                    const ScenePipelineOptions& options,
@@ -229,8 +238,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::gi_sample, scene_gi_sample_module(facts.terrain, resolved.gi_split),
                 scene_gi_sample_entry(resolved.gi_split), sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
-    sample.specialization =
-        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_sample_word());
+    sample.specialization = scene_gi_sample_specialization(facts, options.diagnose, resolved);
     out.push_back(sample);
     if (resolved.gi_split) {  // R564, the hits' light: the same module, facts and block
       sample.slot = Slot::gi_shade;

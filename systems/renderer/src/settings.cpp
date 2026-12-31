@@ -834,6 +834,22 @@ tunables::Bool gi_hit_read_one{
     "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
     "more of its share to the coarser cells than the full read does; acts under "
     "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
+tunables::Bool gi_hit_sky_ray{
+    "renderer.gi.hit_sky_ray", false,
+    "A bounce's hit whose cache cells hold too little light casts one ray more, which brings the "
+    "sky along it where nothing stands before it and nothing where something does, instead of the "
+    "sky's harmonics by the length of the ray that met the hit; the rays are outside "
+    "renderer.gi.rays_per_frame and counted in the frame's record (gi_sky_rays); acts under "
+    "renderer.gi.mode=bounce with renderer.gi.hit_fallback, in a scene that names a sky "
+    "(renderer.md, Indirect light, A hit that asks the sky; read at load)"};
+tunables::Bool gi_hit_coarse_start{
+    "renderer.gi.hit_coarse_start", false,
+    "A bounce's hit reads the world-space cache from the coarsest level whose cell is no wider "
+    "than "
+    "a quarter of the ray that met it, not from the hit's own level: fewer reads of wider cells, "
+    "which carry light further through walls; not judged by the leak and dark-room cases, and no "
+    "default before it is; acts under renderer.gi.mode=bounce (renderer.md, Indirect light; read "
+    "at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
     "Draw every frame at a sub-pixel offset (Halton 2,3 over eight frames), write the motion "
@@ -1509,6 +1525,9 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_evict_age = static_cast<u32>(gi_evict_age.get());
   out.gi_young_rays = gi_young_rays.get();
   out.gi_hit_fallback = gi_hit_fallback.get();
+  // R586: only where a hit is shaded at all, and in the place of the fallback alone.
+  out.gi_hit_sky_ray = out.gi_mode == GiMode::Bounce && out.gi_hit_fallback && gi_hit_sky_ray.get();
+  out.gi_hit_coarse_start = out.gi_mode == GiMode::Bounce && gi_hit_coarse_start.get();  // R588
   out.gi_far_lift = static_cast<f32>(gi_far_lift.get());
   out.gi_reveal = gi_reveal.get();
   out.gi_spread = gi_spread.get();

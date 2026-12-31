@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R586",
+  "reason": "The hit that asks the sky: its paragraph and its constant's row in renderer.md, its field of the frame's record in apps.md",
+  "date": "2026-12-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2250,
+    "page:docs/subsystems/apps.md": 473
+  }
+}

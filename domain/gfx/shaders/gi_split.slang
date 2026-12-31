@@ -33,13 +33,7 @@ static const uint k_gi_list_header_bytes = 64u;
 static const uint k_gi_list_group = 64u;       // gi_shade_main's numthreads
 static const uint k_gi_step_view_shift = 24u;  // gfx::k_gi_step_view_shift
 
-uint* gi_first_list(ResolveParams* params) {
-  const uint guides = (gi_shell_word(params) & k_gi_guide) != 0u
-                          ? gi_guide_count(params->gi_count) * k_gi_guide_bytes
-                          : 0u;
-  return (uint*)(gi_guides(params->gi_cells, params->gi_count) + uint64_t(guides));
-}
-
+// The first view's is gi_update.slang's `gi_first_list`, whose word 7 is that file's too (R586).
 uint* gi_list(ResolveParams* params) {
   uint* first = gi_first_list(params);
   const uint view = g_push.gi_step_flags >> k_gi_step_view_shift;

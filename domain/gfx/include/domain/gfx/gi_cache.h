@@ -294,6 +294,11 @@ inline constexpr u32 k_gi_stat_let_go = 13;
 inline constexpr u32 k_gi_stat_followed = 14;
 inline constexpr u32 k_gi_stat_guided = 15;
 inline constexpr u32 k_gi_stat_copy_words = 16;
+// R586: the frame's statistics block holds one word more than the header's copy, the rays the
+// bounce's hits asked the sky by in the frame's last step (`GiHitListHeader::sky_rays`). Written,
+// and read, only under `renderer.gi.hit_sky_ray`.
+inline constexpr u32 k_gi_stat_sky_rays = k_gi_stat_copy_words;
+inline constexpr u32 k_gi_stat_block_words = k_gi_stat_copy_words + 1;
 inline constexpr f32 k_gi_shell_near_m = 50.0f;
 
 // The buffer's bytes for `count` slots: the header, the keys and the cells.
@@ -825,6 +830,22 @@ inline constexpr u32 k_gi_diagnose_all = 31u;
 // `renderer.gi.hit_read_one`; gi_read_one.slang), a cheaper read and a biased one.
 inline constexpr u32 k_gi_sample_read_one = 32u;
 static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
+// **A hit with no stored light asks the sky** (R586; `renderer.gi.hit_sky_ray`; gi_update.slang,
+// `gi_hit_sky`): 1 on the bounce's sample pipelines while it is on, and not given otherwise.
+inline constexpr u32 k_spec_gi_hit_sky_ray = 586u;
+// **A hit's read starts coarser, by its ray's length** (R588; `renderer.gi.hit_coarse_start`;
+// gi_update.slang, `gi_hit_levels_up`, whose text this is): given as the one above. A hit `t`
+// metres along its ray, its own level `level`, leaves out the levels of `levels` below the coarsest
+// whose cell is no wider than a quarter of the ray, and always reads one.
+inline constexpr u32 k_spec_gi_hit_coarse_start = 588u;
+inline constexpr f32 k_gi_hit_coarse_share = 0.25f;
+constexpr u32 gi_hit_levels_up(f32 t, u32 level, u32 levels) noexcept {
+  const f32 wide = t * k_gi_hit_coarse_share;
+  u32 up = 0u;
+  while (up + 1u < levels && wide >= k_gi_cell_min_m * f32(2u << (level + up)))
+    ++up;
+  return up;
+}
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient
@@ -1151,7 +1172,10 @@ struct GiHitListHeader {
   u32 capacity = 0;
   u32 block_bytes = 0;  // view v's block starts at v times this
   u32 lit = 0;          // the first block's alone: the hits lit over every view, for the counts
-  u32 pad[9] = {};
+  // The first block's alone, and there without a list too (R586): the rays its hits asked the sky
+  // by.
+  u32 sky_rays = 0;
+  u32 pad[8] = {};
 };
 static_assert(sizeof(GiHitListHeader) == 64);
 // gi_split.slang reads it as words, `k_gi_list_*`.
@@ -1159,6 +1183,7 @@ static_assert(offsetof(GiHitListHeader, hits) == 3 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, capacity) == 4 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, block_bytes) == 5 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, lit) == 6 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, sky_rays) == 7 * sizeof(u32));
 // One hit, as gi_split.slang stores it: five rows of four words, `gi_hit_store` and `gi_hit_load`.
 struct GiHitRecord {
   f32 dir[3];  // row 0

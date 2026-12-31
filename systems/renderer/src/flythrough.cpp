@@ -287,6 +287,7 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
                             .let_go = c.let_go,
                             .followed = c.followed,
                             .guided = c.guided};
+    out.gi_sky_rays = c.sky_rays;  // R586
   }
   // Every bucket of the pass list (scene_renderer.h, T85) into the record's field of its name.
   scene::PassMs ms;

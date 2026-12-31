@@ -242,6 +242,7 @@ struct FrameGiCounts {
   u32 let_go = 0;
   u32 followed = 0;
   u32 guided = 0;
+  u32 sky_rays = 0;  // R586, `GiStats::sky_rays`; a field of the record's own, `gi_sky_rays`
 };
 
 // The world-space cache's counts for a frame (`Stats::gi`; R69 stage 2).
@@ -272,6 +273,9 @@ struct GiStats {
   // with no hit to light, the shell's rays from the eye among them. A frame with a pre-roll counts
   // its last step's hits against every step's rays.
   u32 hits = 0;
+  // R586 (`gfx::k_gi_stat_sky_rays`): the rays the bounce's hits asked the sky by, over every view
+  // in the frame's last step, on top of `rays`; 0 without `renderer.gi.hit_sky_ray`.
+  u32 sky_rays = 0;
 };
 
 // **The pass list** (T85; renderer.md, "The pass list"): every GPU bucket a frame's record carries,
@@ -1916,7 +1920,7 @@ class SceneRenderer {
   u64 gi_hit_block_at(u32 view) const noexcept;
   void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
   void add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs& in);
-  void copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
+  void copy_gi_tail_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
