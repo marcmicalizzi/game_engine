@@ -3253,7 +3253,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         // switch the light along the lobe, which has the opening's share in it and goes past it, as
         // the pixel past the band takes it below.
         if (k_scene_glossy) {
-          if (k_highlight_occlusion != 0u) {
+          if (k_highlight_occlusion == 1u || k_highlight_occlusion == 2u) {
             traced_specular += along_lobe * share * left;
           } else {
             indirect += ambient * share * left;
@@ -3632,7 +3632,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         held = along_lobe * lobe_spec;
         if (k_scene_coat && coat.weight > 0.0) held *= 1.0 - coat.share;
 #ifdef RESOLVE_RAY_SHADOWS
-        if (k_scene_reflect && traced) held = traced_specular;  // the coat's share is in it already
+        // The coat's share is in it already. Not over a puddle (W409), whose mirror is in it too:
+        // `film_w` left the puddle its share, so the film takes the ground's highlight alone.
+#ifdef MATERIAL_TERRAIN
+        if (!(k_scene_standing_water && pool.cover > 0.0))
+#endif
+        if (k_scene_reflect && traced) held = traced_specular;
 #endif
       }
       color = max(color + film_w * (mirrored - held), float3(0.0));

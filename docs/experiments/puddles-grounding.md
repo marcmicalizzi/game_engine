@@ -144,3 +144,4 @@ Pavements, from the review: asphalt 0.007 to 0.01 mm/h, bituminous macadam about
 - **How fast a puddle dries**, and **how wide puddles are** on a real road: not found.
 - **Mud.** The colour of a puddle's water is its suspended soil; no figure for a puddle was found, so the water is clear.
 - **Water over a material's own relief.** No layer of a ground states its height map in metres, so the hollows between stones cannot be found from it; only the heights are read.
+- **A puddle a shore's film reaches.** The puddle keeps its share of the pixel and its mirror, and the film takes its own share of the ground's highlight alone, whatever `renderer.ambient.highlight` is (W409 beside R540, 2026-12-30). That is by the arithmetic of the resolve: no case draws such a pixel yet.
