@@ -476,8 +476,8 @@ Reading read_codes(const std::vector<f64>& rgb) {
 std::vector<f64> codes_of(const CapturedFrame& shot) {
   std::vector<f64> rgb;
   rgb.reserve(usize{k_width} * k_height * 3);
-  for (usize p = 0; p < usize{k_width} * k_height; ++p) {
-    for (usize c = 0; c < 3; ++c)
+  for (u32 p = 0; p < k_width * k_height; ++p) {
+    for (u32 c = 0; c < 3; ++c)
       rgb.push_back(static_cast<f64>(shot.color[p * 4 + c]));
   }
   return rgb;
@@ -630,7 +630,7 @@ Terms take_terms(Rig& rig, const Camera& camera) {
   // The shadow view: 255 where the sun's ray reaches, 0 where it is blocked, 128 where the wall
   // faces away from it and none is asked.
   const CapturedFrame shade = rig.shoot(camera, gfx::ResolveMode::Shadow);
-  for (usize p = 0; p < usize{k_width} * k_height; ++p) {
+  for (u32 p = 0; p < k_width * k_height; ++p) {
     if (shade.color[p * 4] > 192) ++out.sunlit;
   }
   return out;
