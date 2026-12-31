@@ -938,8 +938,9 @@ void hand_far_block(const Entry& e, const Source& from, std::span<const PatchPla
   }
   scene_gen::PlacementMesh mesh;
   std::string why;
-  // Reach 0: the far tile's own footprint is a point, its pieces' are the shapes above.
-  if (!scene_gen::far_tile_mesh(far, e.root, 0.0f, mesh, &why)) return;
+  // Reach 0: the far tile's own footprint is a point, its pieces' are the shapes above. The root is
+  // the host's, which the entry's own folder stands in: the recipe names each piece from it (G365).
+  if (!scene_gen::far_tile_mesh(far, io::parent_path(e.root), 0.0f, mesh, &why)) return;
   scene_gen::Placement at;
   at.position = {static_cast<f64>(x0) / 1000.0, static_cast<f64>(y0) / 1000.0,
                  static_cast<f64>(z0) / 1000.0};

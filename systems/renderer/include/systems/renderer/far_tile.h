@@ -28,8 +28,10 @@ namespace engine::renderer {
 // inside its source"), which moves the coarsest clusters its far form is held at. `far_lod_key` is
 // over a load's own options, where the island rule is off, so the rule's constant is not in it; 5:
 // the far tile's key takes the material pack's (G360), so an entry built with a pack before it did
-// is not read by a load with none, whose key it stood under.
-inline constexpr u32 k_far_tile_build_version = 5;
+// is not read by a load with none, whose key it stood under; 6: the recipe names a member from the
+// derived-data root and not by its folder (G365), so an entry keyed by a recipe that held one
+// answers for no recipe written now.
+inline constexpr u32 k_far_tile_build_version = 6;
 
 // The derived-data key of what is built **from** members under `lod`: the far tile's own entry and
 // each offered level's (`offer_far_forms`), both of which start from it. `cluster_cache_key` over

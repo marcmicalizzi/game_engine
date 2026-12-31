@@ -171,8 +171,8 @@ relative to nothing, two scenes that each hold a `normal.png` would share one ke
 draw the first's, and absolute it is the machine's folder again. So is a `pack:` name that would leave
 the root (`materials::stays_in_pack`, the manifest's own rule): it would enter the key and find no file.
 An image of a scene's own goes under a material root; no tracked scene names one. A far tile's
-recipe still lists its members by the path their files would have, so its key does hold the
-derived-data root's place.
+recipe lists such meshes by their path from the derived-data root, so its key names no folder either
+([scene_gen](scene_gen.md#a-far-tile), G365).
 
 **Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
 `apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
