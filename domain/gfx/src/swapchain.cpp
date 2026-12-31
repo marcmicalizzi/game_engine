@@ -69,7 +69,11 @@ bool Swapchain::create(const Device& device, const SwapchainDesc& desc, std::str
   VkBool32 supported = VK_FALSE;
   const VkResult r = vkGetPhysicalDeviceSurfaceSupportKHR(h.physical, device.graphics_family(),
                                                           desc.surface, &supported);
-  if (r != VK_SUCCESS || supported != VK_TRUE) {
+  if (r != VK_SUCCESS) {
+    refuse(error, "vkGetPhysicalDeviceSurfaceSupportKHR", r);
+    return false;
+  }
+  if (supported != VK_TRUE) {
     if (error != nullptr)
       *error = "Swapchain::create: the graphics queue cannot present to this surface";
     return false;

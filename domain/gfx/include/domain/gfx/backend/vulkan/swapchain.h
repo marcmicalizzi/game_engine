@@ -159,8 +159,9 @@ class Swapchain {
   // The surface offers a 10-bit UNORM format in the sRGB non-linear colour space: what `auto`
   // would have taken, whatever `color_bits` asked for.
   bool offers_ten_bit() const noexcept { return ten_bit_offered_; }
-  // Every format and colour space the surface offered when a chain was last asked for (E39's first
-  // measurement for this window; display_probe.h asks the same of every output).
+  // Every format and colour space the surface offered when a creation or a resize last read them,
+  // refused or not (E39's first measurement for this window; display_probe.h asks the same of every
+  // output).
   const Vector<SurfaceFormat>& offered() const noexcept { return offered_; }
   // The chain's colour space in the engine's vocabulary.
   ColorSpace surface_color_space() const noexcept { return vk::wrap(color_space_); }

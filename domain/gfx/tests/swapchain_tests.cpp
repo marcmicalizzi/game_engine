@@ -27,13 +27,16 @@ using namespace engine;
 
 namespace {
 
-// Which of the calls for a chain does not do what was asked: the surface says it has no size, as a
-// minimized window's does, or the call fails, for a view and a semaphore on the second image.
-enum class Breaks : u8 { nothing, surface, chain, view, semaphore };
+// Which of the calls for a chain does not do what was asked. `surface` is a surface that has no
+// size, as a minimized window's does, and that offers nothing the chain on it was made with, so
+// that a chain described by it is another in every word. The rest are calls that fail, for a view
+// and a semaphore on the second image.
+enum class Breaks : u8 { nothing, support, surface, chain, view, semaphore };
 
 // What was made and destroyed since the counts were last cleared.
 struct Calls {
   Breaks breaks = Breaks::nothing;
+  VkPresentModeKHR other_mode = VK_PRESENT_MODE_FIFO_KHR;  // the one a broken surface offers
   u32 chains_made = 0;
   u32 chains_destroyed = 0;
   u32 views_made = 0;
@@ -45,7 +48,11 @@ struct Calls {
 
 // The device's own entry points, which every call below that is not refused goes on to.
 struct Driver {
+  PFN_vkGetPhysicalDeviceSurfaceSupportKHR surface_support = nullptr;
   PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR surface_capabilities = nullptr;
+  PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR surface_capabilities2 = nullptr;
+  PFN_vkGetPhysicalDeviceSurfaceFormatsKHR surface_formats = nullptr;
+  PFN_vkGetPhysicalDeviceSurfacePresentModesKHR surface_modes = nullptr;
   PFN_vkCreateSwapchainKHR create_chain = nullptr;
   PFN_vkDestroySwapchainKHR destroy_chain = nullptr;
   PFN_vkCreateImageView create_view = nullptr;
@@ -58,10 +65,48 @@ struct Driver {
 Calls* g_calls = nullptr;
 Driver g_real;
 
+VKAPI_ATTR VkResult VKAPI_CALL surface_support(VkPhysicalDevice physical, u32 family,
+                                               VkSurfaceKHR surface, VkBool32* out) {
+  if (g_calls->breaks == Breaks::support) return VK_ERROR_SURFACE_LOST_KHR;
+  return g_real.surface_support(physical, family, surface, out);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL surface_capabilities(VkPhysicalDevice physical, VkSurfaceKHR surface,
                                                     VkSurfaceCapabilitiesKHR* out) {
   const VkResult result = g_real.surface_capabilities(physical, surface, out);
   if (g_calls->breaks == Breaks::surface) out->currentExtent = {0, 0};
+  return result;
+}
+
+// Present ids are what waits and display times stand on, so without them the surface has none.
+VKAPI_ATTR VkResult VKAPI_CALL surface_capabilities2(VkPhysicalDevice physical,
+                                                     const VkPhysicalDeviceSurfaceInfo2KHR* info,
+                                                     VkSurfaceCapabilities2KHR* out) {
+  const VkResult result = g_real.surface_capabilities2(physical, info, out);
+  if (g_calls->breaks != Breaks::surface) return result;
+  auto* next = static_cast<VkBaseOutStructure*>(out->pNext);
+  for (; next != nullptr; next = next->pNext) {
+    if (next->sType == VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR)
+      reinterpret_cast<VkSurfaceCapabilitiesPresentId2KHR*>(next)->presentId2Supported = VK_FALSE;
+  }
+  return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL surface_formats(VkPhysicalDevice physical, VkSurfaceKHR surface,
+                                               u32* count, VkSurfaceFormatKHR* out) {
+  const VkResult result = g_real.surface_formats(physical, surface, count, out);
+  if (g_calls->breaks != Breaks::surface || out == nullptr) return result;
+  for (u32 i = 0; i < *count; ++i)
+    out[i] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT};
+  return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL surface_modes(VkPhysicalDevice physical, VkSurfaceKHR surface,
+                                             u32* count, VkPresentModeKHR* out) {
+  const VkResult result = g_real.surface_modes(physical, surface, count, out);
+  if (g_calls->breaks != Breaks::surface || out == nullptr) return result;
+  for (u32 i = 0; i < *count; ++i)
+    out[i] = g_calls->other_mode;
   return result;
 }
 
@@ -125,7 +170,11 @@ class CallsScope {
  public:
   explicit CallsScope(Calls& calls) {
     g_calls = &calls;
+    g_real.surface_support = vkGetPhysicalDeviceSurfaceSupportKHR;
     g_real.surface_capabilities = vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
+    g_real.surface_capabilities2 = vkGetPhysicalDeviceSurfaceCapabilities2KHR;
+    g_real.surface_formats = vkGetPhysicalDeviceSurfaceFormatsKHR;
+    g_real.surface_modes = vkGetPhysicalDeviceSurfacePresentModesKHR;
     g_real.create_chain = vkCreateSwapchainKHR;
     g_real.destroy_chain = vkDestroySwapchainKHR;
     g_real.create_view = vkCreateImageView;
@@ -133,7 +182,11 @@ class CallsScope {
     g_real.create_semaphore = vkCreateSemaphore;
     g_real.destroy_semaphore = vkDestroySemaphore;
     g_real.set_metadata = vkSetHdrMetadataEXT;
+    vkGetPhysicalDeviceSurfaceSupportKHR = &surface_support;
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR = &surface_capabilities;
+    vkGetPhysicalDeviceSurfaceCapabilities2KHR = &surface_capabilities2;
+    vkGetPhysicalDeviceSurfaceFormatsKHR = &surface_formats;
+    vkGetPhysicalDeviceSurfacePresentModesKHR = &surface_modes;
     vkCreateSwapchainKHR = &create_chain;
     vkDestroySwapchainKHR = &destroy_chain;
     vkCreateImageView = &create_view;
@@ -143,7 +196,11 @@ class CallsScope {
     vkSetHdrMetadataEXT = &set_metadata;
   }
   ~CallsScope() {
+    vkGetPhysicalDeviceSurfaceSupportKHR = g_real.surface_support;
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR = g_real.surface_capabilities;
+    vkGetPhysicalDeviceSurfaceCapabilities2KHR = g_real.surface_capabilities2;
+    vkGetPhysicalDeviceSurfaceFormatsKHR = g_real.surface_formats;
+    vkGetPhysicalDeviceSurfacePresentModesKHR = g_real.surface_modes;
     vkCreateSwapchainKHR = g_real.create_chain;
     vkDestroySwapchainKHR = g_real.destroy_chain;
     vkCreateImageView = g_real.create_view;
@@ -469,6 +526,20 @@ TEST_CASE("swapchain: one that fails partway destroys what it made and says so")
   REQUIRE(calls.semaphores_made == swapchain.image_count());
   REQUIRE(swapchain.image_count() >= 2);
   swapchain.destroy();
+  {
+    // The first call of all, which only a creation makes: what failed is said, and not that the
+    // queue cannot present, which nobody answered.
+    calls = Calls{};
+    calls.breaks = Breaks::support;
+    const Attempt creation =
+        attempt([&](std::string* why) { return swapchain.create(presenter.device, desc, why); });
+    CHECK_FALSE(creation.made);
+    CHECK(creation.error ==
+          "vkGetPhysicalDeviceSurfaceSupportKHR failed: VK_ERROR_SURFACE_LOST_KHR");
+    CHECK(creation.refusals_logged == 1);
+    CHECK(calls.chains_made == 0);
+    REQUIRE_FALSE(swapchain.valid());
+  }
   for (const Breaks breaks : {Breaks::chain, Breaks::view, Breaks::semaphore}) {
     CAPTURE(sentence_of(breaks));
     calls = Calls{};
@@ -519,17 +590,32 @@ TEST_CASE("swapchain: a resize refused before it asks for a chain leaves the old
   Calls calls;
   const CallsScope scope(calls);
   gfx::Swapchain swapchain;
-  const gfx::SwapchainDesc desc = presenter.chain_desc();
+  gfx::SwapchainDesc desc = presenter.chain_desc();
+  // Whichever mode the surface offers, rather than FIFO whatever it offers; and waits and display
+  // times where the device has them.
+  desc.vsync = false;
+  desc.present_wait = true;
+  desc.timing = true;
   std::string error;
   REQUIRE_MESSAGE(swapchain.create(presenter.device, desc, &error), error);
   const gfx::Extent2D extent = swapchain.extent();
   const gfx::Format format = swapchain.format();
+  const VkColorSpaceKHR color_space = swapchain.color_space();
+  const VkPresentModeKHR mode = swapchain.present_mode();
+  const bool waits = swapchain.present_wait();
+  const bool times = swapchain.present_timing();
+  // Nothing the broken surface offers is the chain's already, or its check below could not fail.
   REQUIRE(extent.width > 0);
   REQUIRE(extent.height > 0);
-  REQUIRE(swapchain.image(0).width == extent.width);
+  REQUIRE(format != gfx::Format::R16G16B16A16Sfloat);
+  REQUIRE(color_space != VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
+  if (!waits) MESSAGE("not checked: this chain has no present waits to lose");
+  if (!times) MESSAGE("not checked: this chain has no display times to lose");
 
   calls = Calls{};
   calls.breaks = Breaks::surface;
+  calls.other_mode =
+      mode == VK_PRESENT_MODE_FIFO_KHR ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
   const Attempt resize =
       attempt([&](std::string* why) { return swapchain.resize(desc.width, desc.height, why); });
   REQUIRE_FALSE(resize.made);
@@ -539,6 +625,13 @@ TEST_CASE("swapchain: a resize refused before it asks for a chain leaves the old
   CHECK(swapchain.extent().width == extent.width);
   CHECK(swapchain.extent().height == extent.height);
   CHECK(swapchain.format() == format);
+  CHECK(swapchain.color_space() == color_space);
+  CHECK(swapchain.present_mode() == mode);
+  CHECK(swapchain.present_wait() == waits);
+  CHECK(swapchain.present_timing() == times);
+  // The surface was asked and its answer kept: what it offers now is not what the chain is.
+  REQUIRE(swapchain.offered().size() > 0);
+  CHECK(swapchain.offered()[0].format == gfx::Format::R16G16B16A16Sfloat);
 
   calls.breaks = Breaks::nothing;
   REQUIRE_MESSAGE(swapchain.resize(desc.width, desc.height, &error), error);
