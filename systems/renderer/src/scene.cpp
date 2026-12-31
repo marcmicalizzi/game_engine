@@ -65,6 +65,7 @@
 #include <scene_fire.h>
 #include <scene_water.h>
 #include <schemas/scene.h>
+#include <span>
 #include <thread>
 #include <utility>
 
@@ -1130,6 +1131,17 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
   import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
+  // **A `.glb` handed as its bytes** (W458; scene_gen.md, "The derived-data root"): what a read
+  // that keeps nothing gives in the file's place. There is no file to hash, so neither a cache
+  // entry nor a pin can be answered for it, and a description read one way and loaded the other is
+  // refused.
+  const MeshRecipe* handed_glb = handed_recipe(desc, path);
+  if (handed_glb != nullptr && (desc.cache || expected_hash != 0)) {
+    error = path + " was handed as its bytes by a read that keeps no derived data, and " +
+            (desc.cache ? "this load keeps it: set SceneDesc::cache before the scene is read"
+                        : "the scene names it by its file's hash");
+    return false;
+  }
   if (io::extension(path) == ".clusters") {
     container = path;
     out.cache = "file";
@@ -1207,7 +1219,16 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     return true;
   }
   ENGINE_STARTUP_STAGE("mesh build");  // a miss: the import, the repairs, the DAG, the write
-  if (!assets::load_gltf(path, out.data, &error)) return false;
+  if (handed_glb != nullptr) {
+    const std::span<const u8> bytes(reinterpret_cast<const u8*>(handed_glb->bytes.data()),
+                                    handed_glb->bytes.size());
+    if (!assets::load_gltf_memory(bytes, io::parent_path(path), out.data, &error)) {
+      error = path + ": " + error;
+      return false;
+    }
+  } else if (!assets::load_gltf(path, out.data, &error)) {
+    return false;
+  }
   out.image_dir = std::string(io::parent_path(path));
   out.perches = out.data.perches;  // A43: the perches its nodes declare, as a container's 43
   // The two repairs, exactly where `engine-content build` runs them — after the load, before the

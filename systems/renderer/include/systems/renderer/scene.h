@@ -688,8 +688,9 @@ struct AuthoredStats {
 
 // What to load: mesh files and instances of them, or one of the procedural scenes above.
 // A mesh handed as its recipe (`scene_gen::PlacementMesh::recipe`; scene_gen.md, "A tile's
-// meshes"): the bytes the mesh generator's file at `path` would hold. The load reads these instead
-// of the file, so a solver's output is never written to be read back.
+// meshes"): the bytes the mesh generator's file at `path` would hold, or the `.glb` there for a
+// load that keeps nothing (W458). The load reads these instead of the file, so a solver's output
+// is never written to be read back.
 struct MeshRecipe {
   std::string path;
   std::string bytes;
@@ -808,7 +809,10 @@ struct SceneDesc {
   geometry::ClusterLodOptions lod;
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
-  bool cache = true;           // read and write <ddc>/clusters/<key>.clusters
+  // Whether the load keeps derived data: false reads none and leaves no file under any root
+  // (scene_gen.md, "The derived-data root", which names what does not follow it yet). Set before
+  // the scene file is read, since the read's generators are told it (`scene_gen::Context::keep`).
+  bool cache = true;
   // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
   // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the
   // worker's path and undeclared facts over after the load (`hand_early_facts`, scene_facts.h).

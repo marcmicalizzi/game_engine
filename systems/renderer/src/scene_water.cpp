@@ -107,16 +107,23 @@ gfx::WaterShading shading_of(const scene::WaterBody& body, const TerrainDesc& te
 // The body's depth map beside its mesh (systems/water's `depth_map_bytes`, whose layout this
 // mirrors because the renderer may not call the capability; water_scene_tests.cpp holds the two
 // together): `<stem>.depth` for `<stem>.glb`. No file, or one this reader does not know, is no
-// map, and the water branch draws from the vertex depths as before the map.
-SceneWaterDepth read_depth_map(const std::string& mesh_path) {
+// map, and the water branch draws from the vertex depths as before the map. A mesh handed as its
+// bytes (W458) brings the map's the same way (`PlacementMesh::beside`), and no file is looked for.
+SceneWaterDepth read_depth_map(const scene_gen::PlacementMesh& mesh) {
   SceneWaterDepth map;
   constexpr std::string_view k_glb = ".glb";
+  const std::string& mesh_path = mesh.path;
   if (mesh_path.size() <= k_glb.size() ||
       mesh_path.compare(mesh_path.size() - k_glb.size(), k_glb.size(), k_glb) != 0)
     return map;
   const std::string path = mesh_path.substr(0, mesh_path.size() - k_glb.size()) + ".depth";
-  std::string bytes;
-  if (!io::exists(path) || io::read_file(path, bytes) != io::Status::Ok) return map;
+  std::string read;
+  if (mesh.recipe.empty()) {
+    if (!io::exists(path) || io::read_file(path, read) != io::Status::Ok) return map;
+  } else if (mesh.beside.empty()) {
+    return map;
+  }
+  const std::string& bytes = mesh.recipe.empty() ? read : mesh.beside;
   const auto byte = [&](usize at) { return u32{static_cast<u8>(bytes[at])}; };
   const auto u32_at = [&](usize at) {
     return byte(at) | (byte(at + 1) << 8) | (byte(at + 2) << 16) | (byte(at + 3) << 24);
@@ -163,6 +170,13 @@ SceneWaterDepth read_depth_map(const std::string& mesh_path) {
     map.texels[t] =
         static_cast<u16>(byte(head + usize{t} * 2) | (byte(head + 1 + usize{t} * 2) << 8));
   return map;
+}
+
+// A mesh of the water's onto the description: its path and, when the generator handed its bytes and
+// wrote no file (`Context::keep` false; W458), those bytes, which the load imports in its place.
+void add_water_mesh(const scene_gen::PlacementMesh& mesh, SceneDesc& out) {
+  out.meshes.push_back(mesh.path);
+  if (!mesh.recipe.empty()) out.recipes.push_back(MeshRecipe{mesh.path, mesh.recipe});
 }
 
 // **A closed body's fetch** (water.md, "The spectrum"; S100 stage B): the longest reach of its own
@@ -306,6 +320,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // written under it, never under a `ddc/` found from the working directory.
   const std::string root = scene_gen::host_derived_root(out.ddc, dir, true);
   context.ddc = root;
+  context.keep = out.cache;  // W458: a load that keeps nothing is handed the bytes, not files
   if (out.terrain.enabled) context.ground = ground.provider().view();
   void* state = nullptr;
   if (!generator->open(water_params(file.water, claim), context, &state, &error)) return false;
@@ -336,7 +351,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
     if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
-    out.meshes.push_back(placed.meshes[p].path);
+    add_water_mesh(placed.meshes[p], out);
     SceneMeshInfo info;
     info.name = placed.meshes[p].name;
     info.origin = "water";
@@ -372,7 +387,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
       water.gust_intensity = static_cast<f32>(gfx::wind_turbulence(out.wind.roughness_m));
     water.whitecaps = whitecaps;
     water.whitecaps_fresh = whitecaps_fresh;
-    water.depth = read_depth_map(placed.meshes[p].path);
+    water.depth = read_depth_map(placed.meshes[p]);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))
       water.fetch_m = static_cast<f32>(
@@ -742,6 +757,7 @@ bool read_scene_water_channels(const scene::Scene& file, const std::string& path
   context.where = where;
   const std::string root = scene_gen::host_derived_root(out.ddc, dir, true);  // T119's one rule
   context.ddc = root;
+  context.keep = out.cache;  // W458, as the bodies'
   if (out.terrain.enabled) context.ground = ground.provider().view();
   JsonValue list = JsonValue::array();
   // A description is solved or it is refused by name, and the refusal is the water capability's
@@ -775,7 +791,7 @@ bool read_scene_water_channels(const scene::Scene& file, const std::string& path
     // generator says with a mesh of no path: no mesh, no instance and no banks.
     if (placed.meshes[k].path.empty()) continue;
     const u32 mesh = out.meshes.size();
-    out.meshes.push_back(placed.meshes[k].path);
+    add_water_mesh(placed.meshes[k], out);
     SceneMeshInfo info;
     info.name = placed.meshes[k].name;
     info.origin = "water";
@@ -790,7 +806,7 @@ bool read_scene_water_channels(const scene::Scene& file, const std::string& path
     water.shading.seed = water.body.seed;
     water.channel = true;
     water.channel_source = c;  // A43: what a game module's `water_at` answers from
-    water.depth = read_depth_map(placed.meshes[k].path);
+    water.depth = read_depth_map(placed.meshes[k]);
     SceneInstance instance;
     instance.mesh = mesh;
     instance.transform = placed.instances[k].turn();

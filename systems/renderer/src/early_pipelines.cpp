@@ -992,12 +992,15 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // street's oaks beside a pack whose stochastic roles are a rock's and a plaster's start the plain
   // water module its load draws; what no file names the generator of (placed instances or
   // buildings, a stream's tiles) and a generator that declares nothing reach every one.
+  // W458: a `.glb` handed as its bytes (the water's, by a load that keeps nothing) is no
+  // generator's file and takes no role, as the same mesh named by its file takes none below.
   if (pack != nullptr) {
     bool reaches = desc.placed_instances > 0 || desc.placed_buildings > 0;
     for (const StreamedPlacements& entry : desc.streamed)
       reaches = reaches || entry.tile_meshes;
     for (const MeshRecipe& recipe : desc.recipes)
-      reaches = reaches || reaches_stochastic_role(recipe.path, *pack);
+      reaches = reaches || (mesh_file_kind(recipe.path) != MeshFileKind::glb &&
+                            reaches_stochastic_role(recipe.path, *pack));
     for (const std::string& mesh : desc.meshes)
       reaches = reaches || (mesh_file_kind(mesh) == MeshFileKind::generated &&
                             reaches_stochastic_role(mesh, *pack));
