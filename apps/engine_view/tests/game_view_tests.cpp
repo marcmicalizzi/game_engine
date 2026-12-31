@@ -200,6 +200,8 @@ TEST_CASE("engine-view: --report says which terms the dark room's mask took out"
     REQUIRE_MESSAGE(read_json_file(report, r), run.output);
     // The premise: the run ended at the replay, before a device.
     REQUIRE(text_at(r, {"exit", "error"}).find("replay") == 0);
+    REQUIRE(at(r, {"machine", "device"}) != nullptr);
+    REQUIRE_FALSE(at(r, {"machine", "device"})->as_bool());
     CHECK(number_at(r, {"machine", "dark_room_terms"}) == (asked ? 9.0 : 0.0));
   }
 }

@@ -1466,11 +1466,13 @@ constexpr ConstantRow k_constant_rows[] = {
 
 // R590: the key the early compile and the renderer's creation share holds every constant the
 // pipeline is given, so a switch changed between the two is another key and the pipeline made under
-// the old one is not handed over. No device: each side fills its key from this one choice.
+// the old one is not handed over. No device: the keys are filled here, from the choice both sides
+// ask, so this holds the choice and the comparison and stays green with both sides' fill taken out.
+// That each side does fill its key is the next case's alone, which needs a device.
 TEST_CASE("renderer: the early compile's key holds every constant its pipeline is given") {
   for (const ConstantRow& row : k_constant_rows) {
-    CAPTURE(row.tunable);
-    CAPTURE(row.after);
+    CAPTURE(std::string(row.tunable));  // as text: a bare `const char*` prints its address
+    CAPTURE(std::string(row.after));
     ScenePipelineFacts facts;
     facts.water = row.water;
     facts.reflect = row.reflect;
@@ -1501,7 +1503,8 @@ TEST_CASE("renderer: the early compile's key holds every constant its pipeline i
 
 // R590, on a device: the switch changed after the worker made its choice. The renderer makes its
 // own pipeline, the line says which constant it was, and the picture is the one a renderer with no
-// early compile draws.
+// early compile draws. Red with the key's constants left out on both sides, by the count, the
+// reason and the compiles: whether this scene's picture shows the switch is not asked.
 TEST_CASE("renderer: a switch changed after the early compile's choice is another pipeline") {
   Gpu gpu;
   if (!gpu.ok) {

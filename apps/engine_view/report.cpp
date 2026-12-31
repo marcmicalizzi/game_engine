@@ -126,7 +126,8 @@ JsonValue report_json(const RunReport& report) {
   machine.set("gi_diagnose", report.gi_diagnose);                          // R431
   machine.set("gi_hit_read_one", report.gi_hit_read_one);                  // R562
   machine.set("gi_split", report.gi_split);                                // R564
-  // R576, R590: as asked, which no session changes, so a run that made no device says it too.
+  // R576, R590: as asked, read now, so a run that made no device says it too. It is what the
+  // pipelines were made with because this program sets the mask from its command line alone.
   machine.set("dark_room_terms", renderer::dark_room_terms_tunable());
   machine.set("device", report.have_device);
   machine.set("os", os_version());
