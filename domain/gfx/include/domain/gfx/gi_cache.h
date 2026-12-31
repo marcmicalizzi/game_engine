@@ -830,6 +830,10 @@ inline constexpr u32 k_gi_diagnose_all = 31u;
 // `renderer.gi.hit_read_one`; gi_read_one.slang), a cheaper read and a biased one.
 inline constexpr u32 k_gi_sample_read_one = 32u;
 static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
+// The same (R591; `renderer.gi.hit_two_levels`): a hit's read of the cache takes two levels of the
+// ladder and not four. A hit on foliage reads two whatever this says.
+inline constexpr u32 k_gi_sample_two_levels = 64u;
+static_assert((k_gi_sample_two_levels & (k_gi_diagnose_all | k_gi_sample_read_one)) == 0u);
 // **A hit with no stored light asks the sky** (R586; `renderer.gi.hit_sky_ray`; gi_update.slang,
 // `gi_hit_sky`): 1 on the bounce's sample pipelines while it is on, and not given otherwise.
 inline constexpr u32 k_spec_gi_hit_sky_ray = 586u;
@@ -852,7 +856,7 @@ inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its a
 inline constexpr u32 k_gi_bounce = 2u;  // a ray that hits takes the hit's light (stage 1b)
 inline constexpr u32 k_gi_faces = 8u;  // the read blends the next face near a face's edge (stage 2)
 inline constexpr u32 k_gi_young_rays = 16u;    // the sample pass's young candidates (stage 2)
-inline constexpr u32 k_gi_hit_fallback = 32u;  // a hit walks the ladder, then the fallback
+inline constexpr u32 k_gi_hit_fallback = 32u;  // under a hit's ladder, a share of the sky (stage 2)
 // Stage 6's diagnostic (`renderer.gi.show_level`): the resolve's read takes one level of the
 // ladder whole — the surface's own plus `(flags >> k_gi_show_shift) & 3` — and nothing else, with
 // the cache filled as ever. It is how the count by level is made (what each level holds against

@@ -180,6 +180,32 @@ TEST_CASE("engine-view: --report is written when the run fails, with the failure
   CHECK(!text_at(r, {"machine", "os"}).empty());
 }
 
+// R590: the dark room's mask (R576) is a wrong picture by design, so the report says it, as it says
+// the bounce's (R431). A replay whose log is not there ends before any device is asked for, so this
+// needs none.
+TEST_CASE("engine-view: --report says which terms the dark room's mask took out") {
+  const test::TempDir tmp("engine_view_report_mask");
+  for (const bool asked : {false, true}) {
+    CAPTURE(asked);
+    const std::string report = tmp.file(asked ? "asked.json" : "plain.json");
+    std::vector<std::string> args{"--offscreen", "--replay-input", tmp.file("no-such.jsonl"),
+                                  "--report", report};
+    if (asked) {
+      args.push_back("--tunable");
+      args.push_back("renderer.debug.dark_room_terms=9");
+    }
+    const Run run = run_view(args);
+    REQUIRE_MESSAGE(run.exit_code == 1, run.output);
+    JsonValue r;
+    REQUIRE_MESSAGE(read_json_file(report, r), run.output);
+    // The premise: the run ended at the replay, before a device.
+    REQUIRE(text_at(r, {"exit", "error"}).find("replay") == 0);
+    REQUIRE(at(r, {"machine", "device"}) != nullptr);
+    REQUIRE_FALSE(at(r, {"machine", "device"})->as_bool());
+    CHECK(number_at(r, {"machine", "dark_room_terms"}) == (asked ? 9.0 : 0.0));
+  }
+}
+
 // ---- --game -------------------------------------------------------------------------------------
 #if ENGINE_VIEW_GAME && defined(WALK_POC_PATH)
 

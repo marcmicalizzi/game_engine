@@ -2535,7 +2535,10 @@ ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
                     .snow = scene_->has_snow_cover(),                    // W410
                     .decals = decals_.any(),                             // R467
                     .detail_map = scene_->has_detail_maps(),             // R468
-                    .dark_room = dark_room_terms_tunable()};             // R576
+                    .dark_room = dark_room_terms_tunable(),              // R576
+                    .constants = resolve_pipeline_choice(pipeline_facts(), resolved_.shadows,
+                                                         resolve_diagnose_)
+                                     .specialization};  // R590
 }
 
 // R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made

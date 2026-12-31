@@ -503,7 +503,7 @@ struct ResolvedSettings {
   u32 gi_confident = 1;          // `renderer.gi.confident`: samples a cell is read whole at
   u32 gi_evict_age = 0;          // `renderer.gi.evict_age`: a full bucket's stale cells, 0 never
   bool gi_young_rays = false;    // `renderer.gi.young_rays`: half the rays to young cells
-  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: coarser levels, then the fallback
+  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: the sky under a hit's ladder
   f32 gi_far_lift = 0.0f;        // `renderer.gi.far_lift`: a coarse cell lifted to the harmonics
   bool gi_reveal = false;        // `renderer.gi.reveal`: a level taken by what its difference shows
   bool gi_spread = false;        // `renderer.gi.spread`: the read by its cells' measured spreads
@@ -527,10 +527,15 @@ struct ResolvedSettings {
   // where nothing is traced, whatever was asked: there is no cache there and the modules, the
   // water's `_march` ones among them, do not hold the read; the log says it was refused.
   bool gi_resolve_read_one = false;
-  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the terms and the hit's
-  // read.
+  // `renderer.gi.hit_two_levels` (R591): a bounce's hit reads two levels of the cache's ladder and
+  // not four. False, the default, leaves the pipeline as it was. Until R591 it was the other half
+  // of `gi_hit_fallback` off.
+  bool gi_hit_two_levels = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the terms, the hit's read
+  // and the length of its ladder.
   u32 gi_sample_word() const noexcept {
-    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
+    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u) |
+           (gi_hit_two_levels ? gfx::k_gi_sample_two_levels : 0u);
   }
   // `renderer.gi.hit_sky_ray` (R586): a bounce's hit whose cells hold too little asks the sky by a
   // ray of its own, in place of the harmonics by the ray's length. True only where there are such

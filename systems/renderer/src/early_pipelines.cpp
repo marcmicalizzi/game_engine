@@ -1182,6 +1182,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.done = true;
       }
       stats_.key.dark_room = dark_room_terms_of(choice.specialization);  // R576: what it is given
+      stats_.key.constants = choice.specialization;                      // R590: all of it
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
@@ -1232,6 +1233,29 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     stats_.seconds = seconds;
   });
   return true;
+}
+
+std::string differing_constants(const gfx::Specialization& a, const gfx::Specialization& b) {
+  std::string out;
+  const auto add = [&out](u32 id) {
+    out += out.empty() ? "constant " : ", constant ";
+    out += std::to_string(id);
+  };
+  // The place of `id` in `s`, `s.count` where it is not there.
+  const auto place_of = [](const gfx::Specialization& s, u32 id) {
+    u32 at = 0;
+    while (at < s.count && s.ids[at] != id)
+      ++at;
+    return at;
+  };
+  for (u32 i = 0; i < a.count; ++i) {
+    const u32 at = place_of(b, a.ids[i]);
+    if (at == b.count || b.values[at] != a.values[i]) add(a.ids[i]);
+  }
+  for (u32 i = 0; i < b.count; ++i) {
+    if (place_of(a, b.ids[i]) == a.count) add(b.ids[i]);
+  }
+  return out;
 }
 
 bool EarlyPipelines::has(const ResolveKey& key) const {
@@ -1297,6 +1321,9 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.decals != stats_.key.decals) add("decals");  // R467
       if (key.detail_map != stats_.key.detail_map) add("detail_map");  // R468
       if (key.dark_room != stats_.key.dark_room) add("dark_room");  // R576
+      // R590: the constants by id, a fact's above among them; alone, a switch was changed since.
+      const std::string constants = differing_constants(stats_.key.constants, key.constants);
+      if (!constants.empty()) add(constants.c_str());
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

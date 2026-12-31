@@ -53,7 +53,7 @@ Lamps and emission are excluded by the row's own night case.
 | Pair | The capture | Reading |
 |---|---|---|
 | 1 against 2 | `renderer.gi.mode=sky` after the held frames | dark walls: the white was the ambient unoccluded (1); still white: the cache's read is leaning on the sky (2) |
-| 2's pixel lean against 2's hit fallback | `renderer.gi.mode=bounce`, `renderer.gi.hit_fallback=false` | white goes: the fallback; stays: the pixel read's prior |
+| 2's pixel lean against 2's hit fallback | `renderer.gi.mode=bounce`, `renderer.gi.hit_fallback=false` (until R591 it cut the hit's levels to two as well) | white goes: the fallback; stays: the pixel read's prior |
 | 1 against 4 | `--view shadow` (the sun's query alone: white lit, black shadowed, grey facing away), under `rt` and again under `csm` | no white pixel inside the box: not the sun |
 | 1 or 2 against 6 | `renderer.resolve.stop_after=light_shadows`, read alone, never as a ratio to the full picture | the resolve then writes the radiance before the air and the exposure, the lamps' shadows included: `stop_skips(stage)` is true only for a stage after the stop (`g_stop < stage`), the lamps' shadows are stage 6 and the sky 7, so the air's test `air = has_sky && !stop_skips(k_stop_sky)` is false (with the stop at `sky` it is true and the frame is the full picture less the water tier, as white as C1); small enough to sit far under the curve's knee, so the `light` capture's decode is the radiance itself; times the exposure's scale (1,777), a wall already at or above about 1 is white without the air, so the air is not the white |
 | 3 against 1 and 2 | the glass's pixels in the `renderer.gi.mode=sky` capture | white glass in dark walls: the pane's hemisphere behind it |

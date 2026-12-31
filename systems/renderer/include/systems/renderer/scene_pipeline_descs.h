@@ -137,8 +137,9 @@ gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_wor
                                             const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
 // hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose`
-// (`ResolvedSettings::gi_sample_word`): the terms out of this pipeline alone (R431) and the hit's
-// read by one probe (R562); 0 adds no constant, so the pipeline is described as it was without it.
+// (`ResolvedSettings::gi_sample_word`): the terms out of this pipeline alone (R431), the hit's read
+// by one probe (R562) and over two levels (R591); 0 adds no constant, so the pipeline is described
+// as it was without it.
 // No default, so that no caller leaves it out.
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept;

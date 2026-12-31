@@ -939,6 +939,7 @@ TEST_CASE("hit lamps: the bounce's first bounce in a closed box against the CPU'
   const FrameDesc frame = look(k_box_eye, k_box_target, fov_y);
   const ScopedTunable mode("renderer.gi.mode", "bounce");
   const ScopedTunable fallback("renderer.gi.hit_fallback", "false");
+  const ScopedTunable two_levels("renderer.gi.hit_two_levels", "true");  // R591: as it was measured
   const ScopedTunable shell("renderer.gi.shell_rays", "0");
   Vector<f32> got[3];
   for (u32 v = 0; v < 3; ++v) {
