@@ -1324,8 +1324,9 @@ int run_window(const Options& options, editor::EditorDocument& document) {
         u32 lh = 0;
         const u32 pw = window.pixel_width();
         if (!window.logical_size(lw, lh)) lw = lh = 0;
-        host.state.pixels_per_unit =
-            lw > 0 && pw > 0 ? static_cast<f64>(pw) / static_cast<f64>(lw) : 1.0;
+        // A minimized window has no pixels to say it by: the last ratio stands (1 at the start).
+        if (lw > 0 && pw > 0)
+          host.state.pixels_per_unit = static_cast<f64>(pw) / static_cast<f64>(lw);
         // Never past the client area: a page wider than its window would put the cell's far edge
         // under the frame (the narrow layout is the page's answer; this is the editor's).
         const editor::Placement placement =
@@ -1647,7 +1648,7 @@ int run_window(const Options& options, editor::EditorDocument& document) {
       u32 image = 0;
       // A minimized editor asks for no image (T541): embedded, the viewport's child window keeps
       // its size and would go on drawing for nobody. The turn's other work is done, above, so
-      // clients are answered as ever. A run that counts its frames draws on.
+      // clients are answered as ever. A run that counts its frames still asks.
       const bool unseen = options.frames == 0 && window.minimized();
       const gfx::PresentStatus acquired = unseen ? gfx::PresentStatus::OutOfDate
                                                  : swapchain.acquire(r.acquire_semaphore(), image);

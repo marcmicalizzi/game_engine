@@ -29,8 +29,8 @@ namespace {
 
 bool g_initialized = false;
 
-// How long `Window::rest_unsized` sleeps: short enough that a window that comes back, or a request
-// its host answers between turns, waits about a frame of a 60 Hz display, and no more.
+// How long `Window::rest_unsized` sleeps: short enough that a window that comes back, or what its
+// host does between turns, waits about a frame of a 60 Hz display, and no more.
 constexpr u32 k_unsized_rest_ms = 10;
 
 // **Child windows** (WindowDesc::parent). SDL3 has no child window in the platform's sense: its

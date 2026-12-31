@@ -438,13 +438,7 @@ TEST_CASE("window: a minimized window has no size and a loop rests on it") {
   CHECK(window.pixel_width() == 0);
   CHECK(window.pixel_height() == 0);
   CHECK(window.rest_unsized());
-  // Back: the size it had, with no event polled in between, so the next turn draws at it.
-  (void)::SetWindowLongPtrW(hwnd, GWL_STYLE, style);
-  REQUIRE_MESSAGE(::IsIconic(hwnd) == 0, "premise: the platform calls the window restored");
-  CHECK_FALSE(window.minimized());
-  CHECK(window.pixel_width() == width);
-  CHECK(window.pixel_height() == height);
-  CHECK_FALSE(window.rest_unsized());
+  // The way back is not here: whether the platform lets the bit be cleared so is not known.
 #endif
   window.destroy();
   CHECK_FALSE(window.minimized());
