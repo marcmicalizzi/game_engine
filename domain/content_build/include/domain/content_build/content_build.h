@@ -50,6 +50,8 @@ struct Pack;
 
 namespace engine::content_build {
 
+class ImageIdentities;
+
 // ---- what a build is asked for -----------------------------------------------------------------
 
 // The per-mesh knobs, which are also what the cache key is taken over, so that the key and the
@@ -434,9 +436,14 @@ u64 classified_build_key(const std::string& path, u64 source_hash, const MeshOpt
 //
 // `classes` is what `read_source_classes` read and `build_key` already holds
 // (`classified_build_key`); its record becomes section 54. Null is a source with no class.
+//
+// `images`, when given, is the table `source_hash_of` was given (G368): a generator hashes its
+// images again for the identity it records, and takes them from there. The images it bakes are read
+// either way.
 bool build_one(const std::string& input, const std::string& output, const MeshOptions& options,
                bool strict, jobs::JobSystem* pool, u64 source_hash, u64 build_key, BuildResult& out,
-               Diagnostic& error, const SourceClasses* classes = nullptr);
+               Diagnostic& error, const SourceClasses* classes = nullptr,
+               ImageIdentities* images = nullptr);
 
 // A mesh source's identity: `assets::source_mesh_hash` for a glTF, the generator's hash of what
 // the file says (canonicalized) for a generated mesh, which takes in the bytes of a material
@@ -444,8 +451,12 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
 // with: the pack read here is `options.materials`, the build's own, so the generator builds under
 // the identity hashed (G363; content_build.md, "A generated mesh is not a derived step"). False,
 // with a sentence, when the source, or an image its hash takes in, cannot be read.
+//
+// `images`, when given, is a table of images already hashed (image_identities.h), which those
+// images are asked of: the hash is the same number, and an image the table knows is not read again
+// (G368). Null reads each one.
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
-                    std::string* message);
+                    std::string* message, ImageIdentities* images = nullptr);
 
 // The build key a mesh's container records and the cache addresses it by: `build_key_of`'s for a
 // glTF; for a generated mesh the scene reader's, `cluster_cache_key(source hash, LOD options, no
@@ -585,6 +596,10 @@ struct MeshTask {
   bool force = false;
   // The per-primitive builds' pool; null builds them in sequence (see `build_one`).
   jobs::JobSystem* pool = nullptr;
+  // The run's table of the images its recipes' hashes take in (G368): `run_mesh_tasks` sets it for
+  // the length of the run where the caller left it null. Null in a task run on its own: a table for
+  // that task alone.
+  ImageIdentities* images = nullptr;
   TaskState state = TaskState::Failed;
   BuildResult result;
   Diagnostic error;
@@ -600,6 +615,11 @@ void run_mesh_task(void* data);
 // Every task as one job on the performance pool, waited for. Leave each task's own `pool` null, so
 // the per-primitive builds inside a task run in sequence: the manifest is the coarser level and
 // already fills the pool.
+//
+// **An image the run's recipes hash is read for its hash once** (G368; content_build.md, "One hash
+// per image, and a pack's from its manifest"): the tasks share one `ImageIdentities`, which the
+// first to ask fills and the others wait for. It holds hashes of files and nothing of a task, so no
+// result depends on which task asked first; it lives as long as the call and keeps no pack index.
 void run_mesh_tasks(std::span<MeshTask> tasks, jobs::JobSystem& pool);
 
 // ---- derived steps a capability supplies (ADR-0027, "a derived content-build step") -------------
