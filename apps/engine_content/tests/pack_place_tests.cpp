@@ -3,11 +3,14 @@
 // test's own hold one pack at two places, and engine-content, copied into each, finds its own as an
 // installed one finds the real one (the content-build parity test's way). What one built the other
 // skips and would have written byte for byte; no file it wrote says where the pack stood; and the
-// images it names are found where the pack stands now, the first place gone. No GPU.
+// images it names are found where the pack stands now, the first place gone. And a recipe that
+// bakes the pack's images is hashed with the pack it is built with (roadmap G363). No GPU.
 #if ENGINE_CONTENT_FLORA
 
 #include <core/json/json.h>
 #include <core/platform/process.h>
+#include <domain/assets/mesh_generator.h>
+#include <domain/flora/flora.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/materials/materials.h>
 #include <foundation/image/png.h>
@@ -68,13 +71,15 @@ std::string bytes_of(const std::string& path) {
   return bytes;
 }
 
-// The palm's three roles, every map a 16 x 16 image of its own.
+// The palm's three roles and the conifer's two, every map a 16 x 16 image of its own.
 void write_pack(const std::string& dir, const char* version) {
-  const char* roles[] = {"palm/bark", "palm/frond", "palm/skirt"};
+  constexpr u32 k_roles = 5;
+  const char* roles[k_roles] = {"palm/bark", "palm/frond", "palm/skirt", "conifer/bark",
+                                "conifer/needles"};
   const char* maps[] = {"base_color", "normal", "roughness", "metallic", "height"};
   std::string pack = std::string(R"({"format":"engine.materials.pack/1","name":"t","version":")") +
                      version + R"(","roles":{)";
-  for (u32 r = 0; r < 3; ++r) {
+  for (u32 r = 0; r < k_roles; ++r) {
     REQUIRE(io::make_directories(io::join_path(dir, roles[r])) == io::Status::Ok);
     pack += std::string(r > 0 ? "," : "") + "\"" + roles[r] +
             R"(":{"tile_m":0.25,"normal_convention":"opengl","maps":{)";
@@ -227,6 +232,66 @@ TEST_CASE(
   const Run changed = run({at_b, "build-all", manifest_a, "--ddc", ddc_b});
   REQUIRE_MESSAGE(changed.exit_code == 0, changed.out);
   CHECK_MESSAGE(count(changed, "built") == 2, changed.out);
+}
+
+// G363 (content_build.md, "A generated mesh is not a derived step"): a conifer bakes its far cards
+// from the pack's bark and needles, so their bytes are in its source hash. The hash was taken with
+// no pack and the tree built with the repository's, and both commands refused it: "the generator
+// built under another identity than it hashed".
+TEST_CASE("engine-content build-all: a conifer that bakes its pack's needles builds once") {
+  const test::TempDir tmp("engine_content_pack_bake");
+  REQUIRE(tmp.ok());
+  const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
+  const std::string content = make_repository(tmp, "here");
+
+  // The premises: the pack has both of the tree's roles, and the recipe is one the solver reads.
+  const materials::Pack* pack = materials::pack_at(tmp.file("here/content/materials"));
+  REQUIRE(pack != nullptr);
+  REQUIRE(materials::find_role(pack, "conifer/bark") != nullptr);
+  REQUIRE(materials::find_role(pack, "conifer/needles") != nullptr);
+  const std::string text =
+      R"({"species":"conifer","conifer":{"height_m":8,"trunk_radius_m":0.15,"crown_radius_m":1.8,)"
+      R"("whorls":12,"triangle_budget":20000,"card_bake_px":32,"impostor_px":64}})";
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(text, file, error), error);
+  u64 without_images = 0;
+  REQUIRE_MESSAGE(flora::flora_source_hash_with(file, {}, without_images, error), error);
+
+  REQUIRE(io::write_file(tmp.file("tree.flora.json"), text) == io::Status::Ok);
+  const std::string manifest = tmp.file("trees.json");
+  const std::string entry = R"({"source":"tree.flora.json","output":"tree.clusters"})";
+  REQUIRE(io::write_file(manifest, "{\"meshes\":[" + entry + "]}") == io::Status::Ok);
+
+  const Run built = run({content, "build-all", manifest});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.out);
+  CHECK_MESSAGE(count(built, "built") == 1, built.out);
+
+  // It took the pack's images: a colour, a normal and a roughness for each of its two parts, and
+  // their bytes are in the identity it records.
+  geometry::ClusterFileData tree;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(tmp.file("tree.clusters"), tree, &error), error);
+  u32 pack_images = 0;
+  for (const std::string& path : tree.image_paths)
+    pack_images += materials::is_pack_image(path) ? 1u : 0u;
+  REQUIRE(pack_images == 6);
+  CHECK(tree.source_hash != without_images);
+
+  // The second run finds it up to date.
+  const Run again = run({content, "build-all", manifest});
+  REQUIRE_MESSAGE(again.exit_code == 0, again.out);
+  CHECK_MESSAGE(count(again, "skipped") == 1, again.out);
+  CHECK_MESSAGE(count(again, "built") == 0, again.out);
+
+  // And `build`, the hash's other caller, makes it under the same identity.
+  const std::string alone = tmp.file("alone.clusters");
+  const Run single = run({content, "build", tmp.file("tree.flora.json"), alone});
+  REQUIRE_MESSAGE(single.exit_code == 0, single.out);
+  u64 source_hash = 0, build_key = 0;
+  REQUIRE_MESSAGE(geometry::read_cluster_file_identity(alone, source_hash, build_key, &error),
+                  error);
+  CHECK(source_hash == tree.source_hash);
+  CHECK(build_key == tree.build_key);
 }
 
 TEST_CASE("engine-content info: a pack's image that is not here is counted and named") {

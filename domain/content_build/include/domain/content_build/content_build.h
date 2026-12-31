@@ -439,9 +439,13 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
                Diagnostic& error, const SourceClasses* classes = nullptr);
 
 // A mesh source's identity: `assets::source_mesh_hash` for a glTF, the generator's hash of what
-// the file says (canonicalized) for a generated mesh. False, with a sentence, when it cannot be
-// read.
-bool source_hash_of(const std::string& path, u64& out, std::string* message);
+// the file says (canonicalized) for a generated mesh, which takes in the bytes of a material
+// pack's images where the generator bakes them. `options` are the ones the mesh is then built
+// with: the pack read here is `options.materials`, the build's own, so the generator builds under
+// the identity hashed (G363; content_build.md, "A generated mesh is not a derived step"). False,
+// with a sentence, when the source, or an image its hash takes in, cannot be read.
+bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
+                    std::string* message);
 
 // The build key a mesh's container records and the cache addresses it by: `build_key_of`'s for a
 // glTF; for a generated mesh the scene reader's, `cluster_cache_key(source hash, LOD options, no
