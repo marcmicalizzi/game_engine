@@ -1840,11 +1840,12 @@ class SceneRenderer {
   RayTieCounts tie_totals_;
   // **The ray path's drawn-only instances by the rasterizer** (R226; renderer.md, "Drawn-only
   // instances by the rasterizer in a traced frame"; src/scene_renderer_drawn_only.cpp).
-  // `drawn_only_frame`: whether this frame's records leave every untraced instance out and the
-  // pass below draws them — the switch, a traced frame (`traced`: the ray path with the cull on)
-  // that is not the reference's (`rt_complete`), and nothing of `drawn_only_refusal`'s, which is
-  // counted in `Stats::drawn_only_refused` and said once in the log. Sets `Stats::drawn_only`.
-  bool drawn_only_frame(bool traced, bool rt_complete) noexcept;
+  // `drawn_only_frame`: whether the untraced instances' drawn entries leave this frame's records
+  // for the pass below — the switch, a traced frame (`traced`: the ray path with the cull on) that
+  // is not the reference's (`rt_complete`), and no `drawn_only_refusal` (`caster_instances`: the
+  // frame's), which `Stats::drawn_only_refused` counts and the log says once. Sets
+  // `Stats::drawn_only`.
+  bool drawn_only_frame(bool traced, bool rt_complete, bool caster_instances) noexcept;
   // What `record_frame` hands the pass: its graph handles and the views' run 0 draw blocks, which
   // live until the graph has executed.
   struct DrawnOnlyInputs {

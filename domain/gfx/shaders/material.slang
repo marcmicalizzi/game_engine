@@ -377,9 +377,11 @@ float3 vertex_color_tint(SceneGeometry geo, InstanceDesc instance, TriangleFetch
 // structure moved them. No world coordinate is formed (ADR-0053).
 //
 // `entry` is the **visible index**: the one the pixel's pair was drawn as this frame (the resolve
-// reads it out of the view's pair-to-entry table) or the ray's geometry index carried, which is
-// how the pool block is found: the pool is suballocated per frame per visible entry, so the same
-// (instance, cluster) pair drawn by two views has two blocks holding the same positions.
+// reads it out of the view's pair-to-entry table) or the one `hit_visible_entry` found for a ray's
+// hit. It is how the pool block is found: the pool is suballocated per frame per visible entry, so
+// the same (instance, cluster) pair drawn by two views has two blocks holding the same positions.
+// **Or it is no visible index at all**: a hit on a structure of the resident cache comes back marked
+// (`k_hit_cached`, scene.slang), names no entry, and has no block (R583).
 TriangleFetch fetch_triangle(SceneGeometry geo, InstanceDesc instance, uint entry,
                             uint cluster_index, uint triangle) {
   ClusterDesc* clusters = (ClusterDesc*)geo.clusters;
@@ -388,7 +390,10 @@ TriangleFetch fetch_triangle(SceneGeometry geo, InstanceDesc instance, uint entr
   const MeshDesc mesh = meshes[instance.mesh];
   const ClusterDesc cluster = clusters[cluster_index];
   const uint packed = triangles[cluster.triangle_offset + triangle];
-  const uint base = deform_base(mesh, instance, entry);
+  // A marked index is not one into the pool's table: the instance is rigid or a field at rest, met in
+  // its rest pose (R583). An `if`, so that the table's load plainly stands behind the test.
+  uint base = k_no_pool_slot;
+  if ((entry & k_hit_cached) == 0) base = deform_base(mesh, instance, entry);
   const float3 from_eye = instance_from_eye(instance, geo.eye);
   TriangleFetch fetched;
   fetched.pool_base = base;

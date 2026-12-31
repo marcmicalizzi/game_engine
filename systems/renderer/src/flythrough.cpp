@@ -1590,7 +1590,7 @@ void VisibleCensus::count_built(const SceneData& data, const GpuScene& scene, co
     // A frame with no pool has no deformed instance in the shader's sense either (`is_deformed` in
     // scene.slang asks the mesh for its slots): its casters are built at their rest pose.
     if (slots == nullptr) entry.deformed = false;
-    // The rasterizer drew the untraced instances (R226), and the frame's records left them out.
+    // The rasterizer drew the untraced instances (R226): the records left their drawn entries out.
     if (stats.drawn_only) entry.untraced_drawn = false;
     const u32 cluster = entries[e * 2 + 1];
     const bool block = entry.deformed && slots != nullptr && slots[e] != gfx::k_no_pool_slot;

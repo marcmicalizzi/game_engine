@@ -800,8 +800,9 @@ uint2 hit_pair(uint64_t visible, uint64_t instances, uint64_t meshes, uint geome
 // `gfx::k_cluster_cache_caster` (bit 22) for its shadow-caster form. The frame's own records stay
 // under bit 23 while a cache exists. `hit_visible_entry` hands such an index on with bit 31 set —
 // a visible entry never reaches it — and `hit_pair` decodes it to `{instance, mesh.first_cluster +
-// index}`, the pair the rasterizer drew. A rigid instance is all a cached hit can be, so nothing
-// needs its visible entry: it has no pool block.
+// index}`, the pair the rasterizer drew. A cached hit is a rigid instance's or a field instance's at
+// rest (R152): neither has a pool block, so nothing needs its visible entry, and nothing may look a
+// block up by the marked index (`fetch_triangle`, material.slang; R583).
 static const uint k_hit_cached = 0x80000000u;
 static const uint k_hit_cached_cluster = (1u << 22) - 1;  // the cluster within its mesh
 static const uint k_cache_geometry_bit = 1u << 23;      // gfx::k_cluster_cache_geometry
