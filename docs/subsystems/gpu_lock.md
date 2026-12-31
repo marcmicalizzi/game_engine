@@ -283,7 +283,7 @@ Each run's entry in `summary.json` carries `lock_turn`: `waited_quiet_s` (no loc
 
 **A bench given `--gpu-lock` and `--wait-quiet` takes it too**, in C++ (`bench::run`): the lock and the wait are both the bench main's own flags, so the order was its own to mend, and `tools/dev.ps1 bench -GpuLock`, which passes the lock alone, is untouched. The rules are the ones above: looks every five seconds with no lock held, a card that reads busy read a second time, the line while somebody else has the lock, one look more with it had, the lock given back if that one is loud, and at the limit the machine measured as it is. The look made with the lock had is the run's start sample. `lock_turn` is in the JSON header of every run given `--gpu-lock`. Inside a caller's hold `--wait-quiet` is refused with exit 2, with or without `--gpu-lock`, since the wait is made in that hold either way; without `--wait-quiet` the run measures under it as before. `--require-quiet` waits for nothing: it is still one sample, taken with the lock held.
 
-**Who else waits, and where.** `tools/gpu-pass-metrics.ps1 gate` waits before its lock (roadmap T266), for figures of its own. No tool here is left that waits for a quiet machine inside its own hold, but for the five seconds engine-view is given after a load.
+**Who else waits, and where.** `tools/gpu-pass-metrics.ps1 gate` waits before its lock (roadmap T266), for figures of its own. One tool here is left that waits for a quiet machine inside its own hold, beside the five seconds engine-view is given after a load: `tools/static-town.ps1` takes one lock for all its loads and hands each engine-view its `-WaitQuiet`, 300 s by default.
 
 ## Elsewhere, and the limits
 
