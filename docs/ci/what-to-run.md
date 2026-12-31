@@ -947,11 +947,18 @@ A file `slangc` read that was written at or after the compile started may have c
 that compile is not stored (ccache's "include file too new"); the source's key is taken again after
 the compile for the same reason.
 
-**What a build sees.** A hit copies the SPIR-V, writes the stored cost lines and `cache hit` as the
+**What a build sees.** A hit writes the SPIR-V, the stored cost lines and `cache hit` as the
 cost file's third line (`build.shader_pool` reads the first two, which are the compile's own
 measurement), and prints what `slangc` printed when it compiled, so a hit carries the warnings. A
 miss runs `slangc` with `-depfile` added, passes its output on, and writes `cache stored` or `cache
 not stored: <why>`. So `Select-String 'cache hit' build/<preset>/**/*.cost` counts a build's hits.
+**A hit is written anew, so it carries the time it was laid down**, as a compile's does (T537,
+2026-12-29). Before, it was a copy, and Windows' copy is known to keep the stored file's time (still
+to be shown here, by the case below run on Windows with the copy put back), so a hit could be older
+than the checkout's sources. `gfx::ShaderLibrary` goes by those times where the build goes by its
+own log: the first program started beside the manifest, a test's included, compiled the shader again
+onto the build's file. A tree built before this keeps its old times until those shaders are written
+again.
 
 **Where it is on**, by the compiler cache's rules ([`CompilerCache.psm1`](../../tools/lib/CompilerCache.psm1),
 `Get-ShaderCachePlan`): `tools/dev.ps1 configure` sets the store in an agent's worktree and the
@@ -974,8 +981,9 @@ for the machine; the next build of each checkout compiles once.
 **The proof.** `tools.shader_cache` (CTest label `tools`, `cmake/CheckShaderCache.cmake`) compiles a
 small shader tree in two copies with this build's `slangc` into a store of its own and holds every
 ingredient: the same compile from the other copy's path is served the bytes `slangc` makes with no
-cache; an edit to an included file, an edit to the source, a changed flag, a changed compiler and a
-file that now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
+cache; a hit's SPIR-V is newer than the sources it was served for, the stored one being older; an
+edit to an included file, an edit to the source, a changed flag, a changed compiler and a file that
+now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
 `ENGINE_SHADER_CACHE=0` serves and stores nothing; a failing compile is never stored or served; a
 `-g` compile names its directory and is not stored; two compiles of one key at once both succeed
 with one SPIR-V; a store over its limit is emptied down to it; the depfile reader and SHA-256 against
