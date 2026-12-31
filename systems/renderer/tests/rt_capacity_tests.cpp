@@ -2730,6 +2730,139 @@ TEST_CASE("rt capacity: a rising demand is met without a short frame") {
   CHECK(steady.observe(39000, 2.0) == 65536);   // a fall is no rise
 }
 
+// A camera cut read as a trend (R599; renderer.md, "A cut read as a trend"). Three steps recorded
+// at cuts between held cameras in a large world at 3840x2160 on 2026-12-31, on a chain whose limit
+// was 702,404 clusters. Recorded: what each cut wanted and the capacity it was answered with, and
+// for the first the demand before it and the capacity held. Worked back from the arithmetic: the
+// demand before the second (3,725 to 4,543 answer 552,960) and before the third (anything to
+// 105,185 answers the limit), and the capacity those two held.
+namespace {
+
+struct Cut {
+  u32 before;  // what the held camera wanted
+  u32 wanted;  // what the first frame after the cut wanted
+  u32 held;    // the capacity it was judged against
+  u32 off;     // the answer with `slope_trend` off: today's
+  u32 on;      // the answer with it on
+};
+
+constexpr u32 k_cut_limit = 702404;
+constexpr Cut k_cuts[] = {
+    {36334, 83341, 131072, 339968, 131072},  // on: the headroom already held it, and no step
+    {4000, 91453, 65536, 552960, 114688},
+    {40000, 196215, 131072, 702404, 245760},
+};
+
+RtCapacityConfig cut_config(bool trend) {
+  RtCapacityConfig config;  // 4,096 a step and 25% of headroom, as the renderer's defaults are
+  config.limit = k_cut_limit;
+  config.slope_frames = 4;
+  config.slope_trend = trend;
+  return config;
+}
+
+// A policy whose camera has been held on `wanted` for a second of frames, up to time 1.0.
+RtCapacity held_camera(bool trend, u32 capacity, u32 wanted) {
+  RtCapacity policy;
+  policy.reset(cut_config(trend), capacity, 0.0);
+  for (u32 f = 1; f <= 60; ++f)
+    REQUIRE(policy.observe(wanted, f / 60.0) == capacity);  // the premise: nothing moves before
+  REQUIRE(policy.ahead(wanted) == wanted);
+  return policy;
+}
+
+}  // namespace
+
+TEST_CASE("rt capacity: with the trend off a camera cut buys four frames of its own rise") {
+  CHECK_FALSE(RtCapacityConfig{}.slope_trend);  // off, in a config built by hand
+  CHECK_FALSE(rt_slope_trend_tunable());        // and in the renderer's setting
+  for (const Cut& cut : k_cuts) {
+    CAPTURE(cut.wanted);
+    RtCapacity policy = held_camera(false, cut.held, cut.before);
+    CHECK(policy.observe(cut.wanted, 1.1) == cut.off);
+  }
+}
+
+TEST_CASE("rt capacity: with the trend on a camera cut buys the headroom alone") {
+  {
+    ScopedTunable on("renderer.rt.slope_trend", "true");
+    REQUIRE(rt_slope_trend_tunable());
+  }
+  for (const Cut& cut : k_cuts) {
+    CAPTURE(cut.wanted);
+    RtCapacity policy = held_camera(true, cut.held, cut.before);
+    const u32 answer = policy.observe(cut.wanted, 1.1);
+    CHECK(answer == cut.on);
+    CHECK(answer >= cut.wanted);  // and never less than the frame asked for
+    CHECK(answer <= std::max(cut.held, policy.target(cut.wanted)));
+  }
+  // A camera that was creeping when it was cut from: the reach is by the creep, not by the cut.
+  RtCapacity creeping = held_camera(true, 65536, 36000);
+  REQUIRE(creeping.observe(36334, 1.1) == 65536);
+  CHECK(creeping.ahead(83341) == 83341 + 4 * 334);
+  CHECK(creeping.observe(83341, 1.2) == creeping.target(83341));
+}
+
+TEST_CASE("rt capacity: with the trend on a steady climb is still reached ahead of") {
+  RtCapacity policy = held_camera(true, 65536, 40000);
+  u32 wanted = 40000;
+  u32 grown = 65536;
+  u32 climbed = 0;
+  while (grown == 65536 && climbed < 16) {
+    wanted += 3000;
+    ++climbed;
+    grown = policy.observe(wanted, 1.0 + climbed / 60.0);
+  }
+  REQUIRE(climbed > 1);    // the first rise is no trend yet
+  REQUIRE(climbed < 16);   // and the climb was answered
+  CHECK(wanted == 49000);  // 49,000 and four rises, with half the headroom: the third frame
+  CHECK(grown == policy.target(wanted + 4 * 3000));
+  CHECK(grown > policy.target(wanted));
+
+  // What it costs, on R128's ramp (10,000 a frame, seen two frames late): the climb is known one
+  // rise later, so one frame is short where the last rise alone left none, and the headroom alone
+  // leaves more.
+  Vector<u32> ramp;
+  for (u32 f = 0; f < 60; ++f)
+    ramp.push_back(45000);
+  for (u32 f = 1; f <= 10; ++f)
+    ramp.push_back(45000 + f * 10000);
+  for (u32 f = 0; f < 60; ++f)
+    ramp.push_back(145000);
+  const auto short_frames = [&ramp](u32 slope_frames, bool trend) {
+    RtCapacityConfig config = cut_config(trend);
+    config.slope_frames = slope_frames;
+    Lagged run;
+    run.policy.reset(config, 65536, 0.0);
+    run.run(ramp);
+    return run.short_frames;
+  };
+  const u32 headroom_alone = short_frames(0, false);
+  REQUIRE(short_frames(4, false) == 0);
+  REQUIRE(headroom_alone > 1);
+  CHECK(short_frames(4, true) == 1);
+}
+
+TEST_CASE("rt capacity: with the trend on the frames after a cut and a fall start no trend") {
+  RtCapacity policy = held_camera(true, 65536, 36334);
+  const u32 grown = policy.observe(83341, 1.1);
+  REQUIRE(grown == policy.target(83341));
+  policy.resized(grown, 1.1);
+  // The camera held after the cut: no rise, no step.
+  CHECK(policy.ahead(83341) == 83341);
+  // A little more the frame after: the reach is by the little, not by the cut before it.
+  CHECK(policy.ahead(83841) == 83841 + 4 * 500);
+  CHECK(policy.observe(83841, 1.2) == grown);
+  // A fall ends the trend, so the rise after it is a first one again.
+  CHECK(policy.observe(60000, 1.3) == grown);
+  CHECK(policy.ahead(90000) == 90000);
+  CHECK(policy.observe(90000, 1.4) == grown);
+  // The limit holds a trend as it holds a rise, and a cut that takes two frames is still a trend.
+  CHECK(policy.ahead(120000) == 120000 + 4 * 30000);
+  CHECK(policy.ahead(600000) == k_cut_limit);  // 600,000 and 4 of the 30,000 before pass it
+  CHECK(policy.ahead(800000) == 800000);       // the frame's own demand may
+}
+
 // The device's memory at a step (R550; renderer.md, "What the card's memory does at a step"), with
 // no device: the capacity policy steps, a stand-in answers for the driver and counts how often it
 // was asked, and the frames go through their slots as the renderer's do.
