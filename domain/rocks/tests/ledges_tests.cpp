@@ -15,6 +15,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -620,6 +621,51 @@ TEST_CASE("ledges: a patch is pinned to the bit") {
   CHECK(far_form.report.triangles > 0u);
   CHECK(mesh_hash(far_form.mesh) == 12540669320333577569ull);
   CHECK(ledge_source_hash(far_form.patch) == 6100617242444932633ull);
+}
+
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed each recipe's bytes under the name its file would have had, its reach left to be measured.
+TEST_CASE("ledges generator: a host that keeps nothing is handed the recipes' bytes") {
+  const test::TempDir scratch("ledges-keeps-nothing");
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement(k_ledges_generator);
+  REQUIRE(desc != nullptr);
+  const Hill slope;
+  const auto listed = [&](const std::string& root, bool keep) {
+    scene_gen::Context context;
+    context.ground = ground_of(slope);
+    context.tile_size = 64.0f;
+    context.dir = scratch.path();
+    context.ddc = root;
+    context.keep = keep;
+    std::string error;
+    Opened opened;
+    opened.desc = desc;
+    REQUIRE_MESSAGE(desc->open(schema::to_json(layer_of(beds())), context, &opened.state, &error),
+                    error);
+    Vector<scene_gen::PlacementMesh> meshes;
+    REQUIRE_MESSAGE(desc->meshes(opened.state, context, meshes, &error), error);
+    return meshes;
+  };
+  const std::string kept = scratch.file("kept"), none = scratch.file("none");
+  const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
+  REQUIRE(test::left_under(kept, ".ledge.json") == written.size());  // the premise
+  REQUIRE(written.size() == 8u);
+
+  const Vector<scene_gen::PlacementMesh> handed = listed(none, false);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+  REQUIRE(handed.size() == written.size());
+  for (u32 i = 0; i < handed.size(); ++i) {
+    CAPTURE(i);
+    std::string text;
+    REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+    CHECK(written[i].recipe.empty());
+    CHECK((handed[i].recipe == text));
+    CHECK(handed[i].reach < 0.0f);
+    CHECK(handed[i].name == written[i].name);
+    CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+  }
 }
 
 TEST_CASE("ledges generator: tiles in any order are the whole read, a form a ring") {

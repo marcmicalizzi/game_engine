@@ -331,11 +331,13 @@ TEST_CASE("scene_collision: a tile's mesh built ahead and never activated leaks 
 }
 
 namespace {
-// A placement generator that keeps the root each open is handed (T119): what the collision's open
-// of a streamed entry gives it.
+// A placement generator that keeps the root each open is handed (T119), and whether the load keeps
+// derived data (W459): what the collision's open of a streamed entry gives it.
 std::string g_opened_root;
+bool g_opened_keep = true;
 bool probe_open(const JsonValue&, const scene_gen::Context& c, void** state, std::string*) {
   g_opened_root = std::string(c.ddc);
+  g_opened_keep = c.keep;
   *state = nullptr;
   return true;
 }
@@ -361,7 +363,8 @@ const scene_gen::Registrar k_root_probe_registrar{k_root_probe};
 
 // **The collision opens a streamed entry with the whole read's root** (T119; scene_gen.md, "The
 // derived-data root"): the root the reader opened it with (`StreamedPlacements::ddc`), never an
-// empty one a generator would fill from the scene's directory or the working directory.
+// empty one a generator would fill from the scene's directory or the working directory. And it is
+// told whether that read kept derived data (`StreamedPlacements::keep`; W459).
 TEST_CASE("scene_collision: a streamed entry is opened under the whole read's root") {
   renderer::SceneData scene;
   renderer::StreamedPlacements entry;
@@ -377,6 +380,14 @@ TEST_CASE("scene_collision: a streamed entry is opened under the whole read's ro
     std::string error;
     REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, Config{}, &error), error);
     CHECK(g_opened_root == "D:/somewhere/the-host/ddc");
+    CHECK(g_opened_keep);
+  }
+  scene.streamed[0].keep = false;
+  {
+    SceneCollision collision;
+    std::string error;
+    REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, Config{}, &error), error);
+    CHECK_FALSE(g_opened_keep);
   }
   physics.shutdown();
 }

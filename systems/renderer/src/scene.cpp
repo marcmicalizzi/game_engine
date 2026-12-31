@@ -1509,6 +1509,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
   // and the same root carried on each streamed entry for every consumer that opens it again.
   const std::string root = scene_gen::host_derived_root(out.ddc, dir, true);
   context.ddc = root;
+  context.keep = out.cache;  // whether the load keeps derived data (W459), carried as the root is
   if (out.terrain.enabled) context.ground = ground.provider().view();
   if (!out.terrain.exclusion.empty()) context.exclusion = &out.terrain.exclusion;
   context.site = &out.terrain.site;
@@ -1602,6 +1603,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       streamed.tile_meshes_masked = generator->tile_meshes && generator->tile_meshes_masked;
       streamed.tile_meshes_specular = generator->tile_meshes && generator->tile_meshes_specular;
       streamed.ddc = root;
+      streamed.keep = out.cache;
       std::string clash;
       streamed.meshes = append_placement_meshes(
           std::span<const scene_gen::PlacementMesh>(resident.data(), resident.size()), seen, out,
@@ -1646,8 +1648,9 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
     }
     // A recipe's reach on the ground is the generator's word (`PlacementMesh::reach`), as it is
     // for the same mesh handed with a tile, where nothing has been built when the next entry asks.
+    // Bytes that stand in place of a file (`k_reach_measured`, W459) are measured below as it is.
     for (u32 k = 0; k < placed.meshes.size(); ++k) {
-      if (placed.meshes[k].recipe.empty()) continue;
+      if (placed.meshes[k].recipe.empty() || placed.meshes[k].reach < 0.0f) continue;
       if (radius_of.size() <= meshes[k]) radius_of.resize(meshes[k] + 1, -1.0f);
       radius_of[meshes[k]] = placed.meshes[k].reach;
     }

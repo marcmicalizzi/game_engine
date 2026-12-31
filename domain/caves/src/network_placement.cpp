@@ -83,7 +83,9 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     }
     dir = !ddc.empty() ? io::join_path(ddc, "caves") : resolve("caves");
   }
-  if (io::make_directories(dir) != io::Status::Ok)
+  // A host that keeps nothing (`Context::keep`; W459; scene_gen.md, "The derived-data root") is
+  // handed each recipe's bytes, no file is looked for, and nothing below is written.
+  if (context.keep && io::make_directories(dir) != io::Status::Ok)
     return fail(error, entry->where, "cannot create " + dir);
   const Plan& plan = entry->plan;
   const u32 parts = network.speleothems.has_value() ? 2 : 1;
@@ -99,21 +101,24 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
       scene_gen::PlacementMesh mesh;
       mesh.path = io::join_path(dir, name);
       mesh.name = std::string("caves/") + name;
-      if (part == 1 && !io::exists(mesh.path)) {
+      if (part == 1 && (!context.keep || !io::exists(mesh.path))) {
         // A cell no drip falls in has no dressing, and an empty mesh is not a mesh a scene can
         // load: the recipe is solved once to see (a few milliseconds; the rock's is not), and a
-        // cell found bare leaves a marker so the next read does not solve it again.
+        // cell found bare leaves a marker so the next read does not solve it again (a host that
+        // keeps nothing solves it at each open).
         const std::string bare = mesh.path + ".bare";
-        if (io::exists(bare)) continue;
+        if (context.keep && io::exists(bare)) continue;
         assets::MeshData probe;
         CellReport report;
         std::string ignored;
         if (!solve_cell(recipe, probe, &report, ignored) || report.triangles == 0) {
-          (void)io::write_file_atomic(bare, "no drip falls in this cell\n");
+          if (context.keep) (void)io::write_file_atomic(bare, "no drip falls in this cell\n");
           continue;
         }
       }
-      if (!io::exists(mesh.path)) {
+      if (!context.keep) {
+        mesh.stand_for_file(text);
+      } else if (!io::exists(mesh.path)) {
         const io::Status status = io::write_file_atomic(mesh.path, text);
         if (status != io::Status::Ok)
           return fail(error, entry->where,
@@ -135,10 +140,13 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   char stem[48];
   std::snprintf(stem, sizeof(stem), "network-%016llx",
                 static_cast<unsigned long long>(plan_hash(plan)));
-  const std::string holes_path = io::join_path(dir, std::string(stem) + ".holes.json");
-  const std::string survey_path = io::join_path(dir, std::string(stem) + ".survey.json");
-  if (!io::exists(holes_path)) (void)io::write_file_atomic(holes_path, holes_json(plan));
-  if (!io::exists(survey_path)) (void)io::write_file_atomic(survey_path, survey_json(plan));
+  std::string holes_path;  // empty in the log when the host keeps nothing: there is no such file
+  if (context.keep) {
+    holes_path = io::join_path(dir, std::string(stem) + ".holes.json");
+    const std::string survey_path = io::join_path(dir, std::string(stem) + ".survey.json");
+    if (!io::exists(holes_path)) (void)io::write_file_atomic(holes_path, holes_json(plan));
+    if (!io::exists(survey_path)) (void)io::write_file_atomic(survey_path, survey_json(plan));
+  }
   ENGINE_LOG_INFO(log_caves, "cave network planned", log::field("entry", entry->where),
                   log::field("holes", holes_path),
                   log::field("passage_m", static_cast<f64>(plan.report.passage_m)),

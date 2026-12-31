@@ -8,6 +8,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <cstdio>
@@ -101,6 +102,49 @@ TEST_CASE("walls: the generator's tiles are its whole read, in any order") {
   }
   CHECK(strips * 2 < whole.instances.size());
   CHECK(strips > 0);
+}
+
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed each recipe's bytes under the name its file would have had, its reach left to be measured.
+TEST_CASE("walls: a host that keeps nothing is handed the recipes' bytes") {
+  const engine::test::TempDir dir("walls_keeps_nothing");
+  const Layer layer = walls::test::field_layer();
+  const walls::test::TestPlane plane{0.12, -0.08, 0.6};
+  const auto listed = [&](const std::string& root, bool keep) {
+    scene_gen::Context context;
+    context.tile_size = 32.0f;
+    context.ddc = root;
+    context.keep = keep;
+    context.where = "test: walls 0";
+    context.ground = walls::test::ground_of(plane);
+    Opened g;
+    g.desc = scene_gen::GeneratorRegistry::global().find_placement("walls");
+    REQUIRE(g.desc != nullptr);
+    std::string error;
+    REQUIRE_MESSAGE(g.desc->open(schema::to_json(layer), context, &g.state, &error), error);
+    Vector<scene_gen::PlacementMesh> meshes;
+    REQUIRE_MESSAGE(g.desc->meshes(g.state, context, meshes, &error), error);
+    return meshes;
+  };
+  const std::string kept = dir.file("kept"), none = dir.file("none");
+  const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
+  REQUIRE(written.size() == kit_size(layer.variants));
+  REQUIRE(engine::test::left_under(kept, ".wall.json") > 0u);  // the premise
+
+  const Vector<scene_gen::PlacementMesh> handed = listed(none, false);
+  CHECK(engine::test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+  REQUIRE(handed.size() == written.size());
+  for (u32 i = 0; i < handed.size(); ++i) {
+    CAPTURE(i);
+    std::string text;
+    REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+    CHECK(written[i].recipe.empty());
+    CHECK((handed[i].recipe == text));
+    CHECK(handed[i].reach < 0.0f);
+    CHECK(handed[i].name == written[i].name);
+    CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+  }
 }
 
 TEST_CASE("walls: the generator refuses what it cannot build") {

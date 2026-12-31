@@ -59,7 +59,7 @@ bool hand_over(const Vector<u8>& glb, const Vector<u8>& map, const std::string& 
   const std::string stem = io::join_path(mesh_dir, body_file_stem(glb_bytes, map_bytes));
   placed.path = stem + ".glb";
   if (!context.keep) {
-    placed.recipe.assign(reinterpret_cast<const char*>(glb.data()), glb.size());
+    placed.stand_for_file(std::string(reinterpret_cast<const char*>(glb.data()), glb.size()));
     placed.beside.assign(reinterpret_cast<const char*>(map.data()), map.size());
     return true;
   }

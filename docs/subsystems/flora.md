@@ -566,7 +566,8 @@ the rule, pure; `src/sward_placement.cpp` reads it per cell.
   scene: the cliffs generator's rule), once, under its content hash, and names it, so the host builds
   it through the `flora` mesh generator and the derived-data cache when a tile first uses it. They
   are stand-ins until leaf and flower sets exist; the roles a species needs are listed under "Not
-  yet".
+  yet". A load that keeps nothing is handed the recipe's bytes and no file is written (W459;
+  [the promise](scene_gen.md#the-derived-data-root)).
 - **The far form** (representation 1, the card ring): the same cell draws the same plant, and one in
   `meadow_far_thin` of a flowering species' stands (stream 12 of its hash) as its far form
   (`meadow_far_herb`, or the member's `far` mesh): a leafless stem carrying the heads of that many
