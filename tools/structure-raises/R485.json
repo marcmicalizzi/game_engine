@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R485",
+  "reason": "R485: the experiments index gains its page's row, and world.md's Testing says why a count of ground texels sits with the world's tests",
+  "date": "2026-12-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world.md": 249,
+    "page:docs/experiments/README.md": 404
+  }
+}
