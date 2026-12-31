@@ -88,12 +88,16 @@ class DisplayPacer {
 
   // Whether to wait before this frame at all. Two waits running that timed out (a minimized or
   // covered window, whose presents are never shown) turn waiting off for `k_blind` frames, so such
-  // a window costs two timeouts every `k_blind` frames rather than one every frame. `presented`:
-  // false after a turn that gave the display nothing, or whose chain is about to be made again (a
-  // minimized window, a resize; roadmap T541). There is no new present to wait for then, and the
-  // time across the gap is no frame's: it is neither a miss nor an interval, and what the window
-  // could not show before it says nothing about after.
-  bool should_wait(bool presented = true) noexcept {
+  // a window costs two timeouts every `k_blind` frames rather than one every frame.
+  //
+  // `last_present_id`: the swapchain's, which moves at every present, one it calls suboptimal or
+  // out of date included. The id of the call before means the turn between them presented nothing
+  // (a minimized window's; roadmap T541). There is no new present to wait for then, and the time
+  // across the gap is no frame's: it is neither a miss nor an interval, and what the window could
+  // not show before it says nothing about after.
+  bool should_wait(u64 last_present_id) noexcept {
+    const bool presented = last_present_id != seen_id_;
+    seen_id_ = last_present_id;
     if (!presented) {
       last_return_ns_ = 0;
       pending_long_ = false;
@@ -185,6 +189,8 @@ class DisplayPacer {
   u32 switches_ = 0;
   u32 timeouts_ = 0;  // waits running that timed out
   u32 blind_ = 0;     // frames left not to wait for
+  // The present id should_wait was last given; at first one that no present has.
+  u64 seen_id_ = ~u64{0};
 };
 
 // When each presented frame reached the display, by present id (the swapchain's first-pixel-out
