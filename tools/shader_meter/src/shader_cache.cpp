@@ -568,7 +568,12 @@ bool cache_lookup(const CacheRequest& request, const std::string& manifest_key, 
         !read_whole_file(result_path(request.store, e->result, ".log"), printed)) {
       continue;
     }
-    if (!fs::copy_file(spv, request.output, fs::copy_options::overwrite_existing, ec) || ec) {
+    // Written anew, not copied (roadmap T537): a copy can keep the stored file's time, which can be
+    // older than this checkout's sources, and gfx::ShaderLibrary compares the two, so the first
+    // program that read the build's manifest would compile the shader again onto the build's file.
+    // Written anew, the output carries the time it was laid down, as a compile's does.
+    std::string spirv;
+    if (!read_whole_file(spv, spirv) || !write_whole_file(request.output, spirv)) {
       return false;
     }
     if (!write_whole_file(request.cost, cost + "cache hit\n")) {

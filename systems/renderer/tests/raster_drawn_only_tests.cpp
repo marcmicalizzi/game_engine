@@ -313,7 +313,7 @@ TEST_CASE("renderer: a traced frame's drawn-only instance is rasterized and leav
         drawn_only::compose(m.frame, without.frame, alone.frame);
     const Held cube = hold(m, r, k_cube);      // the rasterizer's words, both
     const Held ground = hold(m, t, k_ground);  // the trace's words, both
-    MESSAGE((deform ? "deformed" : "rigid")
+    MESSAGE(std::string(deform ? "deformed" : "rigid")
             << ": " << composed.rasterized << " px the rasterizer's word, " << composed.traced
             << " the trace's (" << composed.behind << " over a rasterized surface behind), "
             << composed.wrong << " neither rule's; cube " << pixels_of(t, k_cube) << " px traced, "
@@ -403,7 +403,7 @@ TEST_CASE("renderer: a rasterized field casts its coarser cut as the traced one 
       parted += a != b ? 1u : 0u;
       shadowed += a && b ? 1u : 0u;
     }
-    MESSAGE((deform ? "deformed" : "rigid")
+    MESSAGE(std::string(deform ? "deformed" : "rigid")
             << ": " << ground << " ground pixels in both, " << shadowed << " in shadow in both, "
             << parted << " in one alone; structures wanted " << off.wanted << " traced, "
             << on.wanted << " mixed, " << bare.wanted << " mixed with no casters; cube "
@@ -449,9 +449,9 @@ TEST_CASE("renderer: a frame refused the drawn-only switch is the traced frame, 
     }
     ask.drawn_only = true;
     const Run on = draw(gpu.device, ask);
-    MESSAGE((surround       ? "three views: "
-             : coarse_alone ? "the error without its records: "
-                            : "under the caster radius: ")
+    MESSAGE(std::string(surround       ? "three views: "
+                        : coarse_alone ? "the error without its records: "
+                                       : "under the caster radius: ")
             << word_differences(on, off) << " words differ, wanted " << on.wanted << " / "
             << off.wanted << ", shadowed ground " << shadowed_ground(on) << " / "
             << shadowed_ground(off) << ", frames refused " << on.refused);

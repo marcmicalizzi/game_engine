@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T537",
+  "reason": "what-to-run.md says that a shader cache hit is written anew and so carries the time it was laid down, why, what an older tree keeps, and which case holds it; gfx.md says that any program beside the build manifest compiles a stale module onto the build file",
+  "date": "2026-12-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 302,
+    "page:docs/ci/what-to-run.md": 683
+  }
+}

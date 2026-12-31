@@ -835,8 +835,9 @@ TEST_CASE("renderer: glTF wrap modes and texture transforms tile, mirror and cla
           }
         }
       }
-      CHECK_MESSAGE(wrong == 0, c.name << (built ? " (built)" : " (decoded)") << ": " << wrong
-                                       << " of 36 cells wrong; " << first_wrong);
+      CHECK_MESSAGE(wrong == 0,
+                    std::string(c.name) << std::string(built ? " (built)" : " (decoded)") << ": "
+                                        << wrong << " of 36 cells wrong; " << first_wrong);
     }
   }
 }
@@ -1457,7 +1458,7 @@ TEST_CASE("renderer: the texture trim keeps what was asked within the hold and t
   constexpr u32 k_hold_frames = 30;
   constexpr u32 k_far = 90;
   for (const char* ceiling : {"1.0", "0.01"}) {
-    INFO("ceiling " << ceiling << " MiB");
+    INFO("ceiling " << std::string(ceiling) << " MiB");
     TunableScope hold("renderer.textures.hold_s", "0.5");
     TunableScope cap("renderer.textures.ceiling_mib", ceiling);
     Harness h;
@@ -1482,7 +1483,7 @@ TEST_CASE("renderer: the texture trim keeps what was asked within the hold and t
       if (top != 0 && first_trim == ~0u) first_trim = k;
     }
     const TextureBoundUse& use = h.scene.texture_bound_use();
-    MESSAGE("ceiling " << ceiling << " MiB: whole " << whole_bytes << " bytes, now "
+    MESSAGE("ceiling " << std::string(ceiling) << " MiB: whole " << whole_bytes << " bytes, now "
                        << h.scene.texture_bytes() << " at top " << resident_top(h.scene)
                        << "; first trim " << first_trim << " frames after the last near frame, "
                        << use.demotions << " demotions, " << use.refused_in_hold
@@ -1730,7 +1731,7 @@ TEST_CASE("renderer: a device budget names the texture ceiling from what the res
   const std::string ddc = (dir / "ddc").string();
   TunableScope hold("renderer.textures.hold_s", "0.25");
   for (const char* budget : {"1", "65536"}) {
-    INFO("budget " << budget << " MiB");
+    INFO("budget " << std::string(budget) << " MiB");
     TunableScope named("renderer.textures.device_budget_mib", budget);
     Harness h;
     if (!h.build(mesh, ddc)) {
@@ -1746,7 +1747,7 @@ TEST_CASE("renderer: a device budget names the texture ceiling from what the res
     for (u32 k = 0; k < 60; ++k)
       (void)h.shot(30.0f);
     const TextureBoundUse& use = h.scene.texture_bound_use();
-    MESSAGE("budget " << budget << " MiB: ceiling " << use.ceiling << " bytes, top "
+    MESSAGE("budget " << std::string(budget) << " MiB: ceiling " << use.ceiling << " bytes, top "
                       << resident_top(h.scene) << ", " << use.demotions << " demotions");
     CHECK(use.budget == std::strtoull(budget, nullptr, 10) * 1024ull * 1024ull);
     if (std::string(budget) == "1") {

@@ -417,8 +417,9 @@ JsonValue machine_state_json(const MachineState& state) {
     o.set("gpu_util_pct", state.gpu_util_pct);
     o.set("gpu_memory_used_mib", state.gpu_memory_used_mib);
     o.set("gpu_memory_total_mib", state.gpu_memory_total_mib);
-    // Only on an end sample whose first reading was the run's own work ending: the reading the
-    // state set aside, so a reader can see what was discounted and why.
+    // Only where the first reading was work already ending (a run's own at its end sample, the
+    // lock's last holder's at a look before one): the reading the state set aside, so a reader can
+    // see what was discounted and why.
     if (state.gpu_settled) o.set("gpu_own_tail_pct", state.gpu_own_tail_pct);
   } else {
     o.set("gpu_util_pct", JsonValue::null());

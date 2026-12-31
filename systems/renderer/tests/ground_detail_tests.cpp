@@ -236,7 +236,8 @@ TEST_CASE("sand detail: nothing asked draws nothing new; the rest is the same by
     REQUIRE_MESSAGE(rig.build(gpu.device, on, variants[v], k_width, k_height), rig.error);
     CapturedFrame shot;
     REQUIRE_MESSAGE(rig.shoot(camera, 0, shot), rig.error);
-    CHECK_MESSAGE(differing(shot, shot_on) == 0u, (v == 0 ? "occlusion off" : "cones off"));
+    CHECK_MESSAGE(differing(shot, shot_on) == 0u,
+                  std::string(v == 0 ? "occlusion off" : "cones off"));
   }
 
   // The ray-traced path draws the visibility buffer by rays and shades it with the same resolve:

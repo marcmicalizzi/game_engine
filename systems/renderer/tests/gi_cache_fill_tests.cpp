@@ -543,7 +543,7 @@ TEST_CASE("gi cache: on a stand of trees a coarse level holds the fine one's lig
       }
     }
     const f64 n = static_cast<f64>(lumas.size());
-    MESSAGE((prior == 1 ? "the crown's prior: " : "by faces (the prior off): ")
+    MESSAGE(std::string(prior == 1 ? "the crown's prior: " : "by faces (the prior off): ")
             << "the coarse level against the fine one over " << lumas.size()
             << " crown pixels: linear light " << lin_coarse / lin_fine << " of it; 8-bit luma "
             << step / n << " steps brighter in the mean, " << step_dark / dark

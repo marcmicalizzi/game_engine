@@ -433,7 +433,7 @@ TEST_CASE("gi cache: the grain on a plain wall keeps the law of a mean with the 
     CHECK(apart < 0.02);
     WARN_MESSAGE(apart < 0.005, "R171: the guided wall's light is "
                                     << 100.0 * apart << " % from the cosine rays' ("
-                                    << (m == 0 ? "bounce" : "sky")
+                                    << std::string(m == 0 ? "bounce" : "sky")
                                     << "): past the pictures' own scatter, and not explained");
     // The gain, at equal samples.
     CHECK(samples[guided] == samples[cosine]);

@@ -129,7 +129,7 @@ Vector<std::string> lines_of(const std::string& path) {
 std::string text_of(const JsonValue& object, const char* name) {
   const JsonValue* value = object.find(name);
   std::string_view text;
-  REQUIRE_MESSAGE((value != nullptr && value->get_string(text)), name);
+  REQUIRE_MESSAGE((value != nullptr && value->get_string(text)), std::string(name));
   return std::string(text);
 }
 
@@ -185,7 +185,7 @@ TEST_CASE("pipeline created: a key a compile, and a slow one recorded beside the
   CHECK(text_of(line, "kind") == "compute");
   CHECK(text_of(line, "key") == keys[1]);
   for (const char* name : {"pid", "ms", "from_cache", "ok", "start_unix_ms"})
-    REQUIRE_MESSAGE(line.find(name) != nullptr, name);
+    REQUIRE_MESSAGE(line.find(name) != nullptr, std::string(name));
   u64 pid = 0;
   REQUIRE(line.find("pid")->get_u64(pid));
   CHECK(pid == gpu_lock::current_identity().pid);

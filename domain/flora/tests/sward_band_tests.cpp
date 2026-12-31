@@ -246,7 +246,7 @@ TEST_CASE("sward: every mesh of an entry's families says how wide its leaves are
 TEST_CASE("sward band: a number out of its range is refused by the field's name") {
   const auto refused = [](const flora::SwardPlacements& p, const char* field) {
     BandMeadow meadow(p, 255);
-    CAPTURE(field);
+    CAPTURE(std::string(field));
     CHECK(meadow.state == nullptr);
     CHECK(meadow.error.find(field) != std::string::npos);
   };

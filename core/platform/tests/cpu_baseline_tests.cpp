@@ -137,7 +137,7 @@ TEST_CASE("cpu_baseline: the list is truncated rather than overrun") {
 }
 
 TEST_CASE("cpu_baseline: this binary's own baseline is the one it was configured with") {
-  MESSAGE("build baseline=" << cpu_baseline_name(k_build_cpu_baseline));
+  MESSAGE("build baseline=" << std::string(cpu_baseline_name(k_build_cpu_baseline)));
 #if defined(ENGINE_CPU_BASELINE_V3) && ENGINE_CPU_BASELINE_V3
   CHECK(k_build_cpu_baseline == CpuBaseline::V3);
 #else

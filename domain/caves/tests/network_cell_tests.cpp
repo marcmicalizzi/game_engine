@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -137,7 +138,8 @@ TEST_CASE("caves: the network is one closed surface, and two cells meet at a por
           p.y > static_cast<f32>(c.hi[1] - c.lo[1] - 1) * step ||
           p.z > static_cast<f32>(c.hi[2] - c.lo[2] - 1) * step) {
         if (on_border < 4)
-          MESSAGE("cell " << cell << (c.mouth ? " (mouth)" : "") << (c.hall ? " (hall)" : "")
+          MESSAGE("cell " << cell << std::string(c.mouth ? " (mouth)" : "")
+                          << std::string(c.hall ? " (hall)" : "")
                           << " has a vertex on its bounds' edge: " << p.x << ", " << p.y << ", "
                           << p.z << " of " << (c.hi[0] - c.lo[0]) * 0.5 << ", "
                           << (c.hi[1] - c.lo[1]) * 0.5 << ", " << (c.hi[2] - c.lo[2]) * 0.5);

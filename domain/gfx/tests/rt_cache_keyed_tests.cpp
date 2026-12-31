@@ -450,7 +450,7 @@ struct Passes {
     const auto make = [&](const char* name, gfx::ComputePipeline& out) {
       REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, shader, name, {},
                                                    sizeof(gfx::ClusterRecordParams), out, &error),
-                      name << ": " << error);
+                      std::string(name) << ": " << error);
     };
     make("cache_scan_main", scan);
     make("cache_evict_main", evict);
@@ -663,7 +663,7 @@ u32 check_frames(const gfx::Device& device, const Modules& modules, const Scene&
         CAPTURE(label);
         CAPTURE(starts[h].first);
         CAPTURE(order);
-        CAPTURE((passes == &modules.runs ? "marks" : "search"));
+        CAPTURE(std::string(passes == &modules.runs ? "marks" : "search"));
         u32 wrong = 0;
         const std::vector<u8> got = outcome(t, wrong);
         CHECK(wrong == 0);

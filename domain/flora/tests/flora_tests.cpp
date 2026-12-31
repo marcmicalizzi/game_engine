@@ -529,7 +529,7 @@ TEST_CASE("flora: every parameter at the ends of its range builds a valid palm i
     for (const bool high : {false, true}) {
       flora::Palm p = default_palm();
       c.set(p, high);
-      CAPTURE(c.name);
+      CAPTURE(std::string(c.name));
       CAPTURE(high);
       std::string error;
       REQUIRE_MESSAGE(flora::palm_in_range(p, error), error);

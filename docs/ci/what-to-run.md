@@ -949,11 +949,18 @@ A file `slangc` read that was written at or after the compile started may have c
 that compile is not stored (ccache's "include file too new"); the source's key is taken again after
 the compile for the same reason.
 
-**What a build sees.** A hit copies the SPIR-V, writes the stored cost lines and `cache hit` as the
+**What a build sees.** A hit writes the SPIR-V, the stored cost lines and `cache hit` as the
 cost file's third line (`build.shader_pool` reads the first two, which are the compile's own
 measurement), and prints what `slangc` printed when it compiled, so a hit carries the warnings. A
 miss runs `slangc` with `-depfile` added, passes its output on, and writes `cache stored` or `cache
 not stored: <why>`. So `Select-String 'cache hit' build/<preset>/**/*.cost` counts a build's hits.
+**A hit is written anew, so it carries the time it was laid down**, as a compile's does (T537,
+2026-12-29). Before, it was a copy, and Windows' copy is known to keep the stored file's time (still
+to be shown here, by the case below run on Windows with the copy put back), so a hit could be older
+than the checkout's sources. `gfx::ShaderLibrary` goes by those times where the build goes by its
+own log: the first program started beside the manifest, a test's included, compiled the shader again
+onto the build's file. A tree built before this keeps its old times until those shaders are written
+again.
 
 **Where it is on**, by the compiler cache's rules ([`CompilerCache.psm1`](../../tools/lib/CompilerCache.psm1),
 `Get-ShaderCachePlan`): `tools/dev.ps1 configure` sets the store in an agent's worktree and the
@@ -976,8 +983,9 @@ for the machine; the next build of each checkout compiles once.
 **The proof.** `tools.shader_cache` (CTest label `tools`, `cmake/CheckShaderCache.cmake`) compiles a
 small shader tree in two copies with this build's `slangc` into a store of its own and holds every
 ingredient: the same compile from the other copy's path is served the bytes `slangc` makes with no
-cache; an edit to an included file, an edit to the source, a changed flag, a changed compiler and a
-file that now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
+cache; a hit's SPIR-V is newer than the sources it was served for, the stored one being older; an
+edit to an included file, an edit to the source, a changed flag, a changed compiler and a file that
+now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
 `ENGINE_SHADER_CACHE=0` serves and stores nothing; a failing compile is never stored or served; a
 `-g` compile names its directory and is not stored; two compiles of one key at once both succeed
 with one SPIR-V; a store over its limit is emptied down to it; the depfile reader and SHA-256 against
@@ -1161,6 +1169,10 @@ wrongly left out queues in the lock.
 Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
+
+### One case alone
+
+`tools/dev.ps1 test -Filter '<regex>' -Case '<name>'`, or `tools/linux-build.ps1 -Preset <name> -Test` with the same two, runs one doctest case of the tests the filter names, through CTest, and fails when no case ran (T524). It is for a case behind a sanitizer's first report, which ends the process before the later cases, and for a mend taken out to see one case of several fail; never for a change's own test run. The name is the whole name, `*` and `?` its wildcards, and a comma is handed on as `?`. What is started, how the name reaches the case and what the printed count means: [one case alone](one-case.md).
 
 ### Parts dealt by cost
 

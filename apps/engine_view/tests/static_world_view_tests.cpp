@@ -110,7 +110,7 @@ TEST_CASE("static world: imported meshes placed by hand fly through every raster
   CHECK(placed > 50u);
 
   for (const char* raster : {"hw", "vertex", "sw", "rt"}) {
-    CAPTURE(raster);
+    CAPTURE(std::string(raster));
     const std::string jsonl = tmp.file(std::string("static-") + raster + ".jsonl");
     output.clear();
     const i32 code = run(view.string(),
@@ -139,7 +139,7 @@ TEST_CASE("static world: imported meshes placed by hand fly through every raster
                           tmp.file("ddc")},
                          output);
     if (code == 3) {
-      MESSAGE(raster << ": engine-view cannot draw it here: " << output);
+      MESSAGE(std::string(raster) << ": engine-view cannot draw it here: " << output);
       continue;
     }
     REQUIRE_MESSAGE(code == 0, output);
@@ -163,7 +163,7 @@ TEST_CASE("static world: imported meshes placed by hand fly through every raster
     }
     CHECK(records == 2 * k_frames);
     REQUIRE_MESSAGE(summary.find("frame_loop") != nullptr, "no summary in " << jsonl);
-    CHECK_MESSAGE(second == 0, raster << ": the second flight allocated\n" << output);
+    CHECK_MESSAGE(second == 0, std::string(raster) << ": the second flight allocated\n" << output);
   }
 }
 

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T525",
+  "reason": "bench.md: the flight tool, the frame budgets, the HDR measurement and a bench given the lock wait for a quiet machine before they take it (T523 169 bytes, T525 174)",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": -8,
+    "page:docs/subsystems/bench.md": 343,
+    "page:docs/ci/local-linux.md": -1
+  }
+}

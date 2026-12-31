@@ -11,8 +11,8 @@
                         [-Width <px> -Height <px>] [-Seconds 4] [-WaitQuiet 300]
                         [-NoLock] [-DryRun] [-EngineView <exe>] [-EngineCli <exe>]
 
-  Under `tools/gpu-lock.ps1 run` (one lock for the whole measurement, so nothing else's work lands
-  between two pictures the owner is comparing; -NoLock leaves it out), in this order:
+  Under one hold of the machine-wide GPU lock (one for the whole measurement, so nothing else's work
+  lands between two pictures the owner is comparing; -NoLock leaves it out), in this order:
 
   1. **The probe** (measurement 1): `engine-cli gpu.displays --report displays.json` — every output
      Windows reports, whether "Use HDR" is on, its luminances and SDR white level, and the formats
@@ -29,13 +29,24 @@
        - and offscreen, the radiance before any curve (`--present-format linear`), an EXR: what
          every curve was given.
      Each window is borderless over the display, flies a still camera for -Seconds with
-     `--benchmark` (present timings per presented frame) and `--wait-quiet`, and is captured on its
-     last frame. Every EXR comes with `<stem>.codes.json`, the histogram of the codes the picture
+     `--benchmark` (present timings per presented frame) and `--wait-quiet 5`, and is captured on
+     its last frame. Every EXR comes with `<stem>.codes.json`, the histogram of the codes the picture
      was stored in (PQ codes for hdr10 and scrgb), which this script also writes as
      `<stem>.histogram.csv`.
   3. **README.md**: what was found, what to look at on the panels for each picture, a table of
      every capture (distinct codes a channel, their range) and its present timings, and the
      commands that made them.
+
+  **Start it by itself, not inside `tools/gpu-lock.ps1 run`** (roadmap T525;
+  docs/subsystems/gpu_lock.md, "A flight waits for quiet before it asks for the lock"). It waits for a
+  quiet machine with no lock held, up to -WaitQuiet seconds (default 300) for the whole measurement,
+  takes the lock, looks once more and measures; a machine no longer quiet with the lock in hand gives
+  it back and the wait goes on inside the same limit, and at the limit it measures the machine as it
+  is. Inside the hold each picture's own wait is five seconds at most, for a machine its load leaves
+  busy; it was -WaitQuiet for every picture. With -NoLock no card is kept from anybody, so there each
+  picture waits up to -WaitQuiet by itself. Under a lock its caller holds it refuses to start, exit 2;
+  with -WaitQuiet 0 nothing waits and it measures under that hold. What the turn waited and held is
+  `lock_turn` in plan.json and a line at the end of README.md.
 
   It never changes a display setting: Windows' "Use HDR" and the NVIDIA control panel's output
   colour depth are the owner's, and between the two runs E39 needs (HDR off, then on) he toggles
@@ -49,7 +60,8 @@
   -EngineCli name other executables (the tests' stand-ins). The results folder is refused inside
   the repository: captures are not committed (AGENTS.md).
 
-  Exit codes: 0 every run answered (offered or not); 1 a run failed or wrote nothing; 2 usage.
+  Exit codes: 0 every run answered (offered or not); 1 a run failed or wrote nothing, or the lock was
+  not had; 2 usage, a wait under a caller's hold included.
 #>
 [CmdletBinding()]
 param(
@@ -66,10 +78,14 @@ param(
   [switch]$NoLock,
   [switch]$DryRun,
   [string]$EngineView = '',
-  [string]$EngineCli = ''
+  [string]$EngineCli = '',
+  # The script's own second call of itself, inside the turn the first one took: never a caller's.
+  [Parameter(DontShow)] [switch]$InTurn
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# The wait for a quiet machine and the GPU lock, in that order (T525).
+if (-not $InTurn) { Import-Module (Join-Path $PSScriptRoot 'lib/FlightTurn.psm1') -Force }
 
 function Fail-Usage([string]$message) {
   [Console]::Error.WriteLine("hdr-measure: $message")
@@ -119,17 +135,45 @@ if (-not $DryRun) {
 }
 
 # ---- one GPU lock for the whole measurement -----------------------------------------------------
-if (-not $DryRun -and -not $NoLock -and -not $env:ENGINE_GPU_LOCK_HOLDER) {
-  $self = @('-NoProfile', '-File', $PSCommandPath) + ($PSBoundParameters.GetEnumerator() | ForEach-Object {
-      if ($_.Value -is [switch]) { if ($_.Value) { "-$($_.Key)" } }
-      elseif ($_.Value -is [array]) { "-$($_.Key)"; ($_.Value -join ',') }
-      else { "-$($_.Key)"; "$($_.Value)" }
-    })
-  if (-not $PSBoundParameters.ContainsKey('Out')) { $self += @('-Out', $Out) }
-  $quoted = ($self | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
-  & (Join-Path $PSScriptRoot 'gpu-lock.ps1') run -Purpose 'E39 HDR measurement (tools/hdr-measure.ps1)' `
-    -Exec "pwsh $quoted"
-  exit $LASTEXITCODE
+# What each picture's engine-view may still wait: in the turn's hold one look more, five seconds after
+# a busy one (its load's own uploads can stand in the card's utilization when it looks), and with no
+# lock kept (-NoLock) the whole -WaitQuiet.
+$pictureWait = if ($NoLock) { $WaitQuiet } else { [Math]::Min($WaitQuiet, 5) }
+if (-not $DryRun -and -not $InTurn) {
+  # Every wait below would be made inside the caller's hold, -NoLock's as well.
+  if ($WaitQuiet -gt 0) {
+    $refusal = Get-FlightTurnRefusal -Round 'the whole measurement'
+    if ($refusal) { Fail-Usage $refusal }
+  }
+  if (-not $NoLock) {
+    # The measurement is this script again, called inside the turn with what it was given, so that
+    # however it leaves (an exit, an error) the `finally` here gives the lock back.
+    $again = @{} + $PSBoundParameters
+    $again['Out'] = $Out
+    $turn = New-FlightTurn -Purpose 'E39 HDR measurement (tools/hdr-measure.ps1)' -WaitQuiet $WaitQuiet
+    try {
+      if (-not (Enter-FlightTurn $turn)) {
+        [Console]::Error.WriteLine("hdr-measure: nothing was measured: $($turn.Why)")
+        exit 1
+      }
+      & $PSCommandPath @again -InTurn
+      $code = $LASTEXITCODE
+    } finally { Exit-FlightTurn $turn }
+    # What the turn waited and held, known only now: into the plan as `lock_turn` and into the README.
+    $record = [pscustomobject](Get-FlightTurnRecord $turn)
+    Write-Host "hdr-measure: $(Format-FlightTurn $record)"
+    $planFile = Join-Path $Out 'plan.json'
+    if (Test-Path -LiteralPath $planFile) {
+      $written = Get-Content -LiteralPath $planFile -Raw | ConvertFrom-Json
+      $written | Add-Member -NotePropertyName lock_turn -NotePropertyValue $record -Force
+      $written | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $planFile -Encoding utf8
+    }
+    $readmeFile = Join-Path $Out 'README.md'
+    if (Test-Path -LiteralPath $readmeFile) {
+      Add-Content -LiteralPath $readmeFile -Encoding utf8 -Value @('', '## Its turn on the GPU', '', "The measurement $(Format-FlightTurn $record).")
+    }
+    exit $code
+  }
 }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -205,7 +249,7 @@ foreach ($view in $Views) {
   $dir = Join-Path $Out $view
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $common = @('--scene', $sceneFile, '--camera-path', $pathFile, '--time-of-day', "$hour",
-    '--wait-quiet', "$WaitQuiet")
+    '--wait-quiet', "$pictureWait")
   if ($view -eq 'ramp') { $common += @('--view', 'ramp') }
   $window = @('--windowed', '--borderless', '--width', "$Width", '--height', "$Height")
   $configs = New-Object System.Collections.Generic.List[object]

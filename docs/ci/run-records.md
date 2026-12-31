@@ -86,6 +86,7 @@ When `tools/dev.ps1 test` ends, it adds one line of JSON to `build/<preset>/test
 | `select`, `filter`, `base`, `base_commit` | `all`, `affected` or `filter`; the `-Filter`; the `-Base` as given and what it was then |
 | `jobs` | `-Jobs`; 0 is the preset's own |
 | `no_driver`, `skip_invariant_gpu` | the two switches: with `no_driver` every GPU case skipped inside a test that passed |
+| `case`, `cases` | the pattern of [`-Case`](one-case.md) and how many cases it ran: such a run says nothing of the tests' other cases. `null` with no `-Case`; `cases` also where the run ended before they were counted |
 | `result` | below |
 | `passed`, `failed`, `skipped` | tests, over both passes where there are two. CTest counts a skipped test among the passed; here it is only in `skipped`. `null` is not known |
 | `seconds` | CTest's, by the clock |
@@ -97,7 +98,7 @@ When `tools/dev.ps1 test` ends, it adds one line of JSON to `build/<preset>/test
 | `passed` | every test selected ran and passed |
 | `failed` | a test failed, or CTest did |
 | `skipped` | nothing failed, and a test gave up waiting for the GPU lock (exit 75) |
-| `empty` | CTest ended well and the selection held no test: not a pass |
+| `empty` | CTest ended well and the selection held no test, or with `-Case` no case ran: not a pass |
 | `interrupted` | CTest was begun and did not end (Ctrl+C) |
 | `not-run` | the configure or the build failed, or the run was refused, before a test |
 
@@ -131,7 +132,7 @@ Get-Content build/*/test-ledger.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
 ```
 
 Whether a gate's suite repeats a builder's run: the same `tree`, `dirty` false in both, the same
-preset, `no_driver` the same, and the test among those the run's logs list.
+preset, `no_driver` the same, `case` null in both, and the test among those the run's logs list.
 
 **What holds it.** `tools.build_tree` runs `dev.ps1` against stand-ins for `cmake`, `ctest` and
 `ccache`: the edges in order, a failed build's and a failed run's, the ledger's line for each, a run

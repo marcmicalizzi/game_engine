@@ -315,7 +315,8 @@ TEST_CASE("camera door: the methods through a dispatcher, their gates and their 
     for (const char* params : {R"({"yaw_deg":30})", R"({"position":null,"yaw_deg":30})"}) {
       const JsonValue no_position = call(d, method, params);
       CHECK_MESSAGE(code_of(no_position) == protocol::codes::k_invalid_argument,
-                    method << " " << params << ": " << write_json(no_position));
+                    std::string(method) << " " << std::string(params) << ": "
+                                        << write_json(no_position));
       const JsonValue* e = no_position.find("error");
       REQUIRE(e != nullptr);
       CHECK(e->find("message")->as_string().starts_with("position is missing"));

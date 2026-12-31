@@ -1255,7 +1255,7 @@ void unshadowed_takes_no_ray() {
     REQUIRE(tunables::apply_overrides("renderer.shadow.light_rays=1"));
     REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, one, &rig.error), rig.error);
     const u32 capped = rig.renderer.stats().light_cap_pixels;
-    MESSAGE((casts ? "both cast: " : "the stronger casts none: ")
+    MESSAGE(std::string(casts ? "both cast: " : "the stronger casts none: ")
             << capped << " pixels stopped at one ray");
     REQUIRE(one.light.size() == size_t{k_width} * k_height * 3);
     if (casts) {
