@@ -449,8 +449,8 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
 //
 // `identities`, when given, is a table of images already hashed (image_identities.h), which those
 // images are asked of: the hash is the same number, and an image the table knows is not read again
-// (G368). Null reads each one. `build_one` takes no such table: a generated mesh's
-// build hashes its images from the files itself.
+// (G368). Null reads each one. `build_one` takes no such table: a generated mesh's build
+// hashes its images from the files itself.
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
                     std::string* message, ImageIdentities* identities = nullptr);
 
