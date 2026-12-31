@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R465",
+  "reason": "The frame hands its passes each view's resolve block and the traced structures, six lines beside the tables it already hands; renderer.md names them in the sentence that lists what a pass gets, and the experiments index has the new grounding page's row.",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 6,
+    "page:docs/subsystems/renderer.md": 241,
+    "page:docs/experiments/README.md": 380
+  }
+}

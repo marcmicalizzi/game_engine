@@ -10,13 +10,17 @@
 #include <systems/renderer/reference.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/vertex_colors.h>
 #include <systems/renderer/water_live_detail.h>
 #include <systems/renderer/water_live_slope.h>
 #include <systems/renderer/water_reflect.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <cstring>
 #include <renderer_log.h>
+#include <scene_decals.h>
 #include <shaders/path_trace.spv.h>
 #include <shaders/path_trace_terrain.spv.h>
 #include <shaders/path_trace_water.spv.h>
@@ -91,6 +95,24 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
     }
     return false;
   }
+  // R473: nor does it spread its picture's light.
+  if (resolved.glare != Glare::Off) {
+    if (why != nullptr) {
+      *why =
+          "the glare (renderer.display.glare) is not in the path tracer's picture; draw the "
+          "reference with renderer.display.glare=off";
+    }
+    return false;
+  }
+  // R472: nor the look's curve, so the two pictures would differ by their encodes.
+  if (resolved.look) {
+    if (why != nullptr) {
+      *why =
+          "the look (renderer.display.look, or the scene's sky.look) is not in the path tracer's "
+          "tonemap yet; draw the reference with renderer.display.look=off";
+    }
+    return false;
+  }
   if (resolved.view_count != 1) {
     if (why != nullptr) {
       *why = "the reference renders one view; surround3 and panini are not supported yet";
@@ -142,8 +164,8 @@ bool ReferenceRenderer::create(const gfx::Device& device, GpuScene& scene, Scene
   // The block, and the ground's detail behind it (renderer.md, "The sand close up").
   if (!gfx::create_buffer(device, sizeof(gfx::PathTraceParams) + sizeof(gfx::GroundDetailParams),
                           k_address, true, params_, error) ||
-      !gfx::create_buffer(device, sizeof(gfx::ResolveLight) * k_frame_lights, k_address, true,
-                          lights_, error) ||
+      // The lights, and the scene's decals behind them where it has any (R467).
+      !gfx::create_buffer(device, trace_lights_bytes(renderer), k_address, true, lights_, error) ||
       !timer_.create(device, 1, 4, error)) {
     destroy();
     return false;
@@ -169,6 +191,9 @@ gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer
                    lighting_options(resolved, settings.sky_time_s), lighting, camera.position);
   }
   std::memcpy(lights.mapped, lighting.lights, sizeof(lighting.lights));
+  if (renderer.decals().any())  // the frame's own centres: one eye
+    (void)renderer.decals().write(frame_eye(camera),
+                                  static_cast<u8*>(lights.mapped) + k_reference_decals_offset);
 
   const View& view = renderer.views()[0];
   gfx::PathTraceParams params{};
@@ -236,7 +261,8 @@ gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer
                  (settings.pixel_center ? gfx::k_pt_pixel_center : 0u) |
                  (resolved.dither ? gfx::k_pt_dither : 0u) |
                  (scene.has_masked() ? gfx::k_pt_alpha_masks : 0u) |
-                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u);
+                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u) |
+                 (settings.sun_disc ? gfx::k_pt_sun_disc : 0u);
   params.sky_params = sky ? renderer.sky_params_address() : 0;
   // A furnace is a closed environment and *nothing else*: a furnace with a sun in it does not
   // test energy conservation, it tests the sun. So the flag that makes the environment uniform
@@ -263,13 +289,15 @@ gfx::PathTraceParams frame_trace_params(GpuScene& scene, SceneRenderer& renderer
 gfx::Specialization trace_specialization(GpuScene& scene, SceneRenderer& renderer, bool wet) {
   // R389: the lamps' webs, where the renderer read one; R244: the meshes' vertex colours, where the
   // scene holds them; R261: the instances' tints, where one is declared; R270: the panes' share,
-  // where the load took it; R469: the clear coats, the same; and the shore fade the resolve's water
+  // where the load took it; R469: the clear coats, the same; R459: the lamps' pictures, where the
+  // renderer throws one; and the shore fade the resolve's water
   // pipelines are keyed by (W373), which decides whether a live film is a sheet. A live sheet's
   // variance is by the resolve's law too: the flume's runs (W365), and the budget of the flow's
-  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). With none
-  // of them the tracer is made with no constant, the one it was. R464's is one of them: a lamp that
-  // casts no shadow, where the frame lights one, whatever the renderer's own shadows, since the
-  // tracer always traces its lamps.
+  // ripples (R274), which with no footprint here stays in the lobe (water_ground.slang). R468: the
+  // detail maps, where a material wears one. With none of them, nor W408's wet surfaces, W409's
+  // standing water, W410's snow on things or R467's decals, the tracer is made with no constant, the
+  // one it was. R464's is one of them: a lamp that casts no shadow, where the frame lights one,
+  // whatever the renderer's own shadows, since the tracer always traces its lamps.
   gfx::Specialization spec;
   if ((renderer.resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u)
     spec.set(gfx::k_spec_scene_webs, 1u);
@@ -281,7 +309,19 @@ gfx::Specialization trace_specialization(GpuScene& scene, SceneRenderer& rendere
   water_live_flume_specialize(spec, wet, renderer.resolve_diagnose());
   water_live_detail_specialize(spec, wet, renderer.resolve_diagnose());
   scene_coat_specialize(spec, scene.has_coated_materials());
+  scene_lamp_pictures_specialize(spec, renderer.lamp_pictures());
+  scene_wet_specialize(spec, wet_surfaces_held(scene.data()));
+  scene_standing_water_specialize(spec, standing_water_stated(scene.data().terrain));  // W409
+  scene_snow_specialize(spec, scene.has_snow_cover());  // W410: the resolve's snow on things
+  // R467: the decals' block is behind the tracer's own copy of the lights, not the resolve's.
+  if (renderer.decals().any())
+    spec.set(gfx::k_spec_scene_decals, static_cast<u32>(k_reference_decals_offset));
+  detail_map_specialize(spec, scene.has_detail_maps());
   return spec;
+}
+
+u64 trace_lights_bytes(SceneRenderer& renderer) noexcept {
+  return k_reference_decals_offset + renderer.decals().room();
 }
 
 bool ReferenceRenderer::ground_wets() const noexcept { return scene_wets_ground(*scene_); }

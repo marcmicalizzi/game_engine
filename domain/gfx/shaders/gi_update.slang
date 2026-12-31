@@ -330,7 +330,7 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown, the specular and a
   // pane's share (R270) below, the lighting's. The grey is the declaration's own value, so no path
@@ -339,6 +339,17 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   MaterialSample sampled = gi_grey_sample();
   bool ground = grey;
 #ifdef MATERIAL_TERRAIN
+  // W409: a puddle at the hit, at the hit's own point and not the ray's footprint. Zero, and folded
+  // out, without the scene's constant.
+  StandingWater pool = (StandingWater)0;
+  float pool_s = 0.0;
+  float pool_film = 0.0;
+  if (k_scene_standing_water && !grey && (material.flags & k_material_terrain_layers) != 0) {
+    pool = standing_water_at(geo, material, hit.position);
+    if ((params->shadow_flags & k_shadow_wet_film_off) != 0) pool_film = -1.0;
+    standing_water_wet(pool, pool_s, pool_film);
+    if (pool_film < 0.0) pool.cover = 0.0;
+  }
   // **A hit on the ground takes the ground's own material** (stage 5; R129's
   // `terrain_hit_material`, terrain_material.slang: the masks' weights at the hit blending the
   // layers' mean colours and roughness, the root under a thin cover, the snow's and the beach's
@@ -354,7 +365,8 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
         k_gi_cell_min_m *
         float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
     ground = terrain_hit_material(geo, material, hit.position,
-                                  max(cell, 0.05 * query.CommittedRayT()), sampled);
+                                  max(cell, 0.05 * query.CommittedRayT()), sampled, pool_s,
+                                  pool_film);
   }
 #endif
   if (!ground) {
@@ -376,6 +388,48 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
+  // R467: the decals over the hit at level 0, as the bounce reads every material, so a painted
+  // wall bounces its paint, and under what wets or covers it, as the resolve orders them. Not over
+  // R431's grey, which stands in place of the materials.
+  if (k_scene_decals != 0u && !grey && (material.flags & k_material_water) == 0u) {
+    decals_at_hit(params->lights, params->materials, hit.position, n, 0.0, sampled.albedo,
+                  sampled.roughness, sampled.metallic);
+  }
+  if (k_scene_wet && !ground) {  // W408: a wet wall bounces its wet colour
+    const WetSurface wet =
+        wet_surface_of(geo, instance, entry.y, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y),
+                       hit.position, sampled.albedo, sampled.roughness, sampled.metallic);
+    sampled.albedo = wet.albedo;
+    sampled.roughness = wet.roughness;
+  }
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, hit.position, pool), n, sampled.roughness,
+                       sampled.metallic);
+  // W410: the snow the resolve lays on the same surface, so a white roof bounces white. By the
+  // layer's means at the ground's own footprint (above).
+  if (k_scene_snow && !grey) {
+    const float cell =
+        k_gi_cell_min_m *
+        float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
+    const float patch = max(cell, 0.05 * query.CommittedRayT());
+    SnowSurface laid;
+    laid.albedo = sampled.albedo;
+    laid.roughness = sampled.roughness;
+    laid.metallic = sampled.metallic;
+    laid.emissive = sampled.emissive;
+    laid.normal = n;
+    const float snow = snow_on_surface<k_snow_read_hit>(
+        geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, hit.position,
+        hit.normal, hit.geometric, float3(patch, 0.0, 0.0), float3(0.0), query.CommittedRayT(),
+        true, 0.0, laid);
+    sampled.albedo = laid.albedo;
+    sampled.roughness = laid.roughness;
+    sampled.metallic = laid.metallic;
+    sampled.emissive = laid.emissive;
+    snow_fade_material(material, snow);
+  }
+#endif
   BrdfSurface surface;
   surface.albedo = sampled.albedo;
   surface.normal = n;
@@ -383,6 +437,9 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   surface.roughness = sampled.roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   float3 light = sampled.emissive;
   // R469: the clear coat over the hit's surface, as a traced hit's (hit_shade.slang).
@@ -420,8 +477,10 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
                                      asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
+    // R459: a lamp's picture over a twentieth of the ray's length, the patch a cosine ray stands for
+    // as the terrain's masks are read above.
     light += hit_lamps(params, surface, coat, hit.position, hit.geometric, optics, transmit, spread,
-                       bias, true, seed);
+                       bias, true, seed, 0.05 * query.CommittedRayT());
   }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
   // sample, so a surface out of every view (the wall behind the eye, a trunk's far side) has no

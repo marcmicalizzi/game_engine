@@ -6345,6 +6345,7 @@ int run_view(int argc, char** argv) {
         } else {
           picture.width = shot.width;
           picture.height = shot.height;
+          picture.edge_filter = view_renderer.edge_filtered();  // R478: as `read_color` says it
           if (!write_shot(options.capture, picture, error)) {
             exit_code = fail("capture", error);
           } else {

@@ -27,6 +27,7 @@
 #endif
 #include "scene.slang"
 #include "gi_cache.slang"
+#include "wet_surface.slang"  // W408: a surface the rain has wet
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_textures[];
 [[vk::binding(2, 0)]] SamplerState g_samplers[];
@@ -259,6 +260,105 @@ float light_web(ResolveLight light, float3 to_surface) {
   const float top = a00 + (a01 - a00) * tc;
   const float bottom = a10 + (a11 - a10) * tc;
   return max(top + (bottom - top) * tr, 0.0);
+}
+
+// **A lamp's picture** (R459; renderer.md, "A lamp's picture"; gfx::k_spec_scene_lamp_pictures): set
+// true by the renderer where a lamp of the scene throws one, so a pipeline made for any other scene
+// folds `lamp_picture` and every caller's footprint out.
+[vk::constant_id(459)] const bool k_scene_lamp_pictures = false;
+static const uint k_lamp_picture_grid = 2u;       // gfx::k_lamp_picture_*
+static const uint k_lamp_picture_image = 3u;
+static const uint k_lamp_picture_kind_mask = 3u;
+static const uint k_lamp_picture_repeat = 4u;
+
+// Mirrors gfx::LampPicture (64 bytes).
+struct LampPicture {
+  float4 u_axis;        // xyz along the picture's width, w 0.5 / tan(half angle)
+  float4 v_axis;        // xyz down the picture
+  float4 scale_offset;  // xy widths to periods (a pattern) or UV (an image), zw the drift's fraction
+  float open;           // a pattern's lit share of a period
+  uint kind;
+  uint image;
+  uint sampler_slot;
+};
+
+// What `light_sample` is asked with beside the light and the point: where the light's record is (its
+// picture's lies a whole number of records past it, gfx/lamp_picture.h) and how far the surface moves
+// under one step of the asker's grid along each of its two axes, metres, which is what the picture is
+// filtered over. Every caller gives it, so none can ask without saying how wide it looks; all three
+// are written and read only under `k_scene_lamp_pictures`.
+static const uint64_t k_resolve_light_bytes = 64;  // sizeof(gfx::ResolveLight), and LampPicture's
+struct LightAsk {
+  uint64_t light;
+  float3 dp_dx;
+  float3 dp_dy;
+};
+LightAsk light_ask(uint64_t lights, uint index, float3 dp_dx, float3 dp_dy) {
+  LightAsk ask;
+  ask.light = uint64_t(0);
+  ask.dp_dx = float3(0.0);
+  ask.dp_dy = float3(0.0);
+  if (k_scene_lamp_pictures) {  // the constant's fold takes the address with the rest
+    ask.light = lights + uint64_t(index) * k_resolve_light_bytes;
+    ask.dp_dx = dp_dx;
+    ask.dp_dy = dp_dy;
+  }
+  return ask;
+}
+
+// The lit share of `[x - w/2, x + w/2]` under the pulse of period 1 that is lit where
+// `frac(x) < open`: the pulse's integral at the window's ends over its width, exact at every width.
+// Past 64 periods the share is `open` to within open (1 - open) / 64, and the window's ends would no
+// longer be told apart in f32. brdf_reference.h's `picture_pulse` is the same in double.
+float lamp_pulse(float x, float w, float open) {
+  if (!(w < 64.0)) return open;
+  const float width = max(w, 1e-3);
+  const float a = frac(x - 0.5 * width);
+  const float b = a + width;
+  const float lit = floor(b) * open + min(frac(b), open) - min(a, open);
+  return clamp(lit / width, 0.0, 1.0);
+}
+
+// The share of the light, each channel in [0, 1], that the lamp's picture lets through towards
+// `position`: the slide's plane stands across the light's axis, so a point is met where its ray
+// crosses the plane (tangents, not angles), and the asker's two steps are carried onto the plane by
+// the projection's own derivative. brdf_reference.h's `picture_attenuation` is the same in double.
+float3 lamp_picture(ResolveLight light, LightAsk ask, float3 position) {
+  const uint steps = asuint(light.direction_type.w) - 0x3f800000u;
+  const LampPicture picture =
+      *(LampPicture*)(ask.light + uint64_t(steps) * k_resolve_light_bytes);
+  const float3 axis = normalize(light.direction_type.xyz);
+  const float3 p = position - light.position_radius.xyz;
+  const float ahead = dot(p, axis);
+  if (!(ahead > 1e-4 * length(p))) return float3(0.0);  // beside the lamp or behind it: no slide
+  const float k = picture.u_axis.w;
+  const float2 at = float2(dot(p, picture.u_axis.xyz), dot(p, picture.v_axis.xyz)) * (k / ahead);
+  const float2 dx = (k * float2(dot(ask.dp_dx, picture.u_axis.xyz), dot(ask.dp_dx, picture.v_axis.xyz)) -
+                     at * dot(ask.dp_dx, axis)) / ahead * picture.scale_offset.xy;
+  const float2 dy = (k * float2(dot(ask.dp_dy, picture.u_axis.xyz), dot(ask.dp_dy, picture.v_axis.xyz)) -
+                     at * dot(ask.dp_dy, axis)) / ahead * picture.scale_offset.xy;
+  const float2 width = abs(dx) + abs(dy);
+  const float2 q = at * picture.scale_offset.xy - picture.scale_offset.zw;
+  const uint kind = picture.kind & k_lamp_picture_kind_mask;
+  if (kind != k_lamp_picture_image) {
+    float lit = lamp_pulse(q.x + 0.5 * picture.open, width.x, picture.open);
+    if (kind == k_lamp_picture_grid)
+      lit *= lamp_pulse(q.y + 0.5 * picture.open, width.y, picture.open);
+    return float3(lit);
+  }
+  float edge = 1.0;
+  if ((picture.kind & k_lamp_picture_repeat) == 0u) {
+    // The slide's border: dark past it, over the asker's own width.
+    const float2 inside =
+        clamp((float2(0.5) - abs(q)) / max(width, float2(1e-6)) + 0.5, float2(0.0), float2(1.0));
+    edge = inside.x * inside.y;
+    if (edge <= 0.0) return float3(0.0);
+  }
+  const float3 through =
+      g_textures[NonUniformResourceIndex(picture.image)]
+          .SampleGrad(g_samplers[NonUniformResourceIndex(picture.sampler_slot)], q + 0.5, dx, dy)
+          .rgb;
+  return through * edge;
 }
 
 // The addresses of the scene both integrators read a hit through. One struct instead of eight
@@ -1109,6 +1209,10 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
 // `k_scene_tint` (gfx::k_spec_scene_tint) is set true only where an instance of the scene declares
 // one: every other pipeline is `material_of` and nothing else.
 [vk::constant_id(261)] const bool k_scene_tint = false;
+// **Whether the scene lays its snow on things** (gfx::k_spec_scene_snow, W410; snow_cover.slang):
+// set true only where a scene's ground asks for it, so every other pipeline folds the cover away.
+// Here rather than there, because the sun pass, which includes no ground, asks it too.
+[vk::constant_id(410)] const bool k_scene_snow = false;
 ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index) {
   ResolveMaterial material = material_of(geo, instance, cluster_index);
   if (!k_scene_tint) return material;
@@ -1130,6 +1234,30 @@ ResolveMaterial tinted_material_of(SceneGeometry geo, InstanceDesc instance, uin
   }
 #endif
   return material;
+}
+
+// ---- a surface the rain has wet (W408) ----------------------------------------------------------
+//
+// `k_scene_wet` (gfx::k_spec_scene_wet) is set true only where the scene states a wetness and a
+// material that takes it (docs/subsystems/materials.md, "A wet surface"): every other pipeline has
+// none of these reads. **Every reader that shades a surface's colour asks here**, last of what the
+// material gives and before the lighting, so a picture and what reflects it are wet alike. The
+// ground is not asked: its own wetness is terrain_material.slang's, by the same rule.
+[vk::constant_id(408)] const bool k_scene_wet = false;
+WetSurface wet_surface_of(SceneGeometry geo, InstanceDesc instance, uint cluster_index,
+                          TriangleFetch tri, float3 b, float3 from_eye, float3 albedo,
+                          float roughness, float metallic) {
+  WetSurface dry;
+  dry.albedo = albedo;
+  dry.roughness = roughness;
+  dry.topped = 0.0;
+  const uint row = ((uint*)geo.cluster_materials)[cluster_index] + instance.material_base;
+  const float porosity = wet_surface_porosity(geo.materials, row);
+  if (porosity < 0.0) return dry;
+  const float3 in_mesh = b.x * tri.in_mesh[0] + b.y * tri.in_mesh[1] + b.z * tri.in_mesh[2];
+  return wet_surface_term(albedo, roughness, metallic,
+                          wet_surface_saturation(geo.materials, instance, in_mesh, from_eye),
+                          porosity);
 }
 
 // ---- a material mapped by its surface's own facing (R236) ----------------------------------------
@@ -1368,9 +1496,9 @@ float3 apply_normal_map_projected(ResolveMaterial material, InstanceDesc instanc
 // One analytic light at a surface point: the direction towards it, the radiance that arrives,
 // and how far away it is, with the windowed inverse square and the spot cone already in the
 // radiance. False when the light contributes nothing at all, which is what lets both integrators
-// skip it before they trace a shadow ray.
-bool light_sample(ResolveLight light, float3 position, out float3 direction, out float3 radiance,
-                  out float distance) {
+// skip it before they trace a shadow ray. `ask` is what a lamp's picture is read with (R459).
+bool light_sample(ResolveLight light, LightAsk ask, float3 position, out float3 direction,
+                  out float3 radiance, out float distance) {
   // A light at infinity (gfx::k_light_directional): its direction is `position_radius.xyz`, and it
   // arrives everywhere with its colour and no falloff; its shadow ray runs to infinity. What a sky
   // does to it on the way — the air's transmittance — is the caller's (sky.slang, `sky_light_at`).
@@ -1401,6 +1529,13 @@ bool light_sample(ResolveLight light, float3 position, out float3 direction, out
   }
   radiance = light.color_intensity.rgb * (light.color_intensity.w * attenuation);
   distance = sqrt(distance_sq);
+  // R459: the picture multiplies what the cone or the web let through. A point it leaves dark is lit
+  // by nothing, so its caller traces no ray for it.
+  if (k_scene_lamp_pictures && light.direction_type.w > 1.0) {
+    if (attenuation <= 0.0) return false;  // outside the cone: the picture is not read
+    radiance *= lamp_picture(light, ask, position);
+    if (!(max(radiance.x, max(radiance.y, radiance.z)) > 0.0)) return false;
+  }
   return true;
 }
 
@@ -1579,5 +1714,6 @@ float3 scene_ambient(uint64_t gi_cells, uint gi_flags, uint gi_count, float gi_c
 
 #ifdef MATERIAL_TERRAIN
 #include "terrain_material.slang"
+#include "snow_cover.slang"
 #endif
 #endif  // ENGINE_MATERIAL_SLANG

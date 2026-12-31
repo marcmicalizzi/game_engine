@@ -7,6 +7,7 @@
 // same entry points (vs_fullscreen, fs_resolve) and same ResolveParams.
 // The traced water variant's ground class (k_resolve_class_ground + 1).
 #define RESOLVE_RAY_SHADOWS 1
+#define RESOLVE_HIT_SHADE_CALL 1
 #define RESOLVE_WATER 1
 #define RESOLVE_FOLD_CLASS 3u
 #include "visibility_resolve.slang"

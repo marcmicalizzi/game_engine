@@ -205,6 +205,25 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   }
   float3 n = surf.normal;
   if (dot(n, surf.geometric) < 0.0) n = -n;
+  // R467: the decals over what stands under the water, at the view's footprint there, and under
+  // what wets it, as the resolve orders them.
+  if (k_scene_decals != 0u) {
+    const float p11 = length(params->view_proj[1].xyz);
+    const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
+    decals_at_hit(params->lights, params->materials, surf.position, n, angle * (to_surface + t),
+                  albedo, roughness, metallic);
+  }
+  if (k_scene_wet && sampled_here) {
+    // W408: wet as it is above the waterline, without a top of its own: the surface the ray came
+    // through is the top, and the water draws it.
+    const WetSurface wet = wet_surface_under_water(
+        wet_surface_of(geo, instance, entry.y, tri,
+                       float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y), surf.position,
+                       albedo, roughness, metallic),
+        roughness);
+    albedo = wet.albedo;
+    roughness = wet.roughness;
+  }
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = n;

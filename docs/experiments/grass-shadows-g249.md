@@ -1155,36 +1155,75 @@ a kind draws (grass kinds, section 6, the measured drawn leaf area against its f
 red fescue 0.19 of 4.0, mat-grass 0.14 of 4.0, wavy hair-grass 0.07 of 2.0, bent 0.24 of 2.0 —
 3.5 to 12 % of their canopies — and cocksfoot 2.40 of 4.0 and G237's tall fescue 3.53 of 4.0 (and
 G255's slivers' 1.81 of 4.0, the same section). Under the rays with neither caster on the drawn blades cast no shadow on the grass, and the law is
-the only answer. **Not refused, and open: the cascaded maps.** The caster policy's `{false, 1,
-true}` casts a field kind's rest pose into the nearest cascade, so under `--shadows csm` (and
-`auto` without ray queries) the drawn blades already shade the grass within that cascade's reach,
-and the law counts them twice there as it would beside (d). The refusal does not cover it, because
-on that tier it would turn the law off everywhere; the mend below covers it the same way (the
-cascade's reach in place of the radius). **Wherever the drawn blades cast on the grass** —
+the only answer. **Not refused, and open for a mesh that states no leaf area: the cascaded maps.**
+The caster policy's `{false, 1, true}` casts a field kind's rest pose into the nearest cascade, so
+under `--shadows csm` (and `auto` without ray queries) the drawn blades already shade the grass
+within that cascade's reach, and the law counts them twice there as it would beside (d). The refusal
+does not cover it, because on that tier it would turn the law off everywhere; the mend below covers
+it the same way (the cascade's reach in place of the radius). **Wherever the drawn blades cast on the grass** —
 (d)'s near casters (`renderer.sward.caster_m`, with G269's coarser cut under it), (c)'s contact
 march (`renderer.sward.contact_m`), and G274's rung — the law would take the drawn
 share a second time: on tall fescue at 53° (k = 0.528) the blades leave a base
 `exp(−0.528 · 3.53)` = 0.155 of the sun, the whole canopy's law alone gives 0.121, and the two
 together 0.019. **So the switch is refused there**: `sward_canopy_lai()` reads 0 whenever either
 caster tunable is above 0, the renderer says so once at its making ("canopy attenuation refused
-beside the near casters", with both values), the pipeline is made without the term, and a caster
-switched on later zeroes the frame's words. The case "renderer.sward.canopy_lai is refused beside
-the near casters" holds it (red on the draft before this, where the law ran regardless).
-Refused, a dense kind's base under (d) keeps the drawn blades' 0.155 against the whole canopy's
-0.121, within a factor of 1.3; a thin kind's keeps nearly the full sun, as without the law.
+beside the near casters", with both values), and the frame's words are zeros, which the term
+answers 1 to (until G304 the pipeline was made without the term too; the early compile cannot know
+whether a mesh states its leaf area, so with the casters it now carries it). The case
+"renderer.sward.canopy_lai is refused beside the near casters" holds it (red on the draft before
+this, where the law ran regardless). Refused, a dense kind's base under (d) keeps the drawn blades'
+0.155 against the whole canopy's 0.121, within a factor of 1.3; a thin kind's keeps nearly the full sun, as without the law.
 
-**What the mend would take.** The law should take, where the point's own rays meet the drawn
-blades, only `canopy − drawn` — and the whole canopy past the casters' radius. Two things are
-missing. The mesh's drawn leaf area is known only to the cook (`leaf_area_index` in `cook_sward`,
-`sward.cpp`) and reaches neither the container nor the renderer: it needs a field of the sward's
-container (a new section or a word of an existing one; append-only either way), the loader to
-carry it to a per-mesh word the resolve can read (`gfx::MeshDesc` has no spare one, and the
-density share's band word is the instance's, written per placement), and the canopy's own leaf
-area beside it (today one tunable). And (d)'s choice is per instance, by its origin's distance from
-the eye (`near_field` in `tlas_references.slang`), with no fade band: the resolve would need the
-radius (a word of `ResolveParams`) and the same test on the same operands, so that no ring shows,
-while (c)'s reach is per pixel along the sun's line and has no radius to mirror. The container
-field and the per-mesh word are a stream this row does not grow; it stops at the refusal.
+**What the mend took** (G304; written on 2026-12-22 without a compiler, nothing of it built or run).
+Where the sun's query meets the drawn blades the law takes only `canopy − drawn`, and the whole
+canopy everywhere else. The two multiply out: `exp(−k · drawn) · exp(−k · (canopy − drawn))` is the
+whole canopy's `exp(−k · canopy)`, so on tall fescue at 53° the blades' own 0.155 and the law's
+0.780 come to 0.121, on average over the base, on both sides of the radius.
+
+- **The two numbers are the mesh's** ([geometry](../subsystems/geometry.md#leaf-area)): the
+  container's section 59 states the drawn and the canopy's leaf area; the sward's cook writes it
+  where its recipe asks (`leaf_area_record`, off, [flora](../subsystems/flora.md)), and any other
+  stand of leaves may state its own, and takes the law by it where it passes the law's two older
+  tests: the field kind's caster policy, by its species, and a motion contract. The renderer makes a
+  `gfx::CanopyArea` a mesh of them at the load (`canopy_area_meshes`: both over Campbell's
+  denominator; a mesh drawing more than its canopy is a canopy of what it draws, as the ground's
+  bake takes it, with nothing undrawn), uploads it
+  only where a mesh states one and `renderer.sward.canopy_lai` is above 0, and the resolve reads it
+  by the instance's mesh (`ResolveParams::canopy_areas`, `canopy_leaf_area` in
+  `visibility_resolve.slang`). **For such a mesh the tunable is only the switch**: its canopy is its
+  own, so a meadow of several kinds takes several canopies. A mesh that states none takes the
+  scene's one number, and is refused beside the casters, as before.
+- **Where the drawn blades cast** is asked of what casts them (`canopy_drawn_cast`). Under the rays,
+  inside `renderer.sward.caster_m` by the instance's origin: `near_field_caster` in `scene.slang`,
+  one function on the same operands for the top level's mask, G269's coarser cut and the law, so the
+  three cannot disagree about an instance. The radius is named only on the ray path: a rasterized
+  picture leaves the field out of its rays' structures whatever the radius. Under the maps, where
+  the cascade the surface is looked up in is one the instance's policy casts into, by the lookup's
+  own containment test (`canopy_blades_mapped`, to be kept in step with `cascade_visibility`).
+  Between the hybrid's rays and its maps the area is blended by the query's own weight.
+- **The contact march stays refused**: its reach is per pixel along the sun's line, with no radius
+  to mirror.
+
+**Where it is still not right.** (1) *The hand-over is by the mean.* Inside the radius a base is
+striped by blades and outside it is one even tone; the means agree and the texture does not, so the
+radius can show as a ring, on a sparse kind least. If the walk shows one, the casters' fade (G252)
+comes first, and whichever of the two is later changes the one shared test. (2) *Only blades in the
+frame's cut cast* (G252's), so near the frame's edge a base loses its casters and keeps the
+subtraction: a little bright, by up to the drawn share. (3) *A coarser cut casts* (G269, G274): the
+rung carries the near blades' leaf area only as far as its fit does, and the word is the near
+blades'. The card's own container (`distance.clusters`) carries the same record, a copy of the near
+form's, so a card standing inside the radius has the blades' area taken off and not its own. (4) *A
+ray meets blades beyond its own patch* only where those are inside the radius too. (5) *A thin
+recipe states a full canopy*: a recipe of `density` 0.25 draws a quarter of the leaves and states
+its form's whole canopy, as the ground's bake takes it, so its base darkens as a full stand's, where
+a patch thinned by its band stands for a thinner one (L_above, above). The scene's one number does
+the same. Whether the cook should scale the canopy by the density is a question for the bake and the
+law together, and the flight looks at a thin patch for it.
+
+**The decision its flight takes.** G250's own pair is still owed. If the law is not worth its cost
+or its look on the meadow, G304's half in the resolve is not built, and section 59 stands alone as a
+record nothing reads; if it is, the second question is this row's: with the casters on at the
+owner's radius, the law beside them against the casters alone, on a dense kind and a thin one.
 
 **The floor beside the roots.** The sward's floor folds `exp(−0.5 · canopy LAI)` (about 0.29 at
 2.5) into its albedo for all its light and is not under the law, so with the switch on at a low sun
@@ -1197,9 +1236,9 @@ is not under the law: the resolve cannot tell a sward's layer from another, and 
 top of the bake would count the canopy twice; the layer's bake and the law have to be taken apart
 together (part of the follow-on). *The bounce*, *the backlit sun's estimate* (R177's tier) and *the
 reference path tracer* do not take the factor: with the switch on they disagree with the resolve by
-it, which is why it is a candidate. *Per mesh*: the canopy's leaf area is one value a frame; the
-forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring its own is the
-follow-on that lets the switch become a default.
+it, which is why it is a candidate. *Per mesh*: the canopy's leaf area was one value a frame, where
+the forms carry 1.5 to 4 (flora.md, "Near and far"); a cooked sward states its own since G304, where
+its recipe asks, and no content asks yet.
 
 **Its cost** (on, to be measured): **off, nothing**. The switch is read when the renderer is
 made and keys the resolve's pipelines through bit 31 of the diagnostic word
@@ -1222,4 +1261,9 @@ the resolve's milliseconds and the board's watts.
 section 1's table; the f32 form against the mirror) and `systems/renderer/tests/untraced_tests.cpp`
 ("renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy": off, no contract and
 a tip keep their bytes; mid-depth and root darken, the root more, and the shader's factor at both
-is the double mirror's within 2 of 255 on the shadow view: the case that holds the shader).
+is the double mirror's within 2 of 255 on the shadow view: the case that holds the shader). G304's,
+none run yet: `canopy_tests.cpp`, "a mesh's own canopy less its drawn blades is the whole law beside
+their shadows" and "the near casters' test takes a field kind inside the radius and nothing else";
+`flora_motion_tests.cpp`, "the meshes' canopies and the resolve block's canopy words" (off, zeros);
+`untraced_tests.cpp`, "a mesh that states its leaf area takes the canopy's law beside its casters"
+(on the card: the rays inside and outside the radius, a rasterized picture, one cascade and four).

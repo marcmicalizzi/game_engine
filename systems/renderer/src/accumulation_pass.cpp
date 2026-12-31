@@ -214,17 +214,27 @@ bool AccumulationPass::record_thunk(const FramePassContext& context, void* user,
   return static_cast<AccumulationPass*>(user)->record(context, error);
 }
 
+bool AccumulationPass::followed() const noexcept {
+  return written_ && motion_->frames_since_reset() > 0 && written_serial_ == motion_->serial();
+}
+
+// **Whether there is a history**: the frame before this one drew into the other image, and the
+// motion pass measured this frame from it. A reset (a cut, a resize), a frame this pass did not
+// draw between the two (a debug view) and the first frame of all have none, and start again.
+u32 AccumulationPass::coming() const noexcept {
+  const bool history =
+      written_ && motion_->had_history() && written_serial_ + 1 == motion_->serial();
+  return history ? count_ + 1 : 1;
+}
+
 bool AccumulationPass::record(const FramePassContext& context, std::string* error) {
   if (!context.motion.valid()) {
     if (error != nullptr) *error = "the accumulation was given no motion buffer";
     return false;
   }
-  // **Whether there is a history**: the frame before this one drew into the other image, and the
-  // motion pass measured this frame from it. A reset (a cut, a resize), a frame this pass did not
-  // draw between the two (a debug view) and the first frame of all have none, and start again.
   const u64 serial = motion_->serial();
-  const bool history = written_ && motion_->had_history() && written_serial_ + 1 == serial;
-  count_ = history ? count_ + 1 : 1;
+  count_ = coming();
+  const bool history = count_ > 1;
   const f32 share = 1.0f / static_cast<f32>(count_);
   // The running mean while the history is shorter than the blend's own length, so the frames after
   // a reset weigh alike; then the exponential blend. `mean` mode is the running mean for ever.
@@ -359,7 +369,10 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
                               gfx::ImageLayout::ShaderReadOnly, gfx::PipelineStage::FragmentShader,
                               gfx::MemoryAccess::ShaderSampledRead);
     if (!options_.mean) {
-      past_names = graph.import_buffer("visibility before", motion_->prev_visibility());
+      // The resolve's handle where it read the buffer already (R456): one import a buffer.
+      past_names = context.visibility_before.valid()
+                       ? context.visibility_before
+                       : graph.import_buffer("visibility before", motion_->prev_visibility());
       past_motion = graph.import_buffer("motion before", motion_->prev_motion());
     }
   }

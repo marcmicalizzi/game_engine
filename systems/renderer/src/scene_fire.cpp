@@ -8,6 +8,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/fire.h>
+#include <systems/renderer/lamp_picture.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/scene.h>
 
@@ -33,6 +34,24 @@ f64 flicker_phase(u32 seed, u32 i) noexcept {
   h *= 0x297A2D39u;
   h ^= h >> 15;
   return static_cast<f64>(h >> 8) * (1.0 / 16777216.0);
+}
+
+// An axis declared perpendicular to a lamp's own (a web's C0, a picture's width) as a placed
+// instance turns it: mapped as the prop's geometry is, then made perpendicular to the turned `axis`
+// again (a scale that is not uniform tilts the two apart); where that leaves nothing, the basis's
+// own first axis, as an unnamed one is.
+Vec3 turn_across(const Transform3& t, const Vec3& declared, const Vec3& axis) noexcept {
+  const Vec3 scaled{declared.x * t.scale.x, declared.y * t.scale.y, declared.z * t.scale.z};
+  const Vec3 turned = rotate(t.rotation, scaled);
+  const f32 along = dot(turned, axis);
+  const Vec3 lift = axis * along;  // one call a statement (MSVC's by-value miscompile)
+  const Vec3 across = turned - lift;
+  const f32 across_length = std::sqrt(dot(across, across));
+  if (across_length > 1e-6f && std::isfinite(across_length)) return across * (1.0f / across_length);
+  Vec3 first{};
+  Vec3 second{};
+  gfx::web_axis_basis(axis, first, second);
+  return first;
 }
 
 }  // namespace
@@ -241,6 +260,8 @@ bool read_scene_lamps(const scene::Scene& file, const std::string& path, SceneDe
                       std::string& error) {
   out.lamps.clear();
   out.lamp_webs.clear();
+  out.lamp_pictures.clear();  // R459
+  out.lamp_slides.clear();
   const std::string_view dir = io::parent_path(path);
   if (file.lamps.size() > k_max_lamps) {
     error = path + ": lamps: " + std::to_string(file.lamps.size()) + " lamps, more than the " +
@@ -251,7 +272,8 @@ bool read_scene_lamps(const scene::Scene& file, const std::string& path, SceneDe
     FireDesc lamp;
     std::string why;
     if (!read_lamp(file.lamps[i], lamp, &why) ||
-        !read_lamp_web(file.lamps[i], dir, out.lamp_webs, lamp, &why)) {
+        !read_lamp_web(file.lamps[i], dir, out.lamp_webs, lamp, &why) ||
+        !read_lamp_picture(file.lamps[i], dir, out.lamp_pictures, out.lamp_slides, lamp, &why)) {
       error = path + ": lamps " + std::to_string(i) + " (\"" + file.lamps[i].name + "\"): " + why;
       return false;
     }
@@ -381,6 +403,9 @@ FrameFire burn_lamp(const FireDesc& desc, const WorldPos& base, f32 scale, f32 u
   out.web = desc.web;
   out.c0_axis = desc.c0_axis;
   out.shadow = desc.shadow;  // R464: a placed prop's lamp comes through here too
+  // A picture (R459), the same way.
+  out.picture = desc.picture;
+  out.picture_u = desc.picture_u;
   return out;
 }
 
@@ -535,24 +560,9 @@ void FireSet::place_at(const SceneInstance& instance, const FireDesc& desc, u32 
         p.direction = turned_axis * (1.0f / turned_length);
     }
   }
-  // A web's C0 axis (R389) turns the same way and is then made perpendicular to the turned nadir
-  // again (a scale that is not uniform tilts the two apart); where that leaves nothing, the
-  // basis's own first axis, as an unnamed one is.
-  if (desc.web != 0u) {
-    const Vec3 scaled_c0{desc.c0_axis.x * t.scale.x, desc.c0_axis.y * t.scale.y,
-                         desc.c0_axis.z * t.scale.z};
-    const Vec3 turned_c0 = rotate(t.rotation, scaled_c0);
-    const f32 along = dot(turned_c0, p.direction);
-    const Vec3 lift = p.direction * along;  // one call a statement (MSVC's by-value miscompile)
-    const Vec3 across = turned_c0 - lift;
-    const f32 across_length = std::sqrt(dot(across, across));
-    if (across_length > 1e-6f && std::isfinite(across_length)) {
-      p.c0_axis = across * (1.0f / across_length);
-    } else {
-      Vec3 second{};
-      gfx::web_axis_basis(p.direction, p.c0_axis, second);
-    }
-  }
+  // A web's C0 axis (R389) and a picture's width (R459) turn with it.
+  if (desc.web != 0u) p.c0_axis = turn_across(t, desc.c0_axis, p.direction);
+  if (desc.picture != 0u) p.picture_u = turn_across(t, desc.picture_u, p.direction);
   out.push_back(p);
 }
 
@@ -591,6 +601,7 @@ void FireSet::burn_lamps(f32 units, Vector<FrameFire>& out) const {
     out.push_back(burn_lamp(prop_lamps_[p.desc], p.base, p.scale, units));
     out.back().direction = p.direction;  // the cone turned with its instance (place_at)
     out.back().c0_axis = p.c0_axis;      // and a web's C0 axis with it (R389)
+    out.back().picture_u = p.picture_u;  // and a picture's width (R459)
   }
 }
 

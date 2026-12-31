@@ -85,6 +85,10 @@ ENGINE_EXPECT_SIZE(128, 4, geometry::ClusterFileMaterialSampling);
 // three floats laid over the file's bytes.
 ENGINE_EXPECT_SIZE(12, 4, geometry::ClusterFileSeat);
 
+// A stand's leaf area (section 59, G304): the drawn and the canopy index in hundredths, two u16
+// laid over the file's bytes.
+ENGINE_EXPECT_SIZE(4, 2, geometry::ClusterFileLeafArea);
+
 // A perch a mesh declares (section 43, A43): the point, the up direction, the foot's size and a
 // zero word for the next field, laid over the file's bytes.
 ENGINE_EXPECT_SIZE(32, 4, geometry::ClusterFilePerch);

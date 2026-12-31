@@ -5,6 +5,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_water.h>
+#include <systems/renderer/scene.h>
 
 #include <cmath>
 
@@ -118,7 +119,8 @@ tunables::Float sward_canopy_leaf_area{
     "The leaf area index of the canopy a field-kind patch (the sward, the meadow) stands for: a "
     "pixel of it takes the sun through the gap law for the leaf area above its height in its "
     "blade, so the base darkens at a low sun as a real sward's does (G250; 1.5 to 4 for the "
-    "sward's forms); 0, the default, is off"};
+    "sward's forms); a mesh that states its own leaf area takes that and only the switch from here "
+    "(G304); 0, the default, is off"};
 // **Light through a blade** (G237; docs/experiments/grass-kinds.md, "7. Light through a blade"):
 // off until the owner has walked it.
 tunables::Bool sward_transmission{
@@ -327,6 +329,37 @@ f32 sward_canopy_lai_tunable() noexcept {
 f32 sward_canopy_lai() noexcept {
   const bool casters = sward_caster_m_tunable() > 0.0f || sward_contact_tunables().length_m > 0.0f;
   return casters ? 0.0f : sward_canopy_lai_tunable();
+}
+u32 canopy_area_meshes(std::span<const SourceMesh> sources, Vector<gfx::CanopyArea>& out) {
+  out.clear();
+  out.resize(static_cast<u32>(sources.size()), gfx::CanopyArea{});
+  u32 count = 0;
+  for (u32 m = 0; m < out.size(); ++m) {
+    const geometry::ClusterFileLeafArea& leaf = sources[m].leaf_area;
+    if (leaf.canopy_centi == 0) continue;
+    out[m] = gfx::canopy_area(static_cast<f64>(leaf.drawn_centi) / 100.0,
+                              static_cast<f64>(leaf.canopy_centi) / 100.0);
+    ++count;
+  }
+  return count;
+}
+bool sward_canopy_term() noexcept {
+  return sward_canopy_lai_tunable() > 0.0f && !(sward_contact_tunables().length_m > 0.0f);
+}
+void set_sward_canopy(gfx::ResolveParams& resolve, u64 motion, u32 records, u64 areas, u32 count,
+                      bool rays) noexcept {
+  const f32 lai = sward_canopy_lai();  // the scene's one number, 0 beside the near casters: refused
+  const bool table = sward_canopy_term() && areas != 0 && count > 0;
+  const bool canopy = motion != 0 && (lai > 0.0f || table);
+  resolve.sward_motion = canopy ? motion : 0;
+  resolve.canopy_lai_over_d =
+      canopy ? static_cast<f32>(static_cast<f64>(gfx::k_canopy_clumping) * static_cast<f64>(lai) /
+                                gfx::canopy_denominator(static_cast<f64>(gfx::k_canopy_chi)))
+             : 0.0f;
+  resolve.sward_motion_vertices = canopy ? records : 0u;
+  resolve.canopy_areas = canopy && table ? areas : 0;
+  resolve.canopy_area_count = canopy && table ? count : 0u;
+  resolve.canopy_caster_m = canopy && table && rays ? sward_caster_m_tunable() : 0.0f;
 }
 bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
 bool sward_vertex_shade_tunable() noexcept { return sward_vertex_shade.get(); }

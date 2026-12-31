@@ -17,6 +17,7 @@
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/sun_disc.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -30,6 +31,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/water_live_detail.h>
@@ -130,6 +132,91 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   const Vector<ScenePipeline> with_passes = scene_pipeline_list(plain, resolved, passes);
   CHECK(with_passes.size() == base.size() + 2);
   CHECK(count_of(with_passes, "frame_encode") == 1);
+  // The edge filter is the encode's second module in the first's place, and none beside it (R478);
+  // without a linear image there is no encode, whatever the setting says.
+  ResolvedSettings edges = resolved;
+  edges.edge_filter = true;
+  const Vector<ScenePipeline> with_edges = scene_pipeline_list(plain, edges, passes);
+  CHECK(with_edges.size() == with_passes.size());
+  CHECK(count_of(with_edges, "frame_encode_edges") == 1);
+  CHECK(count_of(with_edges, "frame_encode") == 0);
+  CHECK(count_of(with_passes, "frame_encode_edges") == 0);
+  CHECK(count_of(scene_pipeline_list(plain, edges, options), "frame_encode_edges") == 0);
+
+  // A look (R472) is the encode's other fragment module, and no pipeline more.
+  ResolvedSettings look = resolved;
+  look.look = true;
+  const Vector<ScenePipeline> with_look = scene_pipeline_list(plain, look, passes);
+  CHECK(with_look.size() == with_passes.size());
+  CHECK(count_of(with_look, "frame_encode") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look") == 1);
+
+  // With the filter as well, the one module that has both, in the same place: neither alone.
+  ResolvedSettings look_edges = look;
+  look_edges.edge_filter = true;
+  const Vector<ScenePipeline> with_both = scene_pipeline_list(plain, look_edges, passes);
+  CHECK(with_both.size() == with_passes.size());
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look_edges") == 1);
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look") == 0);
+  CHECK(count_of(with_both, "frame_encode_edges") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look_edges") == 0);
+}
+
+// The edge filter and a display look each draw the encode with a module of their own, and there is
+// one encode: with both on, its module has to be one that does both (R478).
+TEST_CASE("renderer: the edge filter and a display look share the encode") {
+  tunables::Tunable* filter = tunables::find("renderer.edge_filter");
+  REQUIRE(filter != nullptr);
+  tunables::Tunable* look = tunables::find("renderer.display.look");
+  if (look == nullptr) {
+    MESSAGE("nothing to ask: this build has no renderer.display.look");
+    return;
+  }
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  ScenePipelineOptions passes;
+  passes.frame_passes = true;
+  // The encode's one entry with these switches, as module and stage.
+  const auto encode = [&](const char* edges, const char* looked, bool& filtered) {
+    REQUIRE(filter->set_from_text(edges));
+    REQUIRE(look->set_from_text(looked));
+    RenderSettings asked;
+    asked.raster = RasterMode::Hardware;
+    asked.shadows = ShadowMode::Off;
+    ResolvedSettings resolved;
+    resolve_settings(asked, features, nullptr, resolved);
+    filter->reset();
+    look->reset();
+    filtered = resolved.edge_filter;
+    std::string found;
+    u32 entries = 0;
+    for (const ScenePipeline& p : scene_pipeline_list(ScenePipelineFacts{}, resolved, passes)) {
+      if (p.shader.find("frame_encode") == std::string::npos) continue;
+      found = p.shader + ":" + p.entry;
+      ++entries;
+    }
+    CHECK(entries == 1);
+    return found;
+  };
+  bool filtered = false;
+  const std::string both = encode("true", "on", filtered);
+  CHECK(filtered);
+  const std::string look_alone = encode("false", "on", filtered);
+  CHECK_FALSE(filtered);
+  const std::string filter_alone = encode("true", "off", filtered);
+  CHECK(filtered);
+  CAPTURE(both);
+  // The fragment stage's module is what draws, the last of a list name's two ("vertex+fragment").
+  // The vertex stage from the filter's module and the fragment's from the look's would name both
+  // and filter nothing, so the one module has to carry both names.
+  const std::string modules = both.substr(0, both.find(':'));
+  const std::string drawn = modules.substr(modules.rfind('+') + 1);  // the whole name without a '+'
+  CAPTURE(drawn);
+  CHECK(drawn.find("edges") != std::string::npos);
+  CHECK(drawn.find("look") != std::string::npos);
+  CHECK(both != look_alone);
+  CHECK(both != filter_alone);
 }
 
 TEST_CASE("renderer: the resolve is chosen in one place") {
@@ -325,6 +412,60 @@ TEST_CASE("renderer: a hit's texture floor is off and is a constant of what shad
   }
   CHECK(given == 10u);  // the eight traced, and the two of water untraced with the walk on
   CHECK(walked == 2u);
+}
+
+// R455 (docs/experiments/sun-disc-shadows.md): the sun's disc is off, and off no pipeline carries
+// its constant. On, every resolve and sun pass that traces does, one entry more and nothing else of
+// the word moved; a resolve whose shadows are the maps or none does not. The switch is the load's:
+// set after it, with the renderer's word still off, it reaches no pipeline made later.
+TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline while it is off") {
+  const auto held = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sun_disc) return true;
+    return false;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_disc=off"); }
+  } restore;
+  CHECK(sun_disc_tunable() == SunDisc::Off);  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      CAPTURE(water);
+      CAPTURE(shadows);
+      facts.water = water;
+      ResolvedSettings resolved;
+      resolved.shadows = shadows;
+      ScenePipelineOptions options;
+      options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is in the list
+      const auto descs = [&] {
+        return describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+      };
+      facts.sun_disc = false;
+      const Vector<ScenePipelineDesc> off = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
+      REQUIRE(sun_disc_tunable() == SunDisc::On);
+      const Vector<ScenePipelineDesc> late = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=off"));
+      facts.sun_disc = true;
+      const Vector<ScenePipelineDesc> on = descs();
+      REQUIRE(on.size() == off.size());
+      REQUIRE(late.size() == off.size());
+      u32 carrying = 0;
+      for (u32 i = 0; i < on.size(); ++i) {
+        using Slot = ScenePipelineSlot;
+        const bool asks = shadows && (on[i].slot == Slot::resolve || on[i].slot == Slot::half_sun ||
+                                      on[i].slot == Slot::sun_pass);
+        CHECK(on[i].slot == off[i].slot);
+        CHECK_FALSE(held(off[i].specialization));
+        CHECK_FALSE(held(late[i].specialization));
+        CHECK(held(on[i].specialization) == asks);
+        CHECK(on[i].specialization.count == off[i].specialization.count + (asks ? 1u : 0u));
+        carrying += asks ? 1u : 0u;
+      }
+      if (shadows) CHECK(carrying >= 3u);  // the resolve, the half-rate pass and the sun pass
+    }
+  }
 }
 
 // G245: the shader's neutral word and the container's default record are one thing said in two

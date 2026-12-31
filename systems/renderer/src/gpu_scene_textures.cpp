@@ -573,11 +573,13 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
   // A smooth surface may reflect (R71; renderer.md, "Which pixels trace"): its factor times the
   // least its roughness map gives at the level nearest 32 x 32, last, so that the class it tests
   // is final. A map whose least is unknown passes 0: the variant is kept rather than a reflection
-  // lost.
+  // lost. The end is the mirror's, or the glossy band's in a load that draws one (R456).
   const TextureInfo& mr = tex[geometry::k_slot_metallic_roughness];
-  gfx::set_may_reflect(material, material.metallic_roughness_texture == gfx::k_no_texture
-                                     ? 1.0f
-                                     : (mr.has_least ? mr.least.y : 0.0f));
+  gfx::set_may_reflect(material,
+                       material.metallic_roughness_texture == gfx::k_no_texture
+                           ? 1.0f
+                           : (mr.has_least ? mr.least.y : 0.0f),
+                       surface_reflect_roughness_end());
   out = material;
   return true;
 }

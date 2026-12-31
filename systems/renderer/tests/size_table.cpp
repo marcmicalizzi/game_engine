@@ -11,7 +11,9 @@
 #include "../src/white_balance_pass.h"
 
 #include <core/base/size_table.h>
+#include <systems/renderer/edge_filter.h>
 #include <systems/renderer/exposure.h>
+#include <systems/renderer/glare.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
 #include <systems/renderer/overlay.h>
@@ -26,6 +28,7 @@ ENGINE_EXPECT_SIZE(96, 8, renderer::ExposureParams);
 // R391: the white balance's block (the encode reads its rows) and the sky dispatch's parameters.
 ENGINE_EXPECT_SIZE(272, 4, renderer::WhiteBalanceBlock);
 ENGINE_EXPECT_SIZE(144, 8, renderer::WhiteBalanceParams);
+ENGINE_EXPECT_SIZE(32, 8, renderer::EdgeView);  // R478: a view as the edge filter reads it
 ENGINE_EXPECT_SIZE(224, 8, renderer::AccumulateParams);  // R317: the second witness's state
 // W241: the live bodies' fitted levels (live_fit.h; live_fit.slang): a transition, a body's
 // addresses and its pyramid's levels, and the pass's push block.
@@ -34,3 +37,6 @@ ENGINE_EXPECT_SIZE(104, 8, renderer::LiveFitBody);
 ENGINE_EXPECT_SIZE(32, 8, renderer::LiveFitPush);
 // R162: the sun's alternating rays' block a view (sun_alternate.slang).
 ENGINE_EXPECT_SIZE(56, 8, renderer::SunAlternateParams);
+// R473: a view of the glare's chain, and one of its images (glare.slang).
+ENGINE_EXPECT_SIZE(192, 8, renderer::GlareView);
+ENGINE_EXPECT_SIZE(16, 4, renderer::GlareLevel);

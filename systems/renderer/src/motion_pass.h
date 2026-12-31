@@ -167,6 +167,9 @@ class MotionPass {
   // count (the accumulation's `renderer.reconstruction.phases`).
   void set_phases(u32 phases) noexcept { phases_ = phases > 0 ? phases : 1; }
   u32 phases() const noexcept { return phases_; }
+  // The frames prepared since the last reset, as a frame being filled reads it (before `prepare`):
+  // 0 is the frame with no frame before it (R455, sun_disc.h).
+  u64 frames_since_reset() const noexcept { return phase_; }
   // **The cross-fade's turn for the frame being drawn** (R158 leg 3; `gfx::CullParams::fade_turn`):
   // phase k of n turns the hash's ring of 65535 by k * 65535 / n, so a cycle's thresholds are
   // evenly spaced; 0 unless a reader asked (`renderer.reconstruction.fade_turn` under the

@@ -295,6 +295,14 @@ enum class ClusterSection : u32 {
   NamedParts = 56,
   ClusterNamedPart = 57,
   NamedPartStrings = 58,
+  // **What a stand of leaves draws of its canopy** (G304; geometry.md, "Leaf area"): exactly one
+  // `ClusterFileLeafArea`, the leaf area index of the canopy the mesh stands for and of the leaves
+  // it draws. A light law that dims a canopy's base by the whole canopy needs both where the drawn
+  // leaves cast shadows of their own, or their area is counted twice. A statement about the mesh
+  // and not about its maker: a scanned or modelled stand may carry it. **Written only when the
+  // canopy is above zero**, so every other container is the bytes it was; a reader without it takes
+  // the scene's one number. Resident.
+  LeafArea = 59,
   // **Which materials ask for masks from the mesh's own shape** (G335; geometry.md, "Shape
   // masks"): one `ClusterFileMaterialShape` per material, parallel to `Materials` — whether it
   // asks, and the radii and rays it asks with. The masks themselves are not here: they are a
@@ -482,6 +490,29 @@ struct ClusterFileSeat {
   f32 rim_y_m = 0.0f;
   f32 skirt_y_m = 0.0f;
 };
+
+// **A stand's leaf area**, as section 59 records it (G304). 4 bytes, both in hundredths of a leaf
+// area index: one-sided leaf area over the ground the mesh stands on, square metres a square metre.
+// `canopy_centi` is the canopy the mesh stands for, `drawn_centi` what its finest form's own leaves
+// come to. Two numbers and not their difference, because a law takes the first where the drawn
+// leaves cast nothing and the second off it where they do. Drawn may pass canopy (a dense form of a
+// thin stand): then nothing is left undrawn. A canopy of zero is no record. A u16 holds 655.35,
+// where the grassland survey the light law cites ends at 5.0 (`renderer.sward.canopy_lai`).
+struct ClusterFileLeafArea {
+  u16 drawn_centi = 0;
+  u16 canopy_centi = 0;
+};
+
+// The record of a drawn and a canopy leaf area index, rounded to hundredths and held to the u16;
+// a canopy that is not above zero is no record.
+inline ClusterFileLeafArea make_leaf_area(f64 drawn, f64 canopy) noexcept {
+  const auto centi = [](f64 lai) noexcept {
+    if (!(lai > 0.0)) return u16{0};
+    return static_cast<u16>(lai < 655.0 ? lai * 100.0 + 0.5 : 65500.0);
+  };
+  const u16 whole = centi(canopy);
+  return whole == 0 ? ClusterFileLeafArea{} : ClusterFileLeafArea{centi(drawn), whole};
+}
 
 // **A perch**, as section 43 records it (A43; geometry.md, "Perches"). 32 bytes, the mesh's own
 // space: where a small animal may stand (`position`, on the surface), which way is up there (`up`,
@@ -823,6 +854,10 @@ struct ClusterFileData {
   // Written only when the radius is positive.
   ClusterFileSeat seat{};
   bool has_seat() const noexcept { return seat.radius_m > 0.0f; }
+  // The leaf area the mesh states (section 59, G304): a canopy of zero for every mesh that states
+  // none. Written only when the canopy is above zero.
+  ClusterFileLeafArea leaf_area{};
+  bool has_leaf_area() const noexcept { return leaf_area.canopy_centi != 0; }
   // The perches the mesh declares (section 43), in the mesh's space; empty for most. Written only
   // when not empty.
   Vector<ClusterFilePerch> perches;

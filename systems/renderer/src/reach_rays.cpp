@@ -89,8 +89,7 @@ bool ReachRays::create(const gfx::Device& device, GpuScene& scene, SceneRenderer
   if (!made ||
       !gfx::create_buffer(device, sizeof(gfx::PathTraceParams) + sizeof(gfx::GroundDetailParams),
                           k_address, true, params_, error) ||
-      !gfx::create_buffer(device, sizeof(gfx::ResolveLight) * k_frame_lights, k_address, true,
-                          lights_, error) ||
+      !gfx::create_buffer(device, trace_lights_bytes(renderer), k_address, true, lights_, error) ||
       !fit(device_cluster_count(scene), error)) {
     destroy();
     return false;

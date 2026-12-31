@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R473",
+  "reason": "The glare gets its section on the renderer page (what it does, where it runs, what off costs), its header a line in the list of public headers, and its grounding page a row in the index of experiments (R473).",
+  "date": "2026-12-26",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2256,
+    "page:docs/experiments/README.md": 436
+  }
+}

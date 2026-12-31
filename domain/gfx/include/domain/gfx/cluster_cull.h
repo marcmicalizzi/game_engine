@@ -975,6 +975,14 @@ static_assert(k_ray_mask_camera == 0xfau);
 constexpr u32 instance_ray_mask(u32 flags) noexcept {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }
+// shaders/scene.slang's `near_field_caster`, operation for operation (G249 candidate d, G269 and
+// G304): whether a field-kind instance whose origin is `from_eye` from the eye is a caster near it.
+constexpr bool near_field_caster(u32 flags, f32 radius_m, Vec3 from_eye) noexcept {
+  constexpr u32 field = k_instance_untraced | k_instance_shadow_rest;
+  return radius_m > 0.0f && (flags & field) == field &&
+         from_eye.x * from_eye.x + from_eye.y * from_eye.y + from_eye.z * from_eye.z <
+             radius_m * radius_m;
+}
 
 // GPU-mirrored; keep in step with the InstanceDesc struct in the shaders. 96 bytes, read through
 // a device address. One per instance of the scene, in order of `first_pair`.

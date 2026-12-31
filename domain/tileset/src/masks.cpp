@@ -646,6 +646,11 @@ bool validate_mask_inputs(const MaskInputs& in, std::string& error) {
       return fail("priors: the snowline must be finite and its blend and aspect not negative");
     if (!(p.pole_x * p.pole_x + p.pole_z * p.pole_z > 1e-6f))
       return fail("priors: the pole's direction must not be zero");
+    // W410: the meshes are drawn with the ground's snow layer, so there has to be one.
+    if (p.snow_on_things && p.snow.empty())
+      return fail(
+          "priors: snow_on_things lays the \"snow\" role's layer on the scene's meshes, and no "
+          "layer is named for it");
   }
   for (const scene::TerrainMaskPaint& paint : m.paint) {
     if (!known(paint.material, "a paint")) return false;
@@ -706,7 +711,12 @@ bool mask_key(const TileSetManifest& set, const MaskInputs& in, u64& out, std::s
   // The resident budget is the host's, not the level's: it changes no byte, the manifest does not
   // carry it (T127), and the level is held to the scene's figure at every load.
   identity.masks.resident_mib = 0;
-  const std::string text = write_json(schema::to_json(identity.masks));
+  JsonValue json = schema::to_json(identity.masks);
+  // Snow on the meshes (W410) is shading read at upload: it moves no weight of the level, so it
+  // leaves the text, and every level keeps the key it had whichever way the switch stands.
+  if (JsonValue* priors = json.find("priors"); priors != nullptr && priors->is_object())
+    priors->as_object().erase(std::string("snow_on_things"));
+  const std::string text = write_json(json);
   u64 h = hash_combine(k_hash_seed, k_mask_version);
   h = hash_combine(h, hash_bytes(set.hash.data(), set.hash.size()));
   h = hash_combine(h, hash_bytes(text.data(), text.size()));

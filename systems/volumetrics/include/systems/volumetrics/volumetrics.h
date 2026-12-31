@@ -476,6 +476,15 @@ struct MediumOptions {
   u32 froxels_z = 0;
   f32 near_m = 0.0f;
   f32 far_m = 0.0f;
+  // **Shafts under traced shadows** (R465; sun_volume.h): the sun's visibility in the air from rays
+  // against the frame's structures. Off, or with `volumetrics.shafts.on` off, nothing of it is made;
+  // on, a frame takes it only where its sun is traced and has no maps. Zero takes the tunables
+  // (`volumetrics.shafts.*`).
+  bool shafts = false;
+  f32 shaft_cell_m = 0.0f;
+  u32 shaft_cells = 0;
+  u32 shaft_levels = 0;
+  u32 shaft_refresh = 0;
 };
 
 // What the last recorded frame drew, for a summary.
@@ -503,6 +512,7 @@ struct MediumStats {
   // a scene that asks for neither a fog nor a dust that follows its ground never does.
   f32 fog_extinction_per_m = 0.0f;
   bool fog_shader = false;
+  bool shafts = false;  // the last frame's air was shadowed by its traced volume (R465)
 };
 
 // The GPU-mirrored blocks (shaders/medium.slang), pinned by tests/size_table.cpp.
@@ -613,6 +623,10 @@ class MediumPass {
   gfx::BufferResource ground_buffer_;
   FogDrift fog_drift_;
   Vector<gfx::BufferResource> fog_buffers_;
+  // The shafts under traced shadows (R465): null unless switched on, on a device with ray queries.
+  struct Shafts;
+  std::unique_ptr<Shafts> shafts_;
+  bool prepare_shafts(const renderer::FramePassContext& context, bool& run, std::string* error);
   struct PlumeCache;
   std::unique_ptr<PlumeCache> plumes_;
   u32 build_plumes(const renderer::FramePassContext& context, const MediumWind& wind, Vec4& grid);

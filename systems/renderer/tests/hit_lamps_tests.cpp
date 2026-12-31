@@ -2,11 +2,11 @@
 // lit by"; docs/experiments/line-light-grounding.md, stage 3): `renderer.lights.hits` off,
 // unshadowed and shadowed. Held to `hit_lamps_reference.h` (double, beside brdf_reference.h): a
 // mirror floor's reflection of a lamp-lit wall — the reflection's hit — with a panel whose shadow
-// the shadowed value keeps and the unshadowed one does not, a spot's cone at the hit, the stand-in's
-// leading lights left to the pixel, and two lamps of one colour with the board hiding one of them
-// from part of the walls, frame by frame against the shadowed estimate's two outcomes and its mean
-// over 64 and 256 frames; and the bounce's first-bounce irradiance in a closed box against what the
-// cache holds once it settles.
+// the shadowed value keeps and the unshadowed one does not, a spot's cone at the hit, the bars a
+// lamp throws (R459), the stand-in's leading lights left to the pixel, and two lamps of one colour
+// with the board hiding one of them from part of the walls, frame by frame against the shadowed
+// estimate's two outcomes and its mean over 64 and 256 frames; and the bounce's first-bounce
+// irradiance in a closed box against what the cache holds once it settles.
 // Then the bytes: a scene with no lamp, and the cascaded maps (a device with no ray queries), the
 // same at every value; and with the switch off the resolve's and the bounce's pipelines are the
 // ones made without the bit, as they are with the scene's lights out (R361), whose prediction off
@@ -25,6 +25,7 @@
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lamp_picture.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
@@ -229,13 +230,15 @@ struct Rig {
 
   bool build(const gfx::Device& device, const std::string& room, ShadowMode shadows,
              const FireDesc* lamp, bool stand_in_lights = false,
-             const FireDesc* second_lamp = nullptr, bool scene_lights = true) {
+             const FireDesc* second_lamp = nullptr, bool scene_lights = true,
+             const LampPictureDesc* picture = nullptr) {
     SceneDesc desc;
     desc.meshes.push_back(room);
     desc.cache = false;
     if (!load_scene(desc, data, error)) return false;
     if (lamp != nullptr) data.lamps.push_back(*lamp);
     if (second_lamp != nullptr) data.lamps.push_back(*second_lamp);
+    if (picture != nullptr) data.lamp_pictures.push_back(*picture);  // R459: what `lamp` names
     RenderSettings settings;
     settings.shadows = shadows;
     settings.lights = stand_in_lights;
@@ -383,6 +386,7 @@ struct MirrorCounts {
   u32 checked = 0;
   u32 shadowed = 0;
   u32 inner = 0, falloff = 0, outside = 0;
+  u32 bar = 0, between = 0;  // R459: inside the inner cone, a lit bar's and the dark beside it
   f64 worst = 0.0;
 };
 
@@ -391,8 +395,10 @@ struct MirrorCounts {
 // `got[0]` to the shadowed.
 // With `stand_in`, the stand-in's two orbiting point lights lead the array (as in every scene with
 // no sky and `RenderSettings::lights`): the hits skip them, so the pixel's difference is still the
-// lamp's term alone.
-void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool stand_in = false) {
+// lamp's term alone. With `picture`, a pattern the lamp throws (R459), read by the reference over
+// the ray's width at the hit; a hit within four of those widths of a bar's edge is left out.
+void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool stand_in = false,
+                 const LampPictureDesc* picture = nullptr) {
   gfx::Device device;
   if (!open_device(device, true)) return;
   const test::TempDir dir("renderer_hit_lamps_mirror");
@@ -403,11 +409,12 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
   for (u32 v = 0; v < 3; ++v) {
     const ScopedTunable hits("renderer.lights.hits", k_values[v]);
     Rig rig;
-    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp, stand_in)) {
+    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp, stand_in, nullptr, true, picture)) {
       REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
       MESSAGE("skipped: " << rig.error);
       return;
     }
+    CHECK(rig.renderer.lamp_pictures() == (picture != nullptr));
     CHECK(((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u) ==
           (v != 0));
     REQUIRE_MESSAGE(rig.light_after(frame, 1, got[v]), rig.error);
@@ -416,7 +423,20 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
   }
   // R464: the only lamp casts no shadow, so the shadowed value has no lamp to ask a ray toward.
   if (!lamp.shadow) CHECK(got[2] == got[1]);
-  const hit_lamps_ref::Lamp ref = reference_lamp(lamp);
+  hit_lamps_ref::Lamp ref = reference_lamp(lamp);
+  brdf_ref::Picture slide;
+  if (picture != nullptr) {
+    slide.u = brdf_ref::dvec3(lamp.picture_u);
+    slide.v = brdf_ref::dvec3(cross(lamp.direction, lamp.picture_u));
+    slide.widths_a_slope = static_cast<f64>(picture->widths_a_slope);
+    slide.scale_x = 1.0 / static_cast<f64>(picture->period);
+    slide.scale_y = slide.scale_x;
+    slide.open = static_cast<f64>(picture->open);
+    slide.grid = picture->kind == gfx::k_lamp_picture_grid;
+    ref.picture = &slide;
+  }
+  // The ray's width a metre of its path: a pixel's angle, as the shader's `surface_seen` takes it.
+  const f64 pixel_angle = 2.0 * std::tan(0.5 * static_cast<f64>(k_mirror_fov)) / k_height;
   const brdf_ref::Dvec3 e = brdf_ref::dvec3(k_mirror_eye);
   const brdf_ref::Dvec3 lo = brdf_ref::dvec3(k_room_lo), hi = brdf_ref::dvec3(k_room_hi);
   for (u32 py = 1; py < k_height; py += 2) {
@@ -469,6 +489,21 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool st
             segment_meets_box(h, l, lamp_d, grown(k_panel_lo, 0.05), grown(k_panel_hi, -0.05));
         if (wide != narrow) continue;
         in_shadow = narrow;
+      }
+      if (picture != nullptr) {
+        // The two axes of the face hit, which its normal is square to, each the ray's width long.
+        const f64 ray_width = pixel_angle * (tf + t_hit);
+        const brdf_ref::Dvec3 x_way{ray_width, 0.0, 0.0}, y_way{0.0, ray_width, 0.0};
+        const brdf_ref::Dvec3 z_way{0.0, 0.0, ray_width};
+        ref.picture_dp_dx = n_hit.x != 0.0 ? y_way : x_way;
+        ref.picture_dp_dy = n_hit.z != 0.0 ? y_way : z_way;
+        const f64 lit_share =
+            brdf_ref::picture_attenuation(h - ref.position, ref.axis, slide,
+                                          ref.picture_dp_dx * 4.0, ref.picture_dp_dy * 4.0)
+                .x;
+        if (lit_share > 1e-6 && lit_share < 1.0 - 1e-6) continue;
+        if (brdf_ref::dot(l * -1.0, ref.axis) >= ref.cos_inner)
+          ++(lit_share > 0.5 ? counts.bar : counts.between);
       }
       brdf_ref::Surface floor;
       floor.position = p;
@@ -586,6 +621,31 @@ TEST_CASE("hit lamps: a spot's cone at the reflection's hit") {
   CHECK(counts.inner > 50);
   CHECK(counts.falloff > 50);
   CHECK(counts.outside > 50);
+}
+
+TEST_CASE("hit lamps: the bars a lamp throws are in the mirror's wall") {
+  // R459: four bars across an 80-degree cone, thrown at the +x wall and seen in the floor. A hit
+  // read with no picture is lit between the bars, and one whose record is not the lamp's own, or
+  // whose slope is an angle, has them elsewhere.
+  FireDesc spot = point_lamp(k_mirror_lamp, 6.0f);
+  spot.direction = normalize(Vec3{1.0f, -0.35f, 0.0f});
+  spot.cos_inner = std::cos(35.0f * k_pi / 180.0f);
+  spot.cos_outer = std::cos(40.0f * k_pi / 180.0f);
+  spot.picture = 1u;
+  spot.picture_u = Vec3{0.0f, 0.0f, 1.0f};
+  LampPictureDesc bars;
+  bars.kind = gfx::k_lamp_picture_bars;
+  bars.widths_a_slope = 0.5f / std::tan(40.0f * k_pi / 180.0f);
+  bars.period = 0.25f;
+  bars.open = 0.5f;
+  MirrorCounts counts;
+  mirror_room(spot, false, counts, false, &bars);
+  if (counts.checked == 0) return;
+  MESSAGE("the bars: " << counts.bar << " floor pixels see a lit one on the walls, "
+                       << counts.between << " the dark between two; worst at " << counts.worst
+                       << " of the allowance");
+  CHECK(counts.bar > 400);
+  CHECK(counts.between > 400);
 }
 
 TEST_CASE("hit lamps: the stand-in's leading lights are not a hit's, the lamp's term alone is") {
