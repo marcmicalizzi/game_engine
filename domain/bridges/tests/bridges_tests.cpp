@@ -699,6 +699,7 @@ TEST_CASE("bridges: a tile is the same in every ring and the generator says so")
         for (u32 i = 0; i < one.meshes.size(); ++i) {
           CHECK(one.meshes[i].path == none.meshes[i].path);
           CHECK(one.meshes[i].recipe == none.meshes[i].recipe);
+          CHECK(one.meshes[i].reach == none.meshes[i].reach);  // a later entry reads it
         }
         for (u32 i = 0; i < one.shapes.size(); ++i)
           CHECK(same_shape(one.shapes[i], none.shapes[i]));
@@ -706,7 +707,8 @@ TEST_CASE("bridges: a tile is the same in every ring and the generator says so")
     }
 
   // Null, as it was, is every ring its own: each ring change then builds the tile again.
-  REQUIRE(desc->representation != nullptr);
+  const bool answers = desc->representation != nullptr;
+  REQUIRE(answers);
   for (u32 r = 0; r < k_rings; ++r) {
     CAPTURE(r);
     context.ring = static_cast<u8>(r);
