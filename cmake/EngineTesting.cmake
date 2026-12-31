@@ -542,8 +542,9 @@ if(ENGINE_PWSH)
   set_tests_properties(tools.materials_pack PROPERTIES LABELS "tools")
 
   # E39's measurement script (tools/hdr-measure.ps1, roadmap R80): its refusals, a dry run's plan
-  # (every picture waits for a quiet machine, none lifts the present ceiling) and a run through
-  # stand-ins for engine-cli and engine-view. No GPU and no window.
+  # (every picture waits for a quiet machine, none lifts the present ceiling), a run through
+  # stand-ins for engine-cli and engine-view, and its turn on the GPU over a lock of the test's own
+  # (T525). No GPU and no window.
   add_test(NAME tools.hdr_measure
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_SOURCE_DIR}/tools/hdr-measure.Tests.ps1"
@@ -663,6 +664,15 @@ if(ENGINE_PWSH)
             -File "${CMAKE_SOURCE_DIR}/tools/frame-budget.Tests.ps1"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.frame_budget PROPERTIES LABELS "tools")
+
+  # And its turn on the GPU (roadmap T525): the wait for a quiet machine before the lock, one hold a
+  # flight, and no verdict moved by it, over a stand-in for the machine, a stand-in for engine-view and
+  # a lock file of the test's own. No GPU, no nvidia-smi and not the machine's lock.
+  add_test(NAME tools.frame_budget_turn
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/frame-budget-turn.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.frame_budget_turn PROPERTIES LABELS "tools")
 
   # The card's watts beside a flight (tools/lib/BoardPower.psm1, roadmap T257): canned nvidia-smi
   # lines reduced over measured windows, a stand-in sampler started and stopped, and the two flight

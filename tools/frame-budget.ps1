@@ -23,16 +23,26 @@
   re-reads a kept pair by its `<id>.tip-1.jsonl` (with -Previous for the chains); a pair never
   re-baselines.
 
-  For every run of the budget file (or those -Run names) it takes the machine-wide GPU lock, runs
-  `engine-view --offscreen --benchmark` with the run's scene, path, resolution and flags and
-  `--wait-quiet` (the lock first, then the wait for a quiet machine while holding it; bench.md,
-  "The GPU lock"), releases the lock, and compares the summary's `gpu_ms` medians and p99s (and
-  `cpu_ms`, where a run budgets it) with the budget plus the file's tolerance
-  (tools/lib/FrameBudget.psm1 has the rule). The per-frame `.jsonl`, `report.md` and
+  For every run of the budget file (or those -Run names) it waits for a quiet machine, takes the
+  machine-wide GPU lock, looks at the machine once more, runs `engine-view --offscreen --benchmark`
+  with the run's scene, path, resolution and flags, releases the lock, and compares the summary's
+  `gpu_ms` medians and p99s (and `cpu_ms`, where a run budgets it) with the budget plus the file's
+  tolerance (tools/lib/FrameBudget.psm1 has the rule). The per-frame `.jsonl`, `report.md` and
   `report.json` go in -Out (default build/<preset>/frame-budget/<time>/). Each run's line also
   says the frame thread's slow share and its two modes' medians (`report.json`'s `Modes`, as
   numbers), read from the per-frame records; they decide nothing (bench.md, "The frame thread's
   two modes").
+
+  **Start it by itself, not inside `tools/gpu-lock.ps1 run`** (roadmap T525;
+  docs/subsystems/gpu_lock.md, "A flight waits for quiet before it asks for the lock"). The wait is
+  made with no lock held, up to -WaitQuiet seconds (default 600) for each flight; a machine no longer
+  quiet once the lock is had gives the lock back and the wait goes on inside the same limit; at the
+  limit the flight is flown as the machine is, and a run over its budget is then inconclusive as it
+  always was. engine-view itself is given one look more, five seconds after a busy one, for its own
+  load's tail. Under a lock its caller holds the tool refuses to fly, exit 2; with -WaitQuiet 0 it
+  waits for nothing and flies under that hold. report.json says what each flight waited and held as
+  `lock_turn` (a pair's five as `lock_turns`), and report.md the same in words; neither decides
+  anything.
 
   -GpuShare (off by default) samples other programs' share of the GPU at every look of a pinned
   flight (T230; bench.md, "Other programs' share of the GPU through a flight") and prints it beside
@@ -78,7 +88,8 @@
   that moved the numbers, and say why in the message.
 
   Exit codes: 0 every run within budget (or re-baselined); 1 a run over budget on a quiet machine,
-  a run that failed, or a summary missing a budgeted pass; 3 not the budget's machine; 4 the only
+  a run that failed, or a summary missing a budgeted pass; 2 asked to wait for a quiet machine under
+  a lock its caller holds, nothing flown; 3 not the budget's machine; 4 the only
   runs over budget ran on a busy machine (inconclusive: run again when it is quiet); 5 a summary
   that is not a native measurement (ADR-0064: its `reconstruction` block names a provider or an
   internal size below the output's, or its `gpu_ms` is null and its times are under
@@ -113,6 +124,8 @@ $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
+# The wait for a quiet machine and the GPU lock, in that order (T525).
+Import-Module (Join-Path $PSScriptRoot 'lib/FlightTurn.psm1') -Force
 
 if (-not $Budget) { $Budget = Join-Path $Root 'content/budgets/frame-budgets.json' }
 $plan = Read-FrameBudget -Path $Budget
@@ -153,6 +166,16 @@ if (-not $FromSummaries) {
       exit 3
     }
   }
+  # A wait inside the caller's hold keeps the card idle (T523, T525). Asked after the adapter, so
+  # that another machine is skipped with its own code whoever holds the lock, and before any
+  # flight's `prepare`.
+  if ($WaitQuiet -gt 0) {
+    $refusal = Get-FlightTurnRefusal
+    if ($refusal) {
+      [Console]::Error.WriteLine("frame-budget: $refusal")
+      exit 2
+    }
+  }
   # The frame thread's CPU for every flight (T221; tools/lib/FrameBudget.psm1, "The flight's frame
   # thread, pinned"): the rule over this machine's counts, a CPU -FrameCpu names, or free.
   $counts = if ($IsWin) { Get-CpuCounts } else { [pscustomobject]@{ Cores = 1; Logical = 1 } }
@@ -187,16 +210,22 @@ $wattsOff = "not sampled: the budgets fly without the sampler until T259's pairs
 
 # One flight of a run under its own hold of the GPU lock (one lock per flight, as `tools/dev.ps1
 # bench -GpuLock` takes one per executable: another agent waiting for the card gets it between two
-# flights rather than after all of them). Its records go to -Jsonl, its output beside them as
-# `.log`, its watts as `.power.csv`, its share as `.gpu-share.json`.
+# flights rather than after all of them). The hold is the flight's alone: the wait for a quiet
+# machine is the turn's, made before the lock is asked for (T525; tools/lib/FlightTurn.psm1), and
+# engine-view gets one look more, five seconds after a busy one, since its load's own uploads can
+# still stand in the card's utilization when it looks. Its records go to -Jsonl, its output beside
+# them as `.log`, its watts as `.power.csv`, its share as `.gpu-share.json`; what the turn waited and
+# held is the flight's `Turn`.
 function Invoke-BudgetFlight([string]$FlightExe, $r, [string]$Jsonl, [string]$Tag) {
   $stem = $Jsonl -replace '\.jsonl$', ''
-  $argv = Get-FrameBudgetArgs -Run $r -Root $Root -Jsonl $Jsonl -WaitQuiet $WaitQuiet -Ddc $Ddc
-  $session = Open-MachineLockSession -Kind gpu -Purpose "frame budget $($r.id)$(if ($Tag) { " $Tag" })"
-  $started = Get-Date
+  $argv = Get-FrameBudgetArgs -Run $r -Root $Root -Jsonl $Jsonl -WaitQuiet $(if ($WaitQuiet -gt 0) { 5 } else { 0 }) -Ddc $Ddc
+  $turn = New-FlightTurn -Purpose "frame budget $($r.id)$(if ($Tag) { " $Tag" })" -WaitQuiet $WaitQuiet
   $pin = $null
   $sampler = $null
   try {
+    # A lock not had stops the tool with the lock's own words, as it always did.
+    if (-not (Enter-FlightTurn $turn)) { throw $turn.Why }
+    $started = Get-Date
     # The card's watts beside the flight (T257), only with ENGINE_BOARD_POWER=1: the budgets
     # judge p99 frame times, and nothing yet shows a 4 Hz driver query leaves a traced flight's
     # p99 alone (T259 owes the pairs). Started inside the `try`, so the `finally` below stops it
@@ -239,12 +268,29 @@ function Invoke-BudgetFlight([string]$FlightExe, $r, [string]$Jsonl, [string]$Ta
       Write-Host "   $(Format-FramePin $pin)"
     }
   } finally {
-    Stop-BoardPowerSampler $sampler
-    Close-MachineLockSession -Session $session
+    try { Stop-BoardPowerSampler $sampler } finally { Exit-FlightTurn $turn }
   }
   $output | Set-Content "$stem.log"
   Write-Host ('   {0}{1:N0} s, exit {2}' -f $(if ($Tag) { "$Tag`: " } else { '' }), ((Get-Date) - $started).TotalSeconds, $code)
-  return [pscustomobject]@{ Code = $code; Output = $output; Pin = $pin; Sampler = $sampler }
+  $record = [pscustomobject](Get-FlightTurnRecord $turn)
+  Write-Host "   $(Format-FlightTurn $record)"
+  $script:turns += [pscustomobject]@{ Run = $r.id; Flight = $Tag; Turn = $record }
+  return [pscustomobject]@{ Code = $code; Output = $output; Pin = $pin; Sampler = $sampler; Turn = $record }
+}
+
+# What the flights of a run waited and held, onto its result for report.json: `lock_turn`, the same
+# name and fields as in tools/flythrough.ps1's summary.json (T523). A pair's result is several flights'
+# together, so it carries each flight's as `lock_turns`, a list of `flight` and `lock_turn`. Recorded
+# only: every verdict is made before this is called, and a run nothing was flown for gets neither.
+function Add-LockTurn($Result) {
+  $mine = @($script:turns | Where-Object { $_.Run -eq $Result.Id })
+  if ($mine.Count -eq 0) { return }
+  if (-not $mine[0].Flight) {
+    $Result | Add-Member -NotePropertyName lock_turn -NotePropertyValue $mine[0].Turn -Force
+  } else {
+    $each = @($mine | ForEach-Object { [pscustomobject]@{ flight = $_.Flight; lock_turn = $_.Turn } })
+    $Result | Add-Member -NotePropertyName lock_turns -NotePropertyValue $each -Force
+  }
 }
 
 # A flight that drew nothing to judge: another adapter (engine-view's exit 3) or a failure.
@@ -336,6 +382,7 @@ function Write-RunLine($r, $result, $summary) {
 
 $results = @()
 $summaries = @{}
+$turns = @()  # each flight's turn on the GPU, in the order flown (Invoke-BudgetFlight)
 foreach ($r in $runs) {
   # A re-reading reads the records where they are and writes its report to -Out (T221: a kept
   # flight is judged again without writing into the directory that keeps it).
@@ -412,6 +459,11 @@ foreach ($r in $runs) {
 $report =@("# Frame budgets: $(Split-Path -Leaf $Budget) on $($plan.machine.device)", '',
             "engine-view $Exe, $(Get-Date -Format 'yyyy-MM-dd HH:mm'). Tolerance: GPU median +$($plan.tolerance.gpu.median.pct)% +$($plan.tolerance.gpu.median.ms) ms, p99 +$($plan.tolerance.gpu.p99.pct)% +$($plan.tolerance.gpu.p99.ms) ms; CPU median +$($plan.tolerance.cpu.median.pct)% +$($plan.tolerance.cpu.median.ms) ms, p99 +$($plan.tolerance.cpu.p99.pct)% +$($plan.tolerance.cpu.p99.ms) ms.", '')
 $report += Format-FrameBudgetReport -Results $results -Budget $plan
+foreach ($result in $results) { Add-LockTurn $result }
+if ($turns.Count -gt 0) {
+  $report += @('', 'Each flight''s turn on the GPU (docs/subsystems/gpu_lock.md, "A flight waits for quiet before it asks for the lock"):', '')
+  $report += @($turns | ForEach-Object { "- $($_.Run)$(if ($_.Flight) { " $($_.Flight)" }): $(Format-FlightTurn $_.Turn)" })
+}
 $report -join "`n" | Set-Content (Join-Path $Out 'report.md')
 $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json')
 

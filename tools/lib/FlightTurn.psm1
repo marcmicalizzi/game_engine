@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   A flight's turn on the GPU (roadmap T523): the wait for a quiet machine with no lock held, then the
-  machine-wide GPU lock, then one more look, then the flight. tools/flythrough.ps1 takes one per run.
+  machine-wide GPU lock, then one more look, then the flight. tools/flythrough.ps1 takes one per run,
+  tools/frame-budget.ps1 one per flight and tools/hdr-measure.ps1 one for all its pictures (T525).
 
 .DESCRIPTION
   A measured flight wants two things: a machine nobody else is loading, and the card to itself. The
@@ -315,16 +316,17 @@ function Request-FlightTurnAgain {
 <#
   Why a tool that waits for quiet may not start: its caller holds the GPU lock for it, so the wait
   would be made inside the hold after all. '' when nothing is in the way. The way out is the
-  caller's: start the tool without the wrapper, or pass no wait.
+  caller's: start the tool without the wrapper, or pass no wait. -Round is what the tool takes the
+  lock round, for the line it prints: each flight, unless it says otherwise.
 #>
 function Get-FlightTurnRefusal {
   [CmdletBinding()]
-  param([string]$LockPath = '')
+  param([string]$LockPath = '', [string]$Round = 'each flight')
   if (-not $LockPath) { $LockPath = Get-MachineLockPath -Kind gpu }
   $held = Get-MachineLockHeldForThisRun -Path $LockPath
   if ($null -eq $held) { return '' }
   return "the GPU lock is already held for this run by pid $($held.Pid) ($($held.Purpose)), so the wait for a quiet machine would keep the card idle. " +
-    'Start it without tools/gpu-lock.ps1 run: it takes the lock itself, round each flight. To fly at once under the lock as it is held, pass -WaitQuiet 0'
+    "Start it without tools/gpu-lock.ps1 run: it takes the lock itself, round $Round. To fly at once under the lock as it is held, pass -WaitQuiet 0"
 }
 
 # What the turn cost, for the flight's record: seconds waited with no lock, seconds in the line,
