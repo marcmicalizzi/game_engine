@@ -498,7 +498,7 @@ struct ResolvedSettings {
   u32 gi_confident = 1;          // `renderer.gi.confident`: samples a cell is read whole at
   u32 gi_evict_age = 0;          // `renderer.gi.evict_age`: a full bucket's stale cells, 0 never
   bool gi_young_rays = false;    // `renderer.gi.young_rays`: half the rays to young cells
-  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: coarser levels, then the fallback
+  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: the sky under a hit's ladder
   f32 gi_far_lift = 0.0f;        // `renderer.gi.far_lift`: a coarse cell lifted to the harmonics
   bool gi_reveal = false;        // `renderer.gi.reveal`: a level taken by what its difference shows
   bool gi_spread = false;        // `renderer.gi.spread`: the read by its cells' measured spreads
@@ -517,9 +517,14 @@ struct ResolvedSettings {
   // at random, in place of the eight cells round it: cheaper, and biased. False, the default,
   // leaves the pipeline as it was.
   bool gi_hit_read_one = false;
-  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the two above.
+  // `renderer.gi.hit_two_levels` (R591): a bounce's hit reads two levels of the cache's ladder and
+  // not four. False, the default, leaves the pipeline as it was. Until R591 it was the other half
+  // of `gi_hit_fallback` off.
+  bool gi_hit_two_levels = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the three above.
   u32 gi_sample_word() const noexcept {
-    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
+    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u) |
+           (gi_hit_two_levels ? gfx::k_gi_sample_two_levels : 0u);
   }
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,

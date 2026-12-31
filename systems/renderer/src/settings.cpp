@@ -712,10 +712,10 @@ tunables::Bool gi_young_rays{
     "cache; read at load)"};
 tunables::Bool gi_hit_fallback{
     "renderer.gi.hit_fallback", true,
-    "A bounce's hit walks the cache's ladder as a pixel does, and takes the sky's harmonics times "
-    "the ray's openness in proportion where its levels hold a handful of samples or none (false: "
-    "two levels, then nothing, as stage 1) (renderer.md, Indirect light: the world-space cache; "
-    "read at load)"};
+    "Where the levels of the cache a bounce's hit reads hold a handful of samples or none, it "
+    "takes the sky's harmonics times the ray's openness in proportion (false: nothing in its "
+    "place; the levels read are the same, and renderer.gi.hit_two_levels says how many) "
+    "(renderer.md, Indirect light: the world-space cache; read at load)"};
 // **Stage 6** (R69; renderer.md, "Indirect light", "Stage 6"): the lever and the diagnostic.
 tunables::Bool gi_reveal{
     "renderer.gi.reveal", true,
@@ -832,6 +832,13 @@ tunables::Bool gi_hit_read_one{
     "random by the weights the full read blends with, instead of eight cells a face a level: fewer "
     "dependent reads for a biased light, a look against its cost: a cell with few samples sends "
     "more of its share to the coarser cells than the full read does; acts under "
+    "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
+tunables::Bool gi_hit_two_levels{
+    "renderer.gi.hit_two_levels", false,
+    "A bounce's hit reads the world-space cache at its own level and the next one up alone, as "
+    "stage 1 did, instead of up to three coarser: a hit whose cells are empty finds less of the "
+    "light a coarse cell holds. For comparisons: with renderer.gi.hit_fallback=false beside it a "
+    "hit is stage 1's; a hit on foliage reads two levels either way; acts under "
     "renderer.gi.mode=bounce (renderer.md, Indirect light; read at load)"};
 tunables::Bool reconstruction_inputs{
     "renderer.reconstruction.inputs", false,
@@ -1520,6 +1527,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());
   out.gi_diagnose = out.gi_mode != GiMode::Off ? static_cast<u32>(gi_diagnose.get()) : 0u;
   out.gi_hit_read_one = out.gi_mode != GiMode::Off && gi_hit_read_one.get();
+  out.gi_hit_two_levels = out.gi_mode != GiMode::Off && gi_hit_two_levels.get();
   // The accumulation reads the inputs, so it turns them on; neither on the direct path.
   // (`s`, the settings being resolved: `out.settings` is still the caller's until the end.)
   out.accumulation =

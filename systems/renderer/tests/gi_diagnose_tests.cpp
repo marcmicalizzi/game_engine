@@ -8,7 +8,9 @@
 // another program to the driver hit_lamps_tests.cpp's; both need a device.
 //
 // A second bit rides in that constant and is no term out: a hit's read of the cache by one probe
-// (`renderer.gi.hit_read_one`, R562), held here the same two ways.
+// (`renderer.gi.hit_read_one`, R562), held here the same two ways. A third is how far a hit walks
+// the ladder (`renderer.gi.hit_two_levels`, R591), held here to be a switch of its own beside
+// `renderer.gi.hit_fallback`, which did both.
 //
 // And the same two questions of the pass's other switch, the order it takes its windows in
 // (`renderer.gi.tile_windows`, R561): that the setting reaches the step's flags, and that the
@@ -223,6 +225,63 @@ TEST_CASE("gi one probe: the setting gives the sample pipeline its bit and no ot
   CHECK_FALSE(resolved_on(true).gi_hit_read_one);
 }
 
+// R591. `renderer.gi.hit_fallback` took the fallback's light out and cut a hit's ladder to two
+// levels; each is a setting now and moves its own word alone: the fallback a flag the frame hands
+// every pass, the ladder's length a bit of the sample pipeline's constant. The defaults are what
+// they were, the fallback in and four levels, so a pipeline is given nothing it was not.
+TEST_CASE("gi hit: the fallback and the ladder's length are two settings and each moves one word") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides(
+          "renderer.gi.hit_fallback=true,renderer.gi.hit_two_levels=false,renderer.gi.mode=off");
+    }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=bounce"));
+  const ResolvedSettings base = resolved_on(true);
+  REQUIRE(base.gi_mode == GiMode::Bounce);
+  CHECK(base.gi_hit_fallback);  // the defaults
+  CHECK_FALSE(base.gi_hit_two_levels);
+  CHECK(base.gi_sample_word() == 0u);
+  REQUIRE((gi_frame_flags(base) & gfx::k_gi_hit_fallback) != 0u);
+  const u32 other_flags = gi_frame_flags(base) & ~gfx::k_gi_hit_fallback;
+  const Vector<ScenePipelineDesc> without = describe_scene_pipelines(
+      ScenePipelineFacts{}, base, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+
+  for (const bool fallback : {true, false}) {
+    for (const bool two_levels : {false, true}) {
+      INFO("fallback " << fallback << ", two levels " << two_levels);
+      REQUIRE(tunables::apply_overrides(
+          std::string("renderer.gi.hit_fallback=") + (fallback ? "true" : "false") +
+          ",renderer.gi.hit_two_levels=" + (two_levels ? "true" : "false")));
+      const ResolvedSettings asked = resolved_on(true);
+      CHECK(asked.gi_hit_fallback == fallback);
+      CHECK(asked.gi_hit_two_levels == two_levels);
+      CHECK(gi_frame_flags(asked) == (other_flags | (fallback ? gfx::k_gi_hit_fallback : 0u)));
+      CHECK(asked.gi_sample_word() == (two_levels ? gfx::k_gi_sample_two_levels : 0u));
+      if (two_levels) CHECK(settings_change(base, asked) == SettingsChange::rebuild);
+      const Vector<ScenePipelineDesc> with = describe_scene_pipelines(
+          ScenePipelineFacts{}, asked, ScenePipelineOptions{}, gfx::Format::R8G8B8A8Unorm);
+      REQUIRE(without.size() == with.size());
+      u32 samples = 0;
+      for (u32 i = 0; i < with.size(); ++i) {
+        REQUIRE(with[i].slot == without[i].slot);
+        gfx::Specialization expected = without[i].specialization;
+        if (with[i].slot == ScenePipelineSlot::gi_sample) {
+          ++samples;
+          if (two_levels) expected.set(gfx::k_spec_gi_sample_diagnose, gfx::k_gi_sample_two_levels);
+        }
+        CHECK(same_constants(with[i].specialization, expected));
+      }
+      CHECK(samples == 1u);
+    }
+  }
+  // With the cache off, or on a device that cannot trace it, the ladder's setting is nothing.
+  REQUIRE(tunables::apply_overrides("renderer.gi.hit_two_levels=true"));
+  CHECK_FALSE(resolved_on(false).gi_hit_two_levels);
+  REQUIRE(tunables::apply_overrides("renderer.gi.mode=off"));
+  CHECK_FALSE(resolved_on(true).gi_hit_two_levels);
+}
+
 // Reads the source tree, so a packaged run without one says so and passes nothing.
 TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's file reads them") {
   const std::string dir =
@@ -247,15 +306,20 @@ TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's
                   {"k_gi_out_sun = ", gfx::k_gi_diagnose_sun},
                   {"k_gi_out_read = ", gfx::k_gi_diagnose_read},
                   {"k_gi_out_shell = ", gfx::k_gi_diagnose_shell},
-                  {"k_gi_hit_read_one = ", gfx::k_gi_sample_read_one}};  // R562: no term out
+                  {"k_gi_hit_read_one = ", gfx::k_gi_sample_read_one},  // R562: no term out
+                  {"k_gi_hit_two_levels = ", gfx::k_gi_sample_two_levels}};  // R591: nor this
   const std::string id_text = "[vk::constant_id(";
   u32 ids_found = 0;
   u32 values_found = 0;
   u32 tests_found = 0;
   u32 one_probe_tests = 0;  // R562: the choice of the hit's read
+  u32 ladder_tests = 0;     // R591: the length of the hit's ladder
+  u32 fallback_reads = 0;   // R591: the fallback's flag as the hit reads it
   for (const std::string& line : read_lines(update)) {
     if (line.find("gi_term_out(k_gi_out_") != std::string::npos) ++tests_found;
     if (line.find("gi_term_out(k_gi_hit_read_one)") != std::string::npos) ++one_probe_tests;
+    if (line.find("gi_term_out(k_gi_hit_two_levels)") != std::string::npos) ++ladder_tests;
+    if (line.substr(0, line.find("//")).find("fallback ?") != std::string::npos) ++fallback_reads;
     const std::size_t id_at = line.find(id_text);
     if (id_at != std::string::npos && line.find("k_gi_sample_diagnose") != std::string::npos) {
       CHECK(std::stoul(line.substr(id_at + id_text.size())) == gfx::k_spec_gi_sample_diagnose);
@@ -271,10 +335,13 @@ TEST_CASE("gi diagnose: the shader's bits are the header's and only the sample's
     }
   }
   CHECK(ids_found == 1u);
-  CHECK(values_found == 6u);
+  CHECK(values_found == 7u);
   CHECK(tests_found == 5u);  // one test a term
   CHECK(one_probe_tests == 1u);
+  CHECK(ladder_tests == 1u);
+  CHECK(fallback_reads == 1u);  // the light alone: the ladder's length asks the other setting
   CHECK((gfx::k_gi_sample_read_one & every) == 0u);
+  CHECK((gfx::k_gi_sample_two_levels & (every | gfx::k_gi_sample_read_one)) == 0u);
 
   // The resolve includes most of these files; a test of the word in one of them would put the
   // constant in its modules and change their bytes.

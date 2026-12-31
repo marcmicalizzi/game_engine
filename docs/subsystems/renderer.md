@@ -3896,7 +3896,12 @@ reproduces the stage-1 read, so every lever was judged on its own against the re
   reached. Where none has samples it takes the harmonics times the ray's openness
   (`gfx::gi_openness`: nothing for a hit within a metre of the ray's origin, which is enclosed, all
   of it past ten metres, smooth between) — never the raw harmonics, which lit the box's inside as
-  open sky.
+  open sky. **Two settings since R591** (2026-12-30, written, not yet built or run), where the one
+  did both: `renderer.gi.hit_fallback` (on) is that share of the sky and nothing else, and
+  `renderer.gi.hit_two_levels` (off) stops the hit's ladder at its second level, bit 64 of the
+  sample pipeline's constant beside R562's. The defaults draw what they drew. A comparison written
+  before R591 with `hit_fallback=false` alone is both settings now; that setting alone is another
+  picture, four levels read and nothing under them.
 - **The faces blend** (`renderer.gi.face_blend`). Where the normal's second-largest component is at
   least 0.6 of its largest (31° from the axis, the boundary at 45°), the read takes the next face's
   cells too, weighted from nothing to a half at the boundary (`gfx::gi_face_blend`), so a rounded
@@ -3940,7 +3945,7 @@ a pipeline is made again, and one that is takes the new mask with no line either
 |---:|---|---|
 | 1 | the air's in-scatter over a surface; what the air takes out stays | the air at the end of `fs_resolve` (`visibility_resolve.slang`) |
 | 2 | a pixel's lean on the open sky where its cells hold few samples, or none | `scene_ambient` (`material.slang`) |
-| 4 | the hit fallback's share of the sky, the hit's ladder kept at four levels, where `renderer.gi.hit_fallback` off cuts it to two as well | `gi_bounce` (`gi_update.slang`) |
+| 4 | the hit fallback's share of the sky, the hit's ladder kept at four levels; `renderer.gi.hit_fallback` off is the same term out by a setting since R591 | `gi_shade_hit` (`gi_update.slang`) |
 | 8 | the open sky's ambient, which the resolve takes whole where no cache is read: with the bounce off | `scene_ambient` |
 
 The mask is one specialization constant (`gfx::k_spec_dark_room_terms`, 576, declared in
@@ -3959,7 +3964,8 @@ everywhere else. That is to be measured: `build.shader_pool` before and after.
 `gi_dark_room_tests.cpp` draws a hollow box with no opening and no lamp, the noon sun and sky
 outside and the eye inside, with the bounce off (its 8th frame), at `sky` and at `bounce` (their 60th
 and 300th), and prints the picture's mean and its brightest pixel as set, with each bit out alone and
-with all four out; beside them the picture with `renderer.gi.hit_fallback` off, the air by arithmetic
+with all four out; beside them the picture with `renderer.gi.hit_fallback` off (and since R591
+`renderer.gi.hit_two_levels` on, the pair being what the first did alone), the air by arithmetic
 on a frame stopped before it, a check on bit 1, and the count of pixels the sun's ray reaches. The
 guide, the memory and `renderer.gi.spread` are not flown: they bring no light of their own. **It
 asserts one thing**: with the bounce off and all four bits out no channel of any pixel is over 1 of
@@ -6016,7 +6022,7 @@ R576's `gfx::k_spec_dark_room_terms` (576) is one more on the resolve's family, 
 | 380 | `gfx::k_spec_water_reflect_pass` | `water_reflect.slang` | the water's reflection read from a pass before the resolve, `renderer.water.reflect_pass` (off), on the traced water modules' pipelines (R380, 2026-12-22, built, not yet run on a card; [water](water.md#the-reflection-in-a-pass-of-its-own)) |
 | 387 | `gfx::k_spec_water_channel_flume` | `water.slang` | a baked stream's wave held to a flume's table, `renderer.water.channel_flume` (off), on the pipelines 373 is set on, only while on (W387; [water](water.md#the-surface-over-the-clasts)) |
 | 389 | `gfx::k_spec_scene_webs` | `material.slang` | a lamp's photometric web, from the word's bit 25 (R389) |
-| 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above) |
+| 431 | `gfx::k_spec_gi_sample_diagnose` | `gi_update.slang` | the terms out under `renderer.gi.diagnose`, on the bounce's sample pipeline alone and only when the word is not 0 (R431; "Indirect light", above); beside them, no terms out, bit 32 for `renderer.gi.hit_read_one` (R562) and bit 64 for `renderer.gi.hit_two_levels` (R591), both off |
 | 435 | `gfx::k_spec_kept_unlisted` | `cluster_cull.slang` | `renderer.cull.kept_unlisted` (off; [R435](#a-kept-structures-instance-leaves-the-traced-lists)), on the cull's two instance passes and no resolve pipeline |
 | 445 | `gfx::k_spec_hit_density_floor` | `hit_shade.slang`, `water_refract.slang` | the least width a ray's hit samples its textures at, `renderer.textures.hit_floor` (off), on the modules that shade a hit, traced or walked, and every class of theirs (W445; [texture](texture.md#stage-1-the-bound-built), item 6) |
 | 458 | `gfx::k_spec_highlight_occlusion` | `visibility_resolve.slang` | the indirect highlight's own direction and occlusion, `renderer.ambient.highlight` (`off`), 1 on every resolve pipeline and class at `along_lobe` (R458, 2026-12-24) and 2 at `horizon` (R539, 2026-12-28; [above](#the-indirect-highlights-own-occlusion)) |

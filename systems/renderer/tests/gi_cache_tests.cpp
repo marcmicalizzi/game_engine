@@ -958,6 +958,9 @@ TEST_CASE("gi cache: the levers against the reference at three bounces") {
       const ScopedTunable evict("renderer.gi.evict_age", steps[s].evict);
       const ScopedTunable young("renderer.gi.young_rays", steps[s].young);
       const ScopedTunable fallback("renderer.gi.hit_fallback", steps[s].fallback);
+      // R591: the plain read's hit is stage 1's, two levels and nothing under them; the others'
+      // walks the ladder.
+      const ScopedTunable two_levels("renderer.gi.hit_two_levels", s == 0 ? "true" : "false");
       const ScopedTunable faces("renderer.gi.face_blend", steps[s].faces);
       const ScopedTunable shell("renderer.gi.shell_m", steps[s].shell);
       const ScopedTunable shell_rays("renderer.gi.shell_rays", steps[s].shell_rays);

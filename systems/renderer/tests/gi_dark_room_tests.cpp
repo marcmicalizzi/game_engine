@@ -51,8 +51,10 @@
 // finding, a ray that got out or a source not named. It is reported and not asserted.
 //
 // Beside the bits, two lines by other means, as checks:
-//   - `renderer.gi.hit_fallback=false` under `bounce`: the fallback out **and** the hit's ladder
-//     cut from four levels to two, so what it takes past bit 4's line is the shorter ladder's.
+//   - `renderer.gi.hit_fallback=false` with `renderer.gi.hit_two_levels=true` under `bounce`: the
+//     fallback out **and** the hit's ladder cut from four levels to two, so what it takes past bit
+//     4's line is the shorter ladder's. One setting did both until R591; the first alone is bit 4
+//     by a setting.
 //   - the air by arithmetic: the frame stopped before it (`renderer.resolve.stop_after`, R115)
 //     leaves the exposure out as well, which is put back here, the air's own transmittance over the
 //     room taken as one. The stopped frame is stored in 8 bits before it is multiplied, so a code
@@ -696,6 +698,7 @@ void require_as_asked(const Rig& rig, const ModeRow& row, bool hit_fallback, u32
   REQUIRE_FALSE(rig.resolved.gi_memory);
   REQUIRE_FALSE(rig.resolved.gi_spread);
   REQUIRE(rig.resolved.gi_hit_fallback == hit_fallback);
+  REQUIRE(rig.resolved.gi_hit_two_levels == !hit_fallback);  // R591: `fly` moves the two together
   REQUIRE(rig.resolved.gi_cache_bytes == (u64{1024} << 20));
   REQUIRE_FALSE(rig.resolved.gi_young_rays);
   REQUIRE(rig.resolved.gi_cell_scale == k_cell_scale);
@@ -716,6 +719,7 @@ Flight fly(const gfx::Device& device, const Room& room, const ModeRow& row, u32 
   const std::string value = text_of(u64{mask});
   const ScopedTunable terms("renderer.debug.dark_room_terms", value.c_str());
   const ScopedTunable fallback("renderer.gi.hit_fallback", hit_fallback ? "true" : "false");
+  const ScopedTunable two_levels("renderer.gi.hit_two_levels", hit_fallback ? "false" : "true");
   Rig rig;
   REQUIRE_MESSAGE(rig.build(device, room.desc), rig.error);
   require_as_asked(rig, row, hit_fallback, mask);
@@ -959,9 +963,10 @@ TEST_CASE("gi dark room: what lights a sealed room by term and that it is black 
          "is the light its cells hold, and a sealed room's should hold none: every ray stops on a "
          "wall that nothing lights. Light on that line is a finding, a ray that got out or a "
          "source not named, and it is reported and not asserted. Two lines are by other means: the "
-         "setting renderer.gi.hit_fallback off, which also cuts a hit's ladder to two levels, so "
-         "what it takes past bit 4 is the ladder's; and the air by arithmetic on a frame stopped "
-         "before it, which should read as bit 1 does. Black is 0.00 codes. One number is asserted: "
+         "setting renderer.gi.hit_fallback off with renderer.gi.hit_two_levels on, which cuts a "
+         "hit's ladder to two levels, so what it takes past bit 4 is the ladder's; and the air by "
+         "arithmetic on a frame stopped before it, which should read as bit 1 does. Black is 0.00 "
+         "codes. One number is asserted: "
          "the box with the bounce off and all four out, at the dark room's exposure. "
       << k_width << "x" << k_height << " is no measure of another resolution's cache");
 
@@ -1017,8 +1022,7 @@ TEST_CASE("gi dark room: what lights a sealed room by term and that it is black 
                     share_of(t.as_set.light - out[k_all_row].at[i].light, t.as_set));
       report += line;
       if (bounces) {
-        report += absence_text("the setting hit_fallback off, ladder cut to two", setting.at[i],
-                               t.as_set);
+        report += absence_text("hit_fallback off and hit_two_levels on", setting.at[i], t.as_set);
       }
       report += absence_text("the air out by arithmetic", t.air_out, t.as_set);
       std::snprintf(line, sizeof(line), "; %.2f codes over bit 1's line",
