@@ -437,13 +437,13 @@ u64 classified_build_key(const std::string& path, u64 source_hash, const MeshOpt
 // `classes` is what `read_source_classes` read and `build_key` already holds
 // (`classified_build_key`); its record becomes section 54. Null is a source with no class.
 //
-// `images`, when given, is the table `source_hash_of` was given (G368): a generator hashes its
+// `identities`, when given, is the table `source_hash_of` was given (G368): a generator hashes its
 // images again for the identity it records, and takes them from there. The images it bakes are read
 // either way.
 bool build_one(const std::string& input, const std::string& output, const MeshOptions& options,
                bool strict, jobs::JobSystem* pool, u64 source_hash, u64 build_key, BuildResult& out,
                Diagnostic& error, const SourceClasses* classes = nullptr,
-               ImageIdentities* images = nullptr);
+               ImageIdentities* identities = nullptr);
 
 // A mesh source's identity: `assets::source_mesh_hash` for a glTF, the generator's hash of what
 // the file says (canonicalized) for a generated mesh, which takes in the bytes of a material
@@ -452,11 +452,11 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
 // the identity hashed (G363; content_build.md, "A generated mesh is not a derived step"). False,
 // with a sentence, when the source, or an image its hash takes in, cannot be read.
 //
-// `images`, when given, is a table of images already hashed (image_identities.h), which those
+// `identities`, when given, is a table of images already hashed (image_identities.h), which those
 // images are asked of: the hash is the same number, and an image the table knows is not read again
 // (G368). Null reads each one.
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
-                    std::string* message, ImageIdentities* images = nullptr);
+                    std::string* message, ImageIdentities* identities = nullptr);
 
 // The build key a mesh's container records and the cache addresses it by: `build_key_of`'s for a
 // glTF; for a generated mesh the scene reader's, `cluster_cache_key(source hash, LOD options, no

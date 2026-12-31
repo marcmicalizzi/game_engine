@@ -432,7 +432,7 @@ const assets::MeshGeneratorDesc* generator_for(const std::string& path, std::str
 // apply: the generator's mesh is made the way it is meant to be.
 bool build_generated(const std::string& input, const std::string& output,
                      const MeshOptions& options, u64 source_hash, u64 build_key, BuildResult& out,
-                     Diagnostic& error, const SourceClasses* classes, ImageIdentities* images) {
+                     Diagnostic& error, const SourceClasses* classes, ImageIdentities* identities) {
   const i64 start_ns = time::monotonic_ns();
   out.path = output;
   out.source_hash = source_hash;
@@ -453,10 +453,11 @@ bool build_generated(const std::string& input, const std::string& output,
   // A vine's or a cover's host is read through the same seam the renderer's scene reader uses
   // (generator_hosts.h), under these options, so the two build one container.
   const geometry::ClusterLodOptions lod_options = generator_lod_options_of(options);
-  // An image the bake reads through `images` is held to the hash the table has: one repainted since
-  // it was hashed moves the table, so the generator's identity below differs and the build stops.
+  // An image the bake reads through `identities` is held to the hash the table has: one repainted
+  // since it was hashed moves the table, so the generator's identity below differs and the build
+  // stops.
   GeneratorHosts hosts(input, lod_options, options.page_bytes, options.materials);
-  hosts.set_identities(images);
+  hosts.set_identities(identities);
   if (!generator->build(bytes, hosts.inputs(), lod_options, options.page_bytes, data, message)) {
     error.rule = "source.unreadable";
     error.message = input + ": " + message;
@@ -507,7 +508,7 @@ bool build_generated(const std::string& input, const std::string& output,
 }  // namespace
 
 bool source_hash_of(const std::string& path, const MeshOptions& options, u64& out,
-                    std::string* message, ImageIdentities* images) {
+                    std::string* message, ImageIdentities* identities) {
   if (assets::mesh_generator_of(path).empty()) return assets::source_mesh_hash(path, out, message);
   std::string why;
   const assets::MeshGeneratorDesc* generator = generator_for(path, why);
@@ -521,7 +522,7 @@ bool source_hash_of(const std::string& path, const MeshOptions& options, u64& ou
     // `build_generated` builds with, since a recipe that bakes a pack's image has that image's
     // bytes in its hash, as has one grown over such a host (G363).
     GeneratorHosts hosts(path, geometry::ClusterLodOptions{}, 0, options.materials);
-    hosts.set_identities(images);
+    hosts.set_identities(identities);
     if (assets::generated_source_hash(*generator, bytes, hosts.inputs(), out, why)) return true;
     why = path + ": " + why;
   }
@@ -1145,10 +1146,10 @@ u64 classified_build_key(const std::string& path, u64 source_hash, const MeshOpt
 
 bool build_one(const std::string& input, const std::string& output, const MeshOptions& options,
                bool strict, jobs::JobSystem* pool, u64 source_hash, u64 build_key, BuildResult& out,
-               Diagnostic& error, const SourceClasses* classes, ImageIdentities* images) {
+               Diagnostic& error, const SourceClasses* classes, ImageIdentities* identities) {
   if (!assets::mesh_generator_of(input).empty())
     return build_generated(input, output, options, source_hash, build_key, out, error, classes,
-                           images);
+                           identities);
   const i64 start_ns = time::monotonic_ns();
   out.path = output;
   out.source_hash = source_hash;
