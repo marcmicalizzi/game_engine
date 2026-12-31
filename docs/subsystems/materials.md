@@ -226,17 +226,29 @@ Whether the manifest itself moves when an image does depends on who wrote it:
 - **a fetched pack's does.** `tools/pack-materials.ps1` writes each map's SHA-256, width and height,
   and `tools/fetch-materials.ps1` checks every file against them, so a pack whose image changed is a
   pack with another manifest and another key;
-- **a generated one's names what the image was made from, not what it is.** `engine-content matgen`
-  writes each map's file, width and height and, under `provenance`, the recipe's key and the
-  generator's version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an
-  image painted over by hand, or a generator changed without its version, is not seen.
+- **a generated one's does when `engine-content matgen` next runs** (G362, 2026-12-29). The manifest
+  names what an image was made from, the recipe's key and the generator's version under `provenance`
+  ([matgen](matgen.md#the-command)), and since G362 what it is: each map's SHA-256 beside its file,
+  width and height, over the bytes just encoded for a set the run builds and over the file as it
+  stands for every other set of the pack. A generator changed without its version is therefore
+  another key wherever it builds the set, where it used to keep the old one.
 
-A `sha256` a map in the generated manifest would close the second alone: a generator changed without
-its version then writes another manifest wherever it builds the set. An image painted over by hand
-stays unseen: no host reads an image to make a key, nothing writes the manifest again, and matgen
-does not build again a set whose key still matches. It would be seen only once `engine-content matgen`
-had run over the folder again and hashed the files it finds, those of a set it does not rebuild among
-them. None of this is built (roadmap G362).
+**A generated image painted over by hand is seen only after matgen has run over the folder.** No host
+reads an image to make a key and nothing but matgen writes that manifest, so until it runs the key
+is the old image's, and so are the image index and the built textures it finds. The run hashes the
+painted file and leaves it there: a set whose key still matches is not built again, and `--force` is
+what puts the generator's image back.
+
+**What the manifest's version does, and an older manifest.** The generated manifest's `version` is the
+generator's (`matgen-` and `k_matgen_version`), a label in the text the hash is over; nothing compares
+it, and it did not move for the hashes, since no image's bytes did. Nor did the format word, which
+fetched packs share and whose maps have a `sha256` already. A manifest written before the hashes is
+replaced whole by the next matgen run, no set being built again for it, and there is no reading of
+the older shape to keep: no host reads a `sha256`, and matgen does not look whether one was there.
+**A manifest written before G362 carries no map's hash, and every host still reads it under the key it
+always had, so it protects no better than it did until `engine-content matgen` has run once.** The new
+text moves, once, the key of every mesh and far tile built with the generated sets, and the pack's
+image index.
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
@@ -371,7 +383,8 @@ the file a recorded name is, under either of two roots, and a climbing one left 
 once per directory and none where there is none. **A moved pack end to end** is
 `apps/engine_content/tests/pack_place_tests.cpp`: two repositories of the test's own with one pack at
 two places, `build-all` by the second skipping what the first built and writing the same bytes, no
-file naming either. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
+file naming either. **A generated image changed** is `matgen_tests.cpp`'s beside it
+([matgen](matgen.md)). The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
 `cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
 `flora_scene_tests.cpp` takes a palm with a pack through the renderer's cache into built textures,
 and `tools/materials-pack.Tests.ps1` (`tools.materials_pack`) runs the two scripts.
