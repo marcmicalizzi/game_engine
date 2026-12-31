@@ -220,6 +220,12 @@ JsonValue snapshot(const char* when, const gfx::Device* device) {
                               "the driver's backing: the driver's other allocations, thread "
                               "stacks, other libraries' VirtualAlloc"));
   out.set("owners", std::move(owners));
+  // Said, not left to the row that is missing above (T535): the C runtime's blocks beyond the
+  // engine heap's are then in "private, no named owner".
+  if (!heaps.valid)
+    out.set("crt_heaps_not_read", heaps.allocator_replaced
+                                      ? "a sanitizer's allocator stands in for the C runtime's"
+                                      : "this platform gave no summary of its heaps");
   if (gpu.valid) {
     JsonValue device_block = JsonValue::object();
     device_block.set("device_local_usage_mib", mib(gpu.device_local_usage_bytes));
@@ -415,6 +421,7 @@ JsonValue snapshot(const char* when, const gfx::Device* device) {
                  mib(walk.kinds[static_cast<u32>(platform::RegionKind::image)].committed)),
       log::field("engine_heap_mib", mib(heap.bytes_current)),
       log::field("crt_heaps_mib", mib(heaps.committed)),
+      log::field("crt_heaps_read", heaps.valid),  // false: the 0 before it is no figure (T535)
       log::field("device_host_mib", mib(gpu.host_block_bytes)),
       log::field("device_local_mib", mib(gpu.device_local_block_bytes)),
       log::field("large_mib", mib(large_bytes)),

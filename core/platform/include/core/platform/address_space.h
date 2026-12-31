@@ -116,12 +116,24 @@ u64 resident_estimate(const void* p, u64 bytes, u32 max_samples) noexcept;
 // glibc's `mallinfo2` on Linux, where `committed` is the arena plus the mmapped blocks). Every
 // `malloc`, the engine's `mem::allocate` (whose backend is the C runtime's aligned heap), the C++
 // runtime and any library that uses them land here; the GPU driver's mapped memory does not.
+//
+// **Not in a sanitizer build off Windows** (roadmap T535): an AddressSanitizer, ThreadSanitizer or
+// MemorySanitizer runtime (`ENGINE_FAULT_UNDER_SANITIZER`, crash.h) answers `malloc` with an
+// allocator of its own, so the C runtime's heaps hold none of the process's blocks and `mallinfo2`
+// has no figure to give (it said 0 under AddressSanitizer; the other two were not run). Such a
+// build asks nothing: `allocator_replaced` is true, `valid` is false and every figure stays 0. On
+// Windows the heaps are asked in every build, and `allocator_replaced` is never set; what they
+// count under `msvc-asan` is not established (platform.md, "Where the commit is").
 struct HeapTotals {
-  bool valid = false;
+  bool valid = false;               // the figures below were read
+  bool allocator_replaced = false;  // they cannot be: a sanitizer's allocator answers `malloc`
   u64 committed = 0;
   u64 allocated = 0;
   u32 heaps = 0;
 };
+// Fills `out` and returns `out.valid`: false where the build's allocator is a sanitizer's (above),
+// and, with `allocator_replaced` clear, where the C library has no `mallinfo2` or, on Windows, no
+// heap answered.
 bool heap_totals(HeapTotals& out) noexcept;
 
 }  // namespace engine::platform
