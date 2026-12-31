@@ -41,6 +41,7 @@
 #include <systems/renderer/capture.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/lighting.h>
 #include <systems/renderer/reference.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -53,6 +54,7 @@
 #include <brdf_reference.h>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -335,6 +337,7 @@ FrameDesc look(const RoomView& view) {
 // faces, for the sky, and within 4 cm of a quad's edge, where a pixel is not one surface's.
 struct Seen {
   std::vector<u32> room;
+  std::vector<u32> face;  // the quad, by its place in `three_rooms`; read where `room` is a room
   u32 counts[k_rooms] = {};
   f64 nearest_m = 1e30;  // over the pixels of the three rooms
   f64 farthest_m = 0.0;
@@ -350,6 +353,7 @@ Seen seen_from(const RoomView& view) {
   const f64 aspect = static_cast<f64>(k_width) / k_height;
   Seen out;
   out.room.assign(k_pixels, k_shell);
+  out.face.assign(k_pixels, 0);
   for (u32 py = 0; py < k_height; ++py) {
     for (u32 px = 0; px < k_width; ++px) {
       const f64 xn = (2.0 * (px + 0.5) / k_width - 1.0) * view.half_tan * aspect;
@@ -358,6 +362,7 @@ Seen seen_from(const RoomView& view) {
       f64 best = 1e30;
       f64 inside = 0.0;
       u32 room = k_shell;
+      u32 face = 0;
       for (const Quad& q : quads) {
         const f64 facing = brdf_ref::dot(d, q.normal);
         if (std::fabs(facing) < 1e-12) continue;
@@ -372,12 +377,14 @@ Seen seen_from(const RoomView& view) {
         best = t;
         inside = margin;
         room = q.room;
+        face = static_cast<u32>(&q - quads.data());
       }
       if (room == k_shell) continue;
       out.nearest_m = std::min(out.nearest_m, best);
       out.farthest_m = std::max(out.farthest_m, best);
       if (inside < k_edge) continue;
       out.room[py * k_width + px] = room;
+      out.face[py * k_width + px] = face;
       ++out.counts[room];
     }
   }
@@ -411,13 +418,15 @@ void require_cache_level(u32 index, const Seen& seen, f32 cell_scale) {
 constexpr f32 k_lit = 3.0f;
 constexpr f32 k_out = k_lit * 1e-6f;
 
-FireDesc lamp_in_a(f32 intensity) {
+constexpr Vec3 k_white{1.0f, 1.0f, 1.0f};
+
+FireDesc lamp_in_a(f32 intensity, Vec3 color) {
   FireDesc lamp;
   lamp.lamp = true;
   lamp.name = "lamp";
   lamp.position = WorldPos{-0.76, 0.84, -0.9};
   lamp.intensity = intensity;
-  lamp.color = Vec3{1.0f, 1.0f, 1.0f};
+  lamp.color = color;
   lamp.reach_m = 12.0f;
   lamp.radius_m = 0.0f;  // no globe: nothing between the lamp and what it lights
   return lamp;
@@ -441,12 +450,12 @@ struct Rig {
   std::string error;
 
   bool build(const gfx::Device& device, const std::string& gltf, f32 intensity,
-             bool with_reference) {
+             bool with_reference, Vec3 color = k_white) {
     SceneDesc desc;
     desc.meshes.push_back(gltf);
     desc.cache = false;
     if (!load_scene(desc, data, error)) return false;
-    data.lamps.push_back(lamp_in_a(intensity));
+    data.lamps.push_back(lamp_in_a(intensity, color));
     resolve_settings(rig_settings(), device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
     if (availability != RenderAvailability::Ok) {
@@ -467,8 +476,10 @@ struct Rig {
     return !with_reference || reference.create(device, scene, renderer, {}, &error);
   }
 
-  // A pixel's linear light, the mean of its three channels, after `frames` frames of one pose.
-  bool light_after(FrameDesc frame, u32 frames, std::vector<f64>& out) {
+  // A pixel's linear light, the mean of its three channels, after `frames` frames of one pose; and
+  // the three channels themselves where `rgb` is given.
+  bool light_after(FrameDesc frame, u32 frames, std::vector<f64>& out,
+                   std::vector<f64>* rgb = nullptr) {
     for (u32 i = 0; i + 1 < frames; ++i) {
       frame.frame_index = i;
       if (!renderer.render_offscreen(frame, &error)) return false;
@@ -484,12 +495,14 @@ struct Rig {
       return false;
     }
     mean_of_channels(shot.light, 3, out);
+    if (rgb != nullptr) three_channels(shot.light, 3, *rgb);
     return true;
   }
 
   // The path tracer's at the pixels' centres: at three bounces, 256 samples; with `direct` the
   // lights alone, which one sample gives exactly (every light is traced at every vertex).
-  bool reference_light(const FrameDesc& frame, u32 seed, bool direct, std::vector<f64>& out) {
+  bool reference_light(const FrameDesc& frame, u32 seed, bool direct, std::vector<f64>& out,
+                       std::vector<f64>* rgb = nullptr) {
     ReferenceSettings settings;
     settings.spp = direct ? 1 : 256;
     settings.batch = direct ? 1 : 64;
@@ -503,7 +516,16 @@ struct Rig {
       return false;
     }
     mean_of_channels(picture.hdr, 4, out);
+    if (rgb != nullptr) three_channels(picture.hdr, 4, *rgb);
     return true;
+  }
+
+  static void three_channels(const Vector<f32>& values, u32 stride, std::vector<f64>& out) {
+    out.resize(size_t{k_pixels} * 3);
+    for (u32 p = 0; p < k_pixels; ++p) {
+      for (u32 c = 0; c < 3; ++c)
+        out[p * 3 + c] = static_cast<f64>(values[p * stride + c]);
+    }
   }
 
   static void mean_of_channels(const Vector<f32>& values, u32 stride, std::vector<f64>& out) {
@@ -798,6 +820,466 @@ void say_what_parts_them(const gfx::Device& device, const std::string& gltf, con
                        "Pixels brighter alone are a leak whatever the likeness");
 }
 
+// ---- the lamp's light told by its colour -----------------------------------------------------
+//
+// **The first stage of R578's measure: printed, and nothing here is held**
+// (docs/experiments/guided-bounce-leak-measure-2026-12.md, "7. A first stage"). Every surface here
+// is one grey, the ground is neutral, the sun is white and the sky is `k_sky`, so light that never
+// met the lamp is a mixture of white and the sky's colour whichever rays were drawn. Its product
+// with `k_tint`, at right angles to both, is nothing but the arithmetic's rounding. A green lamp's
+// light is not: what the product finds in a dark pixel of one picture is the lamp's.
+//
+// Every figure is for a white lamp of the green one's luminance, so that it stands beside the
+// allowances above, and mostly as a share of the pixel's own light.
+constexpr Dvec3 k_tint{-0.20, 0.35, -0.15};
+constexpr Vec3 k_green{0.0f, 1.0f, 0.0f};
+constexpr f64 k_green_luminance = 0.7152;  // `gi_luminance`'s weight, what the guide learns by
+constexpr f32 k_green_lit = k_lit / static_cast<f32>(k_green_luminance);
+
+// The page's figures for the bound that is to come, in shares of a pixel's light. The floor is its
+// estimate for the noisiest kind of pixel, not measured; the arithmetic is the capture's rounding
+// and the light a lamp may add untested; the spreads are for one picture's pixels, for those of two
+// pictures, and for the lines of `k_line`.
+constexpr f64 k_worst_floor = 2.0e-3;
+constexpr f64 k_arithmetic = 1.0 / 1430.0 + 1.0 / 4096.0;
+constexpr f64 k_pixel_spreads = 5.2;
+constexpr f64 k_twice_spreads = 5.3;
+constexpr f64 k_line_spreads = 5.45;
+constexpr u32 k_line = 16;
+constexpr f64 k_planted_pixel = 0.014;
+constexpr f64 k_planted_line = 0.005;
+// The fewest pixels a kind is taken for the noisiest by. The largest of many spreads is asked for,
+// and a spread over n pixels is itself uncertain by about 1 / sqrt(2 (n - 1)) of its size: 71 % at
+// two pixels, which can name a kind the noisiest by chance, and 13 % at thirty.
+constexpr u32 k_kind_pixels = 30;
+
+f64 light_at(const std::vector<f64>& rgb, u32 p) {
+  return (rgb[p * 3] + rgb[p * 3 + 1] + rgb[p * 3 + 2]) / 3.0;
+}
+
+f64 lamp_by_colour(const std::vector<f64>& rgb, u32 p) {
+  const Dvec3 colour{rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2]};
+  return brdf_ref::dot(k_tint, colour) / k_tint.y * k_green_luminance;
+}
+
+// The same over the pixel's own light, for every pixel; nothing where a pixel has none.
+std::vector<f64> shares_of(const std::vector<f64>& rgb) {
+  std::vector<f64> out(k_pixels, 0.0);
+  for (u32 p = 0; p < k_pixels; ++p) {
+    const f64 light = light_at(rgb, p);
+    if (light > 0.0) out[p] = lamp_by_colour(rgb, p) / light;
+  }
+  return out;
+}
+
+// A kind of dark pixel: its room, the face of the room, and its light within a doubling. The
+// rounding is a share of the light that differs from kind to kind, so it is never pooled over a
+// room. The kind is taken from the lamp-down picture and is one pixel's in every picture.
+struct Kind {
+  u32 room = k_shell;
+  u32 face = 0;
+  int doubling = 0;  // the light is from 2^(doubling - 1) up to 2^doubling
+  u32 pixels = 0;
+  std::string name;
+};
+
+struct Kinds {
+  std::vector<Kind> list;
+  std::vector<u32> of;  // each pixel's place in `list`; `k_pixels` for a pixel of none
+  u32 unlit = 0;        // the dark rooms' pixels with no light at all, which have no share
+};
+
+std::string face_name(const Dvec3& normal) {
+  if (normal.y != 0.0) return normal.y > 0.0 ? "floor" : "ceiling";
+  if (normal.x != 0.0) return normal.x > 0.0 ? "left wall" : "right wall";
+  return normal.z > 0.0 ? "back wall" : "front wall";
+}
+
+Kinds kinds_of(const RoomView& view, const Seen& seen, const std::vector<f64>& down_rgb) {
+  const std::vector<Quad> quads = three_rooms(view.open);
+  Kinds out;
+  out.of.assign(k_pixels, k_pixels);
+  for (u32 p = 0; p < k_pixels; ++p) {
+    const u32 room = seen.room[p];
+    if (room == k_shell || (view.dark_rooms & (1u << room)) == 0u) continue;
+    const f64 light = light_at(down_rgb, p);
+    if (!(light > 0.0)) {
+      ++out.unlit;
+      continue;
+    }
+    int doubling = 0;
+    (void)std::frexp(light, &doubling);
+    const u32 face = seen.face[p];
+    u32 k = 0;
+    while (k < out.list.size() && (out.list[k].room != room || out.list[k].face != face ||
+                                   out.list[k].doubling != doubling)) {
+      ++k;
+    }
+    if (k == out.list.size()) {
+      std::ostringstream name;
+      name << room_name(room) << ", its " << face_name(quads[face].normal) << ", light "
+           << std::ldexp(1.0, doubling - 1) << " to " << std::ldexp(1.0, doubling);
+      Kind kind;
+      kind.room = room;
+      kind.face = face;
+      kind.doubling = doubling;
+      kind.name = name.str();
+      out.list.push_back(kind);
+    }
+    ++out.list[k].pixels;
+    out.of[p] = k;
+  }
+  return out;
+}
+
+struct Scatter {
+  f64 mean = 0.0;      // an offset: nothing where no light of the lamp's is there
+  f64 spread = 0.0;    // the standard deviation about it
+  f64 furthest = 0.0;  // the furthest from it, signed
+};
+
+Scatter scatter_of(const Kinds& kinds, u32 kind, const std::vector<f64>& share) {
+  Scatter out;
+  const f64 n = static_cast<f64>(kinds.list[kind].pixels);
+  for (u32 p = 0; p < k_pixels; ++p) {
+    if (kinds.of[p] == kind) out.mean += share[p] / n;
+  }
+  f64 squares = 0.0;
+  for (u32 p = 0; p < k_pixels; ++p) {
+    if (kinds.of[p] != kind) continue;
+    const f64 off = share[p] - out.mean;
+    squares += off * off;
+    if (std::fabs(off) > std::fabs(out.furthest)) out.furthest = off;
+  }
+  if (n > 1.0) out.spread = std::sqrt(squares / (n - 1.0));
+  return out;
+}
+
+// A room's straight lines of `k_line` pixels, in four directions: how much less their means scatter
+// than their pixels do (a quarter where pixels are independent, all of it where a line's pixels
+// share one rounding), and the line with the most of the lamp in it. One offset is taken off for
+// the room, so kinds whose means differ make a line keep more: that errs to a wider bound.
+struct Lines {
+  u32 count = 0;
+  f64 kept = 0.0;  // the means' spread over the pixels'
+  f64 most = 0.0;  // the largest mean
+  u32 from = k_pixels;
+  u32 way = 0;
+};
+constexpr i32 k_ways[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
+
+bool in_room(const Kinds& kinds, u32 p, u32 room) {
+  return kinds.of[p] < kinds.list.size() && kinds.list[kinds.of[p]].room == room;
+}
+
+Lines lines_of(const Kinds& kinds, u32 room, const std::vector<f64>& share) {
+  constexpr i32 wide = static_cast<i32>(k_width);
+  constexpr i32 high = static_cast<i32>(k_height);
+  constexpr i32 last = static_cast<i32>(k_line) - 1;
+  Lines out;
+  f64 means = 0.0, mean_squares = 0.0, pixel_squares = 0.0;
+  for (u32 way = 0; way < 4; ++way) {
+    const i32 dx = k_ways[way][0];
+    const i32 dy = k_ways[way][1];
+    for (i32 y = 0; y < high; ++y) {
+      for (i32 x = 0; x < wide; ++x) {
+        if (x + dx * last >= wide || y + dy * last < 0 || y + dy * last >= high) continue;
+        f64 sum = 0.0, squares = 0.0;
+        i32 held = 0;
+        for (; held <= last; ++held) {
+          const u32 p = static_cast<u32>((y + dy * held) * wide + x + dx * held);
+          if (!in_room(kinds, p, room)) break;
+          sum += share[p];
+          squares += share[p] * share[p];
+        }
+        if (held <= last) continue;
+        const f64 mean = sum / k_line;
+        ++out.count;
+        means += mean;
+        mean_squares += mean * mean;
+        pixel_squares += squares / k_line;
+        if (out.from == k_pixels || mean > out.most) {
+          out.most = mean;
+          out.from = static_cast<u32>(y * wide + x);
+          out.way = way;
+        }
+      }
+    }
+  }
+  if (out.count == 0) return out;
+  const f64 n = static_cast<f64>(out.count);
+  const f64 offset = means / n;
+  const f64 of_pixels = pixel_squares / n - offset * offset;
+  const f64 of_means = mean_squares / n - offset * offset;
+  if (of_pixels > 0.0) out.kept = std::sqrt(std::max(of_means, 0.0) / of_pixels);
+  return out;
+}
+
+std::string place(u32 p) {
+  return "x " + std::to_string(p % k_width) + " y " + std::to_string(p / k_width);
+}
+
+// The stage, from 6 m, for the guided mode and for the one that lights its hits through walls. The
+// lamp-down picture is `hold`'s own, whose lamp is white and a millionth: it is the null, and what
+// it shows is the floor. The green pictures are drawn beside the white ones, which every check of
+// `hold` keeps. The guided mode's two: the lamp at the white one's luminance and at twice it; and
+// the green lamp's reference. The other mode's: the lamp once, which should show in both rooms.
+void say_the_lamps_colour(const gfx::Device& device, const std::string& gltf, const RoomView& view,
+                          const Mode& mode, const Seen& seen, const Truth& truth,
+                          const std::vector<f64>& down_rgb) {
+  const std::string where = view.name + ", " + mode.name + ", BY COLOUR, ";
+  const bool guided = !mode.through_walls;
+  // What the reading rests on.
+  const f64 of_white = brdf_ref::dot(k_tint, brdf_ref::dvec3(k_white));
+  const f64 of_sky = brdf_ref::dot(k_tint, brdf_ref::dvec3(k_sky));
+  REQUIRE_MESSAGE(std::fabs(of_white) < 1e-7, "white light has a part along the tint");
+  REQUIRE_MESSAGE(std::fabs(of_sky) < 1e-7, "the sky's light has a part along the tint");
+  REQUIRE_MESSAGE(down_rgb.size() == size_t{k_pixels} * 3,
+                  "the lamp-down picture kept no three channels");
+  for (const u32 room : {k_room_a, k_room_b, k_room_c}) {
+    const std::string hardly_seen = room_name(room) + " is hardly in the picture";
+    REQUIRE_MESSAGE(seen.counts[room] > 1000, hardly_seen);
+  }
+  const Kinds kinds = kinds_of(view, seen, down_rgb);
+  REQUIRE_MESSAGE(!kinds.list.empty(), "no pixel of a dark room has any light");
+
+  const auto build = [&](Rig& rig, f32 intensity, bool with_reference) {
+    REQUIRE_MESSAGE(rig.build(device, gltf, intensity, with_reference, k_green), rig.error);
+    const Vec3 ground = rig.data.ground_albedo;
+    const bool neutral = ground.x == ground.y && ground.y == ground.z;
+    const bool stand_in_sky = !rig.data.sky.has_value();
+    const bool one_lamp = rig.data.lamps.size() == 1;
+    bool grey = !rig.data.sources.empty();
+    for (const auto& source : rig.data.sources) {
+      for (const auto& material : source.data.materials) {
+        const Vec4 base = material.base_color;
+        grey = grey && base.x == base.y && base.y == base.z && material.base_color_image < 0;
+      }
+    }
+    REQUIRE_MESSAGE(grey, "a surface has a colour, or the scene has no mesh to read one from");
+    REQUIRE_MESSAGE(neutral, "the ground has a colour");
+    REQUIRE_MESSAGE(stand_in_sky, "the scene names a sky, whose light is not `k_sky`'s");
+    REQUIRE_MESSAGE(one_lamp, "the scene has not one lamp");
+  };
+  const auto draw = [&](f32 intensity, std::vector<f64>& rgb) {
+    Rig rig;
+    std::vector<f64> mean;
+    build(rig, intensity, false);
+    REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, mean, &rgb), rig.error);
+    REQUIRE_MESSAGE(rig.renderer.stats().lamp_lights == 1, "the green lamp is not drawn");
+  };
+  std::vector<f64> lit_rgb, twice_rgb;
+  draw(k_green_lit, lit_rgb);
+  if (guided) draw(k_green_lit * 2.0f, twice_rgb);
+
+  struct Picture {
+    std::string name;
+    std::vector<f64> share;
+    f64 spreads;  // the page's bound for it, in spreads of the floor
+  };
+  std::vector<Picture> pictures;
+  pictures.push_back({"THE NULL (the lamp down)", shares_of(down_rgb), k_pixel_spreads});
+  pictures.push_back({"THE GREEN LAMP", shares_of(lit_rgb), k_pixel_spreads});
+  if (guided) {
+    pictures.push_back({"THE GREEN LAMP AT TWICE", shares_of(twice_rgb), k_twice_spreads});
+  }
+
+  // The floor, a kind of pixel at a time; the noisiest is taken from the kinds of `k_kind_pixels`
+  // and more, and the others are named.
+  u32 noisiest = k_pixels;  // none
+  f64 noisiest_spread = 0.0;
+  u32 left_out = 0;
+  std::ostringstream small_kinds;
+  for (u32 k = 0; k < kinds.list.size(); ++k) {
+    const Kind& kind = kinds.list[k];
+    for (const Picture& picture : pictures) {
+      const Scatter s = scatter_of(kinds, k, picture.share);
+      MESSAGE(where << "A KIND OF PIXEL, " << kind.name << ", " << kind.pixels << " pixels, "
+                    << picture.name << ", shares of its light: mean " << s.mean << ", spread "
+                    << s.spread << ", furthest from the mean " << s.furthest << ", "
+                    << (s.spread > 0.0 ? std::fabs(s.furthest) / s.spread : 0.0) << " spreads");
+    }
+    const f64 null_spread = scatter_of(kinds, k, pictures[0].share).spread;
+    if (kind.pixels < k_kind_pixels) {
+      ++left_out;
+      small_kinds << "; " << kind.name << ", " << kind.pixels << " pixels, spread " << null_spread;
+    } else if (noisiest == k_pixels || null_spread > noisiest_spread) {
+      noisiest = k;
+      noisiest_spread = null_spread;
+    }
+  }
+  MESSAGE(where << "KINDS LEFT OUT of the floor, under " << k_kind_pixels << " pixels: " << left_out
+                << " of " << kinds.list.size() << small_kinds.str());
+  const f64 floor_spread = std::max(k_worst_floor, noisiest_spread);
+  const f64 bound = k_pixel_spreads * floor_spread + k_arithmetic;
+  f64 kept = 0.0;
+  for (u32 room = k_room_b; room <= k_room_c; ++room) {
+    const Lines null_lines = lines_of(kinds, room, pictures[0].share);
+    kept = std::max(kept, null_lines.kept);
+    MESSAGE(where << "LINES OF " << k_line << " in " << room_name(room) << ", the null: "
+                  << null_lines.count << " lines, whose means keep " << null_lines.kept
+                  << " of their pixels' spread (0.25: the pixels are independent; 1: a line shares "
+                     "one rounding)");
+  }
+  // No line is taken for quieter than independent pixels would make it.
+  const f64 line_bound = k_line_spreads * floor_spread * std::max(kept, 0.25);
+  std::ostringstream which;
+  if (noisiest == k_pixels) {
+    which << "no kind is large enough to give one, and the page's estimate stands alone";
+  } else {
+    which << "the noisiest kind is " << kinds.list[noisiest].name << ", "
+          << kinds.list[noisiest].pixels << " pixels, spread " << noisiest_spread;
+  }
+  MESSAGE(where << "THE FLOOR: " << which.str() << " (estimated: at most " << k_worst_floor
+                << "); " << kinds.unlit << " dark pixels have no light. The bound it would give, "
+                << "held nowhere: " << bound << " of a pixel's light, " << line_bound
+                << " for a line's mean");
+
+  // Where each picture stands to that bound, and the most of the lamp it shows.
+  for (const Picture& picture : pictures) {
+    const f64 limit = picture.spreads * floor_spread + k_arithmetic;
+    for (u32 room = k_room_b; room <= k_room_c; ++room) {
+      u32 over = 0, held = 0, most = k_pixels;
+      for (u32 p = 0; p < k_pixels; ++p) {
+        if (!in_room(kinds, p, room)) continue;
+        ++held;
+        if (picture.share[p] > limit) ++over;
+        if (most == k_pixels || picture.share[p] > picture.share[most]) most = p;
+      }
+      if (most == k_pixels) continue;
+      const Lines lines = lines_of(kinds, room, picture.share);
+      MESSAGE(where << picture.name << ", " << room_name(room) << ": " << over << " of " << held
+                    << " pixels past " << limit << ", the most " << picture.share[most] << " at "
+                    << place(most) << "; the line with the most " << lines.most << " of an allowed "
+                    << line_bound);
+    }
+  }
+
+  // Whether the lamp's light keeps its colour on its way: all of a room's gain is green, and the
+  // one picture's reading is the pair's gain in luminance.
+  for (const u32 room : {k_room_a, k_room_b, k_room_c}) {
+    const f64 n = static_cast<f64>(seen.counts[room]);
+    f64 gain[3] = {};
+    f64 read = 0.0;
+    for (u32 p = 0; p < k_pixels; ++p) {
+      if (seen.room[p] != room) continue;
+      for (u32 c = 0; c < 3; ++c)
+        gain[c] += (lit_rgb[p * 3 + c] - down_rgb[p * 3 + c]) / n;
+      read += lamp_by_colour(lit_rgb, p) / n;
+    }
+    MESSAGE(where << "THE LAMP'S COLOUR, " << room_name(room)
+                  << ": the green lamp's picture less the lamp-down one is red " << gain[0]
+                  << ", green " << gain[1] << ", blue " << gain[2]
+                  << " in the mean; the green in luminance " << gain[1] * k_green_luminance
+                  << ", and read by colour from the one picture " << read);
+  }
+  if (!guided) return;
+
+  // The green lamp's reference beside the white one's. On one grey a white lamp's light w is w in
+  // each channel, so scaled channel by channel to the green lamp it is w * k_green_lit / k_lit in
+  // the green alone, which reads as w: the two are compared as they stand.
+  {
+    const ScopedTunable plain("renderer.gi.mode", "off");  // no cache, as for the white one's
+    Rig rig;
+    std::vector<f64> mean, whole_rgb, direct_rgb;
+    build(rig, k_green_lit, true);
+    REQUIRE_MESSAGE(rig.reference_light(look(view), k_seeds[0], false, mean, &whole_rgb),
+                    rig.error);
+    REQUIRE_MESSAGE(rig.reference_light(look(view), k_seeds[0], true, mean, &direct_rgb),
+                    rig.error);
+    for (const u32 room : {k_room_a, k_room_b, k_room_c}) {
+      const f64 n = static_cast<f64>(seen.counts[room]);
+      f64 green = 0.0, white = 0.0, green_direct = 0.0, white_direct = 0.0, drawn = 0.0;
+      f64 squares = 0.0, furthest = 0.0, direct_furthest = 0.0, share = 0.0;
+      for (u32 p = 0; p < k_pixels; ++p) {
+        if (seen.room[p] != room) continue;
+        const f64 whole = lamp_by_colour(whole_rgb, p);
+        const f64 direct = lamp_by_colour(direct_rgb, p);
+        const f64 apart = whole - truth.lamp[0][p];
+        const f64 light = light_at(whole_rgb, p);
+        green += whole / n;
+        white += truth.lamp[0][p] / n;
+        green_direct += direct / n;
+        white_direct += truth.direct[p] / n;
+        drawn += lamp_by_colour(lit_rgb, p) / n;
+        squares += apart * apart / n;
+        furthest = std::max(furthest, std::fabs(apart));
+        direct_furthest = std::max(direct_furthest, std::fabs(direct - truth.direct[p]));
+        if (light > 0.0) share = std::max(share, std::fabs(whole) / light);
+      }
+      MESSAGE(where << "THE REFERENCE, " << room_name(room) << ": the green lamp's light " << green
+                    << " in the mean, the white one's scaled " << white << ", apart by "
+                    << std::sqrt(squares) << " in size and " << furthest
+                    << " at the worst pixel; with no bounce " << green_direct << " and "
+                    << white_direct << ", apart by " << direct_furthest
+                    << " at the worst; the most the green one shows of a pixel's light " << share
+                    << "; the renderer's green lamp " << drawn);
+    }
+  }
+
+  // A leak made by hand in a copy of the green lamp's picture: this shows the bound's arithmetic
+  // finds one, and nothing about how light would come through a wall.
+  if (noisiest == k_pixels) {
+    MESSAGE(where << "NO LEAK PLANTED: no kind has " << k_kind_pixels << " pixels to choose from");
+    return;
+  }
+  const auto plant = [](std::vector<f64>& rgb, u32 p, f64 share) {
+    rgb[p * 3 + 1] += share * light_at(rgb, p) / k_green_luminance;
+  };
+  const auto found = [](bool yes) { return std::string(yes ? "FOUND" : "NOT FOUND"); };
+  u32 at = k_pixels;
+  u32 passed = 0;
+  for (u32 p = 0; p < k_pixels && at == k_pixels; ++p) {
+    if (kinds.of[p] == noisiest && ++passed > kinds.list[noisiest].pixels / 2) at = p;
+  }
+  REQUIRE_MESSAGE(at < k_pixels, "the noisiest kind has no pixel to plant a leak in");
+  std::vector<f64> planted = lit_rgb;
+  plant(planted, at, k_planted_pixel);
+  const f64 after = shares_of(planted)[at];
+  MESSAGE(where << "A LEAK PLANTED in one pixel of the noisiest kind, " << k_planted_pixel
+                << " of its light, at " << place(at) << ": it read " << pictures[1].share[at]
+                << " and reads " << after << " against " << bound << ", " << found(after > bound));
+
+  // The first line across the picture that is all of that kind, or else all of its room.
+  const u32 room = kinds.list[noisiest].room;
+  u32 from = k_pixels;
+  for (const bool alike : {true, false}) {
+    for (u32 p = 0; p + k_line <= k_pixels && from == k_pixels; ++p) {
+      if (p % k_width + k_line > k_width) continue;
+      u32 held = 0;
+      while (held < k_line && in_room(kinds, p + held, room) &&
+             (!alike || kinds.of[p + held] == noisiest)) {
+        ++held;
+      }
+      if (held == k_line) from = p;
+    }
+  }
+  if (from == k_pixels) {
+    MESSAGE(where << "A LEAK PLANTED in a line: no line of " << k_line << " lies in "
+                  << room_name(room));
+    return;
+  }
+  planted = lit_rgb;
+  for (u32 i = 0; i < k_line; ++i)
+    plant(planted, from + i, k_planted_line);
+  const std::vector<f64> planted_share = shares_of(planted);
+  f64 before_mean = 0.0, after_mean = 0.0;
+  u32 alone = 0;
+  for (u32 i = 0; i < k_line; ++i) {
+    before_mean += pictures[1].share[from + i] / k_line;
+    after_mean += planted_share[from + i] / k_line;
+    if (planted_share[from + i] > bound) ++alone;
+  }
+  const Lines lines = lines_of(kinds, room, planted_share);
+  MESSAGE(where << "A LEAK PLANTED in a line of " << k_line << ", " << k_planted_line
+                << " of each pixel's light, from " << place(from) << ": its mean read "
+                << before_mean << " and reads " << after_mean << " against " << line_bound << ", "
+                << found(after_mean > line_bound) << "; " << alone
+                << " of its pixels past the one-pixel bound; the room's line with the most "
+                << lines.most << " from " << place(lines.from) << ", a step of "
+                << k_ways[lines.way][0] << " across and " << k_ways[lines.way][1] << " down");
+}
+
 // One mode at one view: the lamp's light in the rooms it cannot reach, held to the reference.
 void hold(const gfx::Device& device, const std::string& gltf, u32 index, const Mode& mode,
           const Truth& truth) {
@@ -813,13 +1295,17 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
   // go by the order the card's threads arrive (R500): a cache wide enough, and no young rays.
   const ScopedTunable cache("renderer.gi.cache_mib", "1024");
   const ScopedTunable young("renderer.gi.young_rays", "false");
-  std::vector<f64> lit, down;
+  // Off is its default: on, it mixes the ambient channel by channel (`say_the_lamps_colour`).
+  const ScopedTunable highlight("renderer.ambient.highlight", "false");
+  std::vector<f64> lit, down, down_rgb;
   for (const bool on : {true, false}) {
     Rig rig;
     REQUIRE_MESSAGE(rig.build(device, gltf, on ? k_lit : k_out, false), rig.error);
     // The scale this renderer hands its passes and its resolve.
     require_cache_level(index, seen, rig.renderer.settings().gi_cell_scale);
-    REQUIRE_MESSAGE(rig.light_after(look(view), k_frames, on ? lit : down), rig.error);
+    REQUIRE_MESSAGE(
+        rig.light_after(look(view), k_frames, on ? lit : down, on ? nullptr : &down_rgb),
+        rig.error);
     CHECK(rig.renderer.stats().lamp_lights == 1);
     // The mode is the one asked for: `resolve_settings` turns the cache off where it cannot run,
     // and a cache that is off shares nothing.
@@ -915,6 +1401,9 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
     CHECK(std::isfinite(next.mean));
   }
   if (guided) say_what_parts_them(device, gltf, view, mode_name, seen, truth, lit, down, twice);
+  if (index == k_view_6m && (guided || mode.through_walls)) {
+    say_the_lamps_colour(device, gltf, view, mode, seen, truth, down_rgb);
+  }
 }
 
 // The reference itself finds the dark rooms dark, or its difference would be the bound's own hole:
