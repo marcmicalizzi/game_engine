@@ -24,6 +24,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TestChild.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/TestCase.psm1') -Force   # before LinuxVolumes, which uses it too
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 $buildScript = Join-Path $PSScriptRoot 'linux-build.ps1'
 
@@ -548,6 +549,71 @@ Test-That 'T299: handed to a native program as linux-build.ps1 hands docker its 
 }
 Remove-Item -Recurse -Force $argvDir -ErrorAction SilentlyContinue
 
+# --- one doctest case alone (roadmap T524; docs/ci/one-case.md) ---------------------------------------
+#
+# The name goes into the container's environment as one element of docker's list, so the script and
+# every shell in between hold none of it; and the test step, which is an `exec` without a case, ends
+# with what CTest's log says of one. The list and the script as text here; the script's end is run by
+# bash below, beside the sync's, and the log's reading is tools/build-tree.Tests.ps1's.
+
+$hostileCase = 'FlatMap: ' + $q1 + '; echo ' + $q2 + 'one $(echo two) ' + $bt + 'echo three' + $bt + $q2 + ' # ? * \'
+function Get-T524RunArgs([string]$filter, [string]$case, [int]$repeat = 0, [switch]$NoTest) {
+  Get-PresetRunArgs -ContainerName c -BuildContainerArgs $t299Base -Image img -Name 'linux-clang-asan' -Test:(-not $NoTest) `
+                    -Filter $filter -Case $case -Repeat $repeat -FetchCacheArgs '-DENGINE_FETCH_CACHE=/fetch'
+}
+# The script's lines after the build's: the test step.
+function Get-TestStepLines([string[]]$runArgs) {
+  $all = @($runArgs[[Array]::IndexOf($runArgs, '-lc') + 1] -split "`n")
+  $at = [Array]::IndexOf($all, 'if [ "$build_status" -ne 0 ]; then exit "$build_status"; fi')
+  if ($at -lt 0) { throw 'the script has no line that ends a failed build' }
+  return , [string[]]@($all | Select-Object -Skip ($at + 1))
+}
+Test-That 'T524: the case is one element of docker''s list, after -e and before the image, and the only one that differs from a plain case''s list' {
+  $a = Get-T524RunArgs '^containers$' $hostileCase
+  $b = Get-T524RunArgs '^containers$' 'FlatMap'
+  $at = [Array]::IndexOf($a, 'img')
+  $differ = @(0..($a.Count - 1) | Where-Object { -not ($a[$_] -ceq $b[$_]) })
+  $a.Count -eq $b.Count -and $a[$at - 2] -ceq '-e' -and $a[$at - 1] -ceq "ENGINE_TEST_CASE=$hostileCase" -and
+    $differ.Count -eq 1 -and $differ[0] -eq $at - 1 -and $a[-1] -ceq '^containers$'
+}
+Test-That 'T524: the test step: the tests that run cases, the log read after them, CTest''s status before the verdict''s' {
+  $log = '/src/build/linux-clang-asan/Testing/Temporary/LastTest.log'
+  Test-SameList (Get-TestStepLines (Get-T524RunArgs '^containers$' 'FlatMap' 3)) @(
+    ': "${ENGINE_TEST_CASE:?}"', "rm -f $log", 'test_status=0',
+    'ctest --preset linux-clang-asan -R "${1:?}" --repeat until-fail:3 -L ''^unit$'' -LE ''^(frame_loop|generators)$'' || test_status=$?',
+    'case_status=0', "pwsh -NoProfile -File /src/tools/ci/test-case-verdict.ps1 -Log $log || case_status=`$?",
+    'if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi', 'exit "$case_status"')
+}
+Test-That 'T524: the script the container is told to run is a file of this tree, and it reads the variable the tests read' {
+  $header = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../tests/support/test_environment.h'))
+  (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ci/test-case-verdict.ps1')) -and $header.Contains('k_test_case_env = "ENGINE_TEST_CASE";')
+}
+Test-That 'T524: with no case the list is what it was, and a case without -Test hands nothing' {
+  $none = Get-T524RunArgs '^containers$' ''
+  $noTest = Get-T524RunArgs '^containers$' 'FlatMap' -NoTest
+  (Test-SameList (Get-TestStepLines $none) @('exec ctest --preset linux-clang-asan -R "${1:?}"')) -and
+    @($none -match 'ENGINE_TEST_CASE').Count -eq 0 -and @($noTest -match 'ENGINE_TEST_CASE').Count -eq 0
+}
+# The verdict's own exits, over a log in CTest's form.
+$verdictDir = Join-Path ([IO.Path]::GetTempPath()) "engine-linux-case-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force -Path $verdictDir | Out-Null
+$verdictLog = Join-Path $verdictDir 'LastTest.log'
+function Invoke-CaseVerdict([string]$case, [string[]]$output) {
+  [IO.File]::WriteAllLines($verdictLog, [string[]](@('1/1 Testing: containers', '1/1 Test: containers', 'Output:') + $output))
+  $saved = [Environment]::GetEnvironmentVariable('ENGINE_TEST_CASE')
+  [Environment]::SetEnvironmentVariable('ENGINE_TEST_CASE', $case)
+  try { return Invoke-TestScript (Join-Path $PSScriptRoot 'ci/test-case-verdict.ps1') -Log $verdictLog }
+  finally { [Environment]::SetEnvironmentVariable('ENGINE_TEST_CASE', $saved) }
+}
+Test-That 'T524: the verdict exits 0 when a case ran, 1 when none did and 1 when none was asked for' {
+  $ran = Invoke-CaseVerdict 'FlatMap*' @('engine-test: case 1 begins: FlatMap: empty map behaves')
+  $none = Invoke-CaseVerdict 'FlatMap*' @('[doctest] Status: SUCCESS!')
+  $unset = Invoke-CaseVerdict '' @('engine-test: case 1 begins: x')
+  $ran.Code -eq 0 -and $ran.Out.Contains("'FlatMap*' ran 1 case(s) in 1 of 1 test(s) started") -and
+    $none.Code -eq 1 -and $none.Out -match 'ran no case in the 1 test\(s\) started' -and $unset.Code -eq 1 -and $unset.Out -match 'is not set'
+}
+Remove-Item -Recurse -Force $verdictDir -ErrorAction SilentlyContinue
+
 # --- the source sync: a file that vanished mid-sync is a warning (rsync's exit 24) ----------------
 
 $syncScript = Get-SyncScript -ExcludeArgs '--exclude=build --exclude=ddc'
@@ -593,6 +659,29 @@ Test-That 'run by bash: any other code ends the script at once with that code' {
   $r23 = Invoke-RsyncStub "rsync_sync 23 a`necho reached"
   $r0 = Invoke-RsyncStub "rsync_sync 0 a`necho `"clean: `$rsync_vanished`""
   $r23.Code -eq 23 -and $r23.Out -notmatch 'reached' -and $r0.Code -eq 0 -and $r0.Out -eq 'clean: 0'
+}
+# T524's test step, run by the same bash with functions in the place of its programs: `ctest` and `pwsh`
+# exit as told, and `ctest` says what filter it was given.
+function Invoke-CaseStep([int]$ctest, [int]$verdict, [string]$case = 'FlatMap') {
+  $step = (Get-TestStepLines (Get-T524RunArgs '^containers$' 'FlatMap')) -join "`n"
+  $text = "set -eo pipefail`nrm() { :; }`nctest() { echo `"asked `$4`"; return $ctest; }`npwsh() { echo read; return $verdict; }`n" +
+    "ENGINE_TEST_CASE='$case'`nset -- '^containers`$'`n$step`n"
+  $out = $text | & $bash -s 2>&1
+  [pscustomobject]@{ Code = $LASTEXITCODE; Out = (@($out) -join '|') }
+}
+Test-That 'T524: run by bash: CTest''s failure is the status, the verdict''s where CTest passed, and the log is read after both' {
+  if (-not $bash) { throw 'no bash to run the step (Git for Windows'' bash, or /bin/bash)' }
+  $green = Invoke-CaseStep 0 0
+  $red = Invoke-CaseStep 8 0
+  $both = Invoke-CaseStep 8 1
+  $none = Invoke-CaseStep 0 1
+  $green.Code -eq 0 -and $green.Out -eq 'asked ^containers$|read' -and $red.Code -eq 8 -and $red.Out -eq $green.Out -and
+    $both.Code -eq 8 -and $none.Code -eq 1
+}
+Test-That 'T524: run by bash: with the variable empty the step stops before ctest' {
+  if (-not $bash) { throw 'no bash to run the step (Git for Windows'' bash, or /bin/bash)' }
+  $r = Invoke-CaseStep 0 0 ''
+  $r.Code -ne 0 -and $r.Out -notmatch 'asked' -and $r.Out -match 'ENGINE_TEST_CASE'
 }
 
 # --- the compiler cache: the Windows half (tools/lib/CompilerCache.psm1, `tools/dev.ps1 configure`) -----
@@ -1467,6 +1556,11 @@ Test-That 'T299: -Filter or -Repeat without -Test, and a -Base that begins with 
   (Test-Refusal @('-Preset', 'linux-clang-debug', '-Filter', 'tools') '^linux-build: -Filter is a -Test option') -and
     (Test-Refusal @('-Preset', 'linux-clang-debug', '-Repeat', '3') '^linux-build: -Repeat is a -Test option') -and
     (Test-Refusal @('-Docs', '-Base', '--output=x') '^linux-build: -Base is ')
+}
+Test-That 'T524: -Case without -Test, blank, and holding a control character: one line, exit 1' {
+  (Test-Refusal @('-Preset', 'linux-clang-debug', '-Case', 'FlatMap*') '^linux-build: -Case is a -Test option') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Test', '-Case', ' ') '^linux-build: -Case is .*it is empty') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Test', '-Case', "a`tb") '^linux-build: -Case holds a control character')
 }
 
 Test-That 'no child was lost after the last check above' { $true }

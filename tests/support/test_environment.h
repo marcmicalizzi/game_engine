@@ -56,6 +56,14 @@ inline constexpr const char* k_pipeline_cache_env = "ENGINE_PIPELINE_CACHE";
 // terrain cost gate b82 275 and 286 s, once a suite). Read by the test main alone.
 inline constexpr const char* k_test_pipeline_cache_env = "ENGINE_TEST_PIPELINE_CACHE";
 
+// **The one case a run asks for** (T524; docs/ci/one-case.md, "How the pattern reaches a case"): a
+// doctest `--test-case` pattern, matched against a case's whole name, `*` and `?` its wildcards. A
+// CTest test's command line is written by the configure, so a run hands the pattern to every test
+// executable CTest starts by this variable. Read by the test main alone, which empties it before the
+// first case, so that a test executable a case starts runs what its own command line says. Empty is
+// the same as not set.
+inline constexpr const char* k_test_case_env = "ENGINE_TEST_CASE";
+
 // The value the test main gives `k_pipeline_cache_env` for every device this process and its
 // children open: `0` (no cache, as every test had before T269) unless `run_dir` names an absolute
 // directory, and then `<run_dir>/<program's name>`, one file per test executable however many
