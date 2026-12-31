@@ -3926,7 +3926,7 @@ trunks and understory the harmonics could not give, and blocks a cell wide on ro
 normals the face key splits. `renderer.gi.mode` stays `off` until the read is cheaper and the blocks
 are gone; `bounce` is the mode to turn on.
 
-**A sealed room, reported term by term** (R576, 2026-12-28; written, not yet built or run). A
+**A sealed room, reported term by term** (R576; built 2026-12-30, no card yet). A
 closed room with no light source should be black. Today's is not, and what lights it is taken apart
 by a mask, `renderer.debug.dark_room_terms` (0; 0 to 15), **a mask for a diagnosis and no setting of
 a game's**: each bit takes one term out, and any value but 0 is a wrong picture by design. It has no
@@ -3940,7 +3940,7 @@ a pipeline is made again, and one that is takes the new mask with no line either
 |---:|---|---|
 | 1 | the air's in-scatter over a surface; what the air takes out stays | the air at the end of `fs_resolve` (`visibility_resolve.slang`) |
 | 2 | a pixel's lean on the open sky where its cells hold few samples, or none | `scene_ambient` (`material.slang`) |
-| 4 | the hit fallback's share of the sky, the hit's ladder kept at four levels, where `renderer.gi.hit_fallback` off cuts it to two as well | `gi_bounce` (`gi_update.slang`) |
+| 4 | the hit fallback's share of the sky, the hit's ladder kept at four levels, where `renderer.gi.hit_fallback` off cuts it to two | `gi_shade_hit` (`gi_update.slang`) |
 | 8 | the open sky's ambient, which the resolve takes whole where no cache is read: with the bounce off | `scene_ambient` |
 
 The mask is one specialization constant (`gfx::k_spec_dark_room_terms`, 576, declared in
@@ -3953,8 +3953,8 @@ after (a shader reload, a set for new facts, a change of settings). The early co
 The bits reach the surfaces the resolve shades itself. Water, what a reflection's ray meets and what
 a pane shows keep their terms: `scene_ambient` is written out at each of their calls, up to 35 times
 in the largest module, so its tests stand behind a compile-time argument (`scene_ambient_of<1>`, the
-picture's own call; `scene_ambient` is `<0>`), under which slangc is **expected** to leave them out
-everywhere else. That is to be measured: `build.shader_pool` before and after.
+picture's own call; `scene_ambient` is `<0>`), and slangc leaves them out everywhere else: each
+module of the resolve grew by 59 instructions, the pass that holds only `<0>` by none (2026-12-30).
 
 `gi_dark_room_tests.cpp` draws a hollow box with no opening and no lamp, the noon sun and sky
 outside and the eye inside, with the bounce off (its 8th frame), at `sky` and at `bounce` (their 60th
@@ -5990,7 +5990,7 @@ R469's `gfx::k_spec_scene_coat` (469) is one more on the pipelines 270 goes on, 
 
 R464's `gfx::k_spec_scene_unshadowed_lamps` (464) is one more on the traced resolve's family, the bounce's sample and the reference's pipeline, in a scene that lights [a lamp that casts no shadow](#a-lamp-that-casts-no-shadow), and on none otherwise; `wet_reach_tests.cpp` counts it in the fullest word.
 
-R576's `gfx::k_spec_dark_room_terms` (576) is one more on the resolve's family, its classes, the water's reflection pass and the bounce's sample while a diagnosis sets `renderer.debug.dark_room_terms`, and on none at 0, the default ("Indirect light", "A sealed room, reported term by term"). The fullest word above is counted without it: with it, twenty-seven of the 64.
+R576's `gfx::k_spec_dark_room_terms` (576) is one more on the resolve's family, its classes, the water's reflection pass and the bounce's sample while a diagnosis sets `renderer.debug.dark_room_terms`, and on none at 0, the default ("Indirect light", "A sealed room, reported term by term"). The fullest word above is counted without it: with it, twenty-eight of the 64.
 
 | id | constant | read in | set where |
 |---:|---|---|---|
@@ -6024,7 +6024,7 @@ R576's `gfx::k_spec_dark_room_terms` (576) is one more on the resolve's family, 
 | 462 | `gfx::k_spec_water_march` | `water_march.slang` | the steps and the thickness of the water's walk through the frame's depth, `renderer.water.march_steps` (0, off), on the untraced `_march` modules' pipelines alone (R462, 2026-12-24, not yet drawn on a card) |
 | 464 | `gfx::k_spec_scene_unshadowed_lamps` | `material.slang` | a lamp that casts no shadow, where the scene lights one and the pipeline traces (R464, 2026-12-25, compiled, not yet drawn on a card; [above](#a-lamp-that-casts-no-shadow)) |
 | 469 | `gfx::k_spec_scene_coat` | `material.slang` | a coated material, `renderer.material.clear_coat` (off), on the pipelines 270 goes on (R469) |
-| 576 | `gfx::k_spec_dark_room_terms` | `material.slang`, `visibility_resolve.slang`, `gi_update.slang` | a diagnosis's mask of what lights a sealed room, `renderer.debug.dark_room_terms` (0, when no pipeline is given it), its value the terms out, on every resolve pipeline and class, the water's reflection pass (no bit acts there) and the bounce's sample (R576, 2026-12-28, not yet built or run) |
+| 576 | `gfx::k_spec_dark_room_terms` | `material.slang`, `visibility_resolve.slang`, `gi_update.slang` | a diagnosis's mask of what lights a sealed room, `renderer.debug.dark_room_terms` (0, when no pipeline is given it), its value the terms out, on every resolve pipeline and class, the water's reflection pass (no bit acts there) and the bounce's sample (R576, built 2026-12-30, no card yet) |
 
 **The regions.** `renderer.resolve.half_rate_sides` is the share of the frame's width at each side that is half rate; its default is negative, which is a rule rather than a number (`gfx::half_rate_sides`): **a third at each side of a frame wider than 2.5:1** — a surround, whose side thirds are its outer monitors — **and nothing otherwise**, so 4K, 16:9 and 21:9 draw exactly what they drew unless asked; any value from 0 to ½ is taken as it is. `renderer.resolve.half_rate_centre` (false) puts the centre at half rate too. A view's full-rate columns (`gfx::half_rate_window`) are the frame's band cut to the view's rectangle and scaled into its visibility region, rounded outwards to whole blocks: a surround of three views has its side views wholly at half rate and the centre's not at all, and a Panini view's wider source has the band scaled linearly (its nonlinear map moves the edges a few columns, nothing more). The block reaches the shader as a new row of `gfx::ResolveParams` (496 bytes, from 480): `half_sun`, the view's answers, and `half_x0`/`half_x1`, its full-rate columns. **Off — 0 and false, the default below 2.5:1 — no pass is recorded, `half_sun` is 0, the resolve reads nothing and the frame is the bytes it was**; the case that asserts it draws the frame off after a frame at half rate in the same renderer.
 
