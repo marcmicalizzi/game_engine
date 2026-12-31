@@ -2735,7 +2735,8 @@ TEST_CASE("rt capacity: a rising demand is met without a short frame") {
 // was 702,404 clusters. Recorded: what each cut wanted and the capacity it was answered with, and
 // for the first the demand before it and the capacity held. Worked back from the arithmetic: the
 // demand before the second (3,725 to 4,543 answer 552,960) and before the third (anything to
-// 105,185 answers the limit), and the capacity those two held.
+// 105,185 answers the limit). Chosen: the capacity those two held, small enough that each cut asks
+// for a step with the trend on too (under 102,884 and 220,741). Assumed: one limit for all three.
 namespace {
 
 struct Cut {
@@ -2813,7 +2814,7 @@ TEST_CASE("rt capacity: with the trend on a steady climb is still reached ahead 
     ++climbed;
     grown = policy.observe(wanted, 1.0 + climbed / 60.0);
   }
-  REQUIRE(climbed > 1);    // the first rise is no trend yet
+  REQUIRE(climbed > 1);    // past the first rise, which grows nothing with the trend off either
   REQUIRE(climbed < 16);   // and the climb was answered
   CHECK(wanted == 49000);  // 49,000 and four rises, with half the headroom: the third frame
   CHECK(grown == policy.target(wanted + 4 * 3000));
@@ -2821,7 +2822,8 @@ TEST_CASE("rt capacity: with the trend on a steady climb is still reached ahead 
 
   // What it costs, on R128's ramp (10,000 a frame, seen two frames late): the climb is known one
   // rise later, so one frame is short where the last rise alone left none, and the headroom alone
-  // leaves more.
+  // leaves more. That one frame is what tells the setting on from off here: the climb above grows
+  // at the same frame to the same capacity either way.
   Vector<u32> ramp;
   for (u32 f = 0; f < 60; ++f)
     ramp.push_back(45000);
