@@ -51,10 +51,11 @@ struct FloraFieldFrame {
   float trail_rebound;  // the share that springs back
   float trail_rebound_inv;
   float trail_recovery_inv;
-  uint reserved;
 #else
-  uint reserved[14];
+  uint trail_words[13];  // the trail's, named in the `_trail` modules only
 #endif
+  // G366: view 0's pixels a metre covers a metre from the eye; 0: no blade's flutter is eased.
+  float pixel_scale;
 };
 
 #ifdef FIELD_TRAIL

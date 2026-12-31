@@ -625,6 +625,28 @@ static const float k_field_lean_gust = 0.8;
 static const float k_field_flutter = 0.25;
 static const float k_field_flutter_gust = 0.35;
 
+// **The flutter eased where a blade is under a pixel** (G366; renderer.md, "The flutter eased with
+// a blade's size"): gfx::k_spec_flora_flutter_ease, the most of the flutter taken away as the bits
+// of a float; 0, the default, takes nothing and none of it is compiled. A blade narrower than the
+// samples are apart is met by some frames and missed by others, and its flutter is then noise the
+// accumulation has to average away; its lean and its gust, which the eye follows, are not eased.
+// The share is a function of the blade's width on the screen in view 0's pixels: whole from
+// `k_field_ease_whole_px` of width, falling by one per `k_field_ease_span_px` below it, never past
+// the setting.
+[vk::constant_id(366)] const uint k_flora_flutter_ease = 0u;
+static const float k_field_ease_whole_px = 1.66;  // gfx::k_field_ease_whole_px
+static const float k_field_ease_span_px = 1.2;    // gfx::k_field_ease_span_px
+static const float k_field_ease_near_m = 0.1;     // gfx::k_field_ease_near_m
+
+// gfx::field_flutter_share, operation for operation. `width_m` is the blade's drawn width in the
+// world and `d` its root's distance from the eye. Exactly 1 with no width or no scale said.
+float field_flutter_share(FloraFieldFrame field, float width_m, float d) {
+  if (!(field.pixel_scale > 0.0) || !(width_m > 0.0)) return 1.0;
+  const float px = width_m * field.pixel_scale / max(d, k_field_ease_near_m);
+  const float under = saturate((k_field_ease_whole_px - px) / k_field_ease_span_px);
+  return 1.0 - min(under, asfloat(k_flora_flutter_ease));
+}
+
 // The blade's hash, the instance's seed and the hand-off's keep (`field_hash`, `field_seed`,
 // `field_blade_hash`, `field_part_kept`) are field_rest.slang's: the cull pass runs the same keep
 // to leave out a pair whose every part this pass would collapse (G285).
@@ -851,10 +873,14 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, uint instance_index, Def
     // **The far field at rest** (field_rest.slang; R152): the wind's share falls to nothing over
     // the band before the rest distance, so a blade past it has no angle and returns its rest
     // position below, to the bit — the pose an instance wholly past it is drawn in with no block.
-    const float angle =
-        compliance * strength * field_fade(field, length(root)) *
-        ((k_field_lean + k_field_lean_gust * gust) +
-         (k_field_flutter + k_field_flutter_gust * gust) * sin(field.wind.w + phase));
+    float flutter = k_field_flutter + k_field_flutter_gust * gust;
+    if (k_flora_flutter_ease != 0u) {  // G366: a field record's `first_part` is its blade's width
+      flutter *= field_flutter_share(field, asfloat(deform.first_part) * instance.scale_max,
+                                     length(root));
+    }
+    const float angle = compliance * strength * field_fade(field, length(root)) *
+                        ((k_field_lean + k_field_lean_gust * gust) +
+                         flutter * sin(field.wind.w + phase));
 #ifdef FIELD_TRAIL
     // cross(up, to): the axis that turns up towards where the wind blows. The wind moves what
     // stands: a blade laid by the trail takes the share of it that it still stands by.

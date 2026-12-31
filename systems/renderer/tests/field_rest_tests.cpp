@@ -13,7 +13,9 @@
 
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
@@ -21,13 +23,10 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
-#if ENGINE_RENDERER_TESTS_FLORA
-#include <foundation/tunables/tunables.h>
-#endif
-
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -124,6 +123,69 @@ TEST_CASE("renderer: a field instance rests when its every root is past the dist
   gfx::FloraFieldFrame off = f;
   off.rest = Vec4{};
   CHECK_FALSE(gfx::field_rests(patch, Vec3{0.0f, 0.0f, -5000.0f}, off));
+}
+
+// G366 (renderer.md, "The flutter eased with a blade's size"): the arithmetic the pool pass follows
+// operation for operation (domain/gfx/tests/deform_tests.cpp holds the two together on a device).
+TEST_CASE("renderer: a blade's flutter is eased by its width on the screen and by nothing else") {
+  constexpr f32 k_ease = 0.3f;
+  constexpr f32 k_blade = 0.008f;
+  gfx::FloraFieldFrame f;
+  CHECK(f.pixel_scale == 0.0f);  // a block nobody wrote the scale into eases nothing
+  // Exactly 1 where any of the three words is 0: the setting, the picture's scale, the width.
+  f.pixel_scale = 2000.0f;
+  CHECK(gfx::field_flutter_share(f, k_blade, 500.0f, 0.0f) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, 0.0f, 500.0f, k_ease) == 1.0f);
+  gfx::FloraFieldFrame unsaid = f;
+  unsaid.pixel_scale = 0.0f;
+  CHECK(gfx::field_flutter_share(unsaid, k_blade, 500.0f, k_ease) == 1.0f);
+  // 16 pixels of width at a metre: whole to 9.6 m (1.66 pixels), and the whole of the setting off
+  // from 12.3 m (1.3 pixels) on.
+  CHECK(gfx::field_flutter_share(f, k_blade, 0.0f, k_ease) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, k_blade, 9.6f, k_ease) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, k_blade, 10.7f, k_ease) ==
+        doctest::Approx(1.0f - (1.66f - 16.0f / 10.7f) / 1.2f).epsilon(1e-5));
+  CHECK(gfx::field_flutter_share(f, k_blade, 12.4f, k_ease) == 1.0f - k_ease);
+  CHECK(gfx::field_flutter_share(f, k_blade, 5000.0f, k_ease) == 1.0f - k_ease);
+  // It never rises with distance.
+  f32 last = 1.0f;
+  for (f32 d = 0.0f; d < 20.0f; d += 0.01f) {
+    const f32 share = gfx::field_flutter_share(f, k_blade, d, k_ease);
+    CHECK(share <= last);
+    last = share;
+  }
+  // Pixels decide, not metres: half the picture, or half the blade, is twice the distance.
+  gfx::FloraFieldFrame half = f;
+  half.pixel_scale = 1000.0f;
+  for (const f32 d : {4.0f, 5.0f, 5.3f, 5.6f, 9.0f}) {
+    CAPTURE(d);
+    const f32 whole = gfx::field_flutter_share(f, k_blade, 2.0f * d, k_ease);
+    CHECK(gfx::field_flutter_share(half, k_blade, d, k_ease) == whole);
+    CHECK(gfx::field_flutter_share(f, 0.5f * k_blade, d, k_ease) == whole);
+  }
+  // A setting of 1 takes the whole flutter of a blade narrow enough, and never more.
+  CHECK(gfx::field_flutter_share(f, k_blade, 5000.0f, 1.0f) == 0.0f);
+}
+
+// The two words the pool pass is given: a field record's width, from what its mesh declares, and
+// the block's scale, which is written only while the setting is on.
+TEST_CASE("renderer: a field record says its blades' width, and the block its scale when asked") {
+  Vector<SceneMeshInfo> info;
+  info.resize(3);
+  info[1].leaf_width_m = 0.005f;
+  info[2].leaf_width_m = -1.0f;
+  CHECK(flora_blade_width_word(info, 0) == 0u);
+  CHECK(flora_blade_width_word(info, 1) == std::bit_cast<u32>(0.005f));
+  CHECK(flora_blade_width_word(info, 2) == 0u);
+  CHECK(flora_blade_width_word(info, 3) == 0u);  // a mesh past the table
+  CHECK(flora_flutter_ease_tunable() == 0.0f);   // the default
+  CHECK(flora_flutter_pixel_scale(1870.0f) == 0.0f);
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.flutter_ease=0"); }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.flora.flutter_ease=0.3"));
+  CHECK(flora_flutter_pixel_scale(1870.0f) == 1870.0f);
+  CHECK(flora_flutter_pixel_scale(0.0f) == 0.0f);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA

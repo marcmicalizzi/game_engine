@@ -472,6 +472,9 @@ struct SceneMeshInfo {
   // Every mesh made from this one (a ring's form, a proxy) copies it, so a form hands over where
   // its source does. Zero: the session's band (handoff_band.h).
   scene_gen::HandoffBand handoff;
+  // **How wide its blades are drawn**, metres (G366): `scene_gen::PlacementMesh::leaf_width_m`, a
+  // ring's form's its source's. What a field mesh's record carries (`flora_blade_width_word`).
+  f32 leaf_width_m = 0.0f;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):

@@ -1368,9 +1368,10 @@ struct SwardPlacements @version(7) @additive(5, 6, 7) {
   /// many pixels under the load's projection, 0.1..8; it never ends past the session's band
   /// (`renderer.flora.sward_near_m`, `sward_fade_m`). 0, the default: the session's band, unchanged.
   handoff_leaf_px: f32 = 0.0 @since(7)
-  /// G246: the width the entry's leaves are drawn at, 0.1..100 mm, read only with `handoff_leaf_px`:
-  /// a cook's `drawn_leaf_width_mm`, the largest of an entry whose families differ. The default is
-  /// the engine's drawn floor (`k_sward_leaf_floor_m`).
+  /// G246: the width the entry's leaves are drawn at, 0.1..100 mm: a cook's `drawn_leaf_width_mm`,
+  /// the largest of an entry whose families differ. The default is the engine's drawn floor
+  /// (`k_sward_leaf_floor_m`). Read with `handoff_leaf_px`, and by the renderer's far grass switches
+  /// (`renderer.flora.flutter_ease`, G366), each off by default, which take it as the blade's width.
   leaf_width_mm: f32 = 8.0 @unit(mm) @since(7)
   /// G246: the band's width as a share of its centre's distance, 0.05..1, read only with
   /// `handoff_leaf_px`. The default is the session band's own share, 8 m at 25.

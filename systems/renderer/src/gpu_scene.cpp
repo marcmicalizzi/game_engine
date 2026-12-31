@@ -2810,6 +2810,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
           desc.joints =
               flora_field_parts_.address + u64{first_blade[m]} * sizeof(gfx::FloraFieldPart);
           desc.first_channel = std::bit_cast<u32>(mesh.field_compliance);
+          desc.first_part = flora_blade_width_word(data_->mesh_info, m);  // G366
           field_deform_[m] = deform_descs_.size();
           deform_descs_.push_back(desc);
           deform_instance_.push_back(0u);  // shared: no instance owns it, and no stage asks
@@ -3708,7 +3709,7 @@ u32 GpuScene::block_stamp(const DynamicBlock& block) {
 
 u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
                           f64 world_time_s, f64 sky_time_s, const WorldEye& eye,
-                          const gfx::WindLive& live) noexcept {
+                          const gfx::WindLive& live, f32 proj_scale) noexcept {
   ++flora_frames_;  // what a given-back record's age is counted in
   // Where the eye stands, for the next commit's nearest-first admission past the tail's budget.
   set_tail_eye(to_world(eye));
@@ -3765,9 +3766,8 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
   to = to_length > 0.0f ? to * (1.0f / to_length) : Vec2{1.0f, 0.0f};
   flora_stats_.wind_strength = strength;
   flora_stats_.wind_to = to;
-  // **The field block** (renderer.md, "The field kind"): the grass's wind, gust field, flutter
-  // clock and walker for the pool pass, written in place at the head of the ring's region. Not a
-  // pose: nothing on the CPU knows a blade.
+  // **The field block** (renderer.md, "The field kind"): the grass's wind, gusts, flutter clock and
+  // walker for the pool pass, at the head of the ring's region. Nothing on the CPU poses a blade.
   bool field_moving = false;
   if (flora_field_) {
     gfx::FloraFieldFrame block;
@@ -3776,8 +3776,8 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
     flora_field_rest(field_rest_, frame, block);                    // the far field at rest (R152)
     trail_.frame(*device_, ring, frame, eye, world_time_s, block);  // W222, the block's region
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
-    const u32 tick = handoff_tick();
-    std::memcpy(&block.push.w, &tick, sizeof(tick));
+    block.push.w = std::bit_cast<f32>(handoff_tick());
+    block.pixel_scale = flora_flutter_pixel_scale(proj_scale);  // G366: 0 while the setting is off
     std::memcpy(region, &block, sizeof(block));
     transfer_.add(TransferPath::Poses, sizeof(block) + trail_.copied_bytes());  // R227
     field_last_ = block;

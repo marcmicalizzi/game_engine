@@ -1444,6 +1444,7 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
       info.hash = mesh.hash;
       info.finest_only = mesh.finest_only;
       info.handoff = mesh.handoff;
+      info.leaf_width_m = mesh.leaf_width_m;
       out.mesh_info.push_back(std::move(info));
       seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only,
                               mesh.handoff},
