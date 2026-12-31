@@ -578,8 +578,10 @@ function Get-PresetScript {
       $lines += "$testCmd $selection || test_status=`$?"
       $lines += 'case_status=0'
       $lines += "pwsh -NoProfile -File /src/tools/ci/test-case-verdict.ps1 -Log $log || case_status=`$?"
-      $lines += 'if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi'
-      $lines += 'exit "$case_status"'
+      $lines += 'if [ "$test_status" -eq 0 ]; then test_status=$case_status; fi'
+      # Not `exit`: bash -l runs ~/.bash_logout there, whose clear_console fails with no console, and
+      # under set -e that failure was the status of a run that had passed.
+      $lines += 'exec sh -c ''exit "$1"'' sh "$test_status"'
     } else {
       $lines += "exec $testCmd"
     }

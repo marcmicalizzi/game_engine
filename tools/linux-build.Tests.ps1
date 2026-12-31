@@ -582,7 +582,7 @@ Test-That 'T524: the test step: the tests that run cases, the log read after the
     ': "${ENGINE_TEST_CASE:?}"', "rm -f $log", 'test_status=0',
     'ctest --preset linux-clang-asan -R "${1:?}" --repeat until-fail:3 -L ''^unit$'' -LE ''^(frame_loop|generators)$'' || test_status=$?',
     'case_status=0', "pwsh -NoProfile -File /src/tools/ci/test-case-verdict.ps1 -Log $log || case_status=`$?",
-    'if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi', 'exit "$case_status"')
+    'if [ "$test_status" -eq 0 ]; then test_status=$case_status; fi', 'exec sh -c ''exit "$1"'' sh "$test_status"')
 }
 Test-That 'T524: the script the container is told to run is a file of this tree, and it reads the variable the tests read' {
   $header = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../tests/support/test_environment.h'))
@@ -662,11 +662,12 @@ Test-That 'run by bash: any other code ends the script at once with that code' {
 }
 # T524's test step, run by the same bash with functions in the place of its programs: `ctest` and `pwsh`
 # exit as told, and `ctest` says what filter it was given.
-function Invoke-CaseStep([int]$ctest, [int]$verdict, [string]$case = 'FlatMap') {
+function Invoke-CaseStep([int]$ctest, [int]$verdict, [string]$case = 'FlatMap', [switch]$Login) {
   $step = (Get-TestStepLines (Get-T524RunArgs '^containers$' 'FlatMap')) -join "`n"
   $text = "set -eo pipefail`nrm() { :; }`nctest() { echo `"asked `$4`"; return $ctest; }`npwsh() { echo read; return $verdict; }`n" +
     "ENGINE_TEST_CASE='$case'`nset -- '^containers`$'`n$step`n"
-  $out = $text | & $bash -s 2>&1
+  [string[]]$shell = if ($Login) { '-l', '-s' } else { '-s' }
+  $out = $text | & $bash @shell 2>&1
   [pscustomobject]@{ Code = $LASTEXITCODE; Out = (@($out) -join '|') }
 }
 Test-That 'T524: run by bash: CTest''s failure is the status, the verdict''s where CTest passed, and the log is read after both' {
@@ -677,6 +678,27 @@ Test-That 'T524: run by bash: CTest''s failure is the status, the verdict''s whe
   $none = Invoke-CaseStep 0 1
   $green.Code -eq 0 -and $green.Out -eq 'asked ^containers$|read' -and $red.Code -eq 8 -and $red.Out -eq $green.Out -and
     $both.Code -eq 8 -and $none.Code -eq 1
+}
+# The container's bash is a login shell (`-lc`), and one that leaves by `exit` runs its user's
+# ~/.bash_logout first: Ubuntu's own fails where there is no console, and under `set -e` that failure
+# was the status of a run that had passed. The home here holds one that always fails.
+Test-That 'T524: run by a login bash whose ~/.bash_logout fails: the status is still the run''s' {
+  if (-not $bash) { throw 'no bash to run the step (Git for Windows'' bash, or /bin/bash)' }
+  $loginHome = Join-Path ([IO.Path]::GetTempPath()) "engine-linux-login-$([guid]::NewGuid().ToString('N'))"
+  New-Item -ItemType Directory -Force -Path $loginHome | Out-Null
+  [IO.File]::WriteAllText((Join-Path $loginHome '.bash_logout'), "echo logout`nfalse`n")
+  $savedHome = [Environment]::GetEnvironmentVariable('HOME')
+  try {
+    [Environment]::SetEnvironmentVariable('HOME', $loginHome)
+    # The stand-in works: a login shell that says `exit 0` under set -e ends with the logout's failure.
+    $null = "set -e`nexit 0`n" | & $bash -l -s 2>&1
+    $bare = $LASTEXITCODE
+    $codes = @(foreach ($c in @(@(0, 0), @(8, 0), @(0, 1))) { (Invoke-CaseStep $c[0] $c[1] -Login).Code })
+  } finally {
+    [Environment]::SetEnvironmentVariable('HOME', $savedHome)
+    Remove-Item -Recurse -Force $loginHome -ErrorAction SilentlyContinue
+  }
+  $bare -eq 1 -and ($codes -join ' ') -eq '0 8 1'
 }
 Test-That 'T524: run by bash: with the variable empty the step stops before ctest' {
   if (-not $bash) { throw 'no bash to run the step (Git for Windows'' bash, or /bin/bash)' }

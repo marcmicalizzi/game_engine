@@ -115,7 +115,10 @@ handed in.
 
 The log is in a volume the host does not read, so it is read in there: after `ctest`, the script runs
 `tools/ci/test-case-verdict.ps1` over it, by the same rule and in the same words as `tools/dev.ps1`. The
-container's status is CTest's own where CTest failed, and otherwise the verdict's. Without `-Case` the
+container's status is CTest's own where CTest failed, and otherwise the verdict's. It is given back by an
+`exec` too and never by `exit`: the container's bash is a login shell, which on `exit` runs its user's
+`~/.bash_logout`; Ubuntu's clears a console that is not there, fails, and under `set -e` made a case that
+had run and passed end with status 1 (found by the first such run, 2026-12-31). Without `-Case` the
 script is what it was, its last line an `exec` of `ctest`. The old log is removed before `ctest` starts,
 so that a run which wrote none is never judged by the one before it.
 
