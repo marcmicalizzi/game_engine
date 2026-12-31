@@ -1215,6 +1215,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     config.peak_frames = rt_peak_frames_tunable();
     config.step = rt_step_tunable();
     config.slope_frames = rt_slope_frames_tunable();
+    config.slope_trend = rt_slope_trend_tunable();  // R599
     // A first capacity under the union is a guess, judged by its first frames (R81; renderer.md,
     // "A guess is not a demand"); the whole union is a guarantee and is held as before.
     config.first_seconds = rt_first_seconds_tunable();

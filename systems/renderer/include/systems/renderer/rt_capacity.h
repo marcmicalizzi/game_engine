@@ -74,6 +74,11 @@ struct RtCapacityConfig {
   // default here, so the arithmetic of a config built by hand is the rule before — grows to the
   // demand alone; the renderer sets `renderer.rt.slope_frames`, 4.
   u32 slope_frames = 0;
+  // **One jump is not a trend** (R599, 2026-12-31; renderer.md, "A cut read as a trend"): the reach
+  // is by the smaller of the demand's last two rises, so a camera cut, which rises once, buys the
+  // headroom alone, and a demand that climbs frame after frame is reached ahead of from its second
+  // rise. False — the default here, and `renderer.rt.slope_trend`'s — reaches by the last rise.
+  bool slope_trend = false;
   // **A first capacity that was a guess is given back once the frames have answered** (R81,
   // 2026-11-17; renderer.md, "A guess is not a demand"). A scene too large to hold whole starts at
   // its estimate or the budget (`first_rt_capacity`), which no frame asked for: the village's walk
@@ -117,6 +122,9 @@ bool rt_swap_references_tunable() noexcept;
 bool rt_free_on_worker_tunable() noexcept;
 // `renderer.rt.slope_frames` (4): `RtCapacityConfig::slope_frames`.
 u32 rt_slope_frames_tunable() noexcept;
+// `renderer.rt.slope_trend` (false): `RtCapacityConfig::slope_trend`, for the chain and the cache's
+// references. Read when the renderer is created.
+bool rt_slope_trend_tunable() noexcept;
 // `renderer.rt.first_seconds` (10): `RtCapacityConfig::first_seconds` for a chain whose first
 // capacity is less than its union — a guess, where the whole union is a guarantee (R81). 0 is the
 // rule before, the comparison. Read when the renderer is created.
@@ -344,7 +352,8 @@ class RtCapacity {
   // threshold and the growth are judged by `ahead(wanted)`, not by `wanted`.
   u32 observe(u32 wanted, f64 now) noexcept;
   // The demand `slope_frames` frames on at the rise from the last observed frame to `wanted`
-  // (`wanted` itself when it did not rise), at most the limit.
+  // (`wanted` itself when it did not rise), at most the limit; with `slope_trend`, at the smaller
+  // of that rise and the one before it.
   u32 ahead(u32 wanted) const noexcept;
   // The capacity that holds `wanted` with the headroom, rounded up to the step and clamped to the
   // limit.
@@ -394,6 +403,7 @@ class RtCapacity {
   u64 window_start_frame_ = 0;
   u64 frames_ = 0;            // frames observed
   u32 last_wanted_ = 0;       // the last observed frame's demand, for its rise
+  u32 last_rise_ = 0;         // that frame's own rise, 0 when it did not (`slope_trend`)
   bool provisional_ = false;  // the capacity is the first guess, not yet judged
   u32 unheld_ = 0;            // a guess given back: `hold` does not remember it
   u32 given_back_ = 0;
