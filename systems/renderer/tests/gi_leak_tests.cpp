@@ -1296,7 +1296,7 @@ void hold(const gfx::Device& device, const std::string& gltf, u32 index, const M
   const ScopedTunable cache("renderer.gi.cache_mib", "1024");
   const ScopedTunable young("renderer.gi.young_rays", "false");
   // Off is its default: on, it mixes the ambient channel by channel (`say_the_lamps_colour`).
-  const ScopedTunable highlight("renderer.ambient.highlight", "false");
+  const ScopedTunable highlight("renderer.ambient.highlight", "off");
   std::vector<f64> lit, down, down_rgb;
   for (const bool on : {true, false}) {
     Rig rig;
