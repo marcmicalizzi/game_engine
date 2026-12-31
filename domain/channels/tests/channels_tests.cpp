@@ -2594,6 +2594,11 @@ TEST_CASE("channels: a host that keeps nothing is handed the same cuts and piece
   // It does not look either: over the file the keeping host left, it plans again.
   CHECK((laid(p, kept, false) == written));
   CHECK(plans_made() == before + 2);
+  // Nor does it write where the directory stands already: a write makes no directory of its own.
+  const std::string standing = scratch.file("standing");
+  REQUIRE(io::make_directories(standing + "/channels") == io::Status::Ok);
+  CHECK((laid(p, standing, false) == written));
+  CHECK(test::left_under(standing, ".channel-plan") == 0u);
 
   // Named by its key: read where the root holds it, refused where it does not.
   scene_gen::Context c;

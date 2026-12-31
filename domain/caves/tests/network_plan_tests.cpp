@@ -275,6 +275,8 @@ TEST_CASE("caves: a host that keeps nothing is handed the recipes' bytes and lea
               marked + "/caves/" + std::string(io::file_name(dressed->path)) + ".bare", "x") ==
           io::Status::Ok);
   same(listed(marked, false));
+  // Nor is a page or a recipe written where the directory stands: the marker is all there is.
+  CHECK(engine::test::left_under(marked) == 2u);
 }
 
 TEST_CASE("caves: the plan is the same whatever asks, and pinned") {
