@@ -155,8 +155,24 @@ not counted: its row in `info` has no size and does not say why.
 **`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
 name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image
 so all the same has it recorded as `./pack:…`, the same file and no pack's. A recipe whose own block
-says `pack:rock/granite/normal.png` names the pack's file, except in a deposit's or
-a ledge's material, whose images the generator makes absolute first; no recipe does today.
+says `pack:rock/granite/normal.png` names the pack's file.
+
+**A deposits or a ledges layer names its images so and no other way** (G364). Those two placement
+generators write their recipes for a place under the derived-data root, where a path beside the scene
+means nothing, so until G364 they made every image absolute against the scene's folder first. The
+recipe is what the mesh is keyed by, so the key, and the image name in the container, held that folder:
+the same scene in two places built every such mesh twice, and a `pack:` name was joined onto the folder
+too and found no file. The name now goes into the recipe as the layer spells it, and one layer read
+from two roots is one recipe and one key. Any other path is **refused by name when the scene opens**,
+in one sentence that says the entry and its layer, the path as it was given, the form that is taken and
+the mend (`…: ledges layer "scarp": material.normal is "own/n.png", and an image here is taken only as
+pack:<its path from the material root>: put the file under a material root and name it by its pack`):
+relative to nothing, two scenes that each hold a `normal.png` would share one key and the second would
+draw the first's, and absolute it is the machine's folder again. So is a `pack:` name that would leave
+the root (`materials::stays_in_pack`, the manifest's own rule): it would enter the key and find no file.
+An image of a scene's own goes under a material root; no tracked scene names one. A far tile's
+recipe still lists its members by the path their files would have, so its key does hold the
+derived-data root's place.
 
 **Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
 `apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
