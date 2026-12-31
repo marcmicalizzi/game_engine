@@ -604,6 +604,9 @@ TEST_CASE("swapchain: a resize refused before it asks for a chain leaves the old
   const VkPresentModeKHR mode = swapchain.present_mode();
   const bool waits = swapchain.present_wait();
   const bool times = swapchain.present_timing();
+  const VkSwapchainKHR chain = swapchain.handle();
+  const u32 images = swapchain.image_count();
+  REQUIRE(images > 0);
   // Nothing the broken surface offers is the chain's already, or its check below could not fail.
   REQUIRE(extent.width > 0);
   REQUIRE(extent.height > 0);
@@ -622,6 +625,11 @@ TEST_CASE("swapchain: a resize refused before it asks for a chain leaves the old
   CHECK(resize.error == "Swapchain: zero-sized surface");
   REQUIRE(calls.chains_destroyed == 0);
   REQUIRE(swapchain.valid());
+  // The chain a host goes on presenting is the same one, with its images, views and semaphores.
+  CHECK((swapchain.handle() == chain));
+  CHECK(swapchain.image_count() == images);
+  CHECK(calls.views_destroyed == 0);
+  CHECK(calls.semaphores_destroyed == 0);
   CHECK(swapchain.extent().width == extent.width);
   CHECK(swapchain.extent().height == extent.height);
   CHECK(swapchain.format() == format);
