@@ -1272,6 +1272,46 @@ TEST_CASE("render: a grid over a streamed scene's instances is refused as an arg
   CHECK_MESSAGE(error_code(loaded) == 0, error_message(loaded));
 }
 
+// W457: the same of a scene file that tints an instance and has no `world`. The load alone used to
+// refuse the pair, so it answered 1005, as a file that does not load. The tinted file loads without
+// a grid, and the same file with no tint loads with one, before the pair is asked for.
+TEST_CASE("render: a grid over a tinted scene file with no world is refused as an argument") {
+  const test::TempDir tmp("engine_render_tinted_grid");
+  std::string post;
+  if (!read_bytes(
+          test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/turned-boxes/turned-block.gltf",
+                          "content/test-scenes/turned-boxes/turned-block.gltf"),
+          post)) {
+    MESSAGE("the post is not in this bundle");
+    return;
+  }
+  REQUIRE(write_text(tmp.file("post.gltf"), post));
+  // A `render.load` request's parameters, left open, for a scene of two posts, the second as given.
+  const auto named = [&](const char* name, const char* tint) {
+    const std::string scene = tmp.file(name);
+    REQUIRE(write_text(scene, std::string(R"({"format":"engine.scene.v1","name":"tinted-grid",)"
+                                          R"("meshes":[{"name":"post","path":"post.gltf"}],)"
+                                          R"("instances":[{"mesh":0,"translation":[10,0,10]},)"
+                                          R"({"mesh":0,"translation":[-10,0,10])") +
+                                  tint + "}]}"));
+    return "{\"scene\":" + json_path(scene) + ",\"ddc\":" + json_path(tmp.file("ddc"));
+  };
+  const std::string tinted = named("tinted.json", R"(,"tint":[0.5,0.25,1])");
+  const std::string plain = named("plain.json", "");
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue loaded = host.call("render.load", tinted + "}");
+  if (skipped(loaded)) return;
+  REQUIRE_MESSAGE(error_code(loaded) == 0, error_message(loaded));
+  const JsonValue gridded = host.call("render.load", plain + ",\"grid_instances\":2}");
+  REQUIRE_MESSAGE(error_code(gridded) == 0, error_message(gridded));
+  CHECK(number(result_of(gridded), "instances") == 4u);
+  const JsonValue refused = host.call("render.load", tinted + ",\"grid_instances\":2}");
+  CHECK(error_code(refused) == k_invalid_argument);
+  CHECK_MESSAGE(error_message(refused).find("tints its own") != std::string::npos,
+                error_message(refused));
+}
+
 // ---- the translation suite from a file (ADR-0053 decision 6) ----------------------------------
 //
 // A scene file and its camera path written by the origin, and again 10,000 km out by their own
