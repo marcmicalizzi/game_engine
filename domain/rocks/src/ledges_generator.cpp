@@ -152,8 +152,11 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
         scene_gen::PlacementMesh named;
         named.path = io::join_path(root, name);
         named.name = std::string("ledges/") + name;
-        if (io::make_directories(root) != io::Status::Ok ||
-            (!io::exists(named.path) && io::write_file_atomic(named.path, text) != io::Status::Ok))
+        if (!context.keep)
+          named.stand_for_file(text);  // a host that keeps nothing (W459)
+        else if (io::make_directories(root) != io::Status::Ok ||
+                 (!io::exists(named.path) &&
+                  io::write_file_atomic(named.path, text) != io::Status::Ok))
           return refused(error, "ledges: cannot write " + named.path);
         place.position = {static_cast<f64>(patch.x_mm) / 1000.0,
                           static_cast<f64>(patch.y_mm) / 1000.0,

@@ -11,6 +11,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -173,6 +174,56 @@ TEST_CASE("cliffs generator: a face is the same whichever blocks and tiles ask")
     CHECK(io::exists(mesh.path));
     CHECK(mesh.path.find("/cliffs/cliff-") != std::string::npos);
   }
+}
+
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed each recipe's bytes under the name its file would have had, near form and far. A foot
+// mesh is a file the layer names, not one the generator makes: named either way.
+TEST_CASE("cliffs generator: a host that keeps nothing is handed the recipes' bytes") {
+  const test::TempDir scratch("cliffs-keeps-nothing");
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement(k_cliffs_generator);
+  REQUIRE(desc != nullptr);
+  CliffLayer layer = layer_over(0, 0, 256, 512);
+  layer.near_rings = 1;  // a far form a face, unless the face is as coarse already
+  layer.foot_mesh = "boulder.glb";
+  layer.foot_per_100m = 2.0f;
+  const auto listed = [&](const std::string& root, bool keep) {
+    scene_gen::Context context;
+    context.ground = ground_of(&escarpment);
+    context.dir = scratch.path();
+    context.ddc = root;
+    context.keep = keep;
+    std::string error;
+    Opened opened;
+    opened.desc = desc;
+    REQUIRE_MESSAGE(desc->open(params_of(layer), context, &opened.state, &error), error);
+    Vector<scene_gen::PlacementMesh> meshes;
+    REQUIRE_MESSAGE(desc->meshes(opened.state, context, meshes, &error), error);
+    return meshes;
+  };
+  const std::string kept = scratch.file("kept"), none = scratch.file("none");
+  const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
+  REQUIRE(written.size() >= 3u);  // two faces and the foot mesh, with the far forms there are
+  REQUIRE(test::left_under(kept, ".rock.json") >= 2u);  // the premise
+
+  const Vector<scene_gen::PlacementMesh> handed = listed(none, false);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+  REQUIRE(handed.size() == written.size());
+  for (u32 i = 0; i + 1 < handed.size(); ++i) {
+    CAPTURE(i);
+    std::string text;
+    REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+    CHECK(written[i].recipe.empty());
+    CHECK((handed[i].recipe == text));
+    CHECK(handed[i].reach < 0.0f);
+    CHECK(handed[i].name == written[i].name);
+    CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+  }
+  const scene_gen::PlacementMesh& foot = handed[handed.size() - 1];
+  CHECK(foot.path == written[written.size() - 1].path);
+  CHECK(foot.recipe.empty());
 }
 
 TEST_CASE("cliffs generator: an earlier footprint on a face's line clears that face") {

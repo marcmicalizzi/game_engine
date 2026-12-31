@@ -1241,7 +1241,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
       }
     }
   }
-  if (!entry->faces.empty() && io::make_directories(dir) != io::Status::Ok)
+  if (context.keep && !entry->faces.empty() && io::make_directories(dir) != io::Status::Ok)
     return fail(entry->where + ": cannot create " + dir);
   // Each face's recipe, then with `near_rings` each one's far form, in the same order; a face
   // already as coarse as its far form is drawn by its own recipe in every ring.
@@ -1264,7 +1264,9 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
       scene_gen::PlacementMesh mesh;
       mesh.path = io::join_path(dir, name);
       mesh.name = std::string("cliffs/") + name;
-      if (!io::exists(mesh.path)) {
+      if (!context.keep) {
+        mesh.stand_for_file(text);  // a host that keeps nothing (W459)
+      } else if (!io::exists(mesh.path)) {
         const io::Status status = io::write_file_atomic(mesh.path, text);
         if (status != io::Status::Ok)
           return fail(entry->where + ": cannot write " + mesh.path + ": " +
