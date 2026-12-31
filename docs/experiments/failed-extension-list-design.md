@@ -89,5 +89,5 @@ Creation knows of one ask: a caller that brings surface extensions means to pres
 Left open whichever is chosen:
 
 - Whether engine-host should try again after a failed creation. (a) makes that matter more.
-- A list cut short by `VK_INCOMPLETE` is an answer under T529's rule, so what it left out is absent with no warning. Neither answer changes that.
+- A list cut short by `VK_INCOMPLETE` is an answer under T529's rule, so what it left out is absent with no warning. Neither answer changes that. (2026-12-30: T543 gives it a warning; it is still an answer.)
 - How often a driver fails this call, if one ever does. Nothing here has seen it.

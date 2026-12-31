@@ -253,7 +253,8 @@ void device_verdict(const DeviceCaps& caps, std::span<const DeviceRequirement> r
                     DeviceVerdict& out, std::string_view unlisted = {});
 
 // The tier the *hardware* advertises, from the caps alone: "raster", "rt", or "rt-cluster".
-// `AdapterInfo::tier` is this; `DeviceVerdict::tier` is this or "none".
+// `AdapterInfo::tier` is this, or "unknown" for a card whose extensions could not be listed, which
+// would be "raster" whatever it is (roadmap T543); `DeviceVerdict::tier` is this or "none".
 //
 // "rt" is acceleration structures **and ray queries**, because every ray this engine traces is a
 // ray query — the shadowed resolve from the fragment stage, the ray-traced visibility and the

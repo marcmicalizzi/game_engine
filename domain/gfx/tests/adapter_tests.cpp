@@ -29,7 +29,9 @@ TEST_CASE("gfx: adapter enumeration reports devices or a reason") {
     CHECK(a.api_version.find('.') != std::string::npos);
     CHECK(a.api_version[0] == '1');
     CHECK(a.extensions.size() == gfx::extensions_of_interest().size());
-    CHECK((a.tier == "raster" || a.tier == "rt" || a.tier == "rt-cluster"));
+    // Or "unknown", where the call for a card's extensions failed and the verdict says so (T543).
+    CHECK((a.tier == "raster" || a.tier == "rt" || a.tier == "rt-cluster" ||
+           (a.tier == "unknown" && !a.verdict.usable)));
     // `tier` is what the hardware advertises; the verdict is whether the renderer would run on
     // it, which is the sentence somebody setting up a new machine needs (see gfx.md).
     CHECK_FALSE(a.requirements.empty());

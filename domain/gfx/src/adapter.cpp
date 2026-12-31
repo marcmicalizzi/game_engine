@@ -118,15 +118,26 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
   // adapter whose extensions could not be listed is still reported, with none of them present, and
   // hides no other: the log says it, and so does a blocking reason of the verdict.
   Vector<VkExtensionProperties> extensions;
-  const VkResult extensions_read =
-      detail::read_list(extensions, [&](u32* count, VkExtensionProperties* entries) {
+  bool extensions_cut = false;
+  const VkResult extensions_read = detail::read_list(
+      extensions,
+      [&](u32* count, VkExtensionProperties* entries) {
         return vkEnumerateDeviceExtensionProperties(device, nullptr, count, entries);
-      });
+      },
+      &extensions_cut);
   if (extensions_read != VK_SUCCESS) {
     ENGINE_LOG_WARN(log_gfx, "an adapter's extensions could not be listed",
                     log::field("call", "vkEnumerateDeviceExtensionProperties"),
                     log::field("adapter", std::string_view(info.name)),
                     log::field("result", result_name(extensions_read)));
+  }
+  if (extensions_cut) {
+    // An answer (roadmap T543), but one that may lack an extension the card has.
+    ENGINE_LOG_WARN(log_gfx, "an adapter's extensions were cut short; one it has may be left out",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", std::string_view(info.name)),
+                    log::field("result", result_name(VK_INCOMPLETE)),
+                    log::field("listed", extensions.size()));
   }
   for (const char* wanted : k_extensions) {
     bool present = false;
@@ -165,7 +176,8 @@ void fill_adapter(VkPhysicalDevice device, AdapterInfo& info) {
   if (extensions_read != VK_SUCCESS) unlisted = result_name(extensions_read);
   device_verdict(caps, {info.requirements.data(), info.requirements.size()}, info.verdict,
                  unlisted);
-  info.tier = hardware_tier(caps);
+  // Worked out from a list nobody read, every card would be "raster" (roadmap T543).
+  info.tier = unlisted.empty() ? hardware_tier(caps) : "unknown";
 }
 
 }  // namespace
@@ -200,11 +212,17 @@ bool enumerate_adapters(Vector<AdapterInfo>& out, std::string* error) {
   }
   volkLoadInstanceOnly(instance);
 
-  u32 count = 0;
-  VkResult r = vkEnumeratePhysicalDevices(instance, &count, nullptr);
-  Vector<VkPhysicalDevice> devices(count);
-  if (r == VK_SUCCESS && count > 0)
-    r = vkEnumeratePhysicalDevices(instance, &count, devices.data());
+  // A list cut short is an answer here too (roadmap T543), as it is to `Device::create`, which asks
+  // this first, and to the display probe. It is said, because the one left out may be the one that
+  // would have sorted first, which is the card a creation takes by default.
+  Vector<VkPhysicalDevice> devices;
+  bool devices_cut = false;
+  const VkResult r = detail::read_list(
+      devices,
+      [&](u32* room, VkPhysicalDevice* entries) {
+        return vkEnumeratePhysicalDevices(instance, room, entries);
+      },
+      &devices_cut);
   if (r != VK_SUCCESS) {
     if (error != nullptr)
       *error = std::string("vkEnumeratePhysicalDevices failed: ") + result_name(r);
@@ -212,9 +230,15 @@ bool enumerate_adapters(Vector<AdapterInfo>& out, std::string* error) {
     detail::reload_device_instance();  // volk_instance.h
     return false;
   }
-  for (u32 i = 0; i < count; ++i) {
+  if (devices_cut) {
+    ENGINE_LOG_WARN(log_gfx, "the list of devices was cut short; one that is there is not reported",
+                    log::field("call", "vkEnumeratePhysicalDevices"),
+                    log::field("result", result_name(VK_INCOMPLETE)),
+                    log::field("listed", devices.size()));
+  }
+  for (const VkPhysicalDevice device : devices) {
     AdapterInfo info;
-    fill_adapter(devices[i], info);
+    fill_adapter(device, info);
     out.push_back(std::move(info));
   }
   vkDestroyInstance(instance, nullptr);

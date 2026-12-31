@@ -20,6 +20,9 @@
 // A device's own extensions are asked for once by the adapters' report and once by a creation
 // (roadmap T533). The report's failure is a blocking reason of the card's verdict, for which the
 // made-up device can be made to meet every Required row; the creation's is a refusal.
+//
+// A list cut short, because it grew between its two calls, is an answer in all of them. The
+// adapters' list of devices and a device's own extensions say so in a warning too (roadmap T543).
 
 #include "../src/vulkan_list.h"
 
@@ -100,9 +103,11 @@ ListAnswer listed(VkPhysicalDevice device, VkResult result = VK_SUCCESS) {
 // Which of a list's two calls fails.
 enum class Fails : u8 { never, at_count, after_count };
 
-// Any other list of the driver's: how it fails, and how often it was called.
+// Any other list of the driver's: how it fails, and how often it was called. One that is `cut`
+// writes what it has and says that there is more.
 struct Listing {
   Fails fails = Fails::never;
+  bool cut = false;
   u32 calls = 0;
 };
 
@@ -116,7 +121,8 @@ VkResult answer_list(Listing& listing, const T* entries, u32 size, u32* count, T
   }
   *count = size;
   const Fails here = out != nullptr ? Fails::after_count : Fails::at_count;
-  return listing.fails == here ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_SUCCESS;
+  if (listing.fails == here) return VK_ERROR_OUT_OF_HOST_MEMORY;
+  return listing.cut && out != nullptr ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
 struct MadeUpDriver {
@@ -452,11 +458,12 @@ u32 errors_in(const log::RingSink& ring) {
   return errors;
 }
 
-// The warnings that name a call that failed, and the last call named: how a list whose reader has
-// no way to refuse says that it was not read.
+// The warnings that name a call, and the last one's call and result: how a list whose reader has no
+// way to refuse says that it was not read, or not whole.
 struct Unread {
   u32 lines = 0;
   std::string call;
+  std::string result;
 };
 
 Unread unread_in(const log::RingSink& ring) {
@@ -464,6 +471,8 @@ Unread unread_in(const log::RingSink& ring) {
   ring.for_each(0, [&](const log::RingSink::Entry& entry) {
     if (entry.level != log::Level::Warn) return;
     for (const log::Field& field : entry.fields) {
+      if (field.key == "result" && field.kind == log::Field::Kind::String)
+        unread.result = std::string(field.string());
       if (field.key != "call") continue;
       ++unread.lines;
       unread.call = std::string(field.string());
@@ -574,13 +583,14 @@ struct TwoCalls {
 struct ReadScript {
   VkResult result = VK_SUCCESS;
   Vector<u32> entries;
+  bool cut = true;  // an older list's, as below
   u32 calls = 0;
 };
 
 ReadScript read_script(const TwoCalls& script) {
   ReadScript read;
   read.entries.push_back(7);  // an older list's, which no outcome may keep
-  read.result = gfx::detail::read_list(read.entries, [&](u32* count, u32* entries) {
+  const auto call = [&](u32* count, u32* entries) {
     ++read.calls;
     if (entries == nullptr) {
       *count = script.count;
@@ -590,7 +600,8 @@ ReadScript read_script(const TwoCalls& script) {
       entries[i] = i + 1;
     *count = script.left;
     return script.filled;
-  });
+  };
+  read.result = gfx::detail::read_list(read.entries, call, &read.cut);
   return read;
 }
 
@@ -602,15 +613,16 @@ struct Report {
   u32 adapters = 0;
   bool in_report = false;
   bool in_table = false;
+  std::string tier;  // the hardware's, beside the verdict's
   gfx::DeviceVerdict verdict;
   std::string text;
   u32 errors_logged = 0;
   Unread unread;
 };
 
-Report report_over(MadeUpDriver& driver) {
+Report report_over(MadeUpDriver& driver, VkResult devices_filled = VK_SUCCESS) {
   driver.answers[0] = counted(1);
-  driver.answers[1] = listed(chosen_device());
+  driver.answers[1] = listed(chosen_device(), devices_filled);
   driver.device_extension = "VK_KHR_swapchain";
   Report report;
   Vector<gfx::AdapterInfo> adapters;
@@ -629,6 +641,7 @@ Report report_over(MadeUpDriver& driver) {
     const bool* present = adapter.extensions.find_value(name);
     report.in_report = present != nullptr && *present;
     report.in_table = passes({adapter.requirements.data(), adapter.requirements.size()}, name);
+    report.tier = adapter.tier;
     report.verdict = adapter.verdict;
   }
   report.text = gfx::describe_adapters({adapters.data(), adapters.size()});
@@ -788,6 +801,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     CHECK(read.result == VK_SUCCESS);
     REQUIRE(read.entries.size() == 1);
     CHECK(read.entries[0] == 1);
+    CHECK_FALSE(read.cut);
   }
   SUBCASE("it grew") {
     const ReadScript read = read_script({VK_SUCCESS, 2, 2, 2, VK_INCOMPLETE});
@@ -795,6 +809,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     CHECK(read.result == VK_SUCCESS);
     REQUIRE(read.entries.size() == 2);
     CHECK(read.entries[1] == 2);
+    CHECK(read.cut);
   }
   SUBCASE("there is none") {
     const ReadScript read = read_script({VK_SUCCESS, 0, 0, 0, VK_SUCCESS});
@@ -807,6 +822,7 @@ TEST_CASE("gfx: a list read whole holds only what was written") {
     REQUIRE(read.calls == 1);
     CHECK(read.result == VK_ERROR_OUT_OF_HOST_MEMORY);
     CHECK(read.entries.empty());
+    CHECK_FALSE(read.cut);
   }
   SUBCASE("the entries fail") {
     const ReadScript read = read_script({VK_SUCCESS, 3, 1, 3, VK_ERROR_OUT_OF_HOST_MEMORY});
@@ -861,6 +877,7 @@ TEST_CASE("gfx: a card whose extension list fails is not reported usable") {
     // With its list read the renderer runs on it.
     REQUIRE_MESSAGE(report.verdict.usable, report.text);
     REQUIRE(report.verdict.tier == "raster");
+    REQUIRE(report.tier == "raster");
     CHECK(report.verdict.blocking.empty());
     CHECK(report.text.find("renderer: yes") != std::string::npos);
   }
@@ -873,6 +890,8 @@ TEST_CASE("gfx: a card whose extension list fails is not reported usable") {
     CHECK_MESSAGE(report.enumerated, report.error);
     CHECK_FALSE(report.verdict.usable);
     CHECK(report.verdict.tier == "none");
+    // The hardware's own is not "raster" beside it: the extensions that decide it were not read.
+    CHECK(report.tier == "unknown");
     CHECK(report.verdict.blocking.size() == 1);
     CHECK(unlisted_reasons(report.verdict) == 1);
     // Nobody read what it lacks, so no sentence says "no" of an extension by its name.
@@ -882,6 +901,69 @@ TEST_CASE("gfx: a card whose extension list fails is not reported usable") {
     CHECK(report.text.find("renderer: no") != std::string::npos);
     CHECK(report.text.find(k_unlisted) != std::string::npos);
   }
+}
+
+TEST_CASE("gfx: a device list cut short is reported and refuses no creation") {
+  if (loader_missing()) return;
+  {
+    MadeUpDriver driver;
+    const Report report = report_over(driver, VK_INCOMPLETE);
+    REQUIRE(driver.list_calls == 2);
+    CHECK_MESSAGE(report.enumerated, report.error);
+    CHECK(report.adapters == 1);
+    CHECK(report.errors_logged == 0);
+    CHECK(report.unread.lines == 1);
+    CHECK(report.unread.call == "vkEnumeratePhysicalDevices");
+    CHECK(report.unread.result == "VK_INCOMPLETE");
+    CHECK(driver.unknown_handles == 0);
+    CHECK(driver.instances_destroyed == driver.instances_made);
+  }
+  // The adapters' list is the first a creation asks for, before its own.
+  MadeUpDriver driver;
+  driver.answers[0] = counted(1);
+  driver.answers[1] = listed(chosen_device(), VK_INCOMPLETE);
+  driver.answers[2] = counted(1);
+  driver.answers[3] = listed(chosen_device());
+  const Outcome outcome = create_with(driver, quiet_options());
+  CHECK(driver.list_calls == 4);
+  CHECK_MESSAGE(reached_the_requirements(outcome), outcome.error);
+  CHECK(outcome.errors_logged == 0);
+  CHECK(outcome.unread.lines == 1);
+  check_left_clean(driver, outcome);
+}
+
+TEST_CASE("gfx: an extension list cut short is kept and said") {
+  if (loader_missing()) return;
+  {
+    MadeUpDriver driver;
+    driver.device_extension_list.cut = true;
+    const Report report = report_over(driver);
+    REQUIRE(driver.device_extension_list.calls == 2);
+    CHECK_MESSAGE(report.enumerated, report.error);
+    CHECK(report.in_report);
+    CHECK(report.in_table);
+    CHECK(unlisted_reasons(report.verdict) == 0);
+    CHECK(report.tier == "raster");
+    CHECK(report.unread.lines == 1);
+    CHECK(report.unread.call == "vkEnumerateDeviceExtensionProperties");
+    CHECK(report.unread.result == "VK_INCOMPLETE");
+    CHECK(report.errors_logged == 0);
+  }
+  // At a creation the second list is the device's own, and the only one cut here.
+  MadeUpDriver driver;
+  driver.device_extension = "VK_KHR_swapchain";
+  driver.faulty_device_list = 2;
+  driver.device_extension_list.cut = true;
+  const Outcome outcome = create_found(driver, quiet_options());
+  REQUIRE(driver.device_lists == 2);
+  REQUIRE(driver.device_extension_list.calls == 2);
+  CHECK_MESSAGE(reached_the_requirements(outcome), outcome.error);
+  CHECK(outcome.in_table);
+  CHECK(outcome.unread.lines == 1);
+  CHECK(outcome.unread.call == "vkEnumerateDeviceExtensionProperties");
+  CHECK(outcome.unread.result == "VK_INCOMPLETE");
+  CHECK(outcome.errors_logged == 0);
+  check_left_clean(driver, outcome);
 }
 
 TEST_CASE("gfx: an instance extension list that fails refuses the device") {
