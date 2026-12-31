@@ -8,7 +8,7 @@
 - **What time refills.** Nothing the layers read has a clock today. Rain, lying snow and trails, none of them built on the ground, would each change that.
 - **What is not known** is the ground's term where it is dearest, on four textured layers. Only a card can say, and the row closes or goes on by it ([below](#what-closes-the-row-and-what-would-open-a-design)).
 
-Every figure below is either one a page of the tree states, given with its page, its line on 2026-12-28 and its kind (**timed**: interleaved or repeated on a card, with what weakens it said beside it; **single flight**; **counted**; **inferred**), or **arithmetic** of this page, shown.
+Every figure below is either one a page of the tree states, given with its page, its line on 2026-12-30 and its kind (**timed**: interleaved or repeated on a card, with what weakens it said beside it; **single flight**; **counted**; **inferred**), or **arithmetic** of this page, shown.
 
 ## The question, and what was refused before
 
@@ -47,7 +47,7 @@ Read off `domain/gfx/shaders/terrain_material.slang`. **These are upper bounds f
 4. For each layer up to **three projections**, by how steep the ground is, and for each projection of a stochastic layer up to **three tiles** (l. 485), a tile under 1/256 of the weight dropped.
 5. For each tile place a colour read, a metallic-roughness read that carries the height, and a normal read (l. 510, 518), and a fourth, the normal's variance, where the build stored one (l. 503).
 
-So a flat, stochastic layer is nine reads ([renderer](../subsystems/renderer.md#stochastic-sampling), l. 1581), or twelve with the variance. By arithmetic the bound on a masked ground, and on no other, is 4 layers x 3 projections x 3 tiles = 36 tile places, 108 reads and 144 with the variance, against one texel of about 12 bytes, filtered. **No frame has been counted near that bound**, and the distance between it and the 1.4 to 1.7 layers counted is why the four-layer term has to be flown and not scaled.
+So a flat, stochastic layer is nine reads ([renderer](../subsystems/renderer.md#stochastic-sampling), l. 1747), or twelve with the variance. By arithmetic the bound on a masked ground, and on no other, is 4 layers x 3 projections x 3 tiles = 36 tile places, 108 reads and 144 with the variance, against one texel of about 12 bytes, filtered. **No frame has been counted near that bound**, and the distance between it and the 1.4 to 1.7 layers counted is why the four-layer term has to be flown and not scaled.
 
 What comes out, and so what a texel must keep: the albedo, the roughness, the slope the layers add to the normal, the metallic word (the snow's lobe), the detail mask (the wind sand's share), the porosity the wet shore needs, and the variance flag. It is the list R305 drew for the ground in a pass of its own ([its section](resolve-in-passes.md#the-layered-grounds-registers-and-the-pass-they-do-not-yet-pay-for-r305-2026-12-07)).
 
@@ -55,7 +55,7 @@ What comes out, and so what a texel must keep: the albedo, the roughness, the sl
 
 Arithmetic. A square of the ground's plan, `R` metres each way from the eye, at `s` millimetres a texel, has `n = 2,000 R / s` texels a side and `n²` in all.
 
-**The texel sizes.** The village's building sets are tiled at about a thousand texels a metre ([texture](../subsystems/texture.md), l. 1034), and its ground layers repeat every 1.3 to 2.6 m (its `scene.json`, l. 19 to 37), 790 to 1,580 texels a metre were their sets 2,048 a side, which was not looked up. So 1 mm keeps about what such layers hold, and 2, 4 and 8 mm are its levels. **The radii** stop at 32 m, where a layer's detail starts to fade by default (`detail_near_m`, `schemas/scene.schema` l. 1141).
+**The texel sizes.** The village's building sets are tiled at about a thousand texels a metre ([texture](../subsystems/texture.md), l. 1137), and its ground layers repeat every 1.3 to 2.6 m (its `scene.json`, l. 19 to 37), 790 to 1,580 texels a metre were their sets 2,048 a side, which was not looked up. So 1 mm keeps about what such layers hold, and 2, 4 and 8 mm are its levels. **The radii** stop at 32 m, where a layer's detail starts to fade by default (`detail_near_m`, `schemas/scene.schema` l. 1141).
 
 **The bytes assumed.** 12 a texel: the albedo and the roughness at 8 bits each (4), the slope as two 16-bit numbers (4), the metallic word, the detail mask, the porosity and the flag at 8 bits each (4). It is this page's assumption, and whether 8 bits are enough is not shown. R305's two forms of the same fields are 48 bytes exact and 16 packed, "a shortcut" (the ladder, l. 327): multiply by 4 and by 4/3. A chain of levels under a window adds a third. MB and GB are powers of ten.
 
@@ -68,7 +68,7 @@ Arithmetic. A square of the ground's plan, `R` metres each way from the eye, at 
 
 At R305's 16 bytes the ends are 16 MB and 65.5 GB.
 
-**How fine a texel has to be.** At 3840 x 2160 and a 55° vertical field a pixel spans `z / 2,074.7` across the view at depth `z` (texture.md, l. 477). So a texel of 1, 2, 4 or 8 mm is as wide as a pixel at 2.07, 4.15, 8.30 and 16.6 m, and nearer than that it shows less than the frame could.
+**How fine a texel has to be.** At 3840 x 2160 and a 55° vertical field a pixel spans `z / 2,074.7` across the view at depth `z` (texture.md, l. 478). So a texel of 1, 2, 4 or 8 mm is as wide as a pixel at 2.07, 4.15, 8.30 and 16.6 m, and nearer than that it shows less than the frame could.
 
 **What a window serves.** Take a level camera 1.7 m over flat, bare ground. The ground at depth `z` is `2,074.7 x 1.7 / z = 3,527 / z` rows under the middle of the picture, so the ground fills the lower 1,080 rows from `z` = 3.27 m on, and for a view along the window's axis the picture is narrower than the window at every depth (0.925 `z` each way). The rows nearer than `R` are `1,080 - 3,527 / R`.
 
@@ -112,12 +112,12 @@ Against the 3.30 M pixels such a window serves: a walk composes 7 to 36 % as man
 
 | what changes | where | a kept texel is |
 |---|---|---|
-| the shore's wetness: waves, tide, live water | passed in from the resolve, `visibility_resolve.slang` l. 2427 to 2447, by `water_time_s` and `water_tide_phase` (`water_ground.slang` l. 139); applied last, `terrain_material.slang` l. 1209 | **neither**, if the porosity is kept and the wetness is applied after the read; stale every frame if it is kept already wet |
-| the scene's and the mask's wetness | one constant (`systems/renderer/src/terrain_materials.cpp` l. 419) and a mask uploaded at the load (`gpu_scene.cpp` l. 4702 to 4708), composed at l. 1132 to 1133 | neither today; stale over the whole window at once when rain wets the ground (W408, not built) |
+| the shore's wetness: waves, tide, live water | passed in from the resolve, `visibility_resolve.slang` l. 2456 to 2476, by `water_time_s` and `water_tide_phase` (`water_ground.slang` l. 139); applied last, `terrain_material.slang` l. 1209 | **neither**, if the porosity is kept and the wetness is applied after the read; stale every frame if it is kept already wet |
+| the scene's and the mask's wetness | one constant (`systems/renderer/src/terrain_materials.cpp` l. 473) and a mask uploaded at the load (`gpu_scene.cpp` l. 4680 to 4686), composed at l. 1132 to 1133 | neither today; stale over the whole window at once when rain wets the ground (W408, not built) |
 | snow | a layer's response with fixed grain, its cover from the mask | neither today; stale as it deepens, melts or is trodden (W41 and W238, neither built) |
 | trails | a mask region fixed at the load; what a walker presses today is the plants, not the ground | neither today; stale along the trail once the ground takes prints (sand's are W237, snow's W238, neither built) |
 | projected decals | none exist (R467, open) | would be stale where one lands; or drawn over the read |
-| the wind's ripples | after the material, `visibility_resolve.slang` l. 2547 to 2568 | neither: outside what is kept |
+| the wind's ripples | after the material, `visibility_resolve.slang` l. 2576 to 2597 | neither: outside what is kept |
 | the hour | no layer reads it: the file names no time | neither |
 | dunes that move | the ground's own shape and normal ([terrain](../subsystems/terrain.md), l. 9) | wrong under a kept normal; under a kept slope, wrong only in its projections' shares |
 | the pixel's footprint: normal variance into roughness, the mask's level, the snow's and sand's glints, a formation's bands, the layers and tiles a far pixel drops | l. 503 and 1124, l. 1000, l. 752 to 866, l. 703, l. 1030 to 1041 and 495 | **wrong** for a footprint it was not composed at: it needs its own levels, and the glints cannot be kept |
