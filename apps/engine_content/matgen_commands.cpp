@@ -5,7 +5,7 @@
 // only the sets whose recipe or generator moved. `pack.json` beside them is a material pack's
 // manifest (materials.md, "A pack"), which `materials::pack_at` reads from `<pack>/generated`
 // behind the fetched pack's own roles. It records each map's SHA-256, over the file as it stands
-// when the run writes the manifest, so the pack's hash moves with an image and not only with what
+// when the run reads or writes it, so the pack's hash moves with an image and not only with what
 // the image was made from (G362; materials.md, "What the key does not notice"). Nothing here is
 // committed: the default directory is under the git-ignored `content/materials/`.
 #include "content_commands.h"
