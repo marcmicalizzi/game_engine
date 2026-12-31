@@ -536,6 +536,9 @@ struct StreamedPlacements {
   // placements consumer, the collision) hands this one, so its plans and recipes are the whole
   // read's, never a root found from where the process was started.
   std::string ddc;
+  // Whether the load keeps derived data (`SceneDesc::cache`, W459): handed on beside the root as
+  // `scene_gen::Context::keep`, so an entry opened again leaves no file the read left out.
+  bool keep = true;
   // For an entry whose placement ids name the whole read's instances (the `authored` entry's: its
   // place in the file's own list plus one), the loaded index of id 1: a placement of id `n` is
   // given `motion_key = motion_key_base + n - 1`, the key the whole read gives it. `~0u`: none.

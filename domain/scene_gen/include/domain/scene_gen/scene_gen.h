@@ -149,12 +149,13 @@ struct Context {
   // generator handed an empty one refuses by name (`generator_derived_dir`) rather than guess.
   std::string_view ddc;
   // **Whether the host keeps derived data** (W458; scene_gen.md, "The derived-data root"): the
-  // load's own `cache`, set today by the scene file's two readers of the water alone (every other
-  // context keeps; W459). False: this load reads no derived data and leaves no file, so a generator
-  // neither looks under `ddc` nor writes or makes a directory there. A mesh or a recipe it would
-  // have written is handed as its bytes (`PlacementMesh::recipe`, and `beside` for a file read with
-  // it), under the path it would have had; a plan or a solve of its own is made again and kept in
-  // memory (not a plan an entry names by its key, an input made ahead: W459 decides that); and a
+  // load's own `cache`, set by the scene file's readers and, for an entry a streamed world opens
+  // again, from what its read was told (`renderer::StreamedPlacements::keep`, W459). False: this
+  // load reads no derived data it could make itself and leaves no file, so a generator neither
+  // looks under `ddc` nor writes or makes a directory there. A mesh or a recipe it would have
+  // written is handed as its bytes (`PlacementMesh::stand_for_file`, and `beside` for a file read
+  // with it), under the path it would have had; a plan or a solve of its own is made again and kept
+  // in memory (a plan an entry names by its key is an input made ahead, and is still read); and a
   // file it would read while the scene stands is held instead. An empty `ddc` does not say this: it
   // only moves the files. The page names the generators that do not ask it yet.
   bool keep = true;
@@ -254,6 +255,11 @@ struct HandoffBand {
   friend bool operator==(const HandoffBand&, const HandoffBand&) = default;
 };
 
+// **`PlacementMesh::reach` of a mesh whose bytes stand in place of its file** (W459): the host
+// measures it from the built mesh, as it does a file's, so the entries after it are handed the
+// same footprints whether the load keeps derived data or not. Any reach under zero says so.
+inline constexpr f32 k_reach_measured = -1.0f;
+
 // A mesh a placement instances: a path the reader resolves through the derived-data cache as it
 // does any scene mesh (glTF, GLB or `.clusters`), the name a summary knows it by, and the content
 // hash its bytes must have (0: unchecked).
@@ -273,7 +279,8 @@ struct HandoffBand {
 // **A `.glb` is handed the same way by a host that keeps nothing** (`Context::keep`, W458): `path`
 // ends in `.glb` and `recipe` is that file's bytes, which the load imports as it would the file.
 // `beside` is then the bytes of the file that stands beside the mesh under its name, for a mesh
-// that has one (the water's `.depth`); empty when it was written, or there is none.
+// that has one (the water's `.depth`); empty when it was written, or there is none. So is a
+// recipe a generator would have written (W459): `stand_for_file` hands either.
 //
 // **It has a constructor, so a generator that names a file writes `{path, name, hash}` and is
 // whole.** As an aggregate, the two members a recipe added made every such three-value initialiser
@@ -306,6 +313,13 @@ struct PlacementMesh {
         hash(mesh_hash),
         recipe(std::move(mesh_recipe)),
         reach(mesh_reach) {}
+
+  // The bytes `path`'s file would have had, for a host that keeps nothing (`Context::keep`;
+  // W459). Its reach is measured, as the file's would have been.
+  void stand_for_file(std::string bytes) {
+    recipe = std::move(bytes);
+    reach = k_reach_measured;
+  }
 };
 
 // One instance: a mesh, where it stands in the world and how it is turned and scaled there, and a

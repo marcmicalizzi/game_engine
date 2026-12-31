@@ -18,6 +18,7 @@
 #include <systems/renderer/terrain.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <span>
 #include <string>
 
@@ -757,6 +759,108 @@ TEST_CASE("renderer: a placement's footprint is measured from the mesh its gener
   g_earlier_radius = -1.0;
   REQUIRE_MESSAGE(read_scene_file(tmp.file("sub/scene.json"), desc, error), error);
   CHECK(g_earlier_radius == doctest::Approx(2.0 * std::sqrt(2.0)).epsilon(0.02));
+}
+
+namespace {
+
+// A generator that makes the square itself, as one that solves its mesh does (W459): it keeps the
+// file under the root it is handed, or hands the file's bytes to a host that keeps nothing. It
+// plans nothing for the ground but is asked, so its log says what each of the reader's two opens
+// of it was told.
+std::string g_told;
+bool maker_open(const JsonValue&, const scene_gen::Context& context, void** state, std::string*) {
+  g_told += context.keep ? "keep;" : "none;";
+  *state = nullptr;
+  return true;
+}
+bool maker_plan(void*, const scene_gen::Context&, scene_gen::GroundPlan&, std::string*) {
+  return true;
+}
+bool maker_expand(void*, const scene_gen::Context& context, scene_gen::Placements& out,
+                  std::string* error) {
+  const std::string root(context.ddc);
+  scene_gen::PlacementMesh mesh{root + "/maker/square.glb", "maker/square", 0, {}, 0.0f};
+  if (context.keep) {
+    std::error_code ec;
+    std::filesystem::create_directories(root + "/maker", ec);
+    if (!write_square_glb(mesh.path)) {
+      if (error != nullptr) *error = "cannot write " + mesh.path;
+      return false;
+    }
+  } else {
+    // The bytes come from a file of the scene's own, which is not derived data.
+    std::ifstream in(std::string(context.dir) + "/square.glb", std::ios::binary);
+    mesh.stand_for_file(
+        std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+  }
+  out.meshes.push_back(std::move(mesh));
+  scene_gen::Placement p;
+  p.position = WorldPos{3.0, context.ground.floor(WorldPos{3.0, 0.0, 0.0}), 0.0};
+  out.instances.push_back(p);
+  out.things = 1;
+  return true;
+}
+bool maker_tile(void*, scene_gen::TileCoord, const scene_gen::Context&, scene_gen::Placements&,
+                std::string*) {
+  return true;
+}
+constexpr scene_gen::PlacementGeneratorDesc k_maker{.name = "scene-gen-test-maker",
+                                                    .open = &maker_open,
+                                                    .close = &nothing_close,
+                                                    .expand = &maker_expand,
+                                                    .tile = &maker_tile,
+                                                    .plan_ground = &maker_plan};
+const scene_gen::Registrar k_maker_registrar{k_maker};
+
+}  // namespace
+
+// **A load that keeps nothing says so wherever it opens a generator** (W459; scene_gen.md, "The
+// derived-data root"): to the ground's plan, to the expansion, and on a streamed entry for whoever
+// opens it again. And the bytes handed in place of a file are measured as the file is, so the
+// entries after this one are handed the same footprint either way.
+TEST_CASE("renderer: a load that keeps nothing tells every open and measures what it is handed") {
+  const test::TempDir tmp("renderer_scene_gen_keeps_nothing");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_square_glb(tmp.file("square.glb")));
+  const std::string path = tmp.file("scene.json");
+  const std::string maker = R"({"generator":"scene-gen-test-maker","params":{}})";
+  REQUIRE(write_text(
+      path, scene_with(maker + R"(,{"generator":"scene-gen-test-earlier","params":{}})")));
+  std::string error;
+
+  SceneDesc cached;
+  cached.ddc = tmp.file("kept");
+  g_told.clear();
+  g_earlier_radius = -1.0;
+  REQUIRE_MESSAGE(read_scene_file(path, cached, error), error);
+  CHECK(g_told == "keep;keep;");
+  const f64 radius = g_earlier_radius;
+  REQUIRE(test::left_under(cached.ddc, ".glb") == 1u);  // the premise: a keeping load's file
+  REQUIRE(radius == doctest::Approx(2.0 * std::sqrt(2.0)).epsilon(0.02));
+  CHECK(cached.recipes.empty());
+
+  SceneDesc bare;
+  bare.ddc = tmp.file("none");
+  bare.cache = false;
+  g_told.clear();
+  g_earlier_radius = -1.0;
+  REQUIRE_MESSAGE(read_scene_file(path, bare, error), error);
+  CHECK(g_told == "none;none;");
+  CHECK(bare.recipes.size() == 1u);
+  CHECK(g_earlier_radius == radius);
+  CHECK(test::left_under(bare.ddc) == 0u);
+
+  // Streamed, the entry carries the word beside its root.
+  REQUIRE(write_text(path, scene_with(maker, R"(,"world":{})")));
+  for (const bool cache : {true, false}) {
+    CAPTURE(cache);
+    SceneDesc streamed;
+    streamed.ddc = tmp.file("none");
+    streamed.cache = cache;
+    REQUIRE_MESSAGE(read_scene_file(path, streamed, error), error);
+    REQUIRE(streamed.streamed.size() == 1);
+    CHECK(streamed.streamed[0].keep == cache);
+  }
 }
 
 // The grove test scene's trees are the file's own meshes, resolved once as the file is read: twelve
