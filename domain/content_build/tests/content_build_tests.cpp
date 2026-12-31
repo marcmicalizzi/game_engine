@@ -444,7 +444,7 @@ TEST_CASE("content_build: an unclassified source builds yesterday's bytes under 
   REQUIRE_MESSAGE(plain.state == content_build::TaskState::Built, plain.error.message);
   CHECK(plain.result.content_classes.is_null());
   u64 source_hash = 0;
-  REQUIRE(content_build::source_hash_of(entry.source, source_hash, nullptr));
+  REQUIRE(content_build::source_hash_of(entry.source, entry.options, source_hash, nullptr));
   CHECK(plain.result.build_key == content_build::mesh_build_key(entry.source, source_hash, {}));
 
   // The generation tools' sidecar, its flat map at `none`: the same key, the same bytes.

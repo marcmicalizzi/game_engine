@@ -7920,7 +7920,7 @@ of the mesh ([geometry](geometry.md#the-far-form)).
 
 Roadmap G198 (2026-11-13; `far_tile.h`, `far_tile.cpp`; scene_gen's `far_tile.h`). **A tile mesh
 that is its members' far forms** ([geometry](geometry.md#the-far-form)): a generator, or a host's
-form rule, hands a recipe `<dir>/far-<hash>.far.json` — the mesh generator "far" — that names other
+form rule, hands a recipe `<root>/far-<hash>.far.json` — the mesh generator "far" — that names other
 placement meshes exactly as a near tile hands them (a recipe's bytes, or a file and its hash) and
 where each stands from the far tile's origin, in whole millimetres with a turn and a scale, and the
 far form level they draw. `load_placement_mesh` answers it through `load_far_tile`, on whichever
@@ -7952,14 +7952,17 @@ thread builds the tile's meshes:
    clusters laid out leaves first as every tile mesh is; its textures are the load's pass over the
    one mesh, as every tile mesh's are.
 4. **It keeps itself in the derived-data cache**, a container under a key over the recipe's
-   identity (every member's recipe and place), the far form's, the recipe's and the build's
+   identity (every member's recipe and place, and no folder of the derived-data root:
+   [scene_gen](scene_gen.md#a-far-tile), G365), the far form's, the recipe's and the build's
    versions and the load's LOD options, a word when its members' closed parts are bounded
    (G351, `far_lod_key`), and the material pack's key when the load has one, because the entry
    names the pack's images from the pack's root and two packs may both have a file of that name
-   (G360; wherever the pack stands, it is one entry). The build's version is 5: 4 since G355 moved
+   (G360; wherever the pack stands, it is one entry). The build's version is 6: 4 since G355 moved
    an import's coarsest clusters, which its far form is held at, under a constant this key does not
    hold; 5 since the pack's key came in, because a tile built before that with a pack stands under
-   the key a load with none asks for, and names that pack's files. Activated again it is
+   the key a load with none asks for, and names that pack's files; 6 since the recipe names no
+   folder of the root (G365), when an entry keyed by one that did is asked for no more. Activated
+   again it is
    read whole, no member touched (33 ms for the forest tile below, debug).
 
 So the far tile is **one instance**: one run of pairs, one bottom-level structure, one admission into

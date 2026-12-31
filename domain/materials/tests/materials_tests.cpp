@@ -221,7 +221,10 @@ TEST_CASE("materials: an image's file is under the pack's root, or beside its so
                                "pack:C:/b.png", "pack:r\\..\\..\\b.png", "pack:"}) {
     CAPTURE(climbing);
     CHECK(materials::image_file(climbing, "D:/scene", "D:/a") == climbing);
+    CHECK_FALSE(materials::stays_in_pack(climbing));
   }
+  CHECK(materials::stays_in_pack("pack:r/b.png"));
+  CHECK_FALSE(materials::stays_in_pack("r/b.png"));
   CHECK(materials::root_of(nullptr).empty());
 }
 

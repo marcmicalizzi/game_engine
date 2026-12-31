@@ -146,9 +146,9 @@ std::string write_tile(const std::string& dir, const std::string& stem, Names na
 }
 
 bool build(const std::string& input, const std::string& output, u32 workers, std::string& message) {
-  u64 source_hash = 0;
-  if (!content_build::source_hash_of(input, source_hash, &message)) return false;
   const content_build::MeshOptions options;
+  u64 source_hash = 0;
+  if (!content_build::source_hash_of(input, options, source_hash, &message)) return false;
   const u64 key = content_build::mesh_build_key(input, source_hash, options);
   jobs::JobSystem pool(content_build::job_config(workers));
   content_build::BuildResult result;

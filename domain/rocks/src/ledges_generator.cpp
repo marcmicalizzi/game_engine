@@ -12,6 +12,8 @@
 // region to know which have ledges and writes their recipes; the region is bounded for that
 // reason (`k_max_tiles`). The cost is the region's, not the world's, and rocks.md says what a
 // tile-time mesh would change.
+#include "geology.h"
+
 #include <core/hash/hash.h>
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
@@ -78,24 +80,12 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   if (!(context.tile_size >= 0.25f && context.tile_size <= 4096.0f))
     return refused(error, "ledges: invalid tile_size");
   const i64 tile_mm = scene_gen::nearest_mm(static_cast<f64>(context.tile_size));
-  // A material's images are named relative to the scene; a recipe under the derived-data root
-  // must name them absolutely.
-  const auto absolute_image = [&](std::optional<std::string>& path) {
-    if (path && !path->empty()) {
-      std::error_code path_error;
-      const auto input = std::filesystem::path(*path);
-      const auto resolved = std::filesystem::absolute(
-          input.is_absolute() ? input : std::filesystem::path(context.dir) / input, path_error);
-      if (path_error) return false;
-      *path = resolved.generic_string();
-    }
-    return true;
-  };
-  auto& material = e->layer.material;
-  if (!absolute_image(material.base_color) || !absolute_image(material.normal) ||
-      !absolute_image(material.roughness) || !absolute_image(material.metallic) ||
-      !absolute_image(material.height))
-    return refused(error, "ledges: cannot resolve material image path");
+  // G364: an image goes into the recipes as the pack names it, so a recipe, which its mesh is keyed
+  // by, is the same bytes wherever the scene, the pack and the derived-data root stand.
+  std::string image_error;
+  const detail::LayerBlock block{context.where, "ledges layer", layer.name, "material"};
+  if (!detail::images_from_pack(layer.material, block, image_error))
+    return refused(error, image_error);
 
   std::string root;
   if (!layer.recipes.empty()) {

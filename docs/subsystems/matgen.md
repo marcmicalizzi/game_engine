@@ -537,8 +537,17 @@ images were built for, the recipe and what the build measured. A spray's `base_c
 its outline the alpha (where a card's cutout reads it); every other set's is RGB. **A set whose `set.json` records
 the recipe's key and whose five files exist is not rebuilt**; the sidecar is written last, so a
 run that died leaves no key. `pack.json` beside them is a pack's manifest, each role with its
-key under `provenance`, so the pack's hash — and every generated mesh's build key — moves when a
-recipe or the generator does. One JSON line a set and one for the pack.
+key under `provenance` and each map with the SHA-256 of its file (G362), so the pack's hash — and
+every generated mesh's build key — moves when a recipe, the generator or an image does. The hash is
+over the bytes as written for a set the run builds, and over the file as it stands for a set it does
+not build again and for a role the manifest already held that the run does not name; so a run reads
+every image of the pack it does not write. **A role it does not name whose image is gone stops the
+run** before anything is built (exit 1, the role named, the manifest as it was), because there is no
+hash to record: name that role too and it is built, or, where its recipe is lost, take its entry out
+of `pack.json`. What a changed image means for the keys, and what
+becomes of a manifest from before the hashes, is
+[what the key does not notice](materials.md#what-the-key-does-not-notice). One JSON line a set and
+one for the pack.
 
 ### The default
 
@@ -616,7 +625,8 @@ five PNGs.
 | `ground/turf` | 1,424 | 386 | 6,300,743 | 6,167 | 1,461 | 22,902,104 |
 
 The whole command: **28.8 s and 51.3 MB of PNG at 1,024, 98.1 s and 177.8 MB at 2,048**, twelve
-sets, 73 files; run again with nothing changed, 3.3 s and 1.8 s (it reads twelve sidecars). An
+sets, 73 files; run again with nothing changed, 3.3 s and 1.8 s (it read twelve sidecars; since G362
+such a run also reads and hashes every image, a cost not measured yet). An
 earlier run of the same binary at 1,024 beside heavier load took 67 s, which is how far these
 move with the machine. The rock kind is the dearest a texel (1.7 to 2.2 microseconds at 2,048):
 some eighty lattice hashes in f64 for its crystals, relief, stain, joints and patches; nobody
@@ -706,7 +716,10 @@ on a loaded machine, 2026-11-11 20:34; the longest case the grid count's 8.3 s: 
 seed's bed twice, buried and not). `materials`' tests hold
 `merge_packs` and `pack_at`'s generated pack; `apps/engine_content/tests/matgen_tests.cpp` runs
 the command (two roles built, read back through `pack_at`, built again and skipped, a third role
-joining the manifest, the refusals; 1.1 s). Benchmarks: `tools/dev.ps1 bench -Filter 'matgen.*'`.
+joining the manifest, the refusals; 1.1 s), and its second case the images' hashes (G362: two
+builds one manifest, each hash its file's, a painted image another key after a run and not before, in
+a set the run names and in one it does not, a manifest without hashes written anew, a missing image
+refused). Benchmarks: `tools/dev.ps1 bench -Filter 'matgen.*'`.
 
 **Performance notes.** Nothing here is in a frame: a set is built once per recipe by the
 command. Measured figures are in "What it measured" above.

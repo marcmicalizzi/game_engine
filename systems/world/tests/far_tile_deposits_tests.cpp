@@ -7,6 +7,7 @@
 #include <domain/rocks/deposits.h>
 #include <domain/scene_gen/far_tile.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <foundation/io/vfs.h>
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/scene.h>
 
@@ -132,4 +133,63 @@ TEST_CASE(
         hash_bytes(tile.lod.mesh.vertices.data(), tile.lod.mesh.vertices.size() * sizeof(Vec3)));
   CHECK(hash_bytes(again.lod.mesh.triangles.data(), again.lod.mesh.triangles.size() * 4) ==
         hash_bytes(tile.lod.mesh.triangles.data(), tile.lod.mesh.triangles.size() * 4));
+}
+
+// **A far tile's recipe names no folder of the machine** (G365; scene_gen.md, "A far tile"): one
+// scene read by two hosts whose derived-data roots stand in two places hands one far tile, the same
+// bytes and so the same key, and each host finds the members under its own root. The recipe used to
+// hold each member's whole path. Nothing is built here: the renderer's `far_tile_tests.cpp` builds
+// one from either root.
+TEST_CASE("far tile: one scene under two derived-data roots is one recipe and one key") {
+  const test::TempDir scratch;
+  rocks::DepositLayer p;
+  p.region_min = {0, 0};
+  p.region_max = {96, 32};
+  p.spacing_m = 1;
+  p.patch_m = 16;
+  p.sediment_depth_m = 0;
+  const auto* desc = scene_gen::GeneratorRegistry::global().find_placement("deposits");
+  REQUIRE(desc != nullptr);
+  const std::string roots[2] = {io::normalize_path(scratch.file("first/ddc")),
+                                io::normalize_path(scratch.file("a-second/place/ddc"))};
+  scene_gen::Placements near[2], far[2];
+  std::string error;
+  for (u32 h = 0; h < 2; ++h) {
+    scene_gen::Context c;
+    c.dir = scratch.path();
+    c.ddc = roots[h];
+    c.ground.surface_fn = &massif;
+    c.tile_size = 32;
+    void* state = nullptr;
+    REQUIRE_MESSAGE(desc->open(schema::to_json(p), c, &state, &error), error);
+    c.ring = 0;
+    const bool near_read = desc->tile(state, {1, 0}, c, near[h], &error);
+    c.ring = 1;
+    const bool far_read = near_read && desc->tile(state, {1, 0}, c, far[h], &error);
+    desc->close(state);
+    REQUIRE_MESSAGE(far_read, error);
+    REQUIRE_FALSE(near[h].meshes.empty());
+    REQUIRE(far[h].meshes.size() == 1);
+    REQUIRE(scene_gen::is_far_tile(far[h].meshes[0]));
+  }
+  // The premise: the members' files would stand in two places.
+  const bool two_places = near[0].meshes[0].path != near[1].meshes[0].path;
+  REQUIRE_MESSAGE(two_places, "the two roots name one place");
+
+  const scene_gen::PlacementMesh& first = far[0].meshes[0];
+  const scene_gen::PlacementMesh& second = far[1].meshes[0];
+  const bool one_recipe = first.recipe == second.recipe;  // said, not printed: it is long
+  CHECK(one_recipe);
+  CHECK(first.name == second.name);
+  CHECK(renderer::placement_mesh_identity(first) == renderer::placement_mesh_identity(second));
+  for (u32 h = 0; h < 2; ++h) {
+    const bool names_root = far[h].meshes[0].recipe.find(roots[h]) != std::string::npos;
+    CHECK_FALSE(names_root);
+    // Read on its own host, each member is the near ring's own mesh again, path and all.
+    scene_gen::FarTile tile;
+    REQUIRE_MESSAGE(scene_gen::read_far_tile(far[h].meshes[0], tile, &error), error);
+    REQUIRE(tile.meshes.size() == near[h].meshes.size());
+    for (u32 k = 0; k < tile.meshes.size(); ++k)
+      CHECK(tile.meshes[k].path == near[h].meshes[k].path);
+  }
 }

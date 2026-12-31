@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G365",
+  "reason": "scene_gen.md and renderer.md: a far tile's recipe names its members from the derived-data root (G365); with it, in the same file because the tool writes one for a tree, rocks.md: a layer's image named from the material root (G364), and flora.md: a conifer that bakes its pack's needles keyed by the pack it is built with (G363)",
+  "date": "2026-12-31",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 207,
+    "page:docs/subsystems/flora.md": 681,
+    "page:docs/subsystems/rocks.md": 450,
+    "page:docs/subsystems/scene_gen.md": 985
+  }
+}

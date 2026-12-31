@@ -144,7 +144,7 @@ bool string_of(const JsonValue* value, std::string& out) {
 // refused only when absolute, so `../../x.png` sampled any image the host could read. Lexical, as
 // that rule is: a pack is the host's directory, and a link inside it is the host's own choice. No
 // pack written by `tools/pack-materials.ps1` or `engine-content matgen` names a `..`.
-bool stays_in_pack(std::string_view path) noexcept {
+bool stays_under_root(std::string_view path) noexcept {
   if (path.empty() || path[0] == '/' || path[0] == '\\') return false;
   usize start = 0;
   for (usize i = 0; i <= path.size(); ++i) {
@@ -177,14 +177,17 @@ bool is_pack_image(std::string_view recorded) noexcept {
   return recorded.substr(0, k_pack_image_prefix.size()) == k_pack_image_prefix;
 }
 
+bool stays_in_pack(std::string_view recorded) noexcept {
+  return is_pack_image(recorded) && stays_under_root(recorded.substr(k_pack_image_prefix.size()));
+}
+
 std::string image_file(std::string_view recorded, std::string_view source_dir,
                        std::string_view pack_root) {
   if (is_pack_image(recorded)) {
     // The rule the manifest's own files are held to, again here: a container is bytes from
     // anywhere, and a name that leaves the root is no pack's image.
-    const std::string_view file = recorded.substr(k_pack_image_prefix.size());
-    if (pack_root.empty() || !stays_in_pack(file)) return std::string(recorded);
-    return io::join_path(pack_root, file);
+    if (pack_root.empty() || !stays_in_pack(recorded)) return std::string(recorded);
+    return io::join_path(pack_root, recorded.substr(k_pack_image_prefix.size()));
   }
   if (source_dir.empty()) return std::string(recorded);
   return io::join_path(source_dir, recorded);
@@ -288,7 +291,7 @@ bool parse_pack(std::string_view text, std::string_view material_root, Pack& out
       const JsonValue* map = maps->find(slot.name);
       std::string file;
       if (map == nullptr || !map->is_object() || !string_of(map->find("file"), file) ||
-          !stays_in_pack(file)) {
+          !stays_under_root(file)) {
         error = where + ".maps." + slot.name + " names no file in the pack";
         return false;
       }

@@ -155,8 +155,24 @@ not counted: its row in `info` has no size and does not say why.
 **`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
 name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image
 so all the same has it recorded as `./pack:…`, the same file and no pack's. A recipe whose own block
-says `pack:rock/granite/normal.png` names the pack's file, except in a deposit's or
-a ledge's material, whose images the generator makes absolute first; no recipe does today.
+says `pack:rock/granite/normal.png` names the pack's file.
+
+**A deposits or a ledges layer names its images so and no other way** (G364). Those two placement
+generators write their recipes for a place under the derived-data root, where a path beside the scene
+means nothing, so until G364 they made every image absolute against the scene's folder first. The
+recipe is what the mesh is keyed by, so the key, and the image name in the container, held that folder:
+the same scene in two places built every such mesh twice, and a `pack:` name was joined onto the folder
+too and found no file. The name now goes into the recipe as the layer spells it, and one layer read
+from two roots is one recipe and one key. Any other path is **refused by name when the scene opens**,
+in one sentence that says the entry and its layer, the path as it was given, the form that is taken and
+the mend (`…: ledges layer "scarp": material.normal is "own/n.png", and an image here is taken only as
+pack:<its path from the material root>: put the file under a material root and name it by its pack`):
+relative to nothing, two scenes that each hold a `normal.png` would share one key and the second would
+draw the first's, and absolute it is the machine's folder again. So is a `pack:` name that would leave
+the root (`materials::stays_in_pack`, the manifest's own rule): it would enter the key and find no file.
+An image of a scene's own goes under a material root; no tracked scene names one. A far tile's
+recipe lists such meshes by their path from the derived-data root, so its key names no folder either
+([scene_gen](scene_gen.md#a-far-tile), G365).
 
 **Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
 `apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
@@ -206,6 +222,15 @@ with no pack keys exactly as before packs existed. The source hash stays the rec
 scene that names a mesh by its hash still finds it. A changed pack rebuilds every generated mesh,
 which costs a second each; keying per role would save that and is not worth its complexity yet.
 
+**The one exception is a recipe that bakes a pack's images** into its far cards (a conifer and the
+other species with an impostor chain, the wetland's plants): their bytes are in its source hash, so
+the hash is taken with the pack the mesh is then built with. `engine-content flora` and the
+renderer's load always did; `build`, `build-all` and engine-host's `content.build` do since G363
+(2026-12-29), and until then refused every such recipe wherever its role was in the pack, because
+the generator found another hash than the one they had taken with none
+([content_build](content_build.md)). Those three read the recipe's few pack images on every run, a
+run that finds the mesh up to date included.
+
 ### What the key does not notice
 
 The key covers the manifests' text and **never an image's bytes**, because reading them would cost
@@ -226,17 +251,29 @@ Whether the manifest itself moves when an image does depends on who wrote it:
 - **a fetched pack's does.** `tools/pack-materials.ps1` writes each map's SHA-256, width and height,
   and `tools/fetch-materials.ps1` checks every file against them, so a pack whose image changed is a
   pack with another manifest and another key;
-- **a generated one's names what the image was made from, not what it is.** `engine-content matgen`
-  writes each map's file, width and height and, under `provenance`, the recipe's key and the
-  generator's version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an
-  image painted over by hand, or a generator changed without its version, is not seen.
+- **a generated one's does when `engine-content matgen` next runs** (G362, 2026-12-29). The manifest
+  names what an image was made from, the recipe's key and the generator's version under `provenance`
+  ([matgen](matgen.md#the-command)), and since G362 what it is: each map's SHA-256 beside its file,
+  width and height, over the bytes just encoded for a set the run builds and over the file as it
+  stands for every other set of the pack. A generator changed without its version is therefore
+  another key wherever it builds the set, where it used to keep the old one.
 
-A `sha256` a map in the generated manifest would close the second alone: a generator changed without
-its version then writes another manifest wherever it builds the set. An image painted over by hand
-stays unseen: no host reads an image to make a key, nothing writes the manifest again, and matgen
-does not build again a set whose key still matches. It would be seen only once `engine-content matgen`
-had run over the folder again and hashed the files it finds, those of a set it does not rebuild among
-them. None of this is built (roadmap G362).
+**A generated image painted over by hand is seen only after matgen has run over the folder.** No host
+reads an image to make a key and nothing but matgen writes that manifest, so until it runs the key
+is the old image's, and so are the image index and the built textures it finds. The run hashes the
+painted file and leaves it there: a set whose key still matches is not built again, and `--force` is
+what puts the generator's image back.
+
+**What the manifest's version does, and an older manifest.** The generated manifest's `version` is the
+generator's (`matgen-` and `k_matgen_version`), a label in the text the hash is over; nothing compares
+it, and it did not move for the hashes, since no image's bytes did. Nor did the format word, which
+fetched packs share and whose maps have a `sha256` already. A manifest written before the hashes is
+replaced whole by the next matgen run, no set being built again for it, and there is no reading of
+the older shape to keep: no host reads a `sha256`, and matgen does not look whether one was there.
+**A manifest written before G362 carries no map's hash, and every host still reads it under the key it
+always had, so it protects no better than it did until `engine-content matgen` has run once.** The new
+text moves, once, the key of every mesh and far tile built with the generated sets, and the pack's
+image index.
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
@@ -408,7 +445,10 @@ the file a recorded name is, under either of two roots, and a climbing one left 
 once per directory and none where there is none. **A moved pack end to end** is
 `apps/engine_content/tests/pack_place_tests.cpp`: two repositories of the test's own with one pack at
 two places, `build-all` by the second skipping what the first built and writing the same bytes, no
-file naming either. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
+file naming either; and a small conifer that bakes that pack's needles, built by `build-all`, up to
+date the second time and given the same identity by `build` (G363). **A generated image changed** is
+`matgen_tests.cpp`'s beside it ([matgen](matgen.md)). The solvers' own tests hold them to it
+([flora](flora.md), [rocks](rocks.md)),
 `cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
 `flora_scene_tests.cpp` takes a palm with a pack through the renderer's cache into built textures,
 and `tools/materials-pack.Tests.ps1` (`tools.materials_pack`) runs the two scripts.
