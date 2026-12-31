@@ -6,11 +6,13 @@
 // `SceneRenderer::create_pipelines` creates) on a device of its own, with no scene, no frame and no
 // renderer, and reads the process and the device round each creation and destruction.
 //
-//   engine_renderer_bench --filter=*pipeline_hold/1 --wait-quiet=7200
+//   engine_renderer_bench --filter=*pipeline_hold/1 --require-quiet
 //
 // under `tools/gpu-lock.ps1 run`, one process a case: the harness's own `--gpu-lock` refreshes its
-// lease between benchmarks only, and one cold list may outlast it. The `*` anchors the filter: one
-// without it is a substring, and `renderer.pipeline_hold/1` runs 1, 10, 11, 12 and 19 in turn.
+// lease between benchmarks only, and one cold list may outlast it. Inside that hold a bench refuses
+// to wait for quiet (T525), so it looks once and exits 4 on a busy machine: run the case again. The
+// `*` anchors the filter: one without it is a substring, and `renderer.pipeline_hold/1` runs 1, 10,
+// 11, 12 and 19 in turn.
 //
 // The cases: the tens are the tier (0 the traced one, 1 the vertex pipeline and the cascaded maps,
 // on a device that reports the minimum card's absences), the units the list (0 no fact, 1 a
