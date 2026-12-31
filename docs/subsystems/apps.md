@@ -935,7 +935,7 @@ The benchmark corpus of [plan 09 §9.4](../plan/09-testing-profiling.md#94-bench
 engine-view --scene content/test-scenes/desert-overlook/scene.json `
             --camera-path content/test-scenes/desert-overlook/camera-path.json `
             --benchmark run.jsonl --width 3840 --height 2160 --shadows off [--census] [--no-occlusion]
-tools/gpu-lock.ps1 run -Purpose "flythrough" -Exec "pwsh tools/flythrough.ps1 -Set substitute"
+tools/flythrough.ps1 -Set substitute
 ```
 
 - **`--camera-path <file>`** flies an `engine.scene.CameraPath` in either frame path: in the window, once at the path's own rate (`--frames` resamples it), or offscreen. Its keys are read against the loaded scene, because a key may hold a height above the terrain.
@@ -975,7 +975,7 @@ tools/gpu-lock.ps1 run -Purpose "flythrough" -Exec "pwsh tools/flythrough.ps1 -S
 - **`--overlay <manifest>`** replaces a scene file's meshes that name an `overlay` content hash with the manifest's files, which are hashed and refused if their bytes disagree ([renderer](renderer.md#scenes-camera-paths-and-flythroughs)).
 - **`--require-quiet`** and **`--wait-quiet <s>`** are the bench harness's flags with the harness's thresholds ([bench](bench.md#measuring-on-a-shared-machine)): measure nothing on a busy machine and exit **4**, or wait up to s seconds for a quiet one and then measure either way.
 
-**`tools/flythrough.ps1`** is the measurement matrix over those flags — every resolution of `-Resolutions` (default 1080p, 1440p, 4K and 11520×2160, the last as `--views surround3`) with occlusion culling on and off, one `-Set` (`substitute`, or `overlay` with the owner's manifest) — writing each run's `.jsonl`, a `summary.json` and a `summary.md` table into `build/<preset>/flythrough/` unless `-Out` says elsewhere; `-Markers` re-reads a scene's marker states at 640×360 with and without occlusion culling, which is where its README's table comes from. Run it under `tools/gpu-lock.ps1 run`, which marks the lock as held for engine-view's own machine-state check.
+**`tools/flythrough.ps1`** is the measurement matrix over those flags — every resolution of `-Resolutions` (default 1080p, 1440p, 4K and 11520×2160, the last as `--views surround3`) with occlusion culling on and off, one `-Set` (`substitute`, or `overlay` with the owner's manifest) — writing each run's `.jsonl`, a `summary.json` and a `summary.md` table into `build/<preset>/flythrough/` unless `-Out` says elsewhere; `-Markers` re-reads a scene's marker states at 640×360 with and without occlusion culling, which is where its README's table comes from. It takes the GPU lock itself, after its wait for quiet, so nothing wraps it ([gpu_lock](gpu_lock.md#a-flight-waits-for-quiet-before-it-asks-for-the-lock)).
 
 **Over the protocol** `render.benchmark` takes the same path: `camera_path` (read against the loaded scene's terrain), `path_frames` (0 is its own count), `repeats`, `warmup` and `warmup_seconds`, and returns the same `FlythroughSummary` as `flythrough` beside its usual result — through the same `renderer::fly_camera_path`, so the two hosts' numbers are the same numbers. The per-frame lines are engine-view's alone. `render.load` takes the `overlay` manifest for a `scene` file.
 
