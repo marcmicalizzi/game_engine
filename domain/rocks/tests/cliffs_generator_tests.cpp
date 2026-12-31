@@ -185,7 +185,8 @@ TEST_CASE("cliffs generator: a host that keeps nothing is handed the recipes' by
       scene_gen::GeneratorRegistry::global().find_placement(k_cliffs_generator);
   REQUIRE(desc != nullptr);
   CliffLayer layer = layer_over(0, 0, 256, 512);
-  layer.near_rings = 1;  // a far form a face, unless the face is as coarse already
+  layer.near_rings = 1;  // and so a far form a face
+  layer.far_budget = 5000;
   layer.foot_mesh = "boulder.glb";
   layer.foot_per_100m = 2.0f;
   const auto listed = [&](const std::string& root, bool keep) {
@@ -204,7 +205,7 @@ TEST_CASE("cliffs generator: a host that keeps nothing is handed the recipes' by
   };
   const std::string kept = scratch.file("kept"), none = scratch.file("none");
   const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
-  REQUIRE(written.size() >= 3u);  // two faces and the foot mesh, with the far forms there are
+  REQUIRE(written.size() == 5u);  // two faces, their far forms and the foot mesh
   REQUIRE(test::left_under(kept, ".rock.json") >= 2u);  // the premise
 
   const Vector<scene_gen::PlacementMesh> handed = listed(none, false);

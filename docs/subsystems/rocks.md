@@ -2220,7 +2220,8 @@ both, the cluster DAG is the runtime LOD.
 samples the ground over the tile and the rule's apron, solves both forms, and writes a recipe
 `ledge-<hash>.ledge.json` for each that has ledges, under the derived-data root's `ledges/`; the
 mesh generator `ledge` builds it like any recipe; a load that keeps nothing is handed the bytes
-instead (W459; [the promise](scene_gen.md#the-derived-data-root)). `tile` places the tile's mesh of the ring's form
+instead (W459; [the promise](scene_gen.md#the-derived-data-root)).
+`tile` places the tile's mesh of the ring's form
 at the tile's corner; `expand` places the near form; `representation` is 0 near, 1 far, 2 nothing.
 The patches' seed is the layer's with the world's, never a tile's. `cliff_slope_deg` (0, none)
 leaves ground at or past that slope to the `cliffs` generator's faces: set it to the cliffs
