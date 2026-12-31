@@ -281,6 +281,9 @@ bool Swapchain::create_chain(std::string* error) {
   VkSwapchainKHR chain = VK_NULL_HANDLE;
   if (const VkResult r = vkCreateSwapchainKHR(h.device, &info, nullptr, &chain); r != VK_SUCCESS) {
     set_error(error, "vkCreateSwapchainKHR", r);
+    // The failed call retired the old chain all the same, and the next one may not be handed a
+    // retired chain (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933).
+    destroy_chain();
     return false;
   }
   destroy_chain();  // the old chain (retired through oldSwapchain) and its views/semaphores
@@ -322,6 +325,9 @@ bool Swapchain::create_chain(std::string* error) {
   images_.resize(count);
   views_.resize(count);
   render_finished_.resize(count);
+  // A failure below leaves no chain either, and for the same reason (roadmap T532). What was made
+  // for the images before it stands in these arrays, the rest of them null, so `destroy_chain`
+  // destroys what stands there and then the chain.
   for (u32 i = 0; i < count; ++i) {
     ImageResource& image = images_[i];
     image = ImageResource{};
@@ -339,6 +345,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateImageView(h.device, &view, nullptr, &image_view);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateImageView(swapchain)", r);
+      destroy_chain();
       return false;
     }
     views_[i] = vk::wrap(image_view);
@@ -348,6 +355,7 @@ bool Swapchain::create_chain(std::string* error) {
     if (const VkResult r = vkCreateSemaphore(h.device, &semaphore, nullptr, &finished);
         r != VK_SUCCESS) {
       set_error(error, "vkCreateSemaphore(render finished)", r);
+      destroy_chain();
       return false;
     }
     render_finished_[i] = vk::wrap(finished);
@@ -586,8 +594,11 @@ bool Swapchain::resize(u32 width, u32 height, std::string* error) {
 }
 
 PresentStatus Swapchain::acquire(SemaphoreHandle signal, u32& image_index, u64 timeout_ns) {
-  ENGINE_VERIFY(swapchain_ != VK_NULL_HANDLE, "Swapchain::acquire: not created");
-  if (desc_.width == 0 || desc_.height == 0) return PresentStatus::OutOfDate;
+  ENGINE_VERIFY(device_ != nullptr, "Swapchain::acquire: not created");
+  // No chain is a resize refused after the old one was gone (roadmap T532). It is out of date like
+  // any other, so a host that went on resizes again, which makes a chain or says why not.
+  if (swapchain_ == VK_NULL_HANDLE || desc_.width == 0 || desc_.height == 0)
+    return PresentStatus::OutOfDate;
   const VkResult r = vkAcquireNextImageKHR(device_->handles().device, swapchain_, timeout_ns,
                                            vk::native(signal), VK_NULL_HANDLE, &image_index);
   if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) return PresentStatus::Ok;
