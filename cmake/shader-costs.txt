@@ -28,36 +28,39 @@
 # every resolve variant. Before the optimizer change the same build measured the largest at
 # 29,982 MiB and 464.3 s (docs/experiments/resolve-cold-compile.md, "Where slangc's memory goes").
 #
-# The rows that say R572 are of the tree that keeps the shading of a ray's hit one function, called
-# and not written out at each hit (in every resolve module that shades one but visibility_resolve_rt),
-# with R576's and R585's constants: two heavy where there were seven. Other builds ran beside that
-# one, so its seconds are an upper bound too.
+# The rows that say R572 (2027-01-01) are of the tree that writes the shading of a ray's hit out at
+# each hit, in msvc-release, three compiles at once: eight heavy. The day before, that shading was one
+# function and called, and two were heavy, but a frame paid for the call in every pixel of a water
+# module (docs/experiments/resolve-cold-compile.md, "Each optional term written out once"), so their
+# "was" is not a figure to go back to. The rows that say R572 (2026-12-31) are of that earlier tree
+# and of modules the call was never in; other builds ran beside that one, so its seconds are an
+# upper bound.
 occupancy_icache_k1024 516 5.7  # b91-R290, the occupancy bench's 1,024-copy step, 16 noinline blocks at -O2 (the 4,096-copy step, 1125 MiB and 25.1 s, builds only with ENGINE_GFX_BENCH_ICACHE_4096=ON)
-visibility_resolve_rt_water_terrain_stochastic 1796 149.3  # R572 (2026-12-31), the joined tree, msvc-debug (was 2832 at R539)
-visibility_resolve_rt_water_terrain 1697 133.2  # R572 (2026-12-31), the joined tree, msvc-debug (was 2672 at R539)
-visibility_resolve_rt_water_stochastic 1350 125.4  # R572 (2026-12-31), the joined tree, msvc-debug (was 1890 at R539)
-visibility_resolve_rt_water 1253 122.3  # R572 (2026-12-31), the joined tree, msvc-debug (was 1695 at T495)
+visibility_resolve_rt_water_terrain_stochastic 3792 392.2  # R572 (2027-01-01), written out, msvc-release (was 1796 called)
+visibility_resolve_rt_water_terrain 3442 293.7  # R572 (2027-01-01), written out, msvc-release (was 1697 called)
+visibility_resolve_rt_water_stochastic 2416 186.7  # R572 (2027-01-01), written out, msvc-release (was 1350 called)
+visibility_resolve_rt_water 2151 117.7  # R572 (2027-01-01), written out, msvc-release (was 1253 called)
 visibility_resolve_water_terrain_stochastic 1060 103.8  # R572 (2026-12-31), the joined tree, msvc-debug (was 964 at R539)
 visibility_resolve_water_terrain 1029 104.1  # R572 (2026-12-31), the joined tree, msvc-debug (was 927 at T495)
-visibility_resolve_rt_terrain_stochastic 708 35.8  # R572 (2026-12-31), the joined tree, msvc-debug (was 740 at R539)
-visibility_resolve_rt_terrain_stochastic_parts 708 30.1  # R572 (2026-12-31), the joined tree, msvc-debug (was 740 at T495)
-visibility_resolve_rt_terrain 676 33.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 675 at T495)
-visibility_resolve_rt_stochastic 580 26.0  # R572 (2026-12-31), the joined tree, msvc-debug (was 597 at T495)
+visibility_resolve_rt_terrain_stochastic 1125 25.9  # R572 (2027-01-01), written out, msvc-release (was 708 called)
+visibility_resolve_rt_terrain_stochastic_parts 1157 27.8  # R572 (2027-01-01), written out, msvc-release (was 708 called)
+visibility_resolve_rt_terrain 1029 21.4  # R572 (2027-01-01), written out, msvc-release (was 676 called)
+visibility_resolve_rt_stochastic 901 18.2  # R572 (2027-01-01), written out, msvc-release (was 580 called)
 visibility_resolve_water_stochastic 796 67.1  # R572 (2026-12-31), the joined tree, msvc-debug (was 772 at T495)
 visibility_resolve_water 763 65.5  # R572 (2026-12-31), the joined tree, msvc-debug (was 740 at T495)
 visibility_resolve_rt 771 39.4  # R572 (2026-12-31), the joined tree, msvc-debug (was 563 at R539)
-visibility_resolve_water_terrain_stochastic_march 1093 77.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 1606 at R539)
-visibility_resolve_water_terrain_march 1047 110.1  # R572 (2026-12-31), the joined tree, msvc-debug (was 1510 at R539)
-visibility_resolve_water_stochastic_march 836 75.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 1061 at R539)
-visibility_resolve_water_march 800 70.9  # R572 (2026-12-31), the joined tree, msvc-debug (was 965 at T495)
+visibility_resolve_water_terrain_stochastic_march 1734 94.6  # R572 (2027-01-01), written out, msvc-release (was 1093 called)
+visibility_resolve_water_terrain_march 1657 85.3  # R572 (2027-01-01), written out, msvc-release (was 1047 called)
+visibility_resolve_water_stochastic_march 1157 50.0  # R572 (2027-01-01), written out, msvc-release (was 836 called)
+visibility_resolve_water_march 1061 44.6  # R572 (2027-01-01), written out, msvc-release (was 800 called)
 visibility_resolve_terrain_stochastic 548 25.0  # R572 (2026-12-31), the joined tree, msvc-debug (was 439 at T495)
 visibility_resolve_terrain 483 17.0  # R572 (2026-12-31), the joined tree, msvc-debug (was 438 at T495)
 visibility_resolve 406 15.7  # R572 (2026-12-31), the joined tree, msvc-debug (was 420 at T495)
 visibility_resolve_stochastic 405 16.4  # R572 (2026-12-31), the joined tree, msvc-debug (was 396 at T495)
-visibility_resolve_rt_water_ground 1253 118.4  # R572 (2026-12-31), the joined tree, msvc-debug (was 1695 at T495)
-visibility_resolve_rt_water_sky 1253 73.4  # R572 (2026-12-31), the joined tree, msvc-debug (was 1695 at T495)
-visibility_resolve_rt_terrain_stochastic_sky 708 26.9  # R572 (2026-12-31), the joined tree, msvc-debug (was 740 at R539)
-visibility_resolve_rt_terrain_stochastic_ground 690 34.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 740 at R539)
+visibility_resolve_rt_water_ground 2151 106.6  # R572 (2027-01-01), written out, msvc-release (was 1253 called)
+visibility_resolve_rt_water_sky 2151 69.5  # R572 (2027-01-01), written out, msvc-release (was 1253 called)
+visibility_resolve_rt_terrain_stochastic_sky 1106 17.0  # R572 (2027-01-01), written out, msvc-release (was 708 called)
+visibility_resolve_rt_terrain_stochastic_ground 1106 25.9  # R572 (2027-01-01), written out, msvc-release (was 690 called)
 gi_update_terrain 1029 30.8  # R572 (2026-12-31), the joined tree, msvc-debug (was 988 at T495)
 gi_update 955 22.8  # R572 (2026-12-31), the joined tree, msvc-debug (was 979 at R564)
 gi_split_terrain 548 19.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 478 at R564)
@@ -67,8 +70,8 @@ terrain_full_reads 996 19.5  # R572 (2026-12-31), the joined tree, msvc-debug (w
 path_trace_terrain 794 19.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 593 at T495)
 path_trace_water 933 29.5  # R572 (2026-12-31), the joined tree, msvc-debug (was 901 at T495)
 path_trace 516 9.6  # R572 (2026-12-31), the joined tree, msvc-debug (was 483 at T495)
-water_reflect_pass_terrain_stochastic 514 30.2  # R572 (2026-12-31), the joined tree, msvc-debug (was 548 at T495)
-water_reflect_pass_terrain 516 24.1  # R572 (2026-12-31), the joined tree, msvc-debug (was 548 at T495)
-water_reflect_pass_stochastic 434 16.5  # R572 (2026-12-31), the joined tree, msvc-debug (was 453 at T495)
-water_reflect_pass 452 8.1  # T495 (2026-12-26), the joined tree, msvc-debug (had no row)
+water_reflect_pass_terrain_stochastic 546 8.9  # R572 (2027-01-01), written out, msvc-release (was 514 called)
+water_reflect_pass_terrain 548 8.6  # R572 (2027-01-01), written out, msvc-release (was 516 called)
+water_reflect_pass_stochastic 452 5.1  # R572 (2027-01-01), written out, msvc-release (was 434 called)
+water_reflect_pass 453 4.8  # R572 (2027-01-01), written out, msvc-release (was 452 at T495)
 path_trace_reach 794 18.2  # R572 (2026-12-31), the joined tree, msvc-debug (was 593 at W430)
