@@ -29,7 +29,6 @@
 // normal; the resolve traces them as it did.
 
 #define RESOLVE_RAY_SHADOWS 1
-#define RESOLVE_HIT_SHADE_CALL 1
 #define RESOLVE_HALF_PASS 1
 #define RESOLVE_WATER 1
 #define RESOLVE_WATER_REFLECT_PASS 1

@@ -14,7 +14,6 @@
 #define MATERIAL_STOCHASTIC 1
 #define MATERIAL_TERRAIN 1
 #define RESOLVE_RAY_SHADOWS 1
-#define RESOLVE_HIT_SHADE_CALL 1
 #define RESOLVE_DIAGNOSE_DECLARED 1
 [vk::constant_id(283)] const uint k_resolve_diagnose = 0u;
 #define TERRAIN_PARTS_OUT k_resolve_diagnose
