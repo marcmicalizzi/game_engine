@@ -370,13 +370,9 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   return hit_radiance(params, ray, hit, footprint_m, shadow, lite);
 }
 
-// R572, a measure: with RESOLVE_HIT_SHADE_CALL it is kept a function and called, where every
-// caller's copy was written out. Every module that shades a hit defines it but the default one,
-// visibility_resolve_rt.slang, which is the bytes it was. **Its one caller is `shade_hit`**: called
-// from the water's text and from the smooth surface's, slangc wrote it twice, the same instructions.
-#ifdef RESOLVE_HIT_SHADE_CALL
-[noinline]
-#endif
+// R572: written out at each caller again (2027-01-01). Kept a function and called, which
+// RESOLVE_HIT_SHADE_CALL asked for, a scene whose resolve is a water module paid for the call in
+// every pixel; the define the modules still set selects nothing now.
 float3 hit_radiance(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m,
                     bool shadow, uint lite) {
   const SceneGeometry geo = geometry_of(params);
