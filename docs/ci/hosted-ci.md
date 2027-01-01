@@ -107,9 +107,12 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   run stops on the same two). `decal_bed_tests.cpp` and `wet_slab_tests.cpp` each hand
   `wet_surface_reference::term`'s result straight to `under_water` in one expression, and the
   optimizer's back end stops with an internal compiler error in the function that holds it (the
-  line it names is the statement after). The two calls are two statements now, the first's result
-  named; the values are the same. It is the compiler's own advice ("simplify near the location"),
-  not a diagnosis: nothing here says why the nested form stops it.
+  line it names is the statement after). Five forms were compiled on the hosted runner: the two
+  calls as two statements, and the same with the porosity hidden from constant folding, stop it
+  the same way; the pair behind a function that is not inlined compiles, as does that function
+  or the whole file with optimization off. The tests call the pair through
+  `systems/water/tests/wet_twin.h`'s out-of-line helper; the values are the same. What in the
+  inlined pair stops the optimizer is not established.
 
 Not mended, because no compiler named them and reading cannot tell which of them one would: the
 same stand-in, an f64 of `1e300` or the largest f64 under a minimum, is written in some fifty more

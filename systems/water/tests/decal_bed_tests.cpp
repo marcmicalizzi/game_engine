@@ -5,6 +5,7 @@
 // them under the rain's wetness where the slab is wet (W408; materials.md, "A wet surface"). A file
 // of its own because a scene with a decal is a pipeline no other case of the suite compiles (T454).
 #include "refract_shot.h"
+#include "wet_twin.h"
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -18,7 +19,6 @@
 #include <decal_reference.h>  // domain/gfx/tests
 #include <fstream>
 #include <string>
-#include <wet_surface_reference.h>  // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -168,11 +168,8 @@ TEST_CASE("decals: a decal on a wet slab under still water is wet with the slab"
   constexpr f32 k_brick = 0.326f;
   const decal_ref::Surface blend = painted_slab();
   const f64 dry_blend[3] = {blend.albedo.x, blend.albedo.y, blend.albedo.z};
-  // Two statements, not one call inside the other: MSVC 14.52 at `/O2` stops with an internal
-  // compiler error (C1001) on the nested form here (docs/ci/hosted-ci.md, 2027-01-01).
-  const wet_ref::Wet wetted =
-      wet_ref::term(dry_blend, blend.roughness, blend.metallic, 1.0, static_cast<f64>(k_brick));
-  const wet_ref::Wet seen_as = wet_ref::under_water(wetted, blend.roughness);
+  const wet_ref::Wet seen_as = water_test::wet_seen_under_water(
+      dry_blend, blend.roughness, blend.metallic, static_cast<f64>(k_brick));
   char twin_color[96];
   std::snprintf(twin_color, sizeof(twin_color), "%.9g, %.9g, %.9g", seen_as.albedo[0],
                 seen_as.albedo[1], seen_as.albedo[2]);
