@@ -817,6 +817,14 @@ TEST_CASE("decals: the reference path tracer lays the decals the frame does") {
   CHECK(past * 100u < ids.covered);  // under one covered pixel in a hundred: a judgement
 }
 
+// Without shadows and with traced ones a move by whole cells changes no operand of the picture, so
+// its colour is the same bytes. **Moved under the sun's cascaded maps, the id words alone are held
+// here**: a cascade's centre is snapped to a whole texel in the world's light space, so that no
+// shadow steps as the eye moves, and a move by whole cells changes the phase of that grid under a
+// shadow's edge (renderer.md, "Cascaded shadow maps"; the form before it, replaced on 2026-10-05,
+// snapped from the eye's cell). Drawn twice in one place, the maps' colour is the same bytes too.
+// Outside a band round the edges it holds under a move as well: world_translation_tests.cpp has
+// that form, and its band.
 TEST_CASE("decals: a scene drawn twice or moved by whole cells is the same bytes") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -827,34 +835,47 @@ TEST_CASE("decals: a scene drawn twice or moved by whole cells is the same bytes
   REQUIRE(tmp.ok());
   const Fixture fixture(tmp);
   const ScopedTunable no_bounce("renderer.gi.mode", "off");
-  CapturedFrame shot[4];
   const f64 shifts[4] = {0.0, 0.0, 6548.0, 1562500.0};
-  for (u32 s = 0; s < 4; ++s) {
-    CAPTURE(shifts[s]);
-    const DVec3 by{shifts[s] * k_world_cell_m, 0.0, -shifts[s] * k_world_cell_m};
-    SceneDesc desc = fixture.scene(k_mesh_stone, WorldPos::origin() + by);
-    // Small boxes that overlap, turned, on the floor and against the pane's foot.
-    for (u32 i = 0; i < 12; ++i) {
-      const f32 k = static_cast<f32>(i);
-      DecalDesc d = decal_of(i % 2 == 0 ? k_mesh_red : k_mesh_blue,
-                             Vec3{0.75f * k - 4.0f, 0.0f, -2.0f - 0.375f * k},
-                             Vec3{1.5f, 0.5f, 2.0f}, 0.75f);
-      d.turn = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.4f * k);
-      d.position += by;
-      desc.decals.push_back(d);
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced, ShadowMode::Cascaded}) {
+    const std::string leg = shadow_name(shadows);
+    INFO("shadows: " << leg);
+    RenderSettings settings;
+    settings.shadows = shadows;
+    CapturedFrame shot[4];
+    for (u32 s = 0; s < 4; ++s) {
+      CAPTURE(shifts[s]);
+      const DVec3 by{shifts[s] * k_world_cell_m, 0.0, -shifts[s] * k_world_cell_m};
+      SceneDesc desc = fixture.scene(k_mesh_stone, WorldPos::origin() + by);
+      // Small boxes that overlap, turned, on the floor and against the pane's foot.
+      for (u32 i = 0; i < 12; ++i) {
+        const f32 k = static_cast<f32>(i);
+        DecalDesc d = decal_of(i % 2 == 0 ? k_mesh_red : k_mesh_blue,
+                               Vec3{0.75f * k - 4.0f, 0.0f, -2.0f - 0.375f * k},
+                               Vec3{1.5f, 0.5f, 2.0f}, 0.75f);
+        d.turn = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.4f * k);
+        d.position += by;
+        desc.decals.push_back(d);
+      }
+      Camera camera = eye();
+      camera.position += by;
+      camera.target += by;
+      Rig rig;
+      if (!rig.build(gpu.device, desc, settings)) {
+        REQUIRE_MESSAGE((rig.unavailable && s == 0 && shadows == ShadowMode::RayTraced), rig.error);
+        MESSAGE("shadows " << leg << " not drawn: " << rig.error);
+        break;
+      }
+      REQUIRE(rig.resolved.shadows == (shadows == ShadowMode::RayTraced));
+      REQUIRE(rig.resolved.csm == (shadows == ShadowMode::Cascaded));
+      REQUIRE_MESSAGE(rig.shoot(2, camera, shot[s]), rig.error);
+      REQUIRE_MESSAGE(shot[s].covered > 1000u, "the scene stands in the picture");
+      if (shadows == ShadowMode::Cascaded) {
+        CHECK(shot[s].ids == shot[0].ids);
+        if (s == 1) CHECK(shot[s].color == shot[0].color);  // drawn twice, not moved
+      } else {
+        CHECK(shot[s].color == shot[0].color);
+      }
     }
-    Camera camera = eye();
-    camera.position += by;
-    camera.target += by;
-    Rig rig;
-    if (!rig.build(gpu.device, desc, RenderSettings{})) {
-      REQUIRE_MESSAGE(rig.unavailable, rig.error);
-      MESSAGE("skipped: " << rig.error);
-      return;
-    }
-    REQUIRE_MESSAGE(rig.shoot(2, camera, shot[s]), rig.error);
-    REQUIRE_MESSAGE(shot[s].covered > 1000u, "the scene stands in the picture");
-    CHECK(shot[s].color == shot[0].color);
   }
 }
 
