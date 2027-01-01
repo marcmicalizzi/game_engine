@@ -124,15 +124,29 @@ struct ScenePipelineDesc {
 };
 
 // The constants the half-rate sun pass, the sun pass and the bounce share with the resolve (R126,
-// R283, R69): the foliage and light-cap words, the declared reflectance and the projection.
+// R283, R69): the foliage and light-cap words, the declared reflectance, the projection, the
+// puddles a scene states (W409) and the ground's snow on things where it lays it (W410).
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept;
+// The sun pass's (R283): the word it shares with the half-rate pass (`facts_word`: those, and the
+// sun's disc where it is on, R455), the word that keeps it off the water the resolve shades by the
+// water's model, the decals' (R467), since any surface's normal may be a decal's, and the detail
+// map's (R468), which may tilt one. The one function both makers of that pass take, the load's list
+// and the pipeline queue (scene_renderer_queue.cpp), so a pass made again for a tile's facts is the
+// pass it replaces.
+gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_word,
+                                            const ScenePipelineFacts& facts) noexcept;
 // The bounce's sample (R347, R389): the one bit of the resolve's word it reads, the lamps at its
 // hits and their webs, only where its hits are lit by lamps at all. `gi_diagnose`
-// (`ResolvedSettings::gi_sample_word`): the terms out of this pipeline alone (R431) and the hit's
-// read by one probe (R562); 0 adds no constant, so the pipeline is described as it was without it.
+// (`ResolvedSettings::gi_sample_word`): the terms out of this pipeline alone (R431), the hit's read
+// by one probe (R562) and over two levels (R591); 0 adds no constant, so the pipeline is described
+// as it was without it.
 // No default, so that no caller leaves it out.
 gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
                                                    u32 gi_diagnose) noexcept;
+// The same with everything the settings say of it, as the renderer makes it: the word above, and
+// the hit's sky ray (R586) and coarser start (R588), a constant each given only while it is on.
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   const ResolvedSettings& resolved) noexcept;
 // The bounce's sample pass: its module, by the ground's layers and `renderer.gi.split` (R564), and
 // its entry.
 const char* scene_gi_sample_module(bool terrain, bool split) noexcept;

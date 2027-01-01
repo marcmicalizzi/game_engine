@@ -700,8 +700,8 @@ TEST_CASE("reflect reach: a far hit is shaded as the frame's own hit on the same
     PaneShots whole;
     shoot_panes(gpu.device, tmp.file("ddc"), settings, true, 32, far_on);
     if (far_on.error == "unavailable" || (!far_on.ran && far_on.error.empty())) {
-      MESSAGE(tier << (far_on.no_far ? ": this device builds no far field"
-                                     : ": this device does not trace a reflection"));
+      MESSAGE(tier << std::string(far_on.no_far ? ": this device builds no far field"
+                                                : ": this device does not trace a reflection"));
       continue;
     }
     REQUIRE_MESSAGE(far_on.error.empty(), far_on.error);

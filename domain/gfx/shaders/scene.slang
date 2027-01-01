@@ -507,6 +507,17 @@ static const uint k_ray_mask_camera = 0xfau;  // gfx::k_ray_mask_camera: not bit
 uint instance_ray_mask(uint flags) {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }
+// **Whether a field-kind instance is a caster near the eye** (G249 candidate d; gfx::
+// near_field_caster, operation for operation): the caster policy's untraced-at-rest pair, its
+// origin (`instance_from_eye`) nearer the eye than `radius_m`; never with a radius of 0. One
+// function for its three readers — the top-level mask, G269's caster cut and the canopy's law
+// (G304), which takes the drawn blades' leaf area off exactly where the first two make them cast —
+// so none can disagree.
+bool near_field_caster(InstanceDesc instance, float radius_m, float3 from_eye) {
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  return radius_m > 0.0 && (instance.flags & field) == field &&
+         dot(from_eye, from_eye) < radius_m * radius_m;
+}
 // ---- the hand-off by distance (gfx::k_instance_handoff_*, cluster_cull.h; G136) -----------------
 // Flags bits 8-9: 1 the near form of a patch placed twice, 2 its far form; `band` [from, to) the
 // distances, centimetres, over which they hand over; bits 10-31 the load-in stamp, the frame count
@@ -800,8 +811,9 @@ uint2 hit_pair(uint64_t visible, uint64_t instances, uint64_t meshes, uint geome
 // `gfx::k_cluster_cache_caster` (bit 22) for its shadow-caster form. The frame's own records stay
 // under bit 23 while a cache exists. `hit_visible_entry` hands such an index on with bit 31 set —
 // a visible entry never reaches it — and `hit_pair` decodes it to `{instance, mesh.first_cluster +
-// index}`, the pair the rasterizer drew. A rigid instance is all a cached hit can be, so nothing
-// needs its visible entry: it has no pool block.
+// index}`, the pair the rasterizer drew. A cached hit is a rigid instance's or a field instance's at
+// rest (R152): neither has a pool block, so nothing needs its visible entry, and nothing may look a
+// block up by the marked index (`fetch_triangle`, material.slang; R583).
 static const uint k_hit_cached = 0x80000000u;
 static const uint k_hit_cached_cluster = (1u << 22) - 1;  // the cluster within its mesh
 static const uint k_cache_geometry_bit = 1u << 23;      // gfx::k_cluster_cache_geometry

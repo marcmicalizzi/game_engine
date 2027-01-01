@@ -56,6 +56,9 @@ inline constexpr std::string_view k_pack_image_prefix = "pack:";
 
 // Whether an image is named as a pack's.
 bool is_pack_image(std::string_view recorded) noexcept;
+// Whether it is one `image_file` can find: a pack's image whose path stays under the material root,
+// by the rule the manifest's own files are held to (relative, no `..`, no `:`, no empty name).
+bool stays_in_pack(std::string_view recorded) noexcept;
 
 // **The file a recorded image is**, the one rule every reader resolves by: a pack's image under
 // `pack_root`, the host's own material root (`Pack::root`), any other as a path beside its source,

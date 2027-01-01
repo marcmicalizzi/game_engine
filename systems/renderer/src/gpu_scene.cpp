@@ -30,11 +30,14 @@
 #include <systems/renderer/page_pool.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/terrain_materials.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>  // R273: the relief's stand-in
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <algorithm>
 #include <atomic>
@@ -2810,6 +2813,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
           desc.joints =
               flora_field_parts_.address + u64{first_blade[m]} * sizeof(gfx::FloraFieldPart);
           desc.first_channel = std::bit_cast<u32>(mesh.field_compliance);
+          desc.first_part = flora_blade_width_word(data_->mesh_info, m);  // G366
           field_deform_[m] = deform_descs_.size();
           deform_descs_.push_back(desc);
           deform_instance_.push_back(0u);  // shared: no instance owns it, and no stage asks
@@ -3708,7 +3712,7 @@ u32 GpuScene::block_stamp(const DynamicBlock& block) {
 
 u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
                           f64 world_time_s, f64 sky_time_s, const WorldEye& eye,
-                          const gfx::WindLive& live) noexcept {
+                          const gfx::WindLive& live, f32 proj_scale) noexcept {
   ++flora_frames_;  // what a given-back record's age is counted in
   // Where the eye stands, for the next commit's nearest-first admission past the tail's budget.
   set_tail_eye(to_world(eye));
@@ -3765,9 +3769,8 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
   to = to_length > 0.0f ? to * (1.0f / to_length) : Vec2{1.0f, 0.0f};
   flora_stats_.wind_strength = strength;
   flora_stats_.wind_to = to;
-  // **The field block** (renderer.md, "The field kind"): the grass's wind, gust field, flutter
-  // clock and walker for the pool pass, written in place at the head of the ring's region. Not a
-  // pose: nothing on the CPU knows a blade.
+  // **The field block** (renderer.md, "The field kind"): the grass's wind, gusts, flutter clock and
+  // walker for the pool pass, at the head of the ring's region. Nothing on the CPU poses a blade.
   bool field_moving = false;
   if (flora_field_) {
     gfx::FloraFieldFrame block;
@@ -3776,8 +3779,8 @@ u64 GpuScene::flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u
     flora_field_rest(field_rest_, frame, block);                    // the far field at rest (R152)
     trail_.frame(*device_, ring, frame, eye, world_time_s, block);  // W222, the block's region
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
-    const u32 tick = handoff_tick();
-    std::memcpy(&block.push.w, &tick, sizeof(tick));
+    block.push.w = std::bit_cast<f32>(handoff_tick());
+    block.pixel_scale = flora_flutter_pixel_scale(proj_scale);  // G366: 0 while the setting is off
     std::memcpy(region, &block, sizeof(block));
     transfer_.add(TransferPath::Poses, sizeof(block) + trail_.copied_bytes());  // R227
     field_last_ = block;
@@ -4668,7 +4671,30 @@ bool GpuScene::create_streaming(const ResolvedSettings& resolved, std::string* e
   return true;
 }
 
+// The scene's snow on things (W410; snow_cover.h): its record into `row`, the table's own, and,
+// only where a mesh states how it holds snow, a `gfx::SnowHold` a row of the `rows` laid out so far.
+// A tile's mesh, in the room past them, holds it as the ground does: the shader's row test.
+bool GpuScene::upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows,
+                                 gfx::ResolveMaterial& row, std::string* error) {
+  gfx::SnowCover cover;
+  if (!pack_scene_snow(data_->terrain, mesh_material_base[data_->terrain_mesh], cover, error))
+    return false;
+  const Vector<gfx::SnowHold> holds = lay_snow_holds(*data_, mesh_material_base, rows, cover);
+  if (!holds.empty()) {
+    if (!gfx::upload_buffer(*device_, holds.data(), u64{holds.size()} * sizeof(gfx::SnowHold),
+                            k_storage, snow_holds, error))
+      return false;
+    cover.holds = snow_holds.address;
+    cover.hold_count = static_cast<u32>(holds.size());
+  }
+  row = gfx::pack_snow_cover(cover);
+  ENGINE_LOG_INFO(log_renderer, "snow on things", log::field("layer", cover.layer),
+                  log::field("stated_materials", cover.hold_count));
+  return true;
+}
+
 bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* error) {
+  has_snow_cover_ = false;
   // The terrain's mask level, whole, before the table that names its address (renderer.md,
   // "Ground materials by place"): the page table and every tile the provider built.
   gfx::TerrainRecord terrain_mask_record;
@@ -4707,6 +4733,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       terrain_mask_record.formation = terrain_formation.address;
     }
   }
+  // W409: the puddles' map, named the same way; address 0 where the scene states none.
+  if (!upload_standing_water(*device_, data_->terrain, terrain_standing_water, error)) return false;
+  terrain_mask_record.standing_water = terrain_standing_water.address;
   ENGINE_STARTUP_STAGE("upload materials");
   const gfx::Device& device = *device_;
   const geometry::ClusterLodMesh& lod = data_->lod;
@@ -4870,6 +4899,16 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
          ++i)
       if (data_->instance_joints[i] > 0 && data_->instances[i].mesh < mesh_deforms.size())
         mesh_deforms[data_->instances[i].mesh] = 1;
+    seat_wet_surfaces(*data_, material_table, table_material);  // W408: a wet scene's entry 0
+    // Snow on things (W410): the scene's record next (`gfx::snow_cover_row`), before every mesh's
+    // materials, filled once they are laid out. A scene that asks for none has the table it had.
+    has_snow_cover_ = scene_snow_on(data_->terrain) && data_->terrain_mesh < data_->sources.size();
+    if (has_snow_cover_) {
+      ENGINE_ASSERT(material_table.size() == gfx::snow_cover_row(wet_surfaces_held(*data_)),
+                    "the snow's record is where its shader reads it");
+      material_table.push_back(gfx::ResolveMaterial{});
+      table_material.push_back(u8{0});
+    }
     for (u32 m = 0; m < data_->sources.size(); ++m) {
       const SourceMesh& source_mesh = data_->sources[m];
       const assets::MeshData& mesh_data = source_mesh.data;
@@ -5341,6 +5380,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           coverage_words[part.first_cluster + i] = source_mesh.lod_coverage[i];
       }
     }
+    fill_wet_surfaces(*data_, mesh_material_base, material_table, table_material);  // W408
     // The load's built textures by key, for a scene whose tiles hand meshes: a mesh that arrives
     // naming one of them shares it and uploads nothing (gpu_scene_textures.cpp). Pinned: the load's
     // textures are the scene's for its life.
@@ -5360,7 +5400,12 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         load_textures_.try_emplace(held.content, info);
       }
     }
+    if (has_snow_cover_ &&
+        !upload_snow_cover(mesh_material_base, material_table.size(),
+                           material_table[gfx::snow_cover_row(wet_surfaces_held(*data_))], error))
+      return false;
   }
+  upload_detail_maps(mesh_material_base, material_table, table_material);  // R468
   // The pairs of bindless slots the textures of meshes admitted later take, reserved now while the
   // set has freed nothing and its next slots are consecutive (gpu_scene_textures.cpp).
   if (!lay_out_texture_room(error)) return false;
@@ -5478,7 +5523,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_projected_materials_ = projected != 0;
   if (projected != 0)
     ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
-  has_reflective_materials_ = reflective != 0;
+  has_reflective_materials_ = reflective != 0 || standing_water_stated(data_->terrain);  // W409
   // Either glass switch marks a pane; each has its own constant (R235's ray, R270's share).
   has_transmitting_materials_ = transmitting != 0 && surface_transmit_enabled();
   gives_transmitted_share_ = transmitting != 0 && transmit_share_enabled();
@@ -5490,8 +5535,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));
-  // R263: and recorded, so that the next load's early compile predicts it (early_pipelines.h).
-  if (reflective != 0)
+  // R263: and recorded, so that the next load's early compile predicts it (early_pipelines.h); not
+  // a wet scene's (W408), whose surfaces may reflect by the scene's water and not by their files.
+  if (reflective != 0 && !wet_surfaces_held(*data_))
     record_reflecting_mesh(*data_, mesh_material_base, material_table, table_material);
   // The masked pipelines are chosen before any tile is, from `tile_meshes_masked`. A scene with a
   // mesh room keeps the foliage lines whatever was declared, since a tile may hand a foliage
@@ -7256,6 +7302,8 @@ void GpuScene::destroy() noexcept {
   shadow_coverage_clusters_ = 0;
   gfx::destroy_buffer(device, terrain_masks);
   gfx::destroy_buffer(device, terrain_formation);
+  gfx::destroy_buffer(device, terrain_standing_water);
+  gfx::destroy_buffer(device, snow_holds);
   gfx::destroy_buffer(device, fade);
   gfx::destroy_buffer(device, materials);
   gfx::destroy_buffer(device, skin);

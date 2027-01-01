@@ -47,12 +47,15 @@ std::string document_derived_root(std::string_view named, std::string_view docum
 
 // What a generator calls for the directory it keeps its files in: `<Context::ddc>/<sub>`, absolute
 // and made. False with a sentence that names the generator and the entry when the context has no
-// root (a host that did not follow the rule), or when the directory cannot be made.
+// root (a host that did not follow the rule), or when the directory cannot be made. **Named and not
+// made for a host that keeps nothing** (`Context::keep`; W459): it is then where a file would be,
+// and where a plan the entry names by its key is read.
 bool generator_derived_dir(const Context& context, std::string_view generator, std::string_view sub,
                            std::string& out, std::string& error);
-// The same for a caller that holds a root and no context (an `engine-content` command).
+// The same for a caller that holds a root and no context (an `engine-content` command); `make`
+// false names the directory and makes none.
 bool derived_dir_under(std::string_view root, std::string_view generator, std::string_view sub,
-                       std::string& out, std::string& error);
+                       std::string& out, std::string& error, bool make = true);
 
 // **Where a file the root does not hold is instead**, for a refusal's sentence (T112's rule, which
 // the channels' plan follows): `<other>/<sub>/<file>` under the scene's own root and under the

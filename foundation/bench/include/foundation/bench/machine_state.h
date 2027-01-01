@@ -60,7 +60,8 @@ struct MachineState {
   u64 gpu_memory_total_mib = 0;
   // Set by sample_after_own_gpu_work when the first reading was this process's own work ending
   // and the GPU was read again after the utilization counter's period: `gpu_util_pct` is the
-  // second reading, `gpu_own_tail_pct` the first.
+  // second reading, `gpu_own_tail_pct` the first. A bench waiting for quiet before the GPU lock
+  // looks the same way (T525), where the work ending is the last holder's.
   bool gpu_settled = false;
   f64 gpu_own_tail_pct = 0.0;
   // The SM clock when the GPU was read, and the most it may run at (nvidia-smi's `clocks.sm` and

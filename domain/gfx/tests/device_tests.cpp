@@ -56,11 +56,13 @@ TEST_CASE("gfx: device creation enables the feature chain the renderer needs") {
   if (f.mesh_shader) CHECK(advertised("VK_EXT_mesh_shader"));
   if (f.ray_tracing_pipeline) CHECK(advertised("VK_KHR_ray_tracing_pipeline"));
   if (f.cluster_acceleration_structure) CHECK(advertised("VK_NV_cluster_acceleration_structure"));
+  // "unknown" (T543) promises nothing: the adapter's own list failed, and the device's did not.
+  const bool traces = adapter.tier == "rt" || adapter.tier == "rt-cluster";
   if (adapter.tier == "rt-cluster") CHECK(f.cluster_acceleration_structure);
-  if (adapter.tier != "raster") CHECK(f.acceleration_structure);
+  if (traces) CHECK(f.acceleration_structure);
   // The tier is keyed on ray queries, because every ray this engine traces is one: a device
   // called "rt" that cannot trace one is the mistake the first run on a Pascal card found.
-  if (adapter.tier != "raster") CHECK(f.ray_query);
+  if (traces) CHECK(f.ray_query);
   if (f.ray_query) CHECK(advertised("VK_KHR_ray_query"));
   const gfx::Handles& h = device.handles();
   CHECK(h.instance != VK_NULL_HANDLE);

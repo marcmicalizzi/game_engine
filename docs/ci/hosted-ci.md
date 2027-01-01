@@ -190,6 +190,10 @@ what showed the cause and what verified the mend.
   and `linux-gcc-release`. MSVC's AddressSanitizer keeps the Windows half, `HeapSummary`, unread here.
   The ThreadSanitizer half is held by a probe compiled with `-fsanitize=thread` alone (the same
   zeros from `mallinfo2`, the same 317 MB from the interface); the suite was not run in that preset.
+  **2027-01-01, superseded:** main mended the same case its own way (roadmap T535): in a sanitizer
+  build off Windows `heap_totals` asks nothing and reports the allocator replaced, with no figure.
+  This branch takes main's form and drops the interface calls; the second case stays, and checks
+  nothing in a sanitizer build.
 - **`renderer.3`, AddressSanitizer stack-use-after-scope, annotated under "world tiles: a rebuild
   of what changed draws what a whole build draws"**. That case passes (23 s under the sanitizer);
   the fault is five cases on in the same file, in the test and not in the renderer: "world tiles:

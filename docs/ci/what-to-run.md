@@ -634,6 +634,8 @@ state), which writes that state's set and leaves the other alone.
 
 **The job blocks since 2026-10-09**: with those rows closed, ci.yml's `continue-on-error` for the preset is gone, and a sanitizer finding fails a push like any other failed test (T11, done). Until then it reported and did not block.
 
+**One cause of the hosted sanitizer job's red** (T535, 2026-12-29). `linux-clang-asan` was recorded red in its Test step on 2026-11-29 (T247), and on 2026-12-21 as red there since about 2026-11-05, the cause not known (T385). `platform` is one test that fails under the preset, since 2026-11-13, when a check on the C runtime's heaps came that no Linux build with a sanitizer's allocator can pass ([platform](../subsystems/platform.md#where-the-commit-is)). The job was red before that, so mending it does not show the job green; T385 has the rest. A change that asks the C library or the OS about the allocator owes one run of its module under both sanitizer presets before it is merged.
+
 **`msvc-asan`, first built and run** (2026-10-09, this desktop, `tools/dev.ps1 configure`, `build` and `test -Preset msvc-asan`, with the RTX 5090, so the GPU tests ran too, which on the hosted runner they skip). It had never been built. The build's first link of `engine_ruins_tests` died with 0xC000009A, insufficient resources, beside other agents' builds with 15 GB of commit free; repeated once with 20 GB free, it built clean. MSVC 14.51 compiled the C dependencies (SQLite, miniaudio, SDL, flecs, volk) with `/RTC1` and `/fsanitize=address` together without a word, though its documentation calls the two incompatible, so `cmake/EngineOptions.cmake` now strips `/RTC1` from the C flags as it did from the C++ ones. The suite ran **95 of 96**, and the one was a finding: `systems/renderer/tests/vertex_id_tests.cpp` looped over `Quads{}.ids`, the member of a temporary, which standard C++ keeps alive for the loop and MSVC's code did not — ASan reported a stack use after scope of the compiler's temporary. GPU-only, so no Linux job could have seen it; the test names the object now, and the renderer's tests then passed under `msvc-asan` (1,021 s): **96 of 96**. The whole suite took 115 minutes beside a concurrent `msvc-debug -Affected` run and other agents' work, so read it as an upper bound: `engine_cli` 1,895 s and `renderer` 1,022 s, against 356 s and 355 s for the same tests in `msvc-debug` in the run beside it. It is in ci.yml's Windows matrix, blocking, since that run (T66, done); without a GPU there the renderer's cases skip, and `engine_cli` and the build are most of the job.
 
 **`linux-clang-tsan`, races** (2026-11-17, batch 68). `linux-clang-debug` with ThreadSanitizer (`ENGINE_TSAN`, `cmake/EngineOptions.cmake`; refused with `ENGINE_ASAN`, whose shadow memory it would share, and on MSVC, which has none): a data race between two threads, reported with both accesses and both stacks, which no other build here sees. It exists because batch 67's row that made the scene generators' `tile` reentrant (a generator declaring `tile_reentrant`, built on workers ahead of the walker's ring) could run no race check. It is not in ci.yml or in `tools/linux-build.ps1 -Preset all`: TSan costs a test five to fifteen times its time and the modules worth it are few, so it is run by hand with a filter, `tools/linux-build.ps1 -Preset linux-clang-tsan -Test -Filter '^(jobs|scene_gen|scene_collision|store|physics)(\.|$)'` — the job system (`core/jobs`, its pools and their queues), the generators' tiles (`scene_gen`), the walker's collision built ahead on workers (`scene_collision`), the persistent store (`foundation/store`, whose writer and readers are on different threads), and the physics world stepped on the job system (`physics`, since T436) — after a change to any of them. Its test preset's `TSAN_OPTIONS` set three things (a second stack for a lock-order report, and the history length and the suppressions file of T436, below) and keep TSan's defaults otherwise: every report printed, and the process's exit 66 when there was any, so a test with a race fails. The container needs nothing the ASan preset did not: the sanitizer runtime is `libclang-rt-18-dev`, already in the image. The platform module's fault probe already treats a TSan build as it does an ASan one (`ENGINE_FAULT_UNDER_SANITIZER` names `__SANITIZE_THREAD__`), so a whole-suite run would not stop there.
@@ -844,7 +846,7 @@ water, and the terrain variants without it peak at 805 MiB and under.
 **Since F31 (2026-11-29) the figures above are history.** The resolve's sixteen modules compile
 with the `large-function` optimizer, Slang's `-O2` with its global redundancy elimination made
 block-local, which was the peak: the largest module measured 2,384 MiB (29,982 before) with two
-heavy, 2,781 with seven on 2026-12-26 (T495), and `build.shader_pool` fails any shader measured over the ceiling,
+heavy, 1,796 with two on 2026-12-31 (R572), and `build.shader_pool` fails any shader measured over the ceiling,
 `ENGINE_SHADER_PEAK_CEILING_MB` = 4,096, chosen from the smallest machine that builds the tree
 ([the measurement](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)).
 
@@ -947,11 +949,18 @@ A file `slangc` read that was written at or after the compile started may have c
 that compile is not stored (ccache's "include file too new"); the source's key is taken again after
 the compile for the same reason.
 
-**What a build sees.** A hit copies the SPIR-V, writes the stored cost lines and `cache hit` as the
+**What a build sees.** A hit writes the SPIR-V, the stored cost lines and `cache hit` as the
 cost file's third line (`build.shader_pool` reads the first two, which are the compile's own
 measurement), and prints what `slangc` printed when it compiled, so a hit carries the warnings. A
 miss runs `slangc` with `-depfile` added, passes its output on, and writes `cache stored` or `cache
 not stored: <why>`. So `Select-String 'cache hit' build/<preset>/**/*.cost` counts a build's hits.
+**A hit is written anew, so it carries the time it was laid down**, as a compile's does (T537,
+2026-12-29). Before, it was a copy, and Windows' copy is known to keep the stored file's time (still
+to be shown here, by the case below run on Windows with the copy put back), so a hit could be older
+than the checkout's sources. `gfx::ShaderLibrary` goes by those times where the build goes by its
+own log: the first program started beside the manifest, a test's included, compiled the shader again
+onto the build's file. A tree built before this keeps its old times until those shaders are written
+again.
 
 **Where it is on**, by the compiler cache's rules ([`CompilerCache.psm1`](../../tools/lib/CompilerCache.psm1),
 `Get-ShaderCachePlan`): `tools/dev.ps1 configure` sets the store in an agent's worktree and the
@@ -974,8 +983,9 @@ for the machine; the next build of each checkout compiles once.
 **The proof.** `tools.shader_cache` (CTest label `tools`, `cmake/CheckShaderCache.cmake`) compiles a
 small shader tree in two copies with this build's `slangc` into a store of its own and holds every
 ingredient: the same compile from the other copy's path is served the bytes `slangc` makes with no
-cache; an edit to an included file, an edit to the source, a changed flag, a changed compiler and a
-file that now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
+cache; a hit's SPIR-V is newer than the sources it was served for, the stored one being older; an
+edit to an included file, an edit to the source, a changed flag, a changed compiler and a file that
+now shadows an include each miss (and the shadow's compile shows `slangc` did read it);
 `ENGINE_SHADER_CACHE=0` serves and stores nothing; a failing compile is never stored or served; a
 `-g` compile names its directory and is not stored; two compiles of one key at once both succeed
 with one SPIR-V; a store over its limit is emptied down to it; the depfile reader and SHA-256 against
@@ -1159,6 +1169,10 @@ wrongly left out queues in the lock.
 Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 **A case is made to fail once through CTest, never by hand.** When a mend is taken out to see its case fail, the run goes through `ctest` or `tools/dev.ps1 test -Filter`, never the test executable started bare, because a mend undone can turn a case that skips into one that waits, and only the test's `TIMEOUT` ends that (batch 93, 2026-12-12: T372's old directory-link helper, put back, handed `cmd` a `\c`, which opened an interactive shell waiting on its console; the run, started outside CTest, held a build place and the test's executable until a person ended it). **A capture made for someone to look at is flown with a release binary on a small scene**: a debug `engine-view` took 44 minutes to load `desert-erg` with an empty cache, and held the card for all of it.
+
+### One case alone
+
+`tools/dev.ps1 test -Filter '<regex>' -Case '<name>'`, or `tools/linux-build.ps1 -Preset <name> -Test` with the same two, runs one doctest case of the tests the filter names, through CTest, and fails when no case ran (T524). It is for a case behind a sanitizer's first report, which ends the process before the later cases, and for a mend taken out to see one case of several fail; never for a change's own test run. The name is the whole name, `*` and `?` its wildcards, and a comma is handed on as `?`. What is started, how the name reaches the case and what the printed count means: [one case alone](one-case.md).
 
 ### Parts dealt by cost
 

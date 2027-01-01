@@ -57,7 +57,7 @@ TEST_CASE("part borders at load: a miss writes the container the content build w
     if (held) mesh_options.part_borders = true;
     if (bounded) mesh_options.bound_closed_parts = true;
     u64 source_hash = 0;
-    REQUIRE_MESSAGE(content_build::source_hash_of(path, source_hash, &error), error);
+    REQUIRE_MESSAGE(content_build::source_hash_of(path, mesh_options, source_hash, &error), error);
     const u64 key = content_build::mesh_build_key(path, source_hash, mesh_options);
     const std::string output = tmp.file("built.clusters");
     jobs::JobSystem pool(content_build::job_config(1));
@@ -141,7 +141,7 @@ TEST_CASE("open borders at load: a miss writes the container the content build w
 
   const content_build::MeshOptions mesh_options;
   u64 source_hash = 0;
-  REQUIRE_MESSAGE(content_build::source_hash_of(path, source_hash, &error), error);
+  REQUIRE_MESSAGE(content_build::source_hash_of(path, mesh_options, source_hash, &error), error);
   const u64 key = content_build::mesh_build_key(path, source_hash, mesh_options);
   const std::string output = tmp.file("built.clusters");
   jobs::JobSystem pool(content_build::job_config(1));

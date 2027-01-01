@@ -89,8 +89,7 @@ bool ReachRays::create(const gfx::Device& device, GpuScene& scene, SceneRenderer
   if (!made ||
       !gfx::create_buffer(device, sizeof(gfx::PathTraceParams) + sizeof(gfx::GroundDetailParams),
                           k_address, true, params_, error) ||
-      !gfx::create_buffer(device, sizeof(gfx::ResolveLight) * k_frame_lights, k_address, true,
-                          lights_, error) ||
+      !gfx::create_buffer(device, trace_lights_bytes(renderer), k_address, true, lights_, error) ||
       !fit(device_cluster_count(scene), error)) {
     destroy();
     return false;
@@ -150,6 +149,8 @@ bool ReachRays::trace(GpuScene& scene, SceneRenderer& renderer, const FrameDesc&
   settings.frame_index = frame.frame_index;
   settings.world_time_s = frame.world_time_s;
   settings.sky_time_s = frame.sky_time_s;
+  // R455: over the sun's disc where the frame's rays are, or what only a penumbra reaches is missed.
+  settings.sun_disc = renderer.settings().shadows && renderer.pipeline_facts().sun_disc;
   gfx::PathTraceParams params =
       frame_trace_params(scene, renderer, frame.camera, settings, params_, lights_);
   params.output = marks_.address;

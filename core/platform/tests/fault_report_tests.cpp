@@ -135,7 +135,7 @@ struct Case {
 // report and exit status, or the signal's default action for the kinds it does not handle — and
 // no engine line joins the report.
 void check(const Case& c) {
-  CAPTURE(c.kind);
+  CAPTURE(std::string(c.kind));
   const Outcome out = run_probe(c.kind);
   INFO("the probe printed: " << out.output);
   CHECK(fatal_lines(out.output).empty());
@@ -143,14 +143,14 @@ void check(const Case& c) {
 }
 #else
 void check(const Case& c) {
-  CAPTURE(c.kind);
+  CAPTURE(std::string(c.kind));
   const Outcome out = run_probe(c.kind);
   INFO("the probe printed: " << out.output);
   const std::vector<std::string> lines = fatal_lines(out.output);
   CHECK(lines.size() == 1);
   if (lines.size() != 1) return;  // the next kind still runs, and says what it printed
   const std::string& line = lines[0];
-  MESSAGE(c.kind << ": " << line);
+  MESSAGE(std::string(c.kind) << ": " << line);
   // A line of its own: whatever the runtime wrote before it (a debug build's "abort() has been
   // called" has no newline) ended first.
   const usize at = out.output.find("engine: fatal: ");

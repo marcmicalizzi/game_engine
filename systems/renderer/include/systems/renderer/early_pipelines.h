@@ -19,9 +19,10 @@
 //     SceneRenderer::Desc rd;  rd.early = &early;  renderer.create(device, scene, ..., rd);
 //
 // **A wrong guess costs a compile, never a picture.** The early compile and the renderer's creation
-// share one key (`ResolveKey`): the module's name and its SPIR-V's hash, the colour format, the
-// foliage specialization and the bindless set's clamped capacity (`GpuScene::bindless_config`). A
-// renderer whose key differs — the content had a flag the file did not name — makes its own
+// share one key (`ResolveKey`): the module's name and its SPIR-V's hash, the colour format, every
+// specialization constant with its value (R590) and the bindless set's clamped capacity
+// (`GpuScene::bindless_config`). A renderer whose key differs — the content had a flag the file did
+// not name, or a switch read when a pipeline is made was changed in between — makes its own
 // pipeline as it always did, and the early one is destroyed untaken.
 
 #include <core/base/macros.h>
@@ -30,6 +31,7 @@
 #include <core/json/json_value.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/visibility_resolve.h>
@@ -74,6 +76,20 @@ struct ResolveVariant {
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool tint = false;  // an instance declares a tint (R261, `SceneDesc::tints`): the file's to say
   bool unshadowed = false;  // R464: `SceneLightBits::unshadowed`, set where the resolve traces
+  bool lamp_pictures = false;  // a lamp throws a picture (R459, `SceneLightBits::pictures`): the same
+  // A surface the rain has wet (W408, `wet_surfaces_held`): the file's to say too. That a film makes
+  // such a surface one that may reflect is not guessed, so a scene that reflects by its water alone
+  // makes its resolve at creation.
+  bool wet = false;
+  // The terrain states puddles (W409, `standing_water_stated`): the file's to say too, and with it
+  // the reflection's lines (`reflect` below in the key), since a puddle mirrors.
+  bool standing_water = false;
+  bool snow = false;  // the ground's snow lies on things (W410, `scene_snow_on`): the file's to say
+  bool decals = false;  // the file lists a decal (R467, `SceneDesc::decals`)
+  // A mesh declares a detail map (R468, `Mesh.detail`) and the switch is on. A guess where every one
+  // of them is refused (an alpha-tested material, a coated one that is stochastic too, an image that
+  // is not there).
+  bool detail_map = false;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
 
@@ -123,6 +139,9 @@ struct SceneLightBits {
   // prop's), whatever the shadows: the reference path tracer traces its own. The resolve's
   // pipelines take it only where they trace (`resolve_pipeline_choice`).
   bool unshadowed = false;
+  // R459: a lamp the frame will light names a picture. A constant of its own and no bit of the
+  // diagnostic word (`gfx::k_spec_scene_lamp_pictures`).
+  bool pictures = false;
 };
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
 SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
@@ -297,8 +316,29 @@ struct ResolveKey {
   // `renderer.material.clear_coat` makes its resolve at creation.
   bool coat = false;
   bool unshadowed = false;  // R464's (`gfx::k_spec_scene_unshadowed_lamps`), only where it traces
+  bool lamp_pictures = false;  // R459's (`gfx::k_spec_scene_lamp_pictures`)
+  bool sun_disc = false;       // R455's (`gfx::k_spec_sun_disc`), only where it traces
+  bool wet = false;                 // W408's (`gfx::k_spec_scene_wet`)
+  bool standing_water = false;      // W409's (`gfx::k_spec_scene_standing_water`)
+  bool snow = false;                // W410's (`gfx::k_spec_scene_snow`)
+  bool decals = false;  // R467's (`gfx::k_spec_scene_decals`)
+  bool detail_map = false;  // R468's (`gfx::k_spec_scene_detail_map`)
+  // R576's mask (`gfx::k_spec_dark_room_terms`), a diagnosis's: 0 for every picture meant to be
+  // looked at. Here so that a pipeline with a term out is never handed to a renderer without one.
+  u32 dark_room = 0;
+  // R590: every constant the pipeline is given, with its value. The facts above say which constants
+  // the content asks for; a dozen more are switches read when a pipeline is chosen
+  // (`resolve_pipeline_choice`), and one changed between the early compile and the renderer's
+  // creation is another pipeline though every fact agrees. A switch added there is in the key with
+  // no line of its own here.
+  gfx::Specialization constants;
   bool operator==(const ResolveKey&) const noexcept = default;
 };
+
+// The constants that are not the same in `a` and `b`, by id ("constant 253, constant 458"): held by
+// one alone, or by both with two values. Empty where they agree. For the line that says why an
+// early pipeline was not taken.
+std::string differing_constants(const gfx::Specialization& a, const gfx::Specialization& b);
 
 // The worker is a `std::thread` of its own, not a job on the job system's pools: it is one
 // blocking driver call that lasts minutes cold, which would hold a pool's worker (and whatever the
@@ -317,7 +357,7 @@ class EarlyPipelines {
     f64 seconds = 0.0;        // the compile's wall time, on its worker
     ResolveKey key;
     // Why nothing was started, or what the last mismatched key differed in ("module", "hash",
-    // "format", "foliage", "layout"), or why the compile failed; empty otherwise.
+    // "format", "foliage", "constant 458", "layout"), or why the compile failed; empty otherwise.
     std::string reason;
     // R263: the record that said `reflect` (`DeclarationReads::reflect_record`), empty otherwise.
     // A renderer that asks with `reflect` false proves it wrong, and `take` removes it, so a record

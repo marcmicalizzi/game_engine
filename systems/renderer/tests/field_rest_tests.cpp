@@ -13,7 +13,9 @@
 
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/motion_census.h>
@@ -21,13 +23,10 @@
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
 
-#if ENGINE_RENDERER_TESTS_FLORA
-#include <foundation/tunables/tunables.h>
-#endif
-
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -126,15 +125,78 @@ TEST_CASE("renderer: a field instance rests when its every root is past the dist
   CHECK_FALSE(gfx::field_rests(patch, Vec3{0.0f, 0.0f, -5000.0f}, off));
 }
 
+// G366 (renderer.md, "The flutter eased with a blade's size"): the arithmetic the pool pass follows
+// operation for operation (domain/gfx/tests/deform_tests.cpp holds the two together on a device).
+TEST_CASE("renderer: a blade's flutter is eased by its width on the screen and by nothing else") {
+  constexpr f32 k_ease = 0.3f;
+  constexpr f32 k_blade = 0.008f;
+  gfx::FloraFieldFrame f;
+  CHECK(f.pixel_scale == 0.0f);  // a block nobody wrote the scale into eases nothing
+  // Exactly 1 where any of the three words is 0: the setting, the picture's scale, the width.
+  f.pixel_scale = 2000.0f;
+  CHECK(gfx::field_flutter_share(f, k_blade, 500.0f, 0.0f) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, 0.0f, 500.0f, k_ease) == 1.0f);
+  gfx::FloraFieldFrame unsaid = f;
+  unsaid.pixel_scale = 0.0f;
+  CHECK(gfx::field_flutter_share(unsaid, k_blade, 500.0f, k_ease) == 1.0f);
+  // 16 pixels of width at a metre: whole to 9.6 m (1.66 pixels), and the whole of the setting off
+  // from 12.3 m (1.3 pixels) on.
+  CHECK(gfx::field_flutter_share(f, k_blade, 0.0f, k_ease) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, k_blade, 9.6f, k_ease) == 1.0f);
+  CHECK(gfx::field_flutter_share(f, k_blade, 10.7f, k_ease) ==
+        doctest::Approx(1.0f - (1.66f - 16.0f / 10.7f) / 1.2f).epsilon(1e-5));
+  CHECK(gfx::field_flutter_share(f, k_blade, 12.4f, k_ease) == 1.0f - k_ease);
+  CHECK(gfx::field_flutter_share(f, k_blade, 5000.0f, k_ease) == 1.0f - k_ease);
+  // It never rises with distance.
+  f32 last = 1.0f;
+  for (f32 d = 0.0f; d < 20.0f; d += 0.01f) {
+    const f32 share = gfx::field_flutter_share(f, k_blade, d, k_ease);
+    CHECK(share <= last);
+    last = share;
+  }
+  // Pixels decide, not metres: half the picture, or half the blade, is twice the distance.
+  gfx::FloraFieldFrame half = f;
+  half.pixel_scale = 1000.0f;
+  for (const f32 d : {4.0f, 5.0f, 5.3f, 5.6f, 9.0f}) {
+    CAPTURE(d);
+    const f32 whole = gfx::field_flutter_share(f, k_blade, 2.0f * d, k_ease);
+    CHECK(gfx::field_flutter_share(half, k_blade, d, k_ease) == whole);
+    CHECK(gfx::field_flutter_share(f, 0.5f * k_blade, d, k_ease) == whole);
+  }
+  // A setting of 1 takes the whole flutter of a blade narrow enough, and never more.
+  CHECK(gfx::field_flutter_share(f, k_blade, 5000.0f, 1.0f) == 0.0f);
+}
+
+// The two words the pool pass is given: a field record's width, from what its mesh declares, and
+// the block's scale, which is written only while the setting is on.
+TEST_CASE("renderer: a field record says its blades' width, and the block its scale when asked") {
+  Vector<SceneMeshInfo> info;
+  info.resize(3);
+  info[1].leaf_width_m = 0.005f;
+  info[2].leaf_width_m = -1.0f;
+  CHECK(flora_blade_width_word(info, 0) == 0u);
+  CHECK(flora_blade_width_word(info, 1) == std::bit_cast<u32>(0.005f));
+  CHECK(flora_blade_width_word(info, 2) == 0u);
+  CHECK(flora_blade_width_word(info, 3) == 0u);  // a mesh past the table
+  CHECK(flora_flutter_ease_tunable() == 0.0f);   // the default
+  CHECK(flora_flutter_pixel_scale(1870.0f) == 0.0f);
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.flutter_ease=0"); }
+  } restore;
+  REQUIRE(tunables::apply_overrides("renderer.flora.flutter_ease=0.3"));
+  CHECK(flora_flutter_pixel_scale(1870.0f) == 1870.0f);
+  CHECK(flora_flutter_pixel_scale(0.0f) == 0.0f);
+}
+
 #if ENGINE_RENDERER_TESTS_FLORA
 
 namespace {
 
 // The sward patch the hand-off's cases cook (handoff_tests.cpp), its leaf floor named: the 2.5 mm
 // these counts were taken at, before the default became 8 mm (G302). At 8 mm one pixel of a resting
-// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely cause
-// is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with nothing
-// holding the two to one rounding (R409; the floor can go from here with its mend).
+// patch keeps its triangle and parts from the calm's in the last bits of its depth. The likely
+// cause is the grid's decode, compiled once in the pool's pass and once in the rasterizer's with
+// nothing holding the two to one rounding (R409; the floor can go from here with its mend).
 constexpr const char* k_sward =
     R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
     R"("tillers_per_clump":4,"leaves_per_tiller":3,"leaf_floor_mm":2.5,"clumpiness":0.6,)"
@@ -188,9 +250,10 @@ struct RowShot {
   std::string why;
 };
 
-// The row drawn by `raster` in a wind of `strength`, two seconds into the sway.
+// The row drawn by `raster` in a wind of `strength`, two seconds into the sway; `lit` with the
+// scene's lights and traced shadows.
 bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode raster, f32 strength,
-              RowShot& out, std::string& error) {
+              RowShot& out, std::string& error, bool lit = false) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
@@ -205,8 +268,8 @@ bool draw_row(const gfx::Device& device, const test::TempDir& tmp, RasterMode ra
   if (!load_scene(desc, data, error)) return false;
   RenderSettings settings;
   settings.raster = raster;
-  settings.shadows = ShadowMode::Off;
-  settings.lights = false;
+  settings.shadows = lit ? ShadowMode::RayTraced : ShadowMode::Off;
+  settings.lights = lit;
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   const RenderAvailability availability = check_availability(resolved, device.features());
@@ -403,6 +466,80 @@ TEST_CASE(
     CHECK(built.stats.rt.built == off.stats.rt.built);
     CHECK(differing(on.frame, built.frame) == 0);
   }
+}
+
+// R583: a ray that shades what it meets, landing on a blade at rest, names the blade's cached
+// structure and no visible entry. The blade's pool block was looked up by the marked index all the
+// same, far outside the table, and the device was lost. No case above could tell: a field is
+// untraced by default, so only the picture's own rays met it, and those shade nothing. **Three
+// routes led there**: grass casters that reach past the rest distance and the field's own reach
+// (`renderer.sward.caster_m`, this case's), whose blades the bounce, a reflection or a refraction
+// shades; a scene whose `caster_policy.untraced` is false for a field's mesh, at any distance past
+// the rest one; and, with every setting at its default, the reference render, whose camera ray
+// meets the untraced field in the frame built for it whole (`FrameDesc::rt_complete`) and shades
+// it.
+//
+// Every patch is at rest here, no entry takes a block and the frame builds nothing of its own, so
+// whatever a bounce ray meets is a blade under a marked index; the last draw, whose second pass
+// counts the hits it lights (`renderer.gi.split`), says they are met. What is held between the
+// cache on and off is what the ids and the depth say: the same blades at the same rest pose. The
+// colours are printed and not held, because the bounce's light is known to part a little between
+// the two for a reason of its own (R584). That a marked index reads the rest pose is held to the
+// position by gfx's cached_hit_tests.cpp, which stays in bounds without the rule.
+TEST_CASE("renderer: a bounce off a field at rest reads its rest pose, cached or built") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_field_rest_bounce");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  // The nearest patch is 6.4 m from the eye; that its every root is past this is checked below.
+  constexpr f32 k_all_rest = 4.0f;
+  const ScopedTunable rest("renderer.flora.field_rest_m", "4");
+  const ScopedTunable fade("renderer.flora.field_rest_fade_m", "1");
+  const ScopedTunable casts("renderer.sward.caster_m", "200");
+  const ScopedTunable bounce("renderer.gi.mode", "bounce");
+  std::string error;
+  RowShot cached;
+  RowShot built;
+  RowShot counted;
+  REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, cached, error, true),
+                  error);
+  if (!cached.available) {
+    MESSAGE("the ray path is unavailable here: " << cached.why);
+    return;
+  }
+  REQUIRE(patch_distance(0) - cached.root_reach > k_all_rest + 0.05f);
+  {
+    const ScopedTunable no_cache("renderer.rt.cache", "false");
+    REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, built, error, true),
+                    error);
+  }
+  {
+    const ScopedTunable split("renderer.gi.split", "true");
+    REQUIRE_MESSAGE(draw_row(gpu.device, tmp, RasterMode::RayTrace, 1.0f, counted, error, true),
+                    error);
+  }
+  u32 posed = 0;  // pixels whose id or depth parts
+  for (u32 i = 0; i < k_patches; ++i)
+    posed += compare(cached.frame, built.frame, i).differ;
+  MESSAGE("references " << cached.stats.rt.references << ", the bounce's rays "
+                        << cached.stats.gi.rays << ", hits lit " << counted.stats.gi.hits
+                        << "; pixels that part in id or depth " << posed << ", in colour as well "
+                        << differing(cached.frame, built.frame) << "; instances dropped "
+                        << cached.stats.rt.dropped_instances << " and "
+                        << built.stats.rt.dropped_instances);
+  for (const RowShot* shot : {&cached, &counted}) {
+    CHECK(shot->stats.deform_entries == 0);
+    CHECK(shot->stats.rt.references > 0);
+    CHECK(shot->stats.rt.built == 0);
+    CHECK(shot->stats.gi.rays > 0);
+  }
+  CHECK(counted.stats.gi.hits > 0);
+  CHECK(built.stats.rt.references == 0);
+  CHECK(posed == 0);
 }
 
 // R413 (renderer.md, "What a ring's sway costs"): the census says which mover's entries a frame

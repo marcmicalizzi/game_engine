@@ -105,13 +105,17 @@ class Swapchain {
   ENGINE_NON_COPYABLE(Swapchain);
 
   // Fails when the surface cannot present from the graphics queue or the device was created
-  // without VK_KHR_swapchain (DeviceFeatures::presentation).
+  // without VK_KHR_swapchain (DeviceFeatures::presentation). A false leaves nothing made behind.
+  // A chain created here has no HDR metadata until it is given some, whatever this object held.
   bool create(const Device& device, const SwapchainDesc& desc, std::string* error = nullptr);
   void destroy() noexcept;
   bool valid() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
   // Recreates for a new pixel size (a zero size, as when minimized, keeps the old chain and
   // reports true; acquire() keeps returning OutOfDate until a real size arrives). Waits for the
-  // device to go idle first.
+  // device to go idle first. After a false there may be no chain (valid()): the old one goes once
+  // a new one has been asked for, made or not, and a new one that fails later is destroyed too.
+  // acquire() is OutOfDate then, and resize() may be called again. A false that kept the old chain
+  // (valid() is true) leaves format(), extent() and the rest saying what that chain is.
   bool resize(u32 width, u32 height, std::string* error = nullptr);
 
   // Acquires the next image, signaling `signal` when it may be written.
@@ -155,8 +159,9 @@ class Swapchain {
   // The surface offers a 10-bit UNORM format in the sRGB non-linear colour space: what `auto`
   // would have taken, whatever `color_bits` asked for.
   bool offers_ten_bit() const noexcept { return ten_bit_offered_; }
-  // Every format and colour space the surface offered when the chain was last made (E39's first
-  // measurement for this window; display_probe.h asks the same of every output).
+  // Every format and colour space the surface offered when a creation or a resize last read them,
+  // refused or not (E39's first measurement for this window; display_probe.h asks the same of every
+  // output).
   const Vector<SurfaceFormat>& offered() const noexcept { return offered_; }
   // The chain's colour space in the engine's vocabulary.
   ColorSpace surface_color_space() const noexcept { return vk::wrap(color_space_); }

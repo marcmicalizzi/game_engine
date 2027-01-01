@@ -696,7 +696,9 @@ struct DeformDesc {
   // **A flora instance's** first record in the frame's part-pose table (`DeformParams::flora`,
   // `FloraPartPose`, flora_motion.h), and then `joint_count` is its part count: the flora stage
   // never runs beside skinning, so the two words a skinned record's palette takes are free on a
-  // tree's. It took the record's pad word; 0 on everything else.
+  // tree's. It took the record's pad word. **A field record's is its blades' drawn width** in
+  // metres, mesh space, as a float's bits (G366; `renderer::flora_blade_width_word`), 0 where the
+  // content says none; a water record's the frame's water clock; 0 on everything else.
   u32 first_part = 0;
   u64 joints = 0;  // anim::JointMatrix[joint_count]: three float4 rows each, or 0
   // f32[2 * channel_count]: the **static** weights first, then the **pose** weights (one array:
@@ -778,9 +780,10 @@ inline constexpr u32 k_deform_stage_flora = 1u << 14;
 // **Grass posed as a field** (renderer.md, "The field kind"; flora_motion.h, `FloraFieldFrame`;
 // R95): with the flora stage, the record is its **mesh's**, shared by every instance of it, and the
 // pool pass bends each blade from the wind at its root with no pose of the CPU's. `first_part` is
-// then 0, `joint_count` the mesh's part count, `joints` the address of its run of the scene's field
-// part table (`gfx::FloraFieldPart`), and `first_channel` the bits of its compliance —
-// `channel_count` stays 0, so nothing reads the morph words as morphs.
+// then the bits of its blades' drawn width in metres (G366), `joint_count` the mesh's part count,
+// `joints` the address of its run of the scene's field part table (`gfx::FloraFieldPart`), and
+// `first_channel` the bits of its compliance — `channel_count` stays 0, so nothing reads the morph
+// words as morphs.
 inline constexpr u32 k_deform_flora_field = 1u << 15;
 // **A water body's surface** (docs/subsystems/water.md, "The mesh"; water_waves.slang; roadmap
 // S100): each vertex lifted by the body's height function at its body-local point and the frame's
@@ -974,6 +977,14 @@ inline constexpr u32 k_ray_mask_camera = k_ray_mask_drawn_only & ~k_ray_mask_bou
 static_assert(k_ray_mask_camera == 0xfau);
 constexpr u32 instance_ray_mask(u32 flags) noexcept {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
+}
+// shaders/scene.slang's `near_field_caster`, operation for operation (G249 candidate d, G269 and
+// G304): whether a field-kind instance whose origin is `from_eye` from the eye is a caster near it.
+constexpr bool near_field_caster(u32 flags, f32 radius_m, Vec3 from_eye) noexcept {
+  constexpr u32 field = k_instance_untraced | k_instance_shadow_rest;
+  return radius_m > 0.0f && (flags & field) == field &&
+         from_eye.x * from_eye.x + from_eye.y * from_eye.y + from_eye.z * from_eye.z <
+             radius_m * radius_m;
 }
 
 // GPU-mirrored; keep in step with the InstanceDesc struct in the shaders. 96 bytes, read through

@@ -80,6 +80,13 @@ tunables::Int rt_slope_frames{"renderer.rt.slope_frames", 4, 0, 64,
                               "Frames of the demand's rise a growth of the ray tracing chain "
                               "reaches ahead by while the demand rises: the read-back's two and "
                               "the frames in flight; 0 grows to the demand alone"};
+// R599 (2026-12-31): a camera cut is one rise, and four frames of it is room no frame asks for
+// (rt_capacity.h, `RtCapacityConfig::slope_trend`).
+tunables::Bool rt_slope_trend{
+    "renderer.rt.slope_trend", false,
+    "Reach ahead of the ray tracing chain's demand by the smaller of its last two rises, so that "
+    "one jump, a camera cut, buys the headroom alone (R599; read when a renderer is created); "
+    "false reaches by the last rise, whatever came before it"};
 tunables::Int rt_step{"renderer.rt.step_clusters", 4096, 1, 1 << 24,
                       "The ray tracing chain's capacity moves in multiples of this many clusters "
                       "(4,096 is 24 MiB of cluster structures on the RTX 5090)"};
@@ -149,6 +156,7 @@ bool rt_swap_resize_tunable() noexcept { return rt_swap_resize.get(); }
 bool rt_swap_references_tunable() noexcept { return rt_swap_references.get(); }
 bool rt_free_on_worker_tunable() noexcept { return rt_free_on_worker.get(); }
 u32 rt_slope_frames_tunable() noexcept { return static_cast<u32>(rt_slope_frames.get()); }
+bool rt_slope_trend_tunable() noexcept { return rt_slope_trend.get(); }
 f64 rt_first_seconds_tunable() noexcept { return rt_first_seconds.get(); }
 u32 rt_chunk_clusters_tunable() noexcept { return static_cast<u32>(rt_chunk_knob.get()); }
 bool rt_step_on_worker_tunable() noexcept { return rt_step_on_worker.get(); }
@@ -359,6 +367,7 @@ void RtCapacity::reset(const RtCapacityConfig& config, u32 capacity, f64 now) no
   window_start_frame_ = 0;
   frames_ = 0;
   last_wanted_ = 0;
+  last_rise_ = 0;
   provisional_ = config_.first_seconds > 0.0;
   unheld_ = 0;
   given_back_ = 0;
@@ -407,7 +416,11 @@ u32 RtCapacity::grow_target(u32 wanted, f64 now) const noexcept {
 
 u32 RtCapacity::ahead(u32 wanted) const noexcept {
   if (frames_ == 0 || wanted <= last_wanted_) return wanted;
-  const u64 reach = u64{wanted} + u64{wanted - last_wanted_} * config_.slope_frames;
+  u32 rise = wanted - last_wanted_;
+  // One rise is a jump and two running are a trend (R599): the smaller of the two is what the
+  // frames have shown they repeat, and it is zero when the frame before did not rise.
+  if (config_.slope_trend && last_rise_ < rise) rise = last_rise_;
+  const u64 reach = u64{wanted} + u64{rise} * config_.slope_frames;
   // Never past the limit on a projection: the frame's own demand is what may pass it.
   if (reach <= config_.limit) return static_cast<u32>(reach);
   return wanted > config_.limit ? wanted : config_.limit;
@@ -423,6 +436,7 @@ u32 RtCapacity::observe(u32 wanted, f64 now) noexcept {
   // A guess is judged by its frames: the first window's clock starts at the first of them, not at
   // the load before it (R81).
   if (provisional_ && frames_ == 0) window_start_ = now;
+  last_rise_ = frames_ != 0 && wanted > last_wanted_ ? wanted - last_wanted_ : 0;
   last_wanted_ = wanted;
   ++frames_;
   window_peak_ = wanted > window_peak_ ? wanted : window_peak_;

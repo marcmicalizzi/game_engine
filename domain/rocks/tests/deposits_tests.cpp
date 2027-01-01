@@ -1,5 +1,6 @@
 #include "rock_checks.h"
 
+#include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/geometry/material_sampling.h>
@@ -583,4 +584,109 @@ TEST_CASE("deposits: the recipes go under the host's root, never the working dir
   CHECK(files_under(host) == 0);
   CHECK(files_under(working) == 1);  // its own AGENTS.md, nothing of the entry's
   CHECK_FALSE(std::filesystem::exists(working + "/ddc"));
+}
+// **A layer's own image is named from the material root** (G364; materials.md, "A pack's image is
+// named from its root"): one layer read on two hosts, each with a scene, a derived-data root and a
+// material pack in a folder of its own, hands the same recipes, so the meshes have one key and the
+// containers one image name, which each host finds under its own root. The generator used to make
+// the name absolute against the scene's folder, and every recipe then held that folder.
+TEST_CASE("deposits: an image named from the material root gives one key from two roots") {
+  const test::TempDir scratch("deposits-pack-image");
+  const std::string image = "pack:own/c.png";
+  const char* manifest =
+      R"({"format":"engine.materials.pack/1","name":"stand-in","version":"1","roles":{)"
+      R"("rock/granite":{"tile_m":1,"normal_convention":"opengl","maps":{)"
+      R"("base_color":{"file":"own/c.png"},"normal":{"file":"own/n.png"},)"
+      R"("roughness":{"file":"own/r.png"},"metallic":{"file":"own/m.png"},)"
+      R"("height":{"file":"own/h.png"}}}}})";
+  DepositLayer named = layer();
+  named.patch.material.base_color = image;
+  struct Host {
+    materials::Pack pack;
+    scene_gen::Placements whole;
+    DepositPatch first;
+    geometry::ClusterFileData built;
+  };
+  Host hosts[2];
+  const char* folders[2] = {"first", "a-second"};
+  std::string error;
+  for (u32 h = 0; h < 2; ++h) {
+    Host& host = hosts[h];
+    const std::string root = scratch.file(folders[h]);
+    const std::string scene = root + "/scene", ddc = root + "/ddc", pack = root + "/materials";
+    std::filesystem::create_directories(scene);
+    std::filesystem::create_directories(pack + "/own");
+    REQUIRE(io::write_file_atomic(pack + "/own/c.png", "not read here") == io::Status::Ok);
+    REQUIRE_MESSAGE(materials::parse_pack(manifest, pack, host.pack, error), error);
+    REQUIRE(materials::pack_key(&host.pack) != 0);
+    scene_gen::Context c;
+    c.dir = scene;
+    c.ddc = ddc;
+    c.ground = ground(cliff);
+    c.tile_size = 16;
+    Opened opened;
+    REQUIRE(opened.desc != nullptr);
+    REQUIRE_MESSAGE(opened.desc->open(schema::to_json(named), c, &opened.state, &error), error);
+    REQUIRE(opened.desc->expand(opened.state, c, host.whole, &error));
+    REQUIRE_FALSE(host.whole.meshes.empty());
+    // The first patch as a host's mesh generator reads it, built with this host's pack.
+    JsonValue json;
+    REQUIRE(parse_json(host.whole.meshes[0].recipe, json).ok);
+    schema::ReadContext reader;
+    REQUIRE(schema::from_json(host.first, json, reader));
+    REQUIRE_MESSAGE(build_deposit_container(host.first, {}, 0, host.built, error, &host.pack),
+                    error);
+  }
+  const Host& a = hosts[0];
+  const Host& b = hosts[1];
+  REQUIRE(a.whole.meshes.size() == b.whole.meshes.size());
+  u32 same = 0;
+  for (u32 i = 0; i < a.whole.meshes.size(); ++i)
+    same += a.whole.meshes[i].recipe == b.whole.meshes[i].recipe &&
+                    a.whole.meshes[i].name == b.whole.meshes[i].name
+                ? 1u
+                : 0u;
+  CHECK(same == a.whole.meshes.size());
+  CHECK(deposit_source_hash(a.first) == deposit_source_hash(b.first));
+  CHECK(a.built.build_key == b.built.build_key);
+  for (const Host& host : hosts) {
+    CHECK(host.first.material.base_color.value_or("") == image);
+    REQUIRE(host.built.image_paths.size() == 1);
+    CHECK(host.built.image_paths[0] == image);
+    CHECK(io::exists(materials::image_file(host.built.image_paths[0], "", host.pack.root)));
+  }
+}
+// The other half of the same rule: a path beside the scene, or an absolute one, is refused by name
+// when the entry opens, because a recipe could hold either only as a folder of the machine. So is a
+// `pack:` name that would leave the material root. The sentence says which layer, the path as it
+// was given, the one form taken and the mend.
+TEST_CASE("deposits: an image that is not a material pack's is refused by name") {
+  const test::TempDir scratch("deposits-plain-image");
+  const std::string dir = scratch.path();
+  scene_gen::Context c;
+  c.where = "scene.json: placements 3";
+  c.dir = dir;
+  c.ddc = dir;
+  c.ground = ground(cliff);
+  c.tile_size = 16;
+  const std::string plain[4] = {"own/n.png", scratch.file("own/n.png"), "pack:../n.png",
+                                "pack:C:/n.png"};
+  for (const std::string& path : plain) {
+    DepositLayer named = layer();
+    named.patch.material.base_color = "pack:own/c.png";
+    named.patch.material.normal = path;
+    Opened refused;
+    REQUIRE(refused.desc != nullptr);
+    std::string error;
+    CHECK_FALSE(refused.desc->open(schema::to_json(named), c, &refused.state, &error));
+    CAPTURE(error);
+    const std::string layer_named = "scene.json: placements 3: deposits layer: ";
+    const std::string path_given = "patch.material.normal is \"" + path + "\"";
+    const std::string form = "taken only as pack:<its path from the material root>";
+    const std::string mend = "put the file under a material root and name it by its pack";
+    CHECK(error.rfind(layer_named, 0) == 0);
+    CHECK(error.find(path_given) != std::string::npos);
+    CHECK(error.find(form) != std::string::npos);
+    CHECK(error.find(mend) != std::string::npos);
+  }
 }

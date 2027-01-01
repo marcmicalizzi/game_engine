@@ -640,6 +640,11 @@ class GpuScene {
   // slot is where the layout says: what the cull pass's binary search needs. For the tests.
   bool validate_tables(std::string* why = nullptr) const;
   u32 material_count() const noexcept { return material_count_; }
+  // The table's row of a loaded mesh's first material, a prop's others behind it in its file's
+  // order (R467; a water body's have entries between); `gfx::k_no_texture` for no such mesh.
+  u32 mesh_material_base(u32 mesh) const noexcept {
+    return mesh < mesh_material_base_.size() ? mesh_material_base_[mesh] : gfx::k_no_texture;
+  }
   // Whether any material of the table is the water class (`gfx::k_material_water`): the renderer
   // then draws with the resolve module that has the water branch, and otherwise with the one that
   // has none, since the branch costs every pixel of every frame (water.md, "Shading").
@@ -702,6 +707,9 @@ class GpuScene {
   // family is made with the projection's lines; without, they fold out. A tile's arriving later
   // draws at its UVs (logged).
   bool has_projected_materials() const noexcept { return has_projected_materials_; }
+  // The table holds the scene's snow on things (gfx::SnowCover; W410), as its ground's priors ask:
+  // the resolve's family, the bounce and the reference are made with its lines.
+  bool has_snow_cover() const noexcept { return has_snow_cover_; }
   // A row seen through (gfx::material_transmits; R235): the resolve's family is made with the
   // through ray's lines; without, they fold out. A tile's arriving later draws opaque, as before.
   bool has_transmitting_materials() const noexcept { return has_transmitting_materials_; }
@@ -710,6 +718,8 @@ class GpuScene {
   bool gives_transmitted_share() const noexcept { return gives_transmitted_share_; }
   // A row holds a clear coat (gfx::material_coated; R469): gfx::k_spec_scene_coat's scene.
   bool has_coated_materials() const noexcept { return has_coated_materials_; }
+  // A row draws a detail map (R468, gfx::material_detail_map): the pipelines take its constant.
+  bool has_detail_maps() const noexcept { return has_detail_maps_; }
   // The terrain's mask level as uploaded (renderer.md, "Ground materials by place"): its bytes on
   // the GPU (page table and tiles) and its resident tiles; zero for a terrain without masks.
   u64 terrain_mask_bytes() const noexcept { return terrain_mask_bytes_; }
@@ -753,6 +763,9 @@ class GpuScene {
   // G274: each mesh's caster rung error (`caster_rung_meshes`) and how many meshes have one.
   std::span<const f32> caster_rungs() const noexcept { return caster_rungs_; }
   u32 caster_rung_count() const noexcept { return caster_rung_count_; }
+  // G304: each mesh's own canopy (`canopy_area_meshes`) and how many meshes state one.
+  std::span<const gfx::CanopyArea> canopy_areas() const noexcept { return canopy_areas_; }
+  u32 canopy_area_count() const noexcept { return canopy_area_count_; }
   PlaceBytes place_bytes() const noexcept;  // what the place holds, by kind (place_bytes.h, T138)
   // A mesh of the scene carries coverage errors (geometry.md, "Two errors"): `lod_coverage` holds
   // them and `fade` the cross-fade's tables.
@@ -1300,10 +1313,10 @@ class GpuScene {
   // nothing; the instances are posed on the poser's pool when the scene made one (flora_poser.h),
   // to the same bytes as on this thread.
   // `eye` is the frame's origin: the field kind's gust waves are phased at it (renderer.md, "The
-  // field kind"), and the region's field block is written every frame a field mesh exists.
+  // field kind"), whose block is written every frame a field mesh exists; `proj_scale`: G366's.
   u64 flora_frame(u32 slot, FramePlace place, const FrameFlora& frame, u64 frame_index,
                   f64 world_time_s, f64 sky_time_s, const WorldEye& eye = WorldEye{},
-                  const gfx::WindLive& live = {}) noexcept;
+                  const gfx::WindLive& live = {}, f32 proj_scale = 0.0f) noexcept;
   // **The padding follows the wind** (W154-2; flora_motion.h, "the padding follows the wind"):
   // once a frame, after `water_wind_frame` and before the tables and records are prepared, chooses
   // the ladder's rung from the trees' wind's ceiling and rewrites at most
@@ -1921,6 +1934,8 @@ class GpuScene {
   gfx::BufferResource shadow_coverage;    // u8 per cluster, four a u32: the proxy's (R109), or none
   gfx::BufferResource terrain_masks;  // the terrain's mask level: page table, then tiles, or none
   gfx::BufferResource terrain_formation;  // the scene's formation block (W85), or none
+  gfx::BufferResource terrain_standing_water;  // the puddles' map (W409; standing_water.h), or none
+  gfx::BufferResource snow_holds;         // gfx::SnowHold per material row (W410), or none
   gfx::BufferResource fade;               // u32x2 per pair per view, and the cascades'
 
   // ---- the frame's working set, sized by the scene and the view count --------------------------
@@ -2051,6 +2066,8 @@ class GpuScene {
  private:
   bool upload_geometry(const ResolvedSettings& resolved, std::string* error);
   bool upload_materials(const ResolvedSettings& resolved, std::string* error);
+  bool upload_snow_cover(const Vector<u32>& mesh_material_base, u32 rows, gfx::ResolveMaterial& row,
+                         std::string* error);  // W410
   bool upload_water_shores(std::string* error);
   bool create_working_set(const ResolvedSettings& resolved, std::string* error);
   // A buffer laid out by the runs' capacity (gpu_scene_runs.cpp): the visible list with its drop
@@ -2290,6 +2307,21 @@ class GpuScene {
                                      bool built, const TextureInfo* tex) noexcept;
   bool material_sampler_slot(const geometry::TextureSampler& wanted, bool mipmapped, u32& slot,
                              std::string* error);
+  // **The detail maps** (R468; gpu_scene_detail.cpp): a record each after the meshes' rows, and its
+  // index on the rows that wear it. A map or a row refused draws without it, and is logged.
+  struct DetailImage {
+    u64 key = 0;
+    u32 slot = ~u32{0};
+    u32 side = 0;  // the longer, in texels
+    bool normal_rg = false;
+    f64 level_square[gfx::k_detail_map_levels + 1] = {};  // a normal map's, at a strength of 1
+    Vec4 mean{};                                          // any other's, linear
+  };
+  void upload_detail_maps(const Vector<u32>& mesh_base, Vector<gfx::ResolveMaterial>& table,
+                          Vector<u8>& table_material);
+  const char* fill_detail_record(const SceneDetailMap& map, gfx::DetailMapRecord& record);
+  const char* upload_detail_image(const std::string& ddc, u64 key, DetailImage& out);
+  Vector<DetailImage> detail_images_;
   TextureRoom texture_room_;
   TextureUse texture_use_;
   Vector<TileTexture> tile_textures_;           // the admitted ones held now, unordered
@@ -2513,6 +2545,8 @@ class GpuScene {
   u32 sky_facing_count_ = 0;
   Vector<f32> caster_rungs_;  // G274: `caster_rung_meshes` at `create`
   u32 caster_rung_count_ = 0;
+  Vector<gfx::CanopyArea> canopy_areas_;  // G304: `canopy_area_meshes` at `create`
+  u32 canopy_area_count_ = 0;
   // **The tail's trees** (renderer.md, "Streamed trees sway"). A record is a deform entry and a run
   // of the pose table, made for one mesh and reused by the next tree of that mesh to arrive: its
   // entry never changes once written, so a frame in flight that still draws the tree that left
@@ -2730,10 +2764,12 @@ class GpuScene {
   bool has_foliage_materials_ = false;     // R177: see has_foliage_materials()
   bool has_specular_materials_ = false;    // R234: see has_specular_materials()
   bool has_projected_materials_ = false;   // R236: see has_projected_materials()
+  bool has_snow_cover_ = false;            // W410: see has_snow_cover()
   bool has_reflective_materials_ = false;  // R71: see has_reflective_materials()
   bool has_transmitting_materials_ = false;  // R235: see has_transmitting_materials()
   bool gives_transmitted_share_ = false;     // R270: see gives_transmitted_share()
   bool has_coated_materials_ = false;        // R469: see has_coated_materials()
+  bool has_detail_maps_ = false;             // R468: see has_detail_maps()
   u64 terrain_mask_bytes_ = 0;
   u32 terrain_mask_tiles_ = 0;
   bool has_water_ = false;                 // a material of the table carries gfx::k_material_water

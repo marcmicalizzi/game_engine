@@ -871,7 +871,7 @@ TEST_CASE("cluster acceleration structures: a CLAS's opacity micromap decides th
       const u32 special_opaque = trace_quad(device, QuadMicromap::SpecialOpaque, khr, entry);
       const u32 data_transparent = trace_quad(device, QuadMicromap::DataTransparent, khr, entry);
       const u32 data_opaque = trace_quad(device, QuadMicromap::DataOpaque, khr, entry);
-      MESSAGE(std::string(entry) << (khr ? " KHR" : " CLAS") << ": no micromap " << none
+      MESSAGE(std::string(entry) << std::string(khr ? " KHR" : " CLAS") << ": no micromap " << none
                                  << ", special transparent " << special_transparent
                                  << ", special opaque " << special_opaque << ", data transparent "
                                  << data_transparent << ", data opaque " << data_opaque);

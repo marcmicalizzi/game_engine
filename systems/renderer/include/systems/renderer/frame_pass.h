@@ -53,16 +53,21 @@ struct ShadowCascades;
 // adaptation, exposure.h; renderer.md "Exposure: the eye's adaptation"); `Reconstruction` runs
 // after every one of those, whenever it was registered, and is what samples the finished linear
 // picture over time (the renderer's own accumulation, renderer.md "Sampling over time: the
-// accumulation"; a provider's, roadmap R159). Only the order of the values means anything.
+// accumulation"; a provider's, roadmap R159); `Finished` runs after that, on the picture the encode
+// is about to read (the renderer's own glare, renderer.md "Glare"; R473): a pass there reads
+// `FramePassReport::color` where one named another image. Only the order of the values means
+// anything.
 enum class FramePassStage : u8 {
   AfterResolve = 0,
   Exposure = 1,
   Reconstruction = 2,
+  Finished = 3,
 };
 
-// Passes a renderer holds at once. The fullest today is seven: the renderer's own eye's adaptation,
-// white balance, texture feedback and accumulation (or a reconstruction's), and a host's medium,
-// collision drawing and rain (W407). A row that adds one looks here.
+// Passes a renderer holds at once. The fullest today is eight: the renderer's own eye's adaptation,
+// white balance, texture feedback, accumulation (or a reconstruction's, or the edge filter, which
+// stands aside under either: R478) and glare (R473), and a host's medium, collision drawing and
+// rain (W407). An array of entries on the CPU and nothing else. A row that adds one looks here.
 inline constexpr u32 k_max_frame_passes = 8;
 // The colour image a frame pass reads and writes: the resolve's linear radiance, as a half holds
 // it.
@@ -85,6 +90,20 @@ struct FramePassView {
   Mat4 clip_to_eye;
   Mat4 clip_to_ray;  // the view's rotation and projection: a pixel's ray direction (view_ray.slang)
   bool panini = false;  // the region holds a wider rectilinear source the view resamples
+  // This view's `gfx::ResolveParams` of the frame: what a pass whose shader asks the resolve's own
+  // shadow query (`shadow_ray_blocked`, visibility_resolve.slang) hands it (R465).
+  u64 resolve = 0;
+};
+
+// **The frame's traced shadows** (R465): `on` when the resolve's shadow rays go against this frame's
+// structures, with what a compute pass that asks the same query declares beside the scene's tables
+// (`read_traced_shadows`). A buffer the frame has not is invalid and skipped.
+struct FramePassTraced {
+  gfx::RgBuffer tables[3];      // the visible list, the hits' entries, the cross-fade's table
+  gfx::RgBuffer structures[3];  // the top level, the bottom-level set, the cluster cache's slots
+  const gfx::RgBuffer* chunks = nullptr;  // the cluster structures' chunks
+  u32 chunk_count = 0;
+  bool on = false;
 };
 
 // The sky's buffers, for a pass that reads a sky through `FramePassContext::sky_params` and has to
@@ -120,6 +139,12 @@ struct FramePassReport {
   // after the exposure and before the display's curve. Left invalid, the encode applies none.
   gfx::RgBuffer white;
   u64 white_address = 0;
+  // **The frame's edge filter** (R478; src/edge_filter_pass.h): the address of `k_max_views`
+  // `EdgeView`s (edge_filter.h) in host memory the pass wrote, by which the encode's second module
+  // mixes the two sides of an edge after the curve and before the transfer. 0, the encode reads no
+  // word of the visibility buffer. The renderer's own pass alone names it: without
+  // `renderer.edge_filter` the encode that would read it is not the one drawn with.
+  u64 edges_address = 0;
 };
 
 struct FramePassContext {
@@ -161,6 +186,11 @@ struct FramePassContext {
   // valid only in a renderer whose accumulation asked for it. Read it as
   // `gfx::Access::ComputeRead`.
   gfx::RgBuffer motion_depth;
+  // Last frame's visibility buffer, valid only on a frame whose resolve read it (the glossy
+  // reflections, R456): a pass that reads it takes this handle and imports the buffer itself only
+  // where this is invalid, for the graph holds one import a buffer. Read it as
+  // `gfx::Access::ComputeRead`.
+  gfx::RgBuffer visibility_before;
   // **The scene's tables and geometry this frame writes** (R186 A3): the instance and pair
   // tables of a table set, the rings' and the records' copies, the page pool — each once. A pass
   // whose shader reads the scene through an address (a pair, an instance, a material, a cluster)
@@ -168,6 +198,9 @@ struct FramePassContext {
   // made visible to it; on a frame that writes none of them the list is empty.
   const gfx::RgBuffer* scene_tables = nullptr;
   u32 scene_table_count = 0;
+  // The structures the frame's shadows are traced against (R465). Under rays near and maps far
+  // `cascades` is set as well.
+  FramePassTraced traced;
   u32 view_count = 0;
   const FramePassView* views = nullptr;
   // The camera and the frame's origin (ADR-0053): no absolute position reaches the GPU. A pass that
@@ -223,6 +256,18 @@ inline void read_scene_tables(const FramePassContext& context, gfx::PassBuilder&
                               gfx::Access access) {
   for (u32 i = 0; i < context.scene_table_count; ++i)
     b.read(context.scene_tables[i], access);
+}
+
+// Declares what a compute pass that asks the resolve's shadow query reads (R465).
+inline void read_traced_shadows(const FramePassContext& context, gfx::PassBuilder& b) {
+  read_scene_tables(context, b, gfx::Access::ComputeRead);
+  const FramePassTraced& traced = context.traced;
+  for (const gfx::RgBuffer table : traced.tables)
+    if (table.valid()) b.read(table, gfx::Access::ComputeRead);
+  for (const gfx::RgBuffer structure : traced.structures)
+    if (structure.valid()) b.read(structure, gfx::Access::RayQueryRead);
+  for (u32 i = 0; i < traced.chunk_count; ++i)
+    b.read(traced.chunks[i], gfx::Access::RayQueryRead);
 }
 
 // A pass: adds its passes to `context.graph` and fills `context.report`. False, with `error`, fails

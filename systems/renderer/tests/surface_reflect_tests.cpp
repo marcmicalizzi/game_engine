@@ -69,6 +69,7 @@ struct RestoreReflect {
     (void)tunables::apply_overrides("renderer.reflect.surfaces=1");
     (void)tunables::apply_overrides("renderer.reflect.shell_m=32");
     (void)tunables::apply_overrides("renderer.reflect.cut_m=0");
+    (void)tunables::apply_overrides("renderer.reflect.glossy=0");
   }
 };
 
@@ -933,6 +934,72 @@ TEST_CASE("surface reflect: past the cut no ray is traced, and the sky alone fad
     CHECK(rays < full_rays);
     CHECK(rays == traced);
     CHECK(traced_past == 0);
+  }
+}
+
+// The band past the mirror (R456, `renderer.reflect.glossy`) has a trace of its own, and the cut is
+// its cut too: under one of a metre the honed panel, 0.15, sends no ray, as the panes send none.
+// With the band off the panel traces as well, by the mirror's own fade, which has always taken the
+// cut: so the panel must first differ from what it is with the band off, or the band never drew it.
+TEST_CASE("surface reflect: past the cut the glossy band traces no ray either") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreReflect restore;
+  const test::TempDir tmp("renderer_surface_cut_glossy");
+  REQUIRE(tmp.ok());
+  REQUIRE(tunables::apply_overrides("renderer.reflect.surfaces=1"));
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    u32 rays[3] = {};
+    CapturedFrame shots[3];
+    u32 band_moved = 0;
+    bool drawn = true;
+    // No cut, a cut of a metre, and no cut with the band off.
+    for (u32 k = 0; k < 3 && drawn; ++k) {
+      CAPTURE(k);
+      REQUIRE(tunables::apply_overrides(k == 1 ? "renderer.reflect.cut_m=1"
+                                               : "renderer.reflect.cut_m=0"));
+      REQUIRE(tunables::apply_overrides(k == 2 ? "renderer.reflect.glossy=0"
+                                               : "renderer.reflect.glossy=3"));
+      Street street;
+      if (!street.build(gpu.device, tmp.file("ddc"), tier.settings)) {
+        REQUIRE_MESSAGE(street.error == "unavailable", street.error);
+        drawn = false;
+        break;
+      }
+      drawn = street.traced;
+      if (!drawn) break;
+      CapturedFrame& shot = shots[k];
+      REQUIRE_MESSAGE(shoot_with_depth(street, shot), street.error);
+      rays[k] = street.renderer.stats().surface_reflect_rays;
+      // The panel stands in the picture and past the cut, or its sending no ray says nothing.
+      u32 honed = 0;
+      u32 near_cut = 0;
+      for (u32 p = 0; p < shot.width * shot.height; ++p) {
+        if (street.mesh_at(shot, p) != static_cast<i32>(k_fade)) continue;
+        ++honed;
+        if (eye_distance(street, shot, p) < 1.5f) ++near_cut;
+        if (k != 2) continue;
+        bool same = true;
+        for (u32 c = 0; c < 3; ++c)
+          same = same && shot.color[u64{p} * 4 + c] == shots[0].color[u64{p} * 4 + c];
+        if (!same) ++band_moved;
+      }
+      REQUIRE(honed > 0);
+      REQUIRE(near_cut == 0);
+    }
+    if (!drawn) {
+      MESSAGE(tier.name << ": not on this device, or it does not trace");
+      continue;
+    }
+    MESSAGE(tier.name << ": rays " << rays[0] << " with no cut, " << rays[1] << " at 1 m; the band "
+                      << "moved " << band_moved << " honed pixels");
+    REQUIRE(band_moved > 0);  // the band drew the panel, so its silence under the cut is the band's
+    CHECK(rays[0] > 0);
+    CHECK(rays[1] == 0);
   }
 }
 

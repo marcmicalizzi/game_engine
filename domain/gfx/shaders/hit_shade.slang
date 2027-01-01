@@ -227,9 +227,11 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 // The measurement sweep's light-shadow term (R316, `stop_skips`) leaves this ray out as the
 // resolve's own lamp rays: the sum is then the unshadowed one.
 // `coat` is the clear coat over the hit's surface (R469), `brdf_coat_none` where it has none.
+// `footprint_m` is how wide the ray stands at the hit, metres: a lamp's picture (R459) is filtered
+// over that much of the surface both ways, and nothing else reads it.
 float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, float3 position,
                  float3 geometric, bool foliage, float transmit, float spread, float bias,
-                 bool trace, uint seed) {
+                 bool trace, uint seed, float footprint_m) {
   const uint word = params->light_cap_rays;
   if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
   const uint first = (word >> 16u) & 255u;
@@ -248,13 +250,23 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, BrdfCoat coat, floa
   float3 chosen_lit = float3(0.0);
   float3 chosen_dir = float3(0.0, 1.0, 0.0);
   float chosen_t = 0.0;
+  float3 across = float3(0.0);
+  float3 along = float3(0.0);
+  if (k_scene_lamp_pictures) {  // R459: two steps of the footprint on the surface's plane
+    web_axis_basis(geometric, across, along);
+    across *= footprint_m;
+    along *= footprint_m;
+  }
   uint i;
   while (light_walk_next(walk, i)) {
     if (i < first || lights[i].direction_type.w >= 1.5) continue;
     float3 dir;
     float3 radiance;
     float dist;
-    if (!light_sample(lights[i], position, dir, radiance, dist)) continue;
+    if (!light_sample(lights[i], light_ask(params->lights, i, across, along), position, dir,
+                      radiance, dist)) {
+      continue;
+    }
     if (foliage ? !brdf_foliage_lights(surface, dir, transmit, spread)
                 : dot(surface.normal, dir) <= 0.0) {
       continue;
@@ -355,6 +367,18 @@ static const uint k_hit_lite_ambient = 1u;
 static const uint k_hit_lite_root = 2u;
 float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow,
                  uint lite) {
+  return hit_radiance(params, ray, hit, footprint_m, shadow, lite);
+}
+
+// R572, a measure: with RESOLVE_HIT_SHADE_CALL it is kept a function and called, where every
+// caller's copy was written out. Every module that shades a hit defines it but the default one,
+// visibility_resolve_rt.slang, which is the bytes it was. **Its one caller is `shade_hit`**: called
+// from the water's text and from the smooth surface's, slangc wrote it twice, the same instructions.
+#ifdef RESOLVE_HIT_SHADE_CALL
+[noinline]
+#endif
+float3 hit_radiance(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m,
+                    bool shadow, uint lite) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
 #ifdef RESOLVE_RAY_SHADOWS
@@ -373,13 +397,15 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const Surface surf = surface_at(geo, instance, tri,
                                   float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
                                   ray.Origin);
-  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   float3 albedo = float3(0.0);
   float roughness = 1.0;
   float metallic = 0.0;
   float3 emissive = float3(0.0);
   bool sampled_here = true;
 #ifdef MATERIAL_TERRAIN
+  // W409: a puddle at the hit. Zero, and folded out, without the scene's constant.
+  StandingWater pool = (StandingWater)0;
   if ((material.flags & k_material_terrain_layers) != 0 && (lite & k_hit_lite_root) == 0u) {
     // The shore's wet band (S99) where the bank meets the water, as the resolve finds it for a
     // ground pixel: the first thing a reflection of a shore shows. Only in the water modules, which
@@ -392,6 +418,12 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     shore_s = wet.s;
     shore_film = (params->shadow_flags & k_shadow_wet_film_off) != 0 ? -1.0 : wet.film;
 #endif
+    if (k_scene_standing_water) {
+      pool = standing_water_at(geo, material, surf.position);
+      if ((params->shadow_flags & k_shadow_wet_film_off) != 0) shore_film = -1.0;
+      standing_water_wet(pool, shore_s, shore_film);
+      if (shore_film < 0.0) pool.cover = 0.0;
+    }
     MaterialSample ground;
     if (terrain_hit_material(geo, material, surf.position, footprint_m, ground, shore_s,
                              shore_film)) {
@@ -447,6 +479,42 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   }
   float3 n = surf.normal;
   if (dot(n, surf.geometric) < 0.0) n = -n;
+  // R467: the decals over the hit, at the footprint its own textures were read at, and under what
+  // wets or covers it, as the resolve orders them.
+  if (k_scene_decals != 0u && (material.flags & k_material_water) == 0u) {
+    decals_at_hit(params->lights, params->materials, surf.position, n, footprint_m, albedo,
+                  roughness, metallic);
+  }
+  if (k_scene_wet && sampled_here) {  // W408: as the resolve wets it
+    const WetSurface wet = wet_surface_of(
+        geo, instance, entry.y, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
+        surf.position, albedo, roughness, metallic);
+    albedo = wet.albedo;
+    roughness = wet.roughness;
+  }
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, surf.position, pool), n, roughness, metallic);
+  // W410: the snow the resolve lays on the same surface, by the layer's means as the ground's is
+  // here. The hit's normal stays the vertices', as it is for every material.
+  if (k_scene_snow) {
+    SnowSurface laid;
+    laid.albedo = albedo;
+    laid.roughness = roughness;
+    laid.metallic = metallic;
+    laid.emissive = emissive;
+    laid.normal = n;
+    const float snow = snow_on_surface<k_snow_read_hit>(
+        geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, surf.position,
+        surf.normal, surf.geometric, float3(footprint_m, 0.0, 0.0), float3(0.0), hit.t, true, 0.0,
+        laid);
+    albedo = laid.albedo;
+    roughness = laid.roughness;
+    metallic = laid.metallic;
+    emissive = laid.emissive;
+    snow_fade_material(material, snow);
+  }
+#endif
   BrdfSurface surface;
   surface.albedo = albedo;
   surface.normal = n;
@@ -454,6 +522,9 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   surface.roughness = roughness;
   surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
@@ -518,7 +589,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u);
     light += hit_lamps(params, surface, coat, surf.position, surf.geometric, foliage, transmit,
-                       spread, bias, shadow && !hit.far, seed);
+                       spread, bias, shadow && !hit.far, seed, footprint_m);
   }
   // The ambient the resolve would give this surface: the sky's harmonics (or the stand-in's
   // hemisphere), through the world-space cache where the frame reads one.
@@ -534,7 +605,10 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   if (ambient_full) {
     ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                             params->gi_cell_scale, params->eye, surf.position,
-                            length(surf.position - params->camera.xyz), n, ambient, crown);
+                            length(surf.position - params->camera.xyz), n, ambient,
+                            scene_ambient_hit_seed(g_fade_pixel, params->gi_frame, entry,
+                                                   hit.primitive & 0xff),
+                            crown);
   }
   const float n_dot_v = max(dot(n, surface.view), 0.0);
   const float3 specular = brdf_env_specular_of(surface, n_dot_v);

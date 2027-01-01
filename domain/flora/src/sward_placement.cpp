@@ -411,8 +411,11 @@ std::string recipe_dir(const scene_gen::Context& context) {
   return (base / "meadow").lexically_normal().generic_string();
 }
 // Writes the stand-in recipe under its content hash (once: the name is what it says) and names it.
-bool stand_in(const std::string& dir, const MeadowSpeciesTraits& species, const MeadowPlant& drift,
-              const char* form, scene_gen::PlacementMesh& out, std::string* error) {
+// With `keep` false (`Context::keep`; W459) it hands the recipe's bytes under that name instead,
+// and neither looks for the file nor writes one.
+bool stand_in(const std::string& dir, bool keep, const MeadowSpeciesTraits& species,
+              const MeadowPlant& drift, const char* form, scene_gen::PlacementMesh& out,
+              std::string* error) {
   FloraFile file;
   file.species = k_species_meadow;
   file.meadow = drift;
@@ -424,6 +427,10 @@ bool stand_in(const std::string& dir, const MeadowSpeciesTraits& species, const 
   const std::filesystem::path path = std::filesystem::path(dir) / name;
   out.path = path.generic_string();
   out.name = std::string("meadow/") + name;
+  if (!keep) {
+    out.stand_for_file(text);
+    return true;
+  }
   std::error_code ec;
   if (std::filesystem::exists(path, ec)) return true;
   std::filesystem::create_directories(dir, ec);
@@ -685,7 +692,7 @@ bool open_forms(Entry& entry, const scene_gen::Context& context, std::string* er
                              const char* form) {
     if (dir.empty()) dir = recipe_dir(context);
     scene_gen::PlacementMesh mesh;
-    if (!stand_in(dir, species, drift, form, mesh, error)) return false;
+    if (!stand_in(dir, context.keep, species, drift, form, mesh, error)) return false;
     entry.meshes.push_back(std::move(mesh));
     return true;
   };
@@ -1200,6 +1207,16 @@ bool declare_band(Entry& entry, std::string* error) {
     if (mesh.name == "sward") mesh.handoff = band;
   return true;
 }
+// G366: how wide the entry's leaves are drawn, said on every mesh of its families, near forms,
+// cards and steps alike, band named or not. A number out of the field's range is refused by
+// `declare_band` where the band is named, as it always was, and here says nothing, which leaves
+// the entry's blades as they are drawn with every switch that reads it off.
+void declare_leaf_width(Entry& entry) noexcept {
+  const f32 mm = entry.params.leaf_width_mm;
+  if (!(mm >= .1f && mm <= 100)) return;
+  for (scene_gen::PlacementMesh& mesh : entry.meshes)
+    if (mesh.name == "sward") mesh.leaf_width_m = mm * .001f;
+}
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
   *state = nullptr;
@@ -1262,6 +1279,7 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
   // Last, so that whatever this function opens before it is in the list: a mesh pushed after it
   // would hand over in the session's band beside a patch that hands over in the entry's.
   if (!declare_band(*entry, error)) return false;
+  declare_leaf_width(*entry);
   *state = entry.release();
   return true;
 }

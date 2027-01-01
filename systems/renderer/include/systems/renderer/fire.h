@@ -87,6 +87,11 @@ struct FireDesc {
   // no reader of the light array asks a shadow ray toward it, nor has it a shadow map (R461). A
   // fire's is always true.
   bool shadow = true;
+  // **A lamp's picture** (R459; lamp_picture.h, `read_lamp_picture`): its index in the scene's
+  // `lamp_pictures` plus one, or 0 for none; when set, `direction` is never zero and `picture_u` is
+  // the way the picture's width runs, unit and perpendicular to it in the same frame.
+  u32 picture = 0;
+  Vec3 picture_u{};
 };
 
 // The block's numbers checked: false with a sentence naming the field for a size, an intensity, a
@@ -142,6 +147,9 @@ struct FrameFire {
   u32 web = 0;
   Vec3 c0_axis{};
   bool shadow = true;  // R464, `FireDesc::shadow`: false, and no shadow ray is asked toward it
+  // A lamp's picture (R459; `FireDesc::picture`), and its width's direction in the world.
+  u32 picture = 0;
+  Vec3 picture_u{};
 };
 
 // A frame's fires, the scene's and its placed props' together, and the light array's room for
@@ -252,6 +260,7 @@ class FireSet {
     f32 scale = 1.0f;
     Vec3 direction{};  // a lamp's cone axis turned with the instance (R239); zero: a point
     Vec3 c0_axis{};    // a webbed lamp's C0 axis turned the same way (R389)
+    Vec3 picture_u{};  // and a pictured lamp's width (R459)
   };
   Vector<FireDesc> fixed_;       // the scene's own, at their world positions
   Vector<FireDesc> prop_fires_;  // one per prop that declares one

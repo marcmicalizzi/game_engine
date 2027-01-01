@@ -1,13 +1,15 @@
 #pragma once
 
 // The pool the cases of what is under the water draw, and how they draw it
-// (refract_scene_tests.cpp, water_eye_scene_tests.cpp, vertex_colour_bed_tests.cpp;
+// (refract_scene_tests.cpp, water_eye_scene_tests.cpp, vertex_colour_bed_tests.cpp,
+// wet_slab_tests.cpp, decal_bed_tests.cpp;
 // docs/subsystems/water.md, "What is under the water"): a basin of the renderer's ground filled
 // with a body of water, two meshes of one colour, a live body over flat ground, a shot of any of
 // them through the resolve's ray-traced water module with each switch as the shot names it, and two
-// pictures compared. Three files and not one because the eye under the water and the vertex colours
-// are pipelines of their own, minutes of a card that has not met them, and a file is what a part of
-// the suite is dealt (T454; docs/ci/what-to-run.md, "Parts dealt by cost").
+// pictures compared. A file each and not one because the eye under the water, the vertex colours,
+// the wet slab and a decal are pipelines of their own, minutes of a card that has not met them, and
+// a file is what a part of the suite is dealt (T454; docs/ci/what-to-run.md, "Parts dealt by
+// cost").
 
 #include <core/base/types.h>
 #include <core/math/math.h>
@@ -239,6 +241,10 @@ struct ShotDesc {
   // R244: the `log` mesh's `COLOR_0`, null for none, and `renderer.material.vertex_color`.
   const Vec3* log_vertex_color = nullptr;
   bool vertex_color = false;
+  // W408: the open porosity the scene states for the `log` mesh, below 0 for none, and the rain's
+  // wetness (`Mesh.wetting`, `Sky.surface_wetness`).
+  f32 log_porosity = -1.0f;
+  f32 surface_wetness = 0.0f;
   u32 width = 480;
   u32 height = 320;
 };
@@ -265,6 +271,11 @@ inline void load_shot(const test::TempDir& tmp, const ShotDesc& d, SceneData& da
   SceneDesc desc;
   std::string error;
   REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  if (d.log_porosity >= 0.0f) {
+    REQUIRE(!desc.mesh_info.empty());
+    desc.mesh_info[0].wetting.push_back(SceneMeshInfo::MaterialWetting{-1, d.log_porosity});
+  }
+  desc.surface_wetness = d.surface_wetness;
   desc.ddc = tmp.file("ddc");
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
 }

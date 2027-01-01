@@ -14,6 +14,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/gi_cache.h>
+#include <domain/gfx/look.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/pair_account.h>
 
@@ -28,6 +29,10 @@ struct SceneData;
 // How primary visibility is produced. `Direct` draws mesh shaders straight to color with a
 // depth buffer and has no visibility buffer, so it has no id or depth capture either.
 enum class RasterMode : u8 { Direct, Hardware, Software, Auto, Vertex, RayTrace };
+
+// Whose scatter spreads a bright source's light over the picture (glare.h; R473): nothing's, or a
+// camera lens's.
+enum class Glare : u8 { Off, Lens };
 
 // How the sun (and, traced, the point lights) cast shadows (docs/subsystems/renderer.md,
 // "Shadows"). `RayTraced` is a ray query per light against the frame's own acceleration
@@ -422,8 +427,8 @@ struct ResolvedSettings {
   // The ray path's drawn-only instances by the rasterizer (`renderer.trace.raster_drawn_only`,
   // R226; renderer.md, "Drawn-only instances by the rasterizer in a traced frame"): the switch, on
   // the ray path of a device with mesh shaders. A frame still decides for itself
-  // (`SceneRenderer::drawn_only_frame`): the reference's frame and one under
-  // `renderer.sward.caster_m` are traced whole.
+  // (`SceneRenderer::drawn_only_frame`): the reference's frame is traced whole, and so is one
+  // `drawn_only_refusal` names.
   bool trace_raster_drawn_only = false;
   // R298: the second look counted (`renderer.trace.tie_count`; primary-rays-second-look.md, "Where
   // a tie can exist"): every hit, the pixels the look changed, and of them those within one
@@ -498,7 +503,7 @@ struct ResolvedSettings {
   u32 gi_confident = 1;          // `renderer.gi.confident`: samples a cell is read whole at
   u32 gi_evict_age = 0;          // `renderer.gi.evict_age`: a full bucket's stale cells, 0 never
   bool gi_young_rays = false;    // `renderer.gi.young_rays`: half the rays to young cells
-  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: coarser levels, then the fallback
+  bool gi_hit_fallback = false;  // `renderer.gi.hit_fallback`: the sky under a hit's ladder
   f32 gi_far_lift = 0.0f;        // `renderer.gi.far_lift`: a coarse cell lifted to the harmonics
   bool gi_reveal = false;        // `renderer.gi.reveal`: a level taken by what its difference shows
   bool gi_spread = false;        // `renderer.gi.spread`: the read by its cells' measured spreads
@@ -517,10 +522,28 @@ struct ResolvedSettings {
   // at random, in place of the eight cells round it: cheaper, and biased. False, the default,
   // leaves the pipeline as it was.
   bool gi_hit_read_one = false;
-  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the two above.
+  // `renderer.gi.resolve_read_one` (R585, gi_read_one.h): the resolve's own reads by the same one
+  // probe. No bit of the word below: the resolve's pipelines carry a constant of their own. False
+  // where nothing is traced, whatever was asked: there is no cache there and the modules, the
+  // water's `_march` ones among them, do not hold the read; the log says it was refused.
+  bool gi_resolve_read_one = false;
+  // `renderer.gi.hit_two_levels` (R591): a bounce's hit reads two levels of the cache's ladder and
+  // not four. False, the default, leaves the pipeline as it was. Until R591 it was the other half
+  // of `gi_hit_fallback` off.
+  bool gi_hit_two_levels = false;
+  // The sample pipeline's constant (`gfx::k_spec_gi_sample_diagnose`): the terms, the hit's read
+  // and the length of its ladder.
   u32 gi_sample_word() const noexcept {
-    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u);
+    return gi_diagnose | (gi_hit_read_one ? gfx::k_gi_sample_read_one : 0u) |
+           (gi_hit_two_levels ? gfx::k_gi_sample_two_levels : 0u);
   }
+  // `renderer.gi.hit_sky_ray` (R586): a bounce's hit whose cells hold too little asks the sky by a
+  // ray of its own, in place of the harmonics by the ray's length. True only where there are such
+  // hits: under `GiMode::Bounce` with `gi_hit_fallback`.
+  bool gi_hit_sky_ray = false;
+  // `renderer.gi.hit_coarse_start` (R588): a bounce's hit reads the cache from a level its ray's
+  // length allows, not from its own. True only under `GiMode::Bounce`.
+  bool gi_hit_coarse_start = false;
   // **Sampling over time's inputs** (`renderer.reconstruction.inputs`, read at load; R154;
   // renderer.md, "Sampling over time: the inputs"): every frame is drawn at a sub-pixel offset,
   // the motion pass writes where each pixel's surface was last frame, and last frame's views,
@@ -539,6 +562,23 @@ struct ResolvedSettings {
   gfx::DisplayWhite white = gfx::DisplayWhite::Off;
   f32 white_degree = 1.0f;
   bool white_by_scene = false;
+  // **Glare** (R473; renderer.md, "Glare"): the law the finished picture's light is spread by
+  // (`renderer.display.glare`) and the lens's surfaces (`renderer.display.glare_surfaces`), both
+  // read at load. Off on the direct path, which has no frame passes to carry it.
+  Glare glare = Glare::Off;
+  u32 glare_surfaces = 0;
+  // **The edge filter** (`renderer.edge_filter`, off, read at load; R478; renderer.md, "The edge
+  // filter"): the encode mixes the two sides of a silhouette's staircase, found in the visibility
+  // buffer. Off on the direct path, which has neither, and wherever the picture is sampled over
+  // time (`accumulation`, `reconstruction_provider`).
+  bool edge_filter = false;
+  // **The look** (R472; renderer.md, "The look"): whether the frame is encoded through the look's
+  // curve in place of the per-channel shoulder, and its numbers. The scene's (`Sky::look`) under
+  // `renderer.display.look`'s default, and the defaults of `gfx::LookNumbers` where the run asks for
+  // one and the scene names none. Read at load. Off on the direct path, which has no linear image.
+  // The numbers are meaningless, and the defaults, while `look` is false.
+  bool look = false;
+  gfx::LookNumbers look_numbers;
   // **The engine's own accumulation** (`renderer.reconstruction.accumulation`, read at load; R158;
   // renderer.md, "Sampling over time: the accumulation"): off by default, and then nothing of it
   // exists. On or mean it turns the inputs on, and the frame is a reconstructed one
@@ -595,6 +635,14 @@ struct ResolvedSettings {
   bool gi_tile_windows = false;
   // `renderer.gi.split` (R564): the sample pass traces and lists its hits, a second lights them.
   bool gi_split = false;
+  // What stands behind the cache's guides: the split's lists of hits, or under `gi_hit_sky_ray`
+  // alone the one head its rays are counted in (`gfx::GiHitListHeader`); nothing without either.
+  bool gi_tail() const noexcept { return gi_split || gi_hit_sky_ray; }
+  u64 gi_tail_bytes(u32 views) const noexcept {
+    return gi_split         ? gfx::gi_hit_block_bytes(gi_rays_per_frame) * views
+           : gi_hit_sky_ray ? sizeof(gfx::GiHitListHeader)
+                            : 0u;
+  }
   bool occlusion = false;  // two-pass occlusion culling runs
   bool rt_chain = false;   // the frame builds acceleration structures from its visible list
   // The cull pass keeps what its cone test rejects as shadow casters, in the visible list's run
@@ -753,8 +801,9 @@ bool shadow_opaque_rays_tunable() noexcept;
 bool trace_raster_drawn_only_tunable() noexcept;
 // Why a traced frame under that switch is traced whole all the same: it draws more than one view,
 // which no case holds yet, or a blade near the eye is a caster through its drawn structure
-// (`renderer.sward.caster_m` above 0). Null where the frame may be drawn mixed.
-const char* drawn_only_refusal(u32 views, f32 sward_caster_m) noexcept;
+// (`renderer.sward.caster_m` above 0, with no coarser cut in records of its own: G269's
+// `renderer.sward.caster_error_m`, `coarse_casters`). Null where the frame may be drawn mixed.
+const char* drawn_only_refusal(u32 views, f32 sward_caster_m, bool coarse_casters) noexcept;
 // `renderer.resolve.stop_after` (none), a measurement switch: the `gfx::ResolveStop` the frame of
 // that index draws its resolve to — the tunable's stage, or under `cycle` the frame index modulo
 // `gfx::k_resolve_stops` — and 0, the picture, by default (R115; renderer.md, "Where the resolve's

@@ -209,10 +209,10 @@ TEST_CASE("flags: a count is decimal digits within u32 on every platform") {
       "--reference",     "--bounces", "--spp-batch",      "--static-shape-kib", "--page-budget",
       "--upload-budget", "--warmup",  "--wait-quiet"};
   for (const char* const flag : counts) {
-    CAPTURE(flag);
+    CAPTURE(std::string(flag));
     for (const char* const bad :
          {"4294967296", "18446744073709551616", "-1", "+5", " 5", "5 ", "0x10", "5.0"}) {
-      CAPTURE(bad);
+      CAPTURE(std::string(bad));
       view::Options refused;
       CHECK(parse({flag, bad}, refused, quiet.file) == view::FlagResult::usage);
     }
@@ -242,7 +242,7 @@ TEST_CASE("flags: --collision-draw-radius takes metres above 0, the whole value 
   CHECK(o.collision_draw_radius == 1000000.0f);
   // T265: strtof alone took "5abc" as 5. The line says above 0 and at most 1000000.
   for (const char* const bad : {"5abc", "0", "-1", "abc", "", "inf", "nan", "1000001"}) {
-    CAPTURE(bad);
+    CAPTURE(std::string(bad));
     view::Options refused;
     CHECK(parse({"--collision-draw-radius", bad}, refused, quiet.file) == view::FlagResult::usage);
   }
@@ -252,7 +252,7 @@ TEST_CASE("flags: --memory-report-floor-mib refuses 0 or a non-number with a lin
   const test::TempDir tmp("engine_view_flags_floor");
   REQUIRE(tmp.ok());
   for (const char* const bad : {"0", "x", "-1"}) {
-    CAPTURE(bad);
+    CAPTURE(std::string(bad));
     const std::string path = tmp.file(std::string("err-") + (bad[0] == '-' ? "neg" : bad));
     std::FILE* err = nullptr;
 #if defined(_MSC_VER)
@@ -297,8 +297,8 @@ TEST_CASE("flags: --shadow-ray-distance and --shadow-ray-band take 0 or more, as
   CHECK(o.settings.shadow_ray_band_m == 5.0f);
   for (const char* const flag : {"--shadow-ray-distance", "--shadow-ray-band"}) {
     for (const char* const bad : {"-1", "abc", "nan", "2e6"}) {
-      CAPTURE(flag);
-      CAPTURE(bad);
+      CAPTURE(std::string(flag));
+      CAPTURE(std::string(bad));
       view::Options refused;
       CHECK(parse({flag, bad}, refused, quiet.file) == view::FlagResult::usage);
     }
@@ -310,7 +310,7 @@ TEST_CASE("flags: an optional value is not a flag, an alias included") {
   REQUIRE(quiet.file != nullptr);
   // T265: `--animate -h` played a clip named "-h" where it reads as asking for the help.
   for (const char* const flag : {"--animate", "--morph-animate"}) {
-    CAPTURE(flag);
+    CAPTURE(std::string(flag));
     view::Options o;
     CHECK(parse({flag, "-h"}, o, quiet.file) == view::FlagResult::help);
     CHECK(o.clip.empty());

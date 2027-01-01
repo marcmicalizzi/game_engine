@@ -470,6 +470,7 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "crown_corners" && file.sward.crown_corners == 0) ||
            (name == "caster_leaves" && file.sward.caster_leaves == 0) ||      // G274
            (name == "card_steps" && file.sward.card_steps == 0) ||            // G275
+           (name == "leaf_area_record" && !file.sward.leaf_area_record) ||    // G304
            (name == "card_tile_coverage" && !file.sward.card_tile_coverage);  // G248
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
@@ -895,6 +896,13 @@ bool build_flora_container(const FloraFile& file, const geometry::ClusterLodOpti
     if (!solve_sward(file.sward, mesh, tree_report, &error, &motion, &chain, &sward_attributes))
       return false;
     out.generator_kind = "sward";
+    // G304: the drawn blades' leaf area against the canopy of the form the recipe draws, which are
+    // the two numbers the ground's bake dims its floor by (`bake_sward_ground_over`).
+    if (file.sward.leaf_area_record) {
+      out.leaf_area = geometry::make_leaf_area(
+          static_cast<f64>(tree_report->leaf_area_index),
+          sward_default_floor(sward_recipe_form(file.sward)).canopy_lai);  // section 59
+    }
   } else if (file.species == "roots") {
     if (!solve_roots(file.roots, mesh, motion, root_report, error)) return false;
     if (mesh.indices.empty()) {

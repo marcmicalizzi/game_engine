@@ -804,7 +804,7 @@ enum CrownPattern : u8 {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
+struct Sward @version(13) @additive(5, 6, 7, 8, 9, 10, 11, 12, 13) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
   /// hard_fescue, annual_bluegrass (G238, a lawn's).
@@ -963,6 +963,13 @@ struct Sward @version(12) @additive(5, 6, 7, 8, 9, 10, 11, 12) {
   /// default, which enters no key (docs/experiments/grass-kinds.md, "A coarse blade on a leaf drawn
   /// from its crown (G258)").
   coarse_drawn_axis: bool = false @since(12)
+  /// G304: record in the container what the patch draws of its canopy (section 59: the drawn near
+  /// blades' leaf area index, and the canopy's own of the recipe's form), so the light law that dims
+  /// a canopy's base (`renderer.sward.canopy_lai`) takes this patch's own canopy, less its drawn
+  /// blades where they cast shadows themselves. No triangle, image or level moves. Off by default,
+  /// which writes no section and is left out of the key (docs/experiments/grass-shadows-g249.md,
+  /// section 12).
+  leaf_area_record: bool = false @since(13)
 }
 
 
@@ -1368,9 +1375,10 @@ struct SwardPlacements @version(7) @additive(5, 6, 7) {
   /// many pixels under the load's projection, 0.1..8; it never ends past the session's band
   /// (`renderer.flora.sward_near_m`, `sward_fade_m`). 0, the default: the session's band, unchanged.
   handoff_leaf_px: f32 = 0.0 @since(7)
-  /// G246: the width the entry's leaves are drawn at, 0.1..100 mm, read only with `handoff_leaf_px`:
-  /// a cook's `drawn_leaf_width_mm`, the largest of an entry whose families differ. The default is
-  /// the engine's drawn floor (`k_sward_leaf_floor_m`).
+  /// G246: the width the entry's leaves are drawn at, 0.1..100 mm: a cook's `drawn_leaf_width_mm`,
+  /// the largest of an entry whose families differ. The default is the engine's drawn floor
+  /// (`k_sward_leaf_floor_m`). Read with `handoff_leaf_px`, and by the renderer's far grass switches
+  /// (`renderer.flora.flutter_ease`, G366), each off by default, which take it as the blade's width.
   leaf_width_mm: f32 = 8.0 @unit(mm) @since(7)
   /// G246: the band's width as a share of its centre's distance, 0.05..1, read only with
   /// `handoff_leaf_px`. The default is the session band's own share, 8 m at 25.

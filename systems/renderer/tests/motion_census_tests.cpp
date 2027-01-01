@@ -105,8 +105,8 @@ TEST_CASE("motion census: an entry's structure is the frame's, the cache's, the 
   CHECK(chain_fate(traced(Mover::tree, 0), false, false) == ChainFate::built);
   CHECK(chain_fate(traced(Mover::tree, 0), true, false) == ChainFate::none);
   CHECK(chain_fate(traced(Mover::tree, 0), true, true) == ChainFate::built);
-  // An untraced instance: under a traced picture its drawn entries, its casters only as a near
-  // field's in records of their own; under a rasterized picture nothing.
+  // An untraced instance: its drawn entries where the rays draw it, its casters only as a near
+  // field's in records of their own, and those whoever draws it (R226).
   ChainEntry grass = traced(Mover::field, 4);
   CHECK(chain_fate(grass, false, true) == ChainFate::built);
   CHECK(chain_fate(grass, true, true) == ChainFate::none);
@@ -116,13 +116,32 @@ TEST_CASE("motion census: an entry's structure is the frame's, the cache's, the 
   CHECK(chain_fate(grass, true, true) == ChainFate::built);
   grass.untraced_drawn = false;
   CHECK(chain_fate(grass, false, true) == ChainFate::none);
+  CHECK(chain_fate(grass, true, true) == ChainFate::built);
+  CHECK(chain_fate(grass, true, false) == ChainFate::none);  // the pool refused it
+  grass.near_field = false;
   CHECK(chain_fate(grass, true, true) == ChainFate::none);
+  grass.near_field = true;
+  grass.caster_instances = false;
+  CHECK(chain_fate(grass, true, true) == ChainFate::none);
+  // A rigid instance of a field kind whose mesh the cache keeps: referenced where the rays draw it,
+  // and where the rasterizer does its casters are the frame's own (`instance_cached`).
+  ChainEntry litter = traced(Mover::rigid, 6);
+  litter.near_field = true;
+  litter.caster_instances = true;
+  CHECK(chain_fate(litter, false, false) == ChainFate::referenced);
+  CHECK(chain_fate(litter, true, false) == ChainFate::referenced);
+  litter.untraced_drawn = false;
+  CHECK(chain_fate(litter, false, false) == ChainFate::none);
+  CHECK(chain_fate(litter, true, false) == ChainFate::built);
   // A field at rest has no block and its rest pose is its pose: a caster of it stays.
   ChainEntry rest = traced(Mover::field_rest, 6);
   rest.rested = true;
   rest.near_field = true;
   rest.caster_instances = true;
   CHECK(chain_fate(rest, false, false) == ChainFate::referenced);
+  CHECK(chain_fate(rest, true, false) == ChainFate::referenced);
+  rest.untraced_drawn = false;  // and stays the cache's where the rasterizer draws the field
+  CHECK(chain_fate(rest, false, false) == ChainFate::none);
   CHECK(chain_fate(rest, true, false) == ChainFate::referenced);
   // No chain, no structures.
   ChainEntry none = traced(Mover::rigid, 1);

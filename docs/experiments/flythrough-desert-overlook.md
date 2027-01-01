@@ -16,8 +16,9 @@
 
 ```powershell
 tools/fetch-samples.ps1
-tools/gpu-lock.ps1 run -Purpose "flythrough" -Exec "pwsh tools/flythrough.ps1 -Set substitute -Census"
-tools/gpu-lock.ps1 run -Purpose "flythrough" -Exec "pwsh tools/flythrough.ps1 -Set overlay -Census"
+# takes the GPU lock itself, round each flight; these runs were made inside `gpu-lock.ps1 run`, before T523
+pwsh tools/flythrough.ps1 -Set substitute -Census
+pwsh tools/flythrough.ps1 -Set overlay -Census
 # ray-traced shadows, raster auto, a 5% page budget, and the invariance check:
 pwsh tools/flythrough.ps1 -Set overlay -Shadows rt -Occlusion on -Resolutions 1920x1080,3840x2160,11520x2160
 pwsh tools/flythrough.ps1 -Set overlay -Raster auto -Occlusion on

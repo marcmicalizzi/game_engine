@@ -7,6 +7,7 @@
 // Since G191 the deposits write no recipe (a recipe travels with its tile; rocks.md, "A tile
 // solves"): what an open leaves is its directory, made under the root it was handed, so the case
 // holds where each open was rooted by where that directory is, and that neither wrote a file.
+// A read that keeps nothing makes no directory in either open (W459).
 // Linked with the rocks capability, as a host is.
 #include <systems/renderer/scene.h>
 #include <systems/world/placement_tiles.h>
@@ -88,4 +89,21 @@ TEST_CASE(
   CHECK(files_in(host) == 0);
   CHECK_FALSE(std::filesystem::exists(scene_dir + "/ddc"));
   CHECK(files_in(scene_dir) == 1);
+
+  // **Read with nothing kept** (`SceneDesc::cache` false; W459): the word reaches both opens, the
+  // consumer's on the entry (`StreamedPlacements::keep`), and neither makes the directory.
+  std::filesystem::remove_all(host);
+  renderer::SceneDesc bare;
+  bare.ddc = host;
+  bare.cache = false;
+  REQUIRE_MESSAGE(renderer::read_scene_file(path, bare, error), error);
+  REQUIRE(bare.streamed.size() == 1);
+  CHECK_FALSE(bare.streamed[0].keep);
+  CHECK_FALSE(std::filesystem::exists(host));
+  renderer::SceneData none;
+  fake_load(bare, none);
+  PlacementTiles opened_again;
+  REQUIRE_MESSAGE(opened_again.create(none, config, &error), error);
+  CHECK_FALSE(std::filesystem::exists(host));
+  CHECK_FALSE(std::filesystem::exists(scene_dir + "/ddc"));
 }

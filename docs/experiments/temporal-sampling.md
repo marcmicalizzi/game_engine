@@ -445,7 +445,8 @@ bounce reads a world-space cache. Once frames accumulate:
   same converged picture is the upper bound; what comes back net is a measurement (R162), and it
   is counted at native resolution like any other cost.
 - **A soft sun**: one ray towards a point on the sun's disc that changes with the phase converges
-  to a penumbra for no more rays. A picture change, the owner's to want.
+  to a penumbra for no more rays. A picture change, the owner's to want. Asked for on 2026-12-23
+  (R455) and drafted, off: [the sun's shadow by a point of its disc](sun-disc-shadows.md).
 - **The bounce must not be filtered twice.** Its cache already remembers frames (a foliage cell 64
   of them). The accumulation over it is anti-aliasing of its read and nothing more: no stage here
   may lower the cache's ray count on the grounds that the accumulation hides the noise, since two

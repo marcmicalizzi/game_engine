@@ -33,8 +33,11 @@
 #include <domain/texture/texture_file.h>
 #include <foundation/content_class/content_class.h>
 #include <systems/renderer/admission.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/far_forest.h>
 #include <systems/renderer/fire.h>
+#include <systems/renderer/lamp_picture.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/ring_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/vertex_colors.h>
@@ -454,6 +457,20 @@ struct SceneMeshInfo {
     u32 bits = 0;
   };
   Vector<MaterialProjection> projection;
+  // **How its materials hold the scene's snow, declared** (schema `Mesh.snow`; W410): in order, each
+  // a material index (-1 for all), the share it keeps and the angle its snow slides at, where the
+  // file gives one. Read where the ground lays its snow on things (snow_cover.h). Empty: as the
+  // ground holds it.
+  struct MaterialSnow {
+    i32 material = -1;
+    f32 hold = 1.0f;
+    std::optional<f32> slide_deg;
+  };
+  Vector<MaterialSnow> snow;
+  // **The detail maps laid over its materials, declared** (schema `Mesh.detail`; R468,
+  // material_detail.h): in order, a later entry over an earlier one for the same material. Drawn
+  // only with `renderer.material.detail_map` on when the scene is loaded. Empty: none.
+  Vector<MaterialDetail> detail;
   // **How its instances cast, declared** (schema `Mesh.caster_policy`; T151): each field the file
   // left out is empty and keeps the mesh's species' policy, or a rigid tree's where it has none.
   // Read by `mesh_casters` (pair_account.h) alone; a distance form copies it with its source.
@@ -472,6 +489,17 @@ struct SceneMeshInfo {
   // Every mesh made from this one (a ring's form, a proxy) copies it, so a form hands over where
   // its source does. Zero: the session's band (handoff_band.h).
   scene_gen::HandoffBand handoff;
+  // **How wide its blades are drawn**, metres (G366): `scene_gen::PlacementMesh::leaf_width_m`, a
+  // ring's form's its source's. What a field mesh's record carries (`flora_blade_width_word`).
+  f32 leaf_width_m = 0.0f;
+  // **How its materials take water, declared** (schema `Mesh.wetting`; W408): in order, each a
+  // material index (-1 for all) and its open porosity, a kind's already looked up; a later entry
+  // wins (`apply_mesh_wetting`, wet_surfaces.h). Empty: the mesh is drawn the same wet or dry.
+  struct MaterialWetting {
+    i32 material = -1;
+    f32 porosity = 0.0f;
+  };
+  Vector<MaterialWetting> wetting;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):
@@ -536,6 +564,9 @@ struct StreamedPlacements {
   // placements consumer, the collision) hands this one, so its plans and recipes are the whole
   // read's, never a root found from where the process was started.
   std::string ddc;
+  // Whether the load keeps derived data (`SceneDesc::cache`, W459): handed on beside the root as
+  // `scene_gen::Context::keep`, so an entry opened again leaves no file the read left out.
+  bool keep = true;
   // For an entry whose placement ids name the whole read's instances (the `authored` entry's: its
   // place in the file's own list plus one), the loaded index of id 1: a placement of id `n` is
   // given `motion_key = motion_key_base + n - 1`, the key the whole read gives it. `~0u`: none.
@@ -688,8 +719,9 @@ struct AuthoredStats {
 
 // What to load: mesh files and instances of them, or one of the procedural scenes above.
 // A mesh handed as its recipe (`scene_gen::PlacementMesh::recipe`; scene_gen.md, "A tile's
-// meshes"): the bytes the mesh generator's file at `path` would hold. The load reads these instead
-// of the file, so a solver's output is never written to be read back.
+// meshes"): the bytes the mesh generator's file at `path` would hold, or the `.glb` there for a
+// load that keeps nothing (W458). The load reads these instead of the file, so a solver's output
+// is never written to be read back.
 struct MeshRecipe {
   std::string path;
   std::string bytes;
@@ -769,7 +801,10 @@ struct WindFieldSized {
 };
 
 struct SceneDesc {
-  Vector<std::string> meshes;  // glTF, GLB, or .clusters; one empty path = procedural
+  // glTF, GLB, or .clusters. An empty path is the terrain where `terrain` is enabled and the
+  // `procedural` mesh otherwise; the heightfield is a scene's one mesh, and the load refuses it
+  // beside another (R592).
+  Vector<std::string> meshes;
   // The recipes of the meshes above that were handed and not written (`MeshRecipe`), by path. A
   // whole read's placement entries fill it; empty for every scene whose meshes are all files.
   Vector<MeshRecipe> recipes;
@@ -792,7 +827,7 @@ struct SceneDesc {
   Vector<SceneLeaf> leaves;
   // n: n x n copies of mesh 0, varied in rotation and scale, in place of `instances`. Above 1 it is
   // refused over a streamed world's own instances (`authored_count`), which other records name
-  // (R544).
+  // (R544), and over any `tints`, which name them too (W457).
   u32 grid_instances = 0;
   Procedural procedural = Procedural::heightfield;  // which mesh an empty path builds
   // A still authored terrain drawn from tile levels needs only a small material/UV carrier,
@@ -808,7 +843,12 @@ struct SceneDesc {
   geometry::ClusterLodOptions lod;
   u32 heightfield_grid = 257;  // vertices a side, when a mesh path is empty
   std::string ddc;             // derived-data root; empty and `cache` looks one up
-  bool cache = true;           // read and write <ddc>/clusters/<key>.clusters
+  // Whether the load keeps derived data: false reads none it could make itself and leaves no file
+  // under any root; a plan an entry names by its key is still read, and refused by name when it is
+  // not there (scene_gen.md, "The derived-data root", which names what does not follow it yet). Set
+  // before the scene file is read, since the read's generators are told it
+  // (`scene_gen::Context::keep`).
+  bool cache = true;
   // R411: the early compile's worker forms the scene facts record's key (`start_early_resolve`
   // returned true), so `load_scene` reads no mesh file's identity for it and the host hands the
   // worker's path and undeclared facts over after the load (`hand_early_facts`, scene_facts.h).
@@ -911,6 +951,9 @@ struct SceneDesc {
   // provider found in the registry when the file was read. Empty: the stand-in sky and sun, exactly
   // as before the field existed.
   std::optional<scene::Sky> sky;
+  // How wet the rain has left its surfaces (`Sky.surface_wetness`; W408), [0, 1]. 0: dry. Its own
+  // number and not the sky's, so a scene made in code needs no sky for it.
+  f32 surface_wetness = 0.0f;
   // The scene's wind (`Sky.wind`; gfx.md, "The wind a scene names"; W136), read and checked: kind
   // none when the sky names none, and every reader draws what it drew.
   gfx::WindDesc wind{};
@@ -928,6 +971,14 @@ struct SceneDesc {
   // The photometric webs the file's lamps and its props' lamps name (R389), each once; a lamp's
   // `FireDesc::web` is its index here plus one. Empty: no lamp names a profile.
   Vector<LampWeb> lamp_webs;
+  // The pictures those lamps throw (R459, lamp_picture.h), one a lamp that names one
+  // (`FireDesc::picture` is its index here plus one), and the images the pictures name, each once,
+  // read and probed but not yet built. Empty: no lamp names a picture.
+  Vector<LampPictureDesc> lamp_pictures;
+  Vector<LampSlide> lamp_slides;
+  // The file's `decals` (`engine.scene.Decal`, decals.h; R467), in its order, which is the order
+  // they lie in. Empty: none, and no pipeline, buffer or frame knows of them.
+  Vector<DecalDesc> decals;
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
@@ -1086,6 +1137,9 @@ struct SourceMesh {
   // `extras.sampling` and then the scene's `Mesh.sampling`. **These flags are the authority**;
   // `data.materials[k].stochastic` is kept equal to them (T150).
   Vector<u32> material_sampling_flags;
+  // Parallel to `data.materials` or shorter, empty where the scene lays no detail map on this mesh
+  // (R468): which of `SceneData::detail_maps` each material wears, ~0u for none.
+  Vector<u32> material_detail;
   // How many of `data.materials` are the file's own (T150): a glTF's `materials`, which a cache
   // hit's container follows with the default the builders append for a primitive with none, so the
   // scene's `Mesh.sampling` is bounded by, and its -1 reaches, these and never that default. A
@@ -1165,6 +1219,10 @@ struct SourceMesh {
   // on the ground by (`scene_gen::seat_on_ground`). A radius of zero for every other mesh; a
   // distance form keeps its source's.
   geometry::ClusterFileSeat seat{};
+  // **The leaf area the mesh states** (G304; the container's section 59; geometry.md, "Leaf area"):
+  // what it draws of the canopy it stands for. A canopy of zero for every mesh that states none; a
+  // distance form keeps its source's, whose canopy it stands for at a lower level.
+  geometry::ClusterFileLeafArea leaf_area{};
   // **The perches the mesh declares** (A43; the container's section 43, or the glTF's nodes;
   // apps.md, "What a module can ask the world"): mesh space, read by the collision's supports.
   // Empty for every mesh that declares none.
@@ -1271,6 +1329,9 @@ struct SceneLoadReport {
   // The scene's grounds the policy refused (the terrain's heightfield and layer images; never a
   // box: a ground refused is left out whole), counted apart from the instances above.
   u32 grounds_omitted = 0;
+  // The decals left out because the policy refused their prop (R467), counted apart as the grounds
+  // are.
+  u32 decals_omitted = 0;
   // Image sidecars probed for a class (one existence check per distinct image named by path of a
   // mesh some instance would draw), and of those the ones that declared one.
   u32 image_sidecars_probed = 0;
@@ -1341,6 +1402,9 @@ struct SceneData {
   // The meshes' vertex colours (R244): empty with `renderer.material.vertex_color` off, on a
   // streamed scene, and where no mesh carries one.
   SceneVertexColors vertex_colors;
+  // The detail maps its meshes' materials wear, each description once (R468): empty with
+  // `renderer.material.detail_map` off and where no mesh declares one.
+  Vector<SceneDetailMap> detail_maps;
   // One per instance, in order of `first_pair`, with `world`, `mesh`, `first_pair`,
   // `scale_max`, and the uniform-scale flag filled in. `material_base` and `deform` are the GPU
   // scene's to fill, because both depend on tables it lays out.
@@ -1479,6 +1543,7 @@ struct SceneData {
   Vector<u32> loaded_of_read;
   // Carried from the `SceneDesc`: the sky the renderer draws (sky.h), or the stand-in without one.
   std::optional<scene::Sky> sky;
+  f32 surface_wetness = 0.0f;  // carried from the `SceneDesc` (W408; wet_surfaces.h)
   // Carried from the `SceneDesc`: the scene's wind (gfx.md, "The wind a scene names"; W136), kind
   // none without one.
   gfx::WindDesc wind{};
@@ -1505,6 +1570,9 @@ struct SceneData {
   Vector<FireDesc> fires;
   Vector<FireDesc> lamps;
   Vector<LampWeb> lamp_webs;  // R389: the webs they name, uploaded by `SceneRenderer::create`
+  Vector<LampPictureDesc> lamp_pictures;  // R459: the pictures they throw
+  Vector<LampSlide> lamp_slides;          // and those pictures' images, built; uploaded there too
+  Vector<DecalDesc> decals;   // R467: carried from the `SceneDesc`, written by `SceneDecals`
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;
@@ -1551,8 +1619,10 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error);
 
 // False, and why in `error`, where a grid is asked for over instances a streamed world may take
 // (R544): its copies of mesh 0 replace every placed instance, while the tail, the far forest and
-// the map of the whole read name the file's own by their places. `load_scene` asks it of every
-// caller; a host asks it first, to tell the caller's own mistake from a file that does not load.
+// the map of the whole read name the file's own by their places. False too over a scene that tints
+// an instance, streamed or not, for its tints name them the same way (W457). `load_scene` asks it
+// of every caller; a host asks it first, to tell the caller's own mistake from a file that does not
+// load.
 bool check_instance_grid(const SceneDesc& desc, std::string& error);
 
 // `SceneData::dynamic` from the description alone: a streamed world's instances come and go,

@@ -155,8 +155,24 @@ not counted: its row in `info` has no size and does not say why.
 **`pack:` is reserved.** No plain path is taken for one by accident: Windows allows no `:` in a file's
 name, and a URI allows none in the first segment of a relative reference. A glTF that spells an image
 so all the same has it recorded as `./pack:…`, the same file and no pack's. A recipe whose own block
-says `pack:rock/granite/normal.png` names the pack's file, except in a deposit's or
-a ledge's material, whose images the generator makes absolute first; no recipe does today.
+says `pack:rock/granite/normal.png` names the pack's file.
+
+**A deposits or a ledges layer names its images so and no other way** (G364). Those two placement
+generators write their recipes for a place under the derived-data root, where a path beside the scene
+means nothing, so until G364 they made every image absolute against the scene's folder first. The
+recipe is what the mesh is keyed by, so the key, and the image name in the container, held that folder:
+the same scene in two places built every such mesh twice, and a `pack:` name was joined onto the folder
+too and found no file. The name now goes into the recipe as the layer spells it, and one layer read
+from two roots is one recipe and one key. Any other path is **refused by name when the scene opens**,
+in one sentence that says the entry and its layer, the path as it was given, the form that is taken and
+the mend (`…: ledges layer "scarp": material.normal is "own/n.png", and an image here is taken only as
+pack:<its path from the material root>: put the file under a material root and name it by its pack`):
+relative to nothing, two scenes that each hold a `normal.png` would share one key and the second would
+draw the first's, and absolute it is the machine's folder again. So is a `pack:` name that would leave
+the root (`materials::stays_in_pack`, the manifest's own rule): it would enter the key and find no file.
+An image of a scene's own goes under a material root; no tracked scene names one. A far tile's
+recipe lists such meshes by their path from the derived-data root, so its key names no folder either
+([scene_gen](scene_gen.md#a-far-tile), G365).
 
 **Until 2026-12-28 both held the folder.** `parse_pack` joined it onto every map's file and
 `apply_set` wrote the result, so a container's bytes really did depend on where the pack stood, and
@@ -206,6 +222,15 @@ with no pack keys exactly as before packs existed. The source hash stays the rec
 scene that names a mesh by its hash still finds it. A changed pack rebuilds every generated mesh,
 which costs a second each; keying per role would save that and is not worth its complexity yet.
 
+**The one exception is a recipe that bakes a pack's images** into its far cards (a conifer and the
+other species with an impostor chain, the wetland's plants): their bytes are in its source hash, so
+the hash is taken with the pack the mesh is then built with. `engine-content flora` and the
+renderer's load always did; `build`, `build-all` and engine-host's `content.build` do since G363
+(2026-12-29), and until then refused every such recipe wherever its role was in the pack, because
+the generator found another hash than the one they had taken with none
+([content_build](content_build.md)). Those three read the recipe's few pack images on every run, a
+run that finds the mesh up to date included.
+
 ### What the key does not notice
 
 The key covers the manifests' text and **never an image's bytes**, because reading them would cost
@@ -226,17 +251,29 @@ Whether the manifest itself moves when an image does depends on who wrote it:
 - **a fetched pack's does.** `tools/pack-materials.ps1` writes each map's SHA-256, width and height,
   and `tools/fetch-materials.ps1` checks every file against them, so a pack whose image changed is a
   pack with another manifest and another key;
-- **a generated one's names what the image was made from, not what it is.** `engine-content matgen`
-  writes each map's file, width and height and, under `provenance`, the recipe's key and the
-  generator's version ([matgen](matgen.md)), so a recipe or a version that moves is another key; an
-  image painted over by hand, or a generator changed without its version, is not seen.
+- **a generated one's does when `engine-content matgen` next runs** (G362, 2026-12-29). The manifest
+  names what an image was made from, the recipe's key and the generator's version under `provenance`
+  ([matgen](matgen.md#the-command)), and since G362 what it is: each map's SHA-256 beside its file,
+  width and height, over the bytes just encoded for a set the run builds and over the file as it
+  stands for every other set of the pack. A generator changed without its version is therefore
+  another key wherever it builds the set, where it used to keep the old one.
 
-A `sha256` a map in the generated manifest would close the second alone: a generator changed without
-its version then writes another manifest wherever it builds the set. An image painted over by hand
-stays unseen: no host reads an image to make a key, nothing writes the manifest again, and matgen
-does not build again a set whose key still matches. It would be seen only once `engine-content matgen`
-had run over the folder again and hashed the files it finds, those of a set it does not rebuild among
-them. None of this is built (roadmap G362).
+**A generated image painted over by hand is seen only after matgen has run over the folder.** No host
+reads an image to make a key and nothing but matgen writes that manifest, so until it runs the key
+is the old image's, and so are the image index and the built textures it finds. The run hashes the
+painted file and leaves it there: a set whose key still matches is not built again, and `--force` is
+what puts the generator's image back.
+
+**What the manifest's version does, and an older manifest.** The generated manifest's `version` is the
+generator's (`matgen-` and `k_matgen_version`), a label in the text the hash is over; nothing compares
+it, and it did not move for the hashes, since no image's bytes did. Nor did the format word, which
+fetched packs share and whose maps have a `sha256` already. A manifest written before the hashes is
+replaced whole by the next matgen run, no set being built again for it, and there is no reading of
+the older shape to keep: no host reads a `sha256`, and matgen does not look whether one was there.
+**A manifest written before G362 carries no map's hash, and every host still reads it under the key it
+always had, so it protects no better than it did until `engine-content matgen` has run once.** The new
+text moves, once, the key of every mesh and far tile built with the generated sets, and the pack's
+image index.
 
 **Where the hosts find it.** `engine-content flora` and `rocks` take `--materials <dir>` and
 `--no-materials`, and default to the repository's; `build` and `build-all` use the repository's for
@@ -315,6 +352,42 @@ normal map well (cracks and pits over the bedding bands) but its base colour is 
 yellow**: set A is the lab's raw, ungraded output, unlike the palm picks, and is a stand-in for the
 pipe, not a sandstone.
 
+## A wet surface
+
+**Written and not yet built or run** (2026-12-23, roadmap W408): none of it has been compiled, and nothing is measured.
+
+A scene may say how wet the rain has left it and which of its materials take water. `Sky.surface_wetness` is one number for the whole scene, [0, 1], the share of a surface's pores that hold water; it is constant while the scene runs. `Mesh.wetting` says what a mesh's materials are made of, by a **kind** (`Brick`, `Sandstone`, `Limestone`, `Travertine`, `Granite`, `Softwood`, `Hardwood`, `Cotton`, `Sealed`) or by an open porosity of the author's own, a later entry over an earlier one. The kinds' numbers are `wet_kind_porosity`'s (`systems/renderer/wet_surfaces.h`), each with its source in [the grounding](../experiments/wet-surfaces-grounding.md). **A material nobody described is drawn the same wet or dry**: no mesh is guessed from its name.
+
+**One model.** The darkening and the gloss are the wet ground's functions ([terrain](terrain.md#wet-ground), `wet_ground.slang`), unchanged; `wet_surface.slang`'s `wet_surface_term` says which of them a surface takes:
+
+| Surface | Colour | Roughness |
+|---|---|---|
+| Porous | the ground's factor, by saturation times porosity over 0.3, whole where water stands (past 0.85) | the ground's damp 0.7, by the same share of grains, then the film's 0.05 |
+| Sealed (porosity 0) | its own | its own, then the film's 0.05 |
+| Metal | its own | its own |
+
+The ground weighs the damp smoothing by the saturation alone. A wall weighs it by its pores too, so a tight stone is barely smoothed and the rule runs into a sealed surface's without a step; from a porosity of 0.3 the two are the same numbers.
+
+**What is measured here and what is a choice.** Measured: that the ground's factor meets the mean of 23 wetted bricks and, less closely, four concrete pavers, and the porosity of each kind. Chosen, because no source read gives a figure: the same factor on sandstone, limestone, travertine, granite, wood and cotton, and the gloss of every wet surface, which is the ground's 0.7 and 0.05 taken as they stand. Chosen too are the two thresholds: the porosity of 0.3 from which pores weigh whole, which is the low end of a sand's, and the 0.85 of the pores full past which a film stands. Both are the ground's, and no source read gives either for a wall. A scene that states a wetness takes those choices; none is on by default.
+
+**Who reads it.** The resolve, the bounce's hits, a reflection's hits, what is seen through water, and the reference path tracer, each last of what the material gives and before the lighting. Through water, and from [an eye under it](water.md#an-eye-under-the-water), the surface keeps its darkening and loses its film (`wet_surface_under_water`): the water's own surface is the top, and is counted once. A film takes a wall under the roughness at which the resolve traces a mirror ray ([renderer](renderer.md), "Which pixels trace"; [the glossy band's end](renderer.md#glossy-reflections-between-a-mirror-and-a-matte) in a load that draws one), so the upload marks those materials as ones that may reflect.
+
+**What a dry scene pays: nothing.** The read is behind `gfx::k_spec_scene_wet` (408), given to a pipeline only where the scene has both a wetness and a material that takes it (`wet_surfaces_held`). Then the material table opens with a record (`gfx::WetSurfaceRecord`), and carries behind its materials a word a row and an entry a band; no word of any frame block is taken. A wet scene pays one read of the table for every surface pixel and hit, and the term where the row has a word.
+
+### Above a waterline
+
+A body of still water may state `wall_wet_m`: how high a wall that stands in it is wet. The band is whole at the level and falls to dry at that height by the ground's fringe curve, on the materials `Mesh.wetting` names, and the larger of it and the rain's wetness is drawn. **There is no default**: like walls measured differ by as much as the height itself. The shape of the fade is a choice, since no source read gives a wall's; so is the most a body may state, 10 m, a guard against a wrong unit and not a height any wall was measured at. The band reaches everything in the box round the body's outline, in x and z, so a wall behind the shore and lower than the band's top is wet too. A body with a tide or a live state is refused one, since its level moves and the band is laid once.
+
+### What it does not do
+
+- **Nothing dries.** No source read says how long a wall looks wet after a shower, so the wetness is a constant.
+- **Nothing shelters.** `wet_surface_shelter` answers 1 everywhere; it is the one place a map of what stands overhead is to be asked.
+- **A mesh a streamed tile hands over, and a far forest's merged tile, stay dry**: their materials come after the words are laid.
+- **Under water a surface is as wet as the scene says**, not whole: with no rain and no band, a pier's drowned part draws dry. Where its body states a band, what is under the level is whole.
+- Water does not gather in hollows or run down a face, and no drop stands on a metal or a wax.
+- A film's top is the material's one specular lobe at F0 0.04, not water's 0.02, and the surface's normals are not smoothed under it. Its way in is the diffuse mean and not each light's angle. A metal is drawn dry.
+- A pane's own tint, foliage, water and a layered ground take no word.
+
 ## Not yet
 
 - **The sets themselves**: the oak's, the spruce's, the leaf and needle cards' and the four rocks'
@@ -336,6 +409,7 @@ pipe, not a sandstone.
   client names (T103), and `RenderSceneInfo.materials` says which it used; but `render.load` has no
   `materials` field yet, so a client cannot name another one.
 - **A set that asks for a projection by its surface's facing** (R236): an imported mesh's material asks through its glTF `extras.projection` or the scene's `Mesh.projection` ([renderer](renderer.md#a-material-mapped-by-its-surfaces-facing)), but a set has no `projection` key beside its `sampling` one yet, so a generated mesh's role cannot ask; a building kit's walls would be the first to want it.
+- **A set that carries a detail map** (R468): a scene lays one on any mesh's material ([renderer](renderer.md#a-detail-map)), but a set names none beside its maps, so a role cannot bring its own.
 - **Per-role keys**: the pack's key is over the whole manifest, so changing one role rebuilds every
   generated mesh (a second each, and the textures are keyed by their bytes, so none of them
   rebuild).
@@ -371,7 +445,10 @@ the file a recorded name is, under either of two roots, and a climbing one left 
 once per directory and none where there is none. **A moved pack end to end** is
 `apps/engine_content/tests/pack_place_tests.cpp`: two repositories of the test's own with one pack at
 two places, `build-all` by the second skipping what the first built and writing the same bytes, no
-file naming either. The solvers' own tests hold them to it ([flora](flora.md), [rocks](rocks.md)),
+file naming either; and a small conifer that bakes that pack's needles, built by `build-all`, up to
+date the second time and given the same identity by `build` (G363). **A generated image changed** is
+`matgen_tests.cpp`'s beside it ([matgen](matgen.md)). The solvers' own tests hold them to it
+([flora](flora.md), [rocks](rocks.md)),
 `cooked_load_tests.cpp` moves a pack between two loads of one derived-data root,
 `flora_scene_tests.cpp` takes a palm with a pack through the renderer's cache into built textures,
 and `tools/materials-pack.Tests.ps1` (`tools.materials_pack`) runs the two scripts.

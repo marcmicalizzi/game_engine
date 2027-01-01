@@ -1,6 +1,9 @@
 #include "geology.h"
 
+#include <domain/materials/materials.h>
 #include <domain/rocks/rocks.h>
+
+#include <optional>
 
 namespace engine::rocks {
 
@@ -305,6 +308,42 @@ bool material_factors_in_range(const RockMaterial& m, std::string& error) {
   }
   if (m.roughness_factor && !(*m.roughness_factor >= 0.02f && *m.roughness_factor <= 1.0f)) {
     error = "engine.rocks.RockMaterial.roughness_factor is out of range (0.02 to 1)";
+    return false;
+  }
+  return true;
+}
+bool images_from_pack(const RockMaterial& m, const LayerBlock& at, std::string& error) {
+  struct Slot {
+    const char* name;
+    const std::optional<std::string>* image;
+  };
+  const Slot slots[] = {{"base_color", &m.base_color},
+                        {"normal", &m.normal},
+                        {"roughness", &m.roughness},
+                        {"metallic", &m.metallic},
+                        {"height", &m.height}};
+  for (const Slot& slot : slots) {
+    const std::optional<std::string>& image = *slot.image;
+    if (!image.has_value() || image->empty() || materials::stays_in_pack(*image)) continue;
+    error.clear();
+    if (!at.where.empty()) {
+      error += at.where;
+      error += ": ";
+    }
+    error += at.layer;
+    if (!at.name.empty()) {
+      error += " \"";
+      error += at.name;
+      error += '"';
+    }
+    error += ": ";
+    error += at.block;
+    error += '.';
+    error += slot.name;
+    error += " is \"" + *image + "\", and an image here is taken only as ";
+    error += materials::k_pack_image_prefix;
+    error += "<its path from the material root>: ";
+    error += "put the file under a material root and name it by its pack";
     return false;
   }
   return true;

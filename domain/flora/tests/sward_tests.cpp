@@ -2156,6 +2156,54 @@ TEST_CASE("sward: a caster rung over partly dropped leaves reads the drawn leave
   CHECK(ratio < 1.25);
 }
 
+// G304 (flora.md, "The patch's own leaf area"): `leaf_area_record` states in section 59 what the
+// patch draws of its canopy and moves nothing else — the container without the record is, to the
+// hash, the one the recipe cooked before it — and off it is left out of the canonical text, so no
+// cooked sward's key moves. Done wrongly (the record taken from the coarse rung or the cards, or
+// the canopy from another form than the recipe's) the two numbers fail.
+TEST_CASE("sward: a recipe's leaf area is recorded only where asked, and moves no other byte") {
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward.species = "tall_fescue";  // G237's meadow recipe
+  file.sward.blades_m2 = 1024;
+  file.sward.clumpiness = 0.2f;
+  file.sward.growth_min = 0.45f;
+  file.sward.triangle_budget = 8500;
+  file.sward.seed = 8801;
+  CHECK_FALSE(file.sward.leaf_area_record);
+  const std::string text = flora::canonical_flora_json(file);
+  CHECK(text.find("leaf_area_record") == std::string::npos);
+  const u64 key_off = flora::flora_source_hash(file);
+  geometry::ClusterFileData off, on;
+  std::string error;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, off, nullptr, error), error);
+  CHECK_FALSE(off.has_leaf_area());
+
+  file.sward.leaf_area_record = true;
+  CHECK(flora::canonical_flora_json(file).find("\"leaf_area_record\":true") != std::string::npos);
+  CHECK(flora::flora_source_hash(file) != key_off);
+  flora::TreeReport report;
+  REQUIRE_MESSAGE(
+      flora::build_flora_container(file, {}, 0, on, nullptr, error, nullptr, &report), error);
+  REQUIRE(on.has_leaf_area());
+  // The drawn near blades' own area over the patch, and the tall sod's canopy, in hundredths.
+  INFO("drawn " << on.leaf_area.drawn_centi << ", canopy " << on.leaf_area.canopy_centi
+                << " hundredths; the report's " << report.leaf_area_index);
+  CHECK(std::abs(static_cast<f64>(on.leaf_area.drawn_centi) / 100.0 -
+                 static_cast<f64>(report.leaf_area_index)) <= 0.0051);
+  const f64 canopy = flora::sward_default_floor(flora::sward_recipe_form(file.sward)).canopy_lai;
+  CHECK(std::abs(static_cast<f64>(on.leaf_area.canopy_centi) / 100.0 - canopy) <= 0.0051);
+  CHECK(on.leaf_area.drawn_centi > 0);
+  CHECK(on.leaf_area.drawn_centi < on.leaf_area.canopy_centi);
+  // Everything else is the bytes it was: the record and the three words that name the recipe out,
+  // the two containers hash alike.
+  on.leaf_area = geometry::ClusterFileLeafArea{};
+  on.source_hash = off.source_hash;
+  on.build_key = off.build_key;
+  on.generator_params = off.generator_params;
+  CHECK(geometry::cluster_file_hash(on) == geometry::cluster_file_hash(off));
+}
+
 // G248 (grass-sward.md, "The card's coverage tile by tile (G248)"): `card_tile_coverage` moves the
 // card atlas's colour record alone — its options gain the card tile as the coverage tile, and its
 // key follows — and off, the container's records and the recipe's key are what they were. G266

@@ -929,6 +929,46 @@ TEST_CASE("content classes at load: a mesh no instance names is decided, not cou
   CHECK(scene.load.unreadable_omitted == 0);
 }
 
+// A decal's material is its prop's (R467), so a prop the policy refuses takes its decals with it:
+// its slot holds a box whose one grey material would be laid on a wall, or a material index the box
+// does not have would refuse the scene.
+TEST_CASE("content classes at load: a refused prop's decals are left out, the others in order") {
+  const test::TempDir tmp("renderer_classes_decals");
+  REQUIRE(tmp.ok());
+  const Grid a = write_grid(tmp, "a.clusters", 9, "a.png");
+  const Grid glow = write_grid(tmp, "glow.clusters", 17, "glow.png", glow_record(2));
+  SceneDesc desc = scene_of(tmp, {&a});
+  desc.meshes.push_back(glow.path);
+  desc.props.push_back(SceneProp{"glow", 1});
+  const auto lay = [&](const char* name, u32 mesh) {
+    DecalDesc decal;
+    decal.name = name;
+    decal.mesh = mesh;
+    desc.decals.push_back(decal);
+  };
+  lay("glow under", 1);
+  lay("first", 0);
+  lay("glow over", 1);
+  lay("second", 0);
+  std::string error;
+  for (const char* policy : {"tops", "glow-proxy"}) {  // one omits, one puts a box
+    CAPTURE(std::string(policy));
+    desc.view_policy = policy_named(policy);
+    SceneData scene;
+    REQUIRE_MESSAGE(load_scene(desc, scene, error), error);
+    REQUIRE(scene.decals.size() == 2);
+    CHECK(scene.decals[0].name == "first");
+    CHECK(scene.decals[1].name == "second");
+    CHECK(scene.load.decals_omitted == 2);
+  }
+  desc.view_policy = policy_named("glow-wide");
+  SceneData whole;
+  REQUIRE_MESSAGE(load_scene(desc, whole, error), error);
+  REQUIRE(whole.decals.size() == 4);
+  CHECK(whole.decals[0].name == "glow under");
+  CHECK(whole.load.decals_omitted == 0);
+}
+
 namespace {
 
 // A generator of the test's own whose output grows over a host its recipe names (`{"host": ...}`),
@@ -2303,7 +2343,7 @@ TEST_CASE("content classes at load: a generator that names no host and asks for 
   // The content build's hash refuses it.
   u64 hash = 0;
   std::string message;
-  CHECK_FALSE(content_build::source_hash_of(recipe, hash, &message));
+  CHECK_FALSE(content_build::source_hash_of(recipe, options, hash, &message));
   names_the_lie(message);
   // The load's mesh stage refuses it.
   Grid ivy;

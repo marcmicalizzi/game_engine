@@ -3113,6 +3113,34 @@ TEST_CASE("flythrough: the record and the summary carry the bounce's counts, non
   CHECK_FALSE(summary.gi.has_value());
 }
 
+// **The rays the bounce's hits asked the sky by ride the record** (R586, record version 34): with
+// the bounce's counts, under a name of their own, and 0 on a frame that ran none, whatever the
+// count held. A record written before them reads 0 through the step the schema declares additive.
+// Fails without `frame_record`'s line, and with version 34 left out of `@additive`.
+TEST_CASE("flythrough: the record carries the rays the bounce's hits asked the sky by") {
+  FrameStats stats;
+  stats.gi.sky_rays = 321;
+  CHECK(frame_record(stats, 0, 0, 0.0).gi_sky_rays == 0);  // no bounce, so nobody's count
+  stats.gi.cache_frame = 41;
+  stats.gi.rays = 1000;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  CHECK(record.gi_sky_rays == 321);
+  const scene::FrameRecord back = through_json(record);
+  CHECK(back.gi_sky_rays == 321);
+  REQUIRE(back.gi.has_value());
+  CHECK(back.gi->rays == 1000);
+  // The same line as a version 33 writer left it.
+  JsonValue older = schema::to_json(record);
+  REQUIRE(older.as_object().erase(std::string("gi_sky_rays")) == 1);
+  scene::FrameRecord read;
+  schema::ReadContext ctx;
+  REQUIRE(schema::from_json_versioned(read, older, 33, ctx));
+  REQUIRE(ctx.ok());
+  CHECK(read.gi_sky_rays == 0);
+  REQUIRE(read.gi.has_value());
+  CHECK(read.gi->rays == 1000);
+}
+
 // **A flight's records carry the frame's own counts, and nothing with the bounce off** (R327): with
 // the bounce on, every record of a frame that traced it carries counts of that frame, the cache's
 // frame count moving on at every record and rays traced; with it off no record carries any and

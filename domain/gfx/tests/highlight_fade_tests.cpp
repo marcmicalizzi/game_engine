@@ -345,9 +345,9 @@ TEST_CASE("material resolve: the indirect highlight does not step where the mirr
         const int got = pixel(i, x, y)[1];
         const int here = std::abs(got - expect);
         if (here > 2 && worst <= 2) {
-          CHECK_MESSAGE(here <= 2, "roughness " << s.roughness << (on ? " on" : " off") << " at "
-                                                << x << "," << y << ": gpu " << got << " expected "
-                                                << expect);
+          CHECK_MESSAGE(here <= 2, "roughness " << s.roughness << std::string(on ? " on" : " off")
+                                                << " at " << x << "," << y << ": gpu " << got
+                                                << " expected " << expect);
         }
         worst = std::max(worst, here);
       }

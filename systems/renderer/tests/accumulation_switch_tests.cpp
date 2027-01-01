@@ -508,8 +508,8 @@ TEST_CASE("accumulation switch: a settled frame on either side allocates nothing
       allocations += mem::allocations_on_thread() - a0;
       buffers += gfx::buffers_created_on_thread() - b0;
     }
-    MESSAGE((on ? "on" : "off") << ": " << allocations << " allocations and " << buffers
-                                << " buffers over eight settled frames");
+    MESSAGE(std::string(on ? "on" : "off") << ": " << allocations << " allocations and " << buffers
+                                           << " buffers over eight settled frames");
     CHECK(allocations == 0);
     CHECK(buffers == 0);
   }

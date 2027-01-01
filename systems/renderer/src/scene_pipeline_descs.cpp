@@ -10,10 +10,18 @@
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
+#include <systems/renderer/decals.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/live_fit.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/scene_pipeline_descs.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/vertex_colors.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <string>
 
@@ -58,8 +66,26 @@ ScenePipelineDesc into_atlas(ScenePipelineDesc d) {
 }  // namespace
 
 gfx::Specialization scene_fact_specialization(const ScenePipelineFacts& facts) noexcept {
-  return resolve_specialization(facts.foliage, facts.light_cap, facts.specular, false, false,
-                                facts.projection);
+  gfx::Specialization out = resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
+                                                   false, false, facts.projection);
+  // W409: here and not at each maker, so the two sun passes, the pipeline queue's own and the
+  // bounce's sample are all given it. The bounce shades a puddle a ray meets; the sun passes' module
+  // has no layered ground and declares no such constant, which changes nothing there.
+  scene_standing_water_specialize(out, facts.standing_water);
+  // W410: snow bends the normal the sun pass turns a pixel away by, and lies on what the bounce
+  // meets; the half pass, made from the same word, reads nothing of it. Here, so that the pipelines
+  // a tile's facts bring (`make_fact_pipelines`) are told as the load's are.
+  scene_snow_specialize(out, facts.snow);
+  return out;
+}
+
+gfx::Specialization sun_pass_specialization(const gfx::Specialization& facts_word,
+                                            const ScenePipelineFacts& facts) noexcept {
+  gfx::Specialization out =
+      resolve_diagnosed(facts_word, facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+  decals_specialize(out, facts.decals);  // R467: any normal may be a decal's
+  detail_map_specialize(out, facts.detail_map);  // R468: it tilts a normal
+  return out;
 }
 
 const char* scene_gi_sample_module(bool terrain, bool split) noexcept {
@@ -83,7 +109,20 @@ gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& fac
   scene_unshadowed_specialize(out, lamps != 0u && facts.unshadowed_lamps);
   if (facts.pane_share) out.set(gfx::k_spec_transmit_share, 1u);  // R270: at the bounce's hits
   scene_coat_specialize(out, facts.coat);                         // R469: the same
+  scene_lamp_pictures_specialize(out, facts.lamp_pictures);  // R459: the lamps lighting that hit
+  scene_wet_specialize(out, facts.wet);  // W408: a wet wall bounces its wet colour
+  decals_specialize(out, facts.decals);                           // R467: the hit's decals
+  dark_room_specialize(out);  // R576's diagnosis: the hit fallback's sky share; 0 sets nothing
   if (gi_diagnose != 0u) out.set(gfx::k_spec_gi_sample_diagnose, gi_diagnose);  // R431: the last
+  return out;
+}
+
+gfx::Specialization scene_gi_sample_specialization(const ScenePipelineFacts& facts, u32 diagnose,
+                                                   const ResolvedSettings& resolved) noexcept {
+  gfx::Specialization out =
+      scene_gi_sample_specialization(facts, diagnose, resolved.gi_sample_word());
+  if (resolved.gi_hit_sky_ray) out.set(gfx::k_spec_gi_hit_sky_ray, 1u);  // R586
+  if (resolved.gi_hit_coarse_start) out.set(gfx::k_spec_gi_hit_coarse_start, 1u);  // R588
   return out;
 }
 
@@ -105,6 +144,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
     const u32 params = sizeof(gfx::DeformParams);
     const u32 places = sizeof(gfx::DeformAllocParams);
     out.push_back(compute(Slot::deform, deform, "deform_main", params));
+    flora_flutter_ease_specialize(out.back().specialization);  // G366: at 0 nothing is set
     if (facts.morphed)
       out.push_back(compute(Slot::deform_cache, deform, "deform_cache_main", params));
     out.push_back(compute(Slot::deform_alloc_tiles, alloc, "deform_alloc_tiles_main", places));
@@ -195,6 +235,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::half_sun, "resolve_half_sun", "half_sun_main", sizeof(u64));
     half.bindless_set = true;
     half.specialization = scene_fact_specialization(facts);
+    sun_disc_specialize(half.specialization, facts.sun_disc);  // R455 (off): as the resolve aims
     out.push_back(half);
     if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u) {
       ScenePipelineDesc sun = half;
@@ -206,8 +247,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         sun.module = "sun_alternate";
         sun.entry = "sun_alternate_main";
       }
-      sun.specialization = resolve_diagnosed(scene_fact_specialization(facts),
-                                             facts.water ? gfx::k_resolve_diagnose_pass_water : 0u);
+      sun.specialization = sun_pass_specialization(half.specialization, facts);
       out.push_back(sun);
     }
     // R380: the water's reflection before the resolve, only for a renderer made with it.
@@ -227,8 +267,7 @@ Vector<ScenePipelineDesc> describe_scene_pipelines(const ScenePipelineFacts& fac
         compute(Slot::gi_sample, scene_gi_sample_module(facts.terrain, resolved.gi_split),
                 scene_gi_sample_entry(resolved.gi_split), sizeof(gfx::GiStepPush));
     sample.bindless_set = true;
-    sample.specialization =
-        scene_gi_sample_specialization(facts, options.diagnose, resolved.gi_sample_word());
+    sample.specialization = scene_gi_sample_specialization(facts, options.diagnose, resolved);
     out.push_back(sample);
     if (resolved.gi_split) {  // R564, the hits' light: the same module, facts and block
       sample.slot = Slot::gi_shade;

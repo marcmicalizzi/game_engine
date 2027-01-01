@@ -1002,7 +1002,11 @@ constexpr Flag k_flags[] = {
     {"--grid-instances", FlagTakes::value, land_count, "3",
      "  --grid-instances <n>  place the loaded mesh n x n times with varied rotation and scale\n"},
     {"--no-cache", FlagTakes::nothing, land_switch, "",
-     "  --no-cache       always build a glTF from source; do not read or write ddc/clusters\n"},
+     "  --no-cache       keep nothing: read no derived data the load could make itself and leave\n"
+     "                   no file under any root, the scene's own ddc/ included; every mesh is\n"
+     "                   built from source. A plan an entry names by its key is read, and refused\n"
+     "                   by name when it is not there (docs/subsystems/scene_gen.md, which names\n"
+     "                   the one generator that still writes)\n"},
     {"--ddc", FlagTakes::value, land_text, "ddc",
      "  --ddc <dir>      the derived-data root (default: <repo>/ddc, found beside AGENTS.md)\n"},
     {"--materials", FlagTakes::value, land_text, "materials",

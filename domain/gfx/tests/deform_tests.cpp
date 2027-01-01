@@ -1431,7 +1431,7 @@ TEST_CASE(
     CHECK(bank > 100u);
     CHECK(moved > checked / moved_share);
     CHECK(wrong == 0u);
-    MESSAGE("water stage, " << what << ": " << checked << " vertices, " << bank
+    MESSAGE("water stage, " << std::string(what) << ": " << checked << " vertices, " << bank
                             << " over the bank, " << moved << " lifted, worst " << worst
                             << " m from the double reference");
   };
@@ -2182,6 +2182,197 @@ TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as t
        {&instances, &blade_buffer, &motion_buffer, &flora_buffer, &table, &host})
     gfx::destroy_buffer(device, *b);
   gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
+  frames.destroy();
+  scene.destroy(device);
+  device.destroy();
+}
+
+// G366 (renderer.md, "The flutter eased with a blade's size"), on the device. Three blades in a
+// steady wind whose roots stand 2, 5.4 and 8 m from the eye, 8 mm wide under a scale of 1000
+// pixels a metre at a metre: 4, 1.48 and 1 pixels. With no gust waves the gust is a half, so a
+// vertex's angle about its root is its fraction of `c s (1 + 0.425 a sin(clock + phase))`, `a` the
+// share of the flutter left, and two frames a quarter of the flutter's turn apart give `0.425 a`
+// whatever the blade's phase is. What must hold: the two words change no byte of a pipeline without
+// the constant; the constant changes nothing where either word is 0; and with all three the share
+// is `gfx::field_flutter_share`'s at each blade, while the lean the flutter is added to is whole.
+TEST_CASE("deform: a field's flutter is eased by its blade's pixels, and its lean is not") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+
+  DeformScene scene;
+  REQUIRE_MESSAGE(scene.create(device, 33, gfx::k_deform_identity, &error), error);
+  const u32 cut_count = scene.cut_count();
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
+  constexpr f32 k_ease = 0.3f;
+  constexpr f32 k_compliance = 0.2f;
+  constexpr f32 k_width = 0.008f;
+  constexpr f32 k_flutter = 0.25f + 0.35f * 0.5f;  // deform.slang's, at a gust of a half
+  constexpr u32 k_fraction = 40000;
+  const Vec4 blades[3] = {Vec4{2.0f, 0.0f, 0.0f, 0.3f}, Vec4{0.0f, 0.0f, 5.4f, 0.3f},
+                          Vec4{0.0f, 0.0f, -8.0f, 0.3f}};
+  const u32 vertex_count = static_cast<u32>(scene.lod.mesh.quantized.size() / 3);
+  Vector<u32> motion(vertex_count);
+  for (u32 v = 0; v < vertex_count; ++v)
+    motion[v] = (v % 3) | (k_fraction << 16);
+  gfx::BufferResource blade_buffer, motion_buffer, host;
+  REQUIRE(gfx::upload_buffer(device, blades, sizeof(blades), k_address, blade_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, motion.data(), motion.size() * sizeof(u32), k_address,
+                             motion_buffer, &error));
+  const u64 pool_bytes = u64{scene.pool_vertices} * 3 * sizeof(f32);
+  REQUIRE(
+      gfx::create_buffer(device, pool_bytes, gfx::BufferUsage::TransferDst, true, host, &error));
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 1, &error));
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(device, shaders::k_deform_spirv,
+                                                             shaders::k_deform_spirv_size, &error);
+  REQUIRE(module.valid());
+  gfx::ComputePipeline plain;
+  gfx::ComputePipeline eased;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "deform_main", {},
+                                               sizeof(gfx::DeformParams), plain, &error),
+                  error);
+  gfx::Specialization spec;
+  spec.set(gfx::k_spec_flora_flutter_ease, std::bit_cast<u32>(k_ease));
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "deform_main", {},
+                                               sizeof(gfx::DeformParams), spec, eased, &error),
+                  error);
+
+  // The pool as `pipeline` writes it with the record saying `width_m`, the block `scale`, and the
+  // flutter's clock at `clock` radians.
+  const auto pose = [&](const gfx::ComputePipeline& pipeline, f32 width_m, f32 scale, f32 clock) {
+    Vector<u8> flora(static_cast<u32>(gfx::k_flora_field_frame_bytes + 256), u8{0});
+    gfx::FloraFieldFrame field{};
+    field.wind = Vec4{1.0f, 0.0f, 1.0f, clock};
+    field.pixel_scale = scale;
+    std::memcpy(flora.data(), &field, sizeof(field));
+    gfx::DeformDesc desc{};
+    desc.stages = gfx::k_deform_stage_flora | gfx::k_deform_flora_field;
+    desc.joints = blade_buffer.address;
+    desc.joint_count = 3;
+    desc.first_channel = std::bit_cast<u32>(k_compliance);
+    desc.first_part = std::bit_cast<u32>(width_m);
+    gfx::BufferResource flora_buffer, table;
+    REQUIRE(
+        gfx::upload_buffer(device, flora.data(), flora.size(), k_address, flora_buffer, &error));
+    REQUIRE(gfx::upload_buffer(device, &desc, sizeof(desc), k_address, table, &error));
+    gfx::DeformParams params = scene.params(0.0f);
+    params.deform = table.address;
+    params.motion = motion_buffer.address;
+    params.flora = flora_buffer.address + gfx::k_flora_field_frame_bytes;
+    gfx::RenderGraph graph(device);
+    const gfx::RgBuffer rg_pool = graph.import_buffer("pool", scene.pool);
+    const gfx::RgBuffer rg_host = graph.import_buffer("host", host);
+    graph.add_pass(
+        "reset", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) { b.write(rg_pool, gfx::Access::TransferWrite); },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.fill_buffer(scene.pool.buffer, 0, gfx::k_whole_size, k_sentinel);
+        });
+    graph.add_pass(
+        "deform", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) { b.write(rg_pool, gfx::Access::ComputeWrite); },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+          cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof(params), &params);
+          cb.dispatch(cut_count, 1, 1);
+        });
+    graph.add_pass(
+        "readback", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.read(rg_pool, gfx::Access::TransferRead);
+          b.write(rg_host, gfx::Access::TransferWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.copy_buffer(scene.pool.buffer, host.buffer, gfx::BufferCopy{0, 0, pool_bytes});
+        });
+    REQUIRE_MESSAGE(graph.compile(&error), error);
+    gfx::CommandList commands = frames.begin_frame();
+    graph.execute(commands);
+    REQUIRE(frames.wait(frames.end_frame()));
+    const auto* mapped = static_cast<const f32*>(host.mapped);
+    Vector<f32> out(scene.cut_vertices * 3);
+    std::memcpy(out.data(), mapped, u64{out.size()} * sizeof(f32));
+    graph.reset();
+    gfx::destroy_buffer(device, flora_buffer);
+    gfx::destroy_buffer(device, table);
+    return out;
+  };
+
+  constexpr f32 k_quarter = 1.57079633f;
+  const Vector<f32> was = pose(plain, 0.0f, 0.0f, 0.0f);
+  const u64 bytes = u64{was.size()} * sizeof(f32);
+  // Without the constant neither word is read.
+  CHECK(std::memcmp(pose(plain, k_width, 1000.0f, 0.0f).data(), was.data(), bytes) == 0);
+  // With it, a share of exactly 1 where either word is 0. Another pipeline of the same module, so
+  // held to rounding and not to the bit.
+  const auto farthest = [&](const Vector<f32>& a) {
+    f32 worst = 0.0f;
+    for (u32 i = 0; i < a.size(); ++i)
+      worst = std::max(worst, std::fabs(a[i] - was[i]));
+    return worst;
+  };
+  CHECK(farthest(pose(eased, k_width, 0.0f, 0.0f)) <= 1.0e-5f);
+  CHECK(farthest(pose(eased, 0.0f, 1000.0f, 0.0f)) <= 1.0e-5f);
+
+  const Vector<f32> now = pose(eased, k_width, 1000.0f, 0.0f);
+  const Vector<f32> later = pose(eased, k_width, 1000.0f, k_quarter);
+  const Vector<f32> opposite = pose(eased, k_width, 1000.0f, 2.0f * k_quarter);
+  gfx::FloraFieldFrame block{};
+  block.pixel_scale = 1000.0f;
+  const Vec3 origin = scene.lod.mesh.quant_origin;
+  const f32 step = scene.lod.mesh.quant_scale;
+  const f32 of = static_cast<f32>(k_fraction) / 65535.0f * k_compliance;
+  f32 worst_share[3] = {};
+  f32 worst_lean[3] = {};
+  u32 checked[3] = {};
+  for (u32 e = 0; e < cut_count; ++e) {
+    const geometry::ClusterDesc& cluster = scene.lod.mesh.clusters[scene.cut[e]];
+    for (u32 v = 0; v < cluster.vertex_count; ++v) {
+      const u32 vertex = cluster.vertex_offset + v;
+      const u32 slot = scene.slot_table[e] + v;
+      const u32 part = vertex % 3;
+      const f32 x =
+          origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step - blades[part].x;
+      const f32 y = origin.y + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 1]) * step -
+                    blades[part].y;
+      if (x * x + y * y < 1.0f) continue;  // too near the axis to read an angle off
+      // The angle the pose turned it by, up towards +x, about the axis through its root.
+      const auto turned = [&](const Vector<f32>& pool) {
+        const f32 px = pool[slot * 3] - blades[part].x;
+        const f32 py = pool[slot * 3 + 1] - blades[part].y;
+        return std::atan2(px * y - py * x, px * x + py * y);
+      };
+      const f32 a0 = turned(now);
+      const f32 a1 = turned(later);
+      const f32 a2 = turned(opposite);
+      const f32 lean = 0.5f * (a0 + a2);  // the flutter's two halves cancel
+      const f32 swing = std::sqrt((a0 - lean) * (a0 - lean) + (a1 - lean) * (a1 - lean));
+      const f32 want = gfx::field_flutter_share(block, k_width, length(blades[part].xyz()), k_ease);
+      worst_lean[part] = std::max(worst_lean[part], std::fabs(lean / of - 1.0f));
+      worst_share[part] = std::max(worst_share[part], std::fabs(swing / (of * k_flutter) - want));
+      ++checked[part];
+    }
+  }
+  CHECK(gfx::field_flutter_share(block, k_width, 2.0f, k_ease) == 1.0f);
+  CHECK(gfx::field_flutter_share(block, k_width, 5.4f, k_ease) < 0.9f);
+  CHECK(gfx::field_flutter_share(block, k_width, 8.0f, k_ease) == 1.0f - k_ease);
+  for (u32 part = 0; part < 3; ++part) {
+    CAPTURE(part);
+    MESSAGE("blade " << part << ": " << checked[part] << " vertices, the lean within "
+                     << worst_lean[part] << " and the flutter's share within "
+                     << worst_share[part]);
+    CHECK(checked[part] > 20u);
+    CHECK(worst_lean[part] <= 1.0e-3f);
+    CHECK(worst_share[part] <= 1.0e-3f);
+  }
+
+  for (gfx::BufferResource* b : {&blade_buffer, &motion_buffer, &host})
+    gfx::destroy_buffer(device, *b);
+  gfx::destroy_compute_pipeline(device, plain);
+  gfx::destroy_compute_pipeline(device, eased);
   gfx::destroy_shader_module(device, module);
   frames.destroy();
   scene.destroy(device);

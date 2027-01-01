@@ -248,6 +248,16 @@ count, as the motion records are read; its clusters are marked by geometry's `ma
 past its error and under the cards' casts it in place of the coarse ribbons
 ([grass shadows, section 11](../experiments/grass-shadows-g249.md#11-a-rung-for-the-suns-rays-g274)).
 It is not counted in the report's triangles or the budget, since it is never drawn.
+**The patch's own leaf area** (G304): `leaf_area_record` (`engine.flora.Sward` version 13, off,
+left out of the key) states in the container's section 59 the drawn near blades' leaf area index and the
+canopy's of the recipe's own form (the two the ground's bake dims its floor by,
+[geometry](geometry.md#leaf-area)); no triangle, image or level moves. It is for the canopy's light
+law ([grass shadows, section 12](../experiments/grass-shadows-g249.md#12-the-canopys-own-attenuation-g250)).
+It is off because on it changes every cooked sward's key and nothing drawn by default. A ground baked
+over another form (`engine-content flora --sward-form`) still records the recipe's form's canopy: the
+record is the blades' container's, and the bake's form is the ground's. The canopy is the form's
+whatever the recipe's `density`, as the bake takes it, and `distance.clusters` and each of `card_steps`'
+thinner cards carry a copy of the record: the near blades' drawn area, not the card's.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
 engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate
@@ -556,7 +566,8 @@ the rule, pure; `src/sward_placement.cpp` reads it per cell.
   scene: the cliffs generator's rule), once, under its content hash, and names it, so the host builds
   it through the `flora` mesh generator and the derived-data cache when a tile first uses it. They
   are stand-ins until leaf and flower sets exist; the roles a species needs are listed under "Not
-  yet".
+  yet". A load that keeps nothing is handed the recipe's bytes and no file is written (W459;
+  [the promise](scene_gen.md#the-derived-data-root)).
 - **The far form** (representation 1, the card ring): the same cell draws the same plant, and one in
   `meadow_far_thin` of a flowering species' stands (stream 12 of its hash) as its far form
   (`meadow_far_herb`, or the member's `far` mesh): a leafless stem carrying the heads of that many
@@ -2644,8 +2655,15 @@ mixed with the species and `k_flora_version` — under the LOD options, no weld,
 and combined with the **material pack's key** when the build was given a pack with roles
 (`assets::generated_mesh_build_key`; the pack's manifest and never its place, G360): a palm drawn
 with a pack's defaults and one drawn flat are two entries, and a build with no pack keys exactly as
-before packs existed. The source hash stays the file's alone, so a scene that names a palm by its
-hash still finds it.
+before packs existed. The pack's key never enters the **source hash**. What does, beside the versions,
+goes by kind (`far_bake`; G363): **the file alone** for the date palm, the willow, the orchard, the
+plain `shrub`, the fern, the tuft, the herb, the meadow plant and the roots, which bake no far card,
+and for the sward, which paints its own blades, so a scene that names a palm by its hash still finds
+it; **the file and the bytes of its first two materials' images**, the recipe's own or the pack's,
+for a regeneration form, an alpine or shrub profile, every named tree species, `broadleaf`,
+`conifer`, `birch` and `ancient`, whose far cards are baked from them, unless the recipe's card
+resolutions are 0. A content build hashes with the pack it builds with
+([content_build](content_build.md)).
 
 `engine-content flora <params.flora.json> <out.clusters> | --cache [--ddc <dir>] [--force]
 [--materials <dir> | --no-materials]` is the command line over it ([apps](apps.md)): a named output,

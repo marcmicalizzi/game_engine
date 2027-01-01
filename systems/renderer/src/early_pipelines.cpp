@@ -20,6 +20,7 @@
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
@@ -27,10 +28,14 @@
 #include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <algorithm>
 #include <atomic>
@@ -782,6 +787,9 @@ bool mesh_file_identity(const std::string& path, u64& identity) {
 void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
                             const Vector<gfx::ResolveMaterial>& table,
                             const Vector<u8>& table_material) {
+  // A load that draws the glossy band (R456) marks by a wider bound than the next load may, so what
+  // it marked says nothing of a load with the switch off, and is not recorded.
+  if (surface_glossy_enabled()) return;
   const u32 meshes = std::min<u32>(data.sources.size(), mesh_base.size());
   for (u32 m = 0; m < meshes; ++m) {
     const SourceMesh& source = data.sources[m];
@@ -914,7 +922,12 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
   v.tint = !desc.tints.empty();  // R261: as the load sets `SceneData::tinted`, from the same list
+  v.wet = wet_surfaces_held(desc);  // W408: the load's own question
+  v.snow = scene_snow_on(desc.terrain);  // W410: the upload asks the same function
+  v.decals = !desc.decals.empty();  // R467: the list the load carries
+  const bool detailed = detail_map_tunable();  // R468, as the load will read it
   for (const SceneMeshInfo& info : desc.mesh_info) {
+    if (detailed && !info.detail.empty()) v.detail_map = true;
     if (info.water.has_value()) v.water = true;
     // R273: a body drawn from a live grid keys the resolve as the renderer will, by the grid's own
     // test in `GpuScene::make_water_live` (two cells a side at least, a cell of some size). The
@@ -945,6 +958,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
     if (sampled.projection) v.projection = true;
   }
   v.terrain = desc.terrain.enabled && desc.terrain.materials.has_value();
+  v.standing_water = standing_water_stated(desc.terrain);  // W409: the renderer's own reading
   // The mesh room keeps the foliage lines whatever was declared (gpu_scene.cpp, R177's review
   // finding A7): the GPU scene's own rule, asked with what the file says. Whether a stream setting
   // finds the scene paged is the load's to say: a stream setting is read as paged here.
@@ -982,6 +996,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.diagnose |= lit_bits.hit_lamps;
   v.diagnose |= lit_bits.webs;  // R389: the lamps' webs, read from the file as the renderer reads
   v.unshadowed = v.shadows && lit_bits.unshadowed;  // R464
+  v.lamp_pictures = lit_bits.pictures;  // R459: and the pictures they throw
   // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
   // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
   // built containers (the meadow's sward families) generates nothing, and the worker reads those
@@ -992,12 +1007,15 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // street's oaks beside a pack whose stochastic roles are a rock's and a plaster's start the plain
   // water module its load draws; what no file names the generator of (placed instances or
   // buildings, a stream's tiles) and a generator that declares nothing reach every one.
+  // W458: a `.glb` handed as its bytes (the water's, by a load that keeps nothing) is no
+  // generator's file and takes no role, as the same mesh named by its file takes none below.
   if (pack != nullptr) {
     bool reaches = desc.placed_instances > 0 || desc.placed_buildings > 0;
     for (const StreamedPlacements& entry : desc.streamed)
       reaches = reaches || entry.tile_meshes;
     for (const MeshRecipe& recipe : desc.recipes)
-      reaches = reaches || reaches_stochastic_role(recipe.path, *pack);
+      reaches = reaches || (mesh_file_kind(recipe.path) != MeshFileKind::glb &&
+                            reaches_stochastic_role(recipe.path, *pack));
     for (const std::string& mesh : desc.meshes)
       reaches = reaches || (mesh_file_kind(mesh) == MeshFileKind::generated &&
                             reaches_stochastic_role(mesh, *pack));
@@ -1061,11 +1079,19 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // are laid out: then the keys differ and the renderer makes its own.
   stats_.key.water_reflect_pass =
       variant.water && variant.shadows && water_reflect_pass_tunable();
-  stats_.key.tint = variant.tint;  // R261
+  stats_.key.tint = variant.tint;                  // R261
+  stats_.key.lamp_pictures = variant.lamp_pictures;  // R459
+  stats_.key.wet = variant.wet;    // W408
+  stats_.key.standing_water = variant.standing_water;  // W409
+  stats_.key.snow = variant.snow;  // W410
+  stats_.key.decals = variant.decals;  // R467
+  stats_.key.detail_map = variant.detail_map;  // R468
   // W133: a guess as R330's is; a scene whose water is all closed or calm holds no whitecaps, and
   // with the switch on its early pipeline is made again.
   stats_.key.whitecaps = variant.water && water_whitecaps_tunable();
   stats_.key.unshadowed = variant.unshadowed;  // R464
+  // R455: read here, on the calling thread, as the renderer's creation will read it.
+  stats_.key.sun_disc = variant.shadows && sun_disc_tunable() != SunDisc::Off;
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -1121,15 +1147,24 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     facts.foliage = declared.foliage;
     facts.light_cap = stats_.key.light_cap;
     facts.specular = declared.specular;
-    facts.reflect = declared.reflect;
+    // W409: a scene of puddles reflects by them, whatever its materials say (gpu_scene.cpp). Said
+    // here and not in what the worker starts from, whose word is the mesh files' and is recorded.
+    facts.reflect = declared.reflect || predicted.standing_water;
     facts.transmit = through && declared.transmit;
     facts.pane_share = share && declared.transmit;  // R270
     facts.projection = declared.projection;
     facts.wet_reach = stats_.key.wet_reach;
     facts.water_reflect_pass = stats_.key.water_reflect_pass;
     facts.tint = stats_.key.tint;
+    facts.detail_map = stats_.key.detail_map;
     facts.whitecaps = stats_.key.whitecaps;
     facts.unshadowed_lamps = stats_.key.unshadowed;  // R464
+    facts.lamp_pictures = stats_.key.lamp_pictures;
+    facts.sun_disc = stats_.key.sun_disc;  // R455
+    facts.wet = stats_.key.wet;
+    facts.standing_water = predicted.standing_water;  // W409
+    facts.snow = stats_.key.snow;
+    facts.decals = stats_.key.decals;
     const ResolvePipelineChoice choice =
         resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
@@ -1146,12 +1181,14 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.reason = "the early compile found no module: " + missing;
         stats_.done = true;
       }
+      stats_.key.dark_room = dark_room_terms_of(choice.specialization);  // R576: what it is given
+      stats_.key.constants = choice.specialization;                      // R590: all of it
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
       stats_.key.pane_share = share && declared.transmit;  // R270: the same
       stats_.key.projection = declared.projection;         // R236
-      stats_.key.reflect = declared.reflect;               // R263
+      stats_.key.reflect = facts.reflect;                  // R263, W409
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
       stats_.facts = scene_facts_state_name(with_facts.state);  // R378
       stats_.facts_record = with_facts.path;
@@ -1196,6 +1233,29 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     stats_.seconds = seconds;
   });
   return true;
+}
+
+std::string differing_constants(const gfx::Specialization& a, const gfx::Specialization& b) {
+  std::string out;
+  const auto add = [&out](u32 id) {
+    out += out.empty() ? "constant " : ", constant ";
+    out += std::to_string(id);
+  };
+  // The place of `id` in `s`, `s.count` where it is not there.
+  const auto place_of = [](const gfx::Specialization& s, u32 id) {
+    u32 at = 0;
+    while (at < s.count && s.ids[at] != id)
+      ++at;
+    return at;
+  };
+  for (u32 i = 0; i < a.count; ++i) {
+    const u32 at = place_of(b, a.ids[i]);
+    if (at == b.count || b.values[at] != a.values[i]) add(a.ids[i]);
+  }
+  for (u32 i = 0; i < b.count; ++i) {
+    if (place_of(a, b.ids[i]) == a.count) add(b.ids[i]);
+  }
+  return out;
 }
 
 bool EarlyPipelines::has(const ResolveKey& key) const {
@@ -1251,8 +1311,19 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.vertex_color != stats_.key.vertex_color) add("vertex_color");  // R244
       if (key.tint != stats_.key.tint) add("tint");                          // R261
       if (key.whitecaps != stats_.key.whitecaps) add("whitecaps");
-      if (key.coat != stats_.key.coat) add("coat");  // R469
-      if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");  // R464
+      if (key.coat != stats_.key.coat) add("coat");                             // R469
+      if (key.unshadowed != stats_.key.unshadowed) add("unshadowed");           // R464
+      if (key.lamp_pictures != stats_.key.lamp_pictures) add("lamp_pictures");  // R459
+      if (key.sun_disc != stats_.key.sun_disc) add("sun_disc");                 // R455
+      if (key.wet != stats_.key.wet) add("wet");  // W408
+      if (key.standing_water != stats_.key.standing_water) add("standing_water");  // W409
+      if (key.snow != stats_.key.snow) add("snow");  // W410
+      if (key.decals != stats_.key.decals) add("decals");  // R467
+      if (key.detail_map != stats_.key.detail_map) add("detail_map");  // R468
+      if (key.dark_room != stats_.key.dark_room) add("dark_room");  // R576
+      // R590: the constants by id, a fact's above among them; alone, a switch was changed since.
+      const std::string constants = differing_constants(stats_.key.constants, key.constants);
+      if (!constants.empty()) add(constants.c_str());
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

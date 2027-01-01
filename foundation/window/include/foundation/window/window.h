@@ -407,10 +407,19 @@ class Window {
   void destroy() noexcept;
   bool valid() const noexcept { return handle_ != nullptr; }
 
-  // Framebuffer size in pixels, refreshed on every Resized event.
-  u32 pixel_width() const noexcept { return pixel_width_; }
-  u32 pixel_height() const noexcept { return pixel_height_; }
+  // Framebuffer size in pixels, refreshed on every Resized event; zero by zero while the window is
+  // minimized, as its surface is (docs/subsystems/window.md, "A minimized window").
+  u32 pixel_width() const noexcept { return minimized() ? 0u : pixel_width_; }
+  u32 pixel_height() const noexcept { return minimized() ? 0u : pixel_height_; }
   void refresh_pixel_size() noexcept;
+  // Whether the window is minimized, asked of the platform each call. False with no window, and for
+  // a child, which keeps its size inside a parent that is minimized.
+  bool minimized() const noexcept;
+  // **A host's loop calls this after a turn that drew nothing**, so that a window with no size does
+  // not keep a core busy: it sleeps about 10 ms and answers true while `pixel_width()` or
+  // `pixel_height()` is zero, and answers false at once otherwise. The caller goes on polling, so a
+  // window that comes back draws on its next turn.
+  bool rest_unsized() const noexcept;
   // The window's size in its own coordinates, the ones `Event::x`/`y` are in. On a display that
   // scales it is not the framebuffer's (a 1280 x 720 window at 150 % is 1920 x 1080 pixels), so a
   // host that turns the pointer into a pixel of its picture multiplies by the two sizes' ratio

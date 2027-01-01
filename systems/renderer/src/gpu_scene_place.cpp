@@ -28,6 +28,9 @@ void GpuScene::measure_host_reads(const SceneData& data, const ResolvedSettings&
   }
   sky_facing_count_ = sky_facing_meshes(data.lod.mesh, data.parts, sky_facing_);
   caster_rung_count_ = caster_rung_meshes(data.lod.lod, data.parts, caster_rungs_);  // G274
+  // G304: each mesh's own canopy, for the resolve's law.
+  canopy_area_count_ = canopy_area_meshes(
+      std::span<const SourceMesh>(data.sources.data(), data.sources.size()), canopy_areas_);
   u32 bins[5] = {};  // up to 32, 48, 64 and 96 triangles, and more
   for (const geometry::ClusterDesc& c : data.lod.mesh.clusters) {
     const u32 t = c.triangle_count;
@@ -158,7 +161,8 @@ PlaceBytes GpuScene::place_bytes() const noexcept {
            &morph_deltas, &morph_normals, &static_cache, &flora_field_parts_, &paint_pool_,
            &clas_templates.data});
   out.micromaps = micromap_bytes();
-  out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation});
+  out.materials = sum({&materials, &cluster_materials, &terrain_masks, &terrain_formation,
+                       &terrain_standing_water, &snow_holds});
   out.textures = texture_bytes_;
   // The traced chain by what sizes each part (R81): the same buffers `structures` always summed.
   StructureBytes& s = out.structure;

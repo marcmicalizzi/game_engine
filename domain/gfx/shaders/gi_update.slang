@@ -73,13 +73,49 @@ static const uint k_gi_out_material = 2u;
 static const uint k_gi_out_sun = 4u;
 static const uint k_gi_out_read = 8u;
 static const uint k_gi_out_shell = 16u;
-// Not a term out: the hit reads the cache by one probe a level (R562, `gi_read_one`;
+// Not a term out: the hit reads the cache by one probe a level (R562; gi_read_one.slang;
 // `renderer.gi.hit_read_one`, off; gfx::k_gi_sample_read_one). In the constant for the constant's
 // reason: the walk it replaces leaves the program.
 static const uint k_gi_hit_read_one = 32u;
+// Nor is this (R591; `renderer.gi.hit_two_levels`, off; gfx::k_gi_sample_two_levels): a hit's own
+// walk of the ladder stops at its second level.
+static const uint k_gi_hit_two_levels = 64u;
 bool gi_term_out(uint bit) { return (k_gi_sample_diagnose & bit) != 0u; }
 // The shell's test, for gi_split.slang too: the word is read in this file alone.
 bool gi_shell_in() { return !gi_term_out(k_gi_out_shell); }
+
+// **A hit with no stored light asks the sky** (R586, `renderer.gi.hit_sky_ray`, off;
+// gfx::k_spec_gi_hit_sky_ray; `gi_hit_sky`, below). A constant of its own and no bit of the word
+// above, which is a measurement's. False unless a pipeline is given it, and then its test in
+// `gi_shade_hit` is a constant the driver folds.
+[vk::constant_id(586)] const bool k_gi_hit_sky_ray = false;
+// The rays it casts, counted in the block behind the guides (gfx::GiHitListHeader::sky_rays).
+static const uint k_gi_list_sky_rays = 7u;
+
+// **A hit's read starts coarser, by its ray's length** (R588, `renderer.gi.hit_coarse_start`, off;
+// gfx::k_spec_gi_hit_coarse_start). Given and folded as the constant above.
+[vk::constant_id(588)] const bool k_gi_hit_coarse_start = false;
+
+// The levels a hit `t` metres along its ray leaves out of its read, from its own of `level`: up to
+// the coarsest whose cell is no wider than `k_gi_hit_coarse_share` of the ray, one level of `levels`
+// always left (gfx::gi_hit_levels_up, whose text this is).
+static const float k_gi_hit_coarse_share = 0.25;
+uint gi_hit_levels_up(float t, uint level, uint levels) {
+  const float wide = t * k_gi_hit_coarse_share;
+  uint up = 0u;
+  while (up + 1u < levels && wide >= k_gi_cell_min_m * float(2u << (level + up))) ++up;
+  return up;
+}
+
+// The block behind the guides in the cache's own buffer: the first view's list of hits
+// (gi_split.slang), or, with the hit's sky ray and no list, its head alone. There is none without
+// either, and then nothing asks for it.
+uint* gi_first_list(ResolveParams* params) {
+  const uint guides = (gi_shell_word(params) & k_gi_guide) != 0u
+                          ? gi_guide_count(params->gi_count) * k_gi_guide_bytes
+                          : 0u;
+  return (uint*)(gi_guides(params->gi_cells, params->gi_count) + uint64_t(guides));
+}
 
 // What a ray brings back with its shading out, in parts of the harmonics its sample is a ratio to:
 // all of them where it escapes, a half where it hits, a quarter where it hits within
@@ -132,84 +168,6 @@ float gi_surface_crown(ResolveParams* params, ResolveMaterial material, Instance
   if (params->gi_crowns == 0 || (material.flags & k_material_masked) == 0u) return -1.0;
   return gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye, position,
                         normal);
-}
-
-// A cell's slot, or none where it is not there **or holds no folded sample**: whether a cell one of
-// this step's rays made stands when a hit asks is the threads' order, so it is no cell to the read
-// below, as it is none to the full read (`gi_read_level`).
-uint gi_find_folded(ResolveParams* params, uint64_t hash) {
-  const uint slot = gi_find(params->gi_cells, params->gi_count, hash);
-  return gi_samples(params->gi_cells, params->gi_count, slot) == 0u ? k_gi_no_slot : slot;
-}
-
-// **A hit's read of the cache by one probe a level** (R562, `renderer.gi.hit_read_one`, off).
-// `gi_read` blends the eight cells round a point, on up to two faces, up to four levels: 8 to 64
-// probes, a number that differs from ray to ray, so a wave's lanes wait for its longest walk. What
-// a hit brings back is one sample of a mean over many frames, so its read need not be smooth
-// itself: the face is drawn by the blend's weight and the corner by its trilinear weight (the point
-// moved by a random part of a cell, then the cell it falls in), and the walk goes up only while the
-// cells it meets are not whole.
-//
-// **It is biased, and not only noisier.** `gi_read` weighs the cells of a level by their samples,
-// so a thin cell beside a whole one counts for little; here the thin one is drawn as often as its
-// place says, and each time it sends most of its share up to the next level. Two cells of equal
-// weight and light 1, one whole and one with a tenth of the samples, under a whole coarser cell of
-// light 4: 1.25 by the full read's counts (1.05 with `renderer.gi.reveal`) and 2.35 on average by
-// this one. There is no reveal here and no measured spread. The two agree on average only where the
-// cells round the point are all there and whole.
-//
-// **A corner with no cell is drawn again** at the same level, `k_gi_read_one_draws` times in all,
-// and then the point's own cell is asked: half the corners round a wall lie off it, where no sample
-// ever lands, and `gi_read` divides by the weight of the cells that are there. Sent up a level
-// instead, a dim room read cells metres wide that hold its lit window, and stood brighter than it
-// is. The draws end, so this too is near that division and not it. `taken` and `ratio` are
-// `gi_read`'s.
-static const uint k_gi_read_one_draws = 3u;
-float gi_read_one(ResolveParams* params, float3 position, uint level, uint levels, float3 normal,
-                  bool crown, inout uint rng, out float3 ratio) {
-  ratio = float3(0.0);
-  uint face = k_gi_face_crown;
-  float confident = float(gi_confident(params->gi_flags));
-  if (crown) {
-    confident = min(confident * float(k_gi_crown_weight), 65535.0);
-  } else {
-    float second_size;
-    float largest;
-    const uint second = gi_second_face(normal, second_size, largest);
-    const float w =
-        (params->gi_flags & k_gi_faces) != 0u ? gi_face_blend(largest, second_size) : 0.0;
-    face = rng_next(rng) < w ? second : gi_face(normal);
-  }
-  const int64_t3 mm = gi_point_mm(params->eye, position);
-  const uint last = min(level + levels, k_gi_levels);
-  float remaining = 1.0;
-  float3 acc = float3(0.0);
-  [loop] for (uint l = level; l < last && remaining > k_gi_read_stop; ++l) {
-    const int64_t size = gi_cell_mm(l);
-    uint slot = k_gi_no_slot;
-    [loop] for (uint draw = 0u; draw <= k_gi_read_one_draws && slot == k_gi_no_slot; ++draw) {
-      float3 jitter = float3(0.5);  // the last: the point's own cell
-      if (draw < k_gi_read_one_draws) {
-        const float2 uv = rng_next2(rng);
-        jitter = float3(uv, rng_next(rng));
-      }
-      const int64_t3 at = mm - int64_t3(size / 2) + int64_t3(jitter * float(size));
-      const int64_t3 cell =
-          int64_t3(terrain_floor_div(at.x, size), terrain_floor_div(at.y, size),
-                   terrain_floor_div(at.z, size));
-      slot = gi_find_folded(params, gi_hash(cell, l, face));
-    }
-    if (slot == k_gi_no_slot) continue;
-    uint samples;
-    const float3 mean = gi_mean(params->gi_cells, params->gi_count, slot, samples);
-    const float share = remaining * min(float(samples) / confident, 1.0);
-    acc += share * mean;
-    remaining -= share;
-  }
-  const float taken = 1.0 - remaining;
-  if (!(taken > 0.0)) return 0.0;
-  ratio = acc / taken;
-  return taken;
 }
 
 // **Stage 1b: the bounce** (`k_gi_bounce`). What a ray brings back: the environment where it
@@ -314,6 +272,38 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir, float base) {
 #endif
 }
 
+// **R586: the sky, asked of from a bounce's hit** by one cosine-weighted ray about its normal: the
+// environment along it where nothing stands before it, nothing where something does. It leaves the
+// surface and is mirrored through the triangle's plane as `gi_trace_and_add`'s ray is, and carries
+// what that ray carries where it escapes, so its mean is the hit's open-sky light with the
+// geometry's own shade in it. Nothing is said of the light off whatever stands before it: that is
+// the cache's to bring. The seed is the sample's pixel, the cache's frame and the bounce's own
+// direction, which the split's list keeps whole, so both forms of the pass draw one ray.
+//
+// The rays are outside `renderer.gi.rays_per_frame`: which hits have stored light is known only at
+// the hit, and a claim on the budget there would make the picture follow the waves' order. They are
+// counted instead, a wave's lanes together.
+float3 gi_hit_sky(ResolveParams* params, SceneGeometry geo, InstanceDesc instance, Surface hit,
+                  float3 n, float3 ray_dir) {
+  uint rng = rng_seed(g_fade_pixel, gi_now(params),
+                      0x7f4a7c15u ^ asuint(ray_dir.x) ^ hit_lamps_hash(asuint(ray_dir.z)));
+  float3 tangent;
+  float3 bitangent;
+  onb_from_normal(n, tangent, bitangent);
+  float3 dir = to_world(sample_cosine_hemisphere(rng_next2(rng)), tangent, bitangent, n);
+  const float below = dot(dir, hit.geometric);
+  if (below <= 0.0) dir = normalize(dir - 2.0 * below * hit.geometric);
+  const uint asked = WaveActiveCountBits(true);
+  if (WaveIsFirstLane()) {
+    ((Atomic<uint>*)gi_first_list(params))[k_gi_list_sky_rays].add(asked);
+  }
+  const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+  if (shadow_ray_blocked(params, k_gi_traced, hit.position + hit.geometric * bias, dir, 1e30)) {
+    return float3(0.0);
+  }
+  return gi_environment(params, dir);
+}
+
 // The light a bounce's hit brings back towards the ray.
 float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit query) {
   const SceneGeometry geo = geometry_of(params);
@@ -330,7 +320,7 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   const float2 bary = query.CommittedTriangleBarycentrics();
   const Surface hit =
       surface_at(geo, instance, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y), origin);
-  const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+  ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
   // R431: a grey surface in place of the ground's blend, the projection and the textures. The
   // material's record is still read above: its flags choose foliage, the crown, the specular and a
   // pane's share (R270) below, the lighting's. The grey is the declaration's own value, so no path
@@ -339,6 +329,17 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   MaterialSample sampled = gi_grey_sample();
   bool ground = grey;
 #ifdef MATERIAL_TERRAIN
+  // W409: a puddle at the hit, at the hit's own point and not the ray's footprint. Zero, and folded
+  // out, without the scene's constant.
+  StandingWater pool = (StandingWater)0;
+  float pool_s = 0.0;
+  float pool_film = 0.0;
+  if (k_scene_standing_water && !grey && (material.flags & k_material_terrain_layers) != 0) {
+    pool = standing_water_at(geo, material, hit.position);
+    if ((params->shadow_flags & k_shadow_wet_film_off) != 0) pool_film = -1.0;
+    standing_water_wet(pool, pool_s, pool_film);
+    if (pool_film < 0.0) pool.cover = 0.0;
+  }
   // **A hit on the ground takes the ground's own material** (stage 5; R129's
   // `terrain_hit_material`, terrain_material.slang: the masks' weights at the hit blending the
   // layers' mean colours and roughness, the root under a thin cover, the snow's and the beach's
@@ -354,7 +355,8 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
         k_gi_cell_min_m *
         float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
     ground = terrain_hit_material(geo, material, hit.position,
-                                  max(cell, 0.05 * query.CommittedRayT()), sampled);
+                                  max(cell, 0.05 * query.CommittedRayT()), sampled, pool_s,
+                                  pool_film);
   }
 #endif
   if (!ground) {
@@ -376,6 +378,48 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;
+  // R467: the decals over the hit at level 0, as the bounce reads every material, so a painted
+  // wall bounces its paint, and under what wets or covers it, as the resolve orders them. Not over
+  // R431's grey, which stands in place of the materials.
+  if (k_scene_decals != 0u && !grey && (material.flags & k_material_water) == 0u) {
+    decals_at_hit(params->lights, params->materials, hit.position, n, 0.0, sampled.albedo,
+                  sampled.roughness, sampled.metallic);
+  }
+  if (k_scene_wet && !ground) {  // W408: a wet wall bounces its wet colour
+    const WetSurface wet =
+        wet_surface_of(geo, instance, entry.y, tri, float3(1.0 - bary.x - bary.y, bary.x, bary.y),
+                       hit.position, sampled.albedo, sampled.roughness, sampled.metallic);
+    sampled.albedo = wet.albedo;
+    sampled.roughness = wet.roughness;
+  }
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water)
+    standing_water_lay(pool, standing_water_rings(geo, hit.position, pool), n, sampled.roughness,
+                       sampled.metallic);
+  // W410: the snow the resolve lays on the same surface, so a white roof bounces white. By the
+  // layer's means at the ground's own footprint (above).
+  if (k_scene_snow && !grey) {
+    const float cell =
+        k_gi_cell_min_m *
+        float(1u << gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale));
+    const float patch = max(cell, 0.05 * query.CommittedRayT());
+    SnowSurface laid;
+    laid.albedo = sampled.albedo;
+    laid.roughness = sampled.roughness;
+    laid.metallic = sampled.metallic;
+    laid.emissive = sampled.emissive;
+    laid.normal = n;
+    const float snow = snow_on_surface<k_snow_read_hit>(
+        geo, snow_material_row(geo, instance, entry.y), material.flags, 1.0, hit.position,
+        hit.normal, hit.geometric, float3(patch, 0.0, 0.0), float3(0.0), query.CommittedRayT(),
+        true, 0.0, laid);
+    sampled.albedo = laid.albedo;
+    sampled.roughness = laid.roughness;
+    sampled.metallic = laid.metallic;
+    sampled.emissive = laid.emissive;
+    snow_fade_material(material, snow);
+  }
+#endif
   BrdfSurface surface;
   surface.albedo = sampled.albedo;
   surface.normal = n;
@@ -383,6 +427,9 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   surface.roughness = sampled.roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+  if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
   surface.diffuse_keep = material_diffuse_keep(material);  // R235: whole at a hit, but for R270's
   float3 light = sampled.emissive;
   // R469: the clear coat over the hit's surface, as a traced hit's (hit_shade.slang).
@@ -420,8 +467,10 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
     const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
     const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
                                      asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
+    // R459: a lamp's picture over a twentieth of the ray's length, the patch a cosine ray stands for
+    // as the terrain's masks are read above.
     light += hit_lamps(params, surface, coat, hit.position, hit.geometric, optics, transmit, spread,
-                       bias, true, seed);
+                       bias, true, seed, 0.05 * query.CommittedRayT());
   }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
   // sample, so a surface out of every view (the wall behind the eye, a trunk's far side) has no
@@ -450,21 +499,38 @@ float3 gi_shade_hit(ResolveParams* params, float3 origin, float3 dir, GiHit quer
   const bool foliage = crown > 0.0;
   if (foliage) harmonics *= crown;
   float3 ambient = fallback ? harmonics * gi_openness(query.CommittedRayT()) : float3(0.0);
+  // R576's diagnosis (material.slang): the sky's share out.
+  if (dark_room_out(k_dark_room_fallback)) ambient = float3(0.0);
   const uint hit_level =
       gi_level(length(hit.position - params->camera.xyz), params->gi_cell_scale);
   float taken = 0.0;
   if (!gi_term_out(k_gi_out_read)) {  // R431: without it, the fallback's light alone
+    // R591: the ladder's length is a switch of its own, whatever stands in under the ladder.
+    const uint ladder = gi_term_out(k_gi_hit_two_levels) ? 2u : k_gi_ladder;
+    // R588: the ladder's own top stays the top. A crown's read is coarser already.
+    uint up = 0u;
+    if (k_gi_hit_coarse_start && !foliage) {
+      up = gi_hit_levels_up(query.CommittedRayT(), hit_level, ladder);
+    }
     const uint read_level =
-        foliage ? min(hit_level + k_gi_crown_read, k_gi_levels - 1u) : hit_level;
-    const uint read_levels = foliage ? k_gi_crown_read_levels : (fallback ? k_gi_ladder : 2u);
+        min(hit_level + (foliage ? k_gi_crown_read : up), k_gi_levels - 1u);
+    const uint read_levels = foliage ? k_gi_crown_read_levels : ladder - up;
     if (gi_term_out(k_gi_hit_read_one)) {  // R562
       uint rng = rng_seed(g_fade_pixel, gi_now(params), 0x5bd1e995u);
-      taken = gi_read_one(params, hit.position, read_level, read_levels, hit.normal, foliage, rng,
+      taken = gi_read_one(params->gi_cells, params->gi_count, params->gi_flags, params->eye,
+                          hit.position, read_level, read_levels, hit.normal, foliage, false, rng,
                           ratio);
     } else {
       taken = gi_read(params->gi_cells, params->gi_count, params->gi_flags, params->eye,
                       hit.position, read_level, read_levels, hit.normal, ratio, foliage);
     }
+  }
+  // R586: what the cells do not answer for is asked of the sky, in place of the guess by the ray's
+  // length. Not on foliage, whose fallback holds its crown's own shade, and not where the scene
+  // names no sky: that picture is the one without the setting.
+  if (k_gi_hit_sky_ray && fallback && !foliage && params->sky_params != 0 &&
+      gi_confidence_weight(taken) < 1.0) {
+    ambient = gi_hit_sky(params, geo, instance, hit, n, dir);
   }
   if (taken > 0.0) {
     ambient = lerp(ambient, ratio * gi_luminance(harmonics), gi_confidence_weight(taken));

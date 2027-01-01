@@ -300,7 +300,7 @@ TEST_CASE(
   if (!font) MESSAGE("no font to hand the fixture here; the title line is not checked");
 
   for (const char* format : {"sdr8", "hdr10", "scrgb"}) {
-    INFO(format);
+    INFO(std::string(format));
     const bool hdr = std::strcmp(format, "sdr8") != 0;
     Shot a;
     Shot b;

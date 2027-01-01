@@ -27,7 +27,7 @@ void import_wall(const std::string& input, const std::string& output, bool part_
   options.bound_closed_parts = bound_closed_parts;
   std::string message;
   u64 source_hash = 0;
-  REQUIRE_MESSAGE(content_build::source_hash_of(input, source_hash, &message), message);
+  REQUIRE_MESSAGE(content_build::source_hash_of(input, options, source_hash, &message), message);
   const u64 key = content_build::mesh_build_key(input, source_hash, options);
   jobs::JobSystem pool(content_build::job_config(workers));
   content_build::Diagnostic error;

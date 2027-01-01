@@ -571,7 +571,7 @@ TEST_CASE(
     }
     assets::MeshData asset;
     REQUIRE_MESSAGE(assets::load_gltf(path, asset, &error), error);
-    REQUIRE_MESSAGE(!asset.morph.empty(), relative);
+    REQUIRE_MESSAGE(!asset.morph.empty(), std::string(relative));
     geometry::MorphFixtureMesh source;
     source.positions = asset.positions;
     source.normals = asset.normals;

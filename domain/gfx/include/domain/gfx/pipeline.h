@@ -79,6 +79,9 @@ struct Specialization {
     ++count;
     return *this;
   }
+  // The same constants with the same values, set in the same order: what a key of a pipeline
+  // compares (R590). The words past `count` are never written, so they are equal zeros.
+  bool operator==(const Specialization&) const noexcept = default;
 };
 
 // One compute entry point over the given descriptor set layouts and a push-constant block of

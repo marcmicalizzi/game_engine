@@ -49,12 +49,15 @@
 #endif
 #include "alpha_mask.slang"
 #include "brdf.slang"
+#include "decal.slang"
+#include "detail_map.slang"
 #include "display.slang"
 #include "ground_detail.slang"
 #include "material.slang"
 #include "sampling.slang"
 #include "scene.slang"
 #include "sky.slang"
+#include "sun_disc.slang"
 #include "view_ray.slang"
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
@@ -149,6 +152,8 @@ static const uint k_pt_alpha_masks = 8u;
 // The frame's fires and lamps by one a vertex, chosen by its unshadowed light there, in place of
 // every one a vertex (gfx::k_pt_one_lamp; `lamps_direct` below).
 static const uint k_pt_one_lamp = 16u;
+// A sun's or a moon's shadow ray to a point of its disc, one a vertex (gfx::k_pt_sun_disc).
+static const uint k_pt_sun_disc = 32u;
 
 #ifdef PATH_TRACE_REACH
 // What the paths reached (W430, path_trace_reach.slang): `output` is a word a scene cluster, and
@@ -293,13 +298,18 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
 // answer): a reference traces what it adds.
 
 // One lamp's unshadowed term at the vertex; false where it adds nothing (past its reach, outside
-// its cone, facing away), which spends no ray.
-bool lamp_term(ResolveLight lamp, BrdfSurface surface, BrdfCoat coat, float3 position, bool foliage,
-               float transmit, float spread, out float3 term, out float3 light_dir,
-               out float light_distance) {
+// its cone, facing away), which spends no ray. A lamp's picture (R459) is read at the point itself,
+// with no width, since the samples of a pixel are its filter.
+bool lamp_term(PathTraceParams* params, uint index, BrdfSurface surface, BrdfCoat coat,
+               float3 position, bool foliage, float transmit, float spread, out float3 term,
+               out float3 light_dir, out float light_distance) {
+  ResolveLight* lamps = (ResolveLight*)params->lamps;
   float3 radiance;
   term = float3(0.0);
-  if (!light_sample(lamp, position, light_dir, radiance, light_distance)) return false;
+  if (!light_sample(lamps[index], light_ask(params->lamps, index, float3(0.0), float3(0.0)),
+                    position, light_dir, radiance, light_distance)) {
+    return false;
+  }
   if (foliage ? !brdf_foliage_lights(surface, light_dir, transmit, spread)
               : dot(surface.normal, light_dir) <= 0.0) {
     return false;
@@ -332,7 +342,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
       float3 term;
       float3 light_dir;
       float light_distance;
-      if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
+      if (!lamp_term(params, i, surface, coat, position, foliage, transmit, spread, term, light_dir,
                      light_distance)) {
         continue;
       }
@@ -357,7 +367,7 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
     float3 term;
     float3 light_dir;
     float light_distance;
-    if (!lamp_term(lamps[i], surface, coat, position, foliage, transmit, spread, term, light_dir,
+    if (!lamp_term(params, i, surface, coat, position, foliage, transmit, spread, term, light_dir,
                    light_distance)) {
       continue;
     }
@@ -384,6 +394,19 @@ float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat,
   return chosen_term * (total / chosen_w);
 }
 
+// **Where a sun's or a moon's shadow ray is aimed** (R455; sun_disc.slang): its middle, or under
+// `k_pt_sun_disc` and a sky a point of its disc by two numbers of a stream split off the path's, so
+// the path itself is the same path with the flag and without. The points are the resolve's, the
+// numbers are not: the two pictures agree in the mean, which is what the resolve is judged by.
+float3 disc_ray(PathTraceParams* params, bool moon, float3 centre, uint rng) {
+  if ((params->flags & k_pt_sun_disc) == 0 || params->sky_params == 0) return centre;
+  SkyParams* sky = (SkyParams*)params->sky_params;
+  uint pick = rng ^ (moon ? 0x2f6b1c83u : 0x71c9e5a7u);
+  const float2 xi = rng_next2(pick);
+  return moon ? moon_disc_direction(sky, centre, xi, 1.0)
+              : sun_disc_direction(sky, centre, xi, 1.0);
+}
+
 // Next-event estimation: the sun and every analytic light, each with one shadow ray, each
 // weighted by the same `brdf_direct` the resolve calls, then the frame's fires and lamps (above).
 // Delta lights, so no MIS weight. `bias` is how far `shadow_origin` sits off the surface (`ray_offset`), which a light's ray stops short by.
@@ -402,7 +425,7 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, f
       (foliage ? brdf_foliage_lights(surface, params->sun.xyz, transmit, spread)
                : dot(surface.normal, params->sun.xyz) > 0.0) &&
       !occluded(params, foliage ? position + ray_side(front, params->sun.xyz) * bias : shadow_origin,
-                params->sun.xyz, 1e30)) {
+                disc_ray(params, false, params->sun.xyz, rng), 1e30)) {
     float3 sun = float3(params->sun.w);
     if (has_sky) sun = sky_light_at(sky, position, params->sun.xyz, sky->sun_illuminance.rgb);
     float3 lit = foliage ? brdf_foliage_direct(surface, params->sun.xyz, sun, transmit, spread)
@@ -416,13 +439,19 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, BrdfCoat coat, f
     float3 light_dir;
     float3 radiance;
     float light_distance;
-    if (!light_sample(lights[i], position, light_dir, radiance, light_distance)) continue;
+    if (!light_sample(lights[i], light_ask(params->lights, i, float3(0.0), float3(0.0)), position,
+                      light_dir, radiance, light_distance)) {
+      continue;
+    }
     if (foliage ? !brdf_foliage_lights(surface, light_dir, transmit, spread)
                 : dot(surface.normal, light_dir) <= 0.0) {
       continue;
     }
+    const float3 aimed = lights[i].direction_type.w >= 1.5
+                             ? disc_ray(params, true, light_dir, rng)
+                             : light_dir;
     if (occluded(params, foliage ? position + ray_side(front, light_dir) * bias : shadow_origin,
-                 light_dir, light_distance - bias - lights[i].spot.z)) {
+                 aimed, light_distance - bias - lights[i].spot.z)) {
       continue;
     }
     if (has_sky && lights[i].direction_type.w >= 1.5) {
@@ -516,7 +545,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float3 b = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
     Surface s = surface_at(geo, instance, tri, b, origin);
 
-    const ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
+    ResolveMaterial material = tinted_material_of(geo, instance, entry.y);  // R261
     // A world tile's UVs are from its corner: the resolve's offset puts them back in the grid's frame.
     const float2 surface_uv =
         s.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
@@ -534,6 +563,24 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
                                        : sample_material(material, uv);
     float3 shading_normal = s.normal;
+    // W409: a puddle at the hit, the resolve's functions. Zero, and folded out, without the
+    // scene's constant.
+    StandingWater pool = (StandingWater)0;
+#ifndef PATH_TRACE_WATER
+    float pool_s = 0.0;
+    float pool_film = 0.0;
+#endif
+    if (k_scene_standing_water && (material.flags & k_material_terrain_layers) != 0) {
+      pool = standing_water_at(geo, material, s.position);
+#ifdef PATH_TRACE_WATER
+      // Beside what the shore gave the vertex, as in the resolve (R344), whose switch for every
+      // film leaves the ground dark and lays none.
+      standing_water_wet(pool, wet.s, wet.film);
+      if (wet.film < 0.0) pool.cover = 0.0;
+#else
+      standing_water_wet(pool, pool_s, pool_film);
+#endif
+    }
     if ((material.flags & k_material_terrain_layers) != 0) {
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
                                         s.position, s.normal, float3(0), float3(0),
@@ -541,7 +588,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
 #ifdef PATH_TRACE_WATER
                                         shading_normal, true, wet.s, wet.film, s.geometric);
 #else
-                                        shading_normal, true, 0.0, 0.0, s.geometric);
+                                        shading_normal, true, pool_s, pool_film, s.geometric);
 #endif
     }
 #else
@@ -558,6 +605,16 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
         shading_normal = apply_normal_map(material, uv, s.normal, tangent, bitangent);
       }
     }
+    // R468: the detail map, the resolve's function at no footprint: the whole of it, the jittered
+    // samples its filter. Its normal goes on here and its colour and roughness below, in the
+    // resolve's order.
+    const bool detail_mapped = material_detail_map(material);
+    DetailMap detail_map = (DetailMap)0;
+    if (detail_mapped) {
+      detail_map = detail_map_at(geo, instance, material, tri, b, s.normal, projected, projection,
+                                 uv, float2(0.0, 0.0), float2(0.0, 0.0));
+      shading_normal = detail_map_normal(detail_map, shading_normal, s.normal);
+    }
     // A shading normal that ended up behind the surface is turned to the side the ray came from:
     // a path must not be swallowed by an interpolated normal. The resolve turns it the same way
     // (since 2026-09-25; it used to let the BSDF return nothing and keep only its ambient), so the
@@ -572,6 +629,23 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // R244: the resolve's multiply, in its place, before the ground's detail.
     if (k_scene_vertex_color) albedo *= vertex_color_tint(geo, instance, tri, b);
     float roughness = sampled.roughness;
+    float metallic = sampled.metallic;
+    if (detail_mapped) {
+      albedo = detail_map_colour(detail_map, albedo);
+      roughness = detail_map_roughness(detail_map, roughness, true);
+    }
+    // R467: the scene's decals, the resolve's call in its place at level 0, as every read here; the
+    // resolve's geometric filter has no part in it, since the samples of a pixel are the filter.
+    if (k_scene_decals != 0u && (material.flags & k_material_water) == 0u) {
+      DecalSurface decal = decal_surface(albedo, roughness, metallic, shading_normal, false);
+      decals_blend(params->lights, params->materials, s.position,
+                   dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal,
+                   decal_footprint_level0(), true, true, decal);
+      albedo = decal.albedo;
+      roughness = decal.roughness;
+      metallic = decal.metallic;
+      shading_normal = decal_lit_side(decal.normal, s.geometric);
+    }
     if ((material.flags & k_material_ground_detail) != 0 && params->ground_detail != 0) {
       // The hit as its triangle's first corner and the rest from it, so the detail takes it from
       // its frame's origin without a world coordinate's rounding (gfx.md, "Far from the origin").
@@ -587,6 +661,60 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
       albedo = ground.albedo;
       roughness = ground.roughness;
     }
+#ifdef MATERIAL_TERRAIN
+    if (k_scene_standing_water && pool.cover > 0.0) {
+      standing_water_lay(pool, standing_water_rings(geo, s.position, pool), shading_normal,
+                         roughness, metallic);
+#ifndef PATH_TRACE_WATER
+      // The way out at the ray's own cosine, as the resolve takes it for the eye's; every light's
+      // way in stays the diffuse one the albedo holds (the resolve corrects a direct light's). The
+      // wet module's `path_wet_ground` below counts the whole film's top, this share of it too.
+      albedo = wet_ground_film_top(albedo, pool.cover, dot(shading_normal, -direction));
+#endif
+    }
+#endif
+
+#ifdef PATH_TRACE_WATER
+    path_wet_ground(wet, (material.flags & k_material_terrain_layers) != 0, shading_normal,
+                    -direction, albedo, roughness);
+#endif
+    if (k_scene_wet) {  // W408: as the resolve wets it, after the shore's water (R344)
+      const WetSurface rained = wet_surface_of(geo, instance, entry.y, tri, b, s.position, albedo,
+                                               roughness, metallic);
+      albedo = rained.albedo;
+      roughness = rained.roughness;
+    }
+#ifdef MATERIAL_TERRAIN
+    // W410: the resolve's snow, in its place, read at level 0 as the ground's layers are above.
+    if (k_scene_snow) {
+      SnowSurface laid;
+      laid.albedo = albedo;
+      laid.roughness = roughness;
+      laid.metallic = metallic;
+      laid.emissive = sampled.emissive;
+      laid.normal = shading_normal;
+      float dry = 1.0;
+#ifdef PATH_TRACE_WATER
+      dry -= saturate(wet.s);  // none where a body wets the vertex, as in the resolve
+#endif
+      const float snow = snow_on_surface<k_snow_read_reference>(
+          geo, snow_material_row(geo, instance, entry.y), material.flags, dry, s.position, s.normal,
+          s.geometric, float3(0.0), float3(0.0), length(s.position - params->camera.xyz), true, 0.0,
+          laid);
+      if (snow > 0.0) {
+        albedo = laid.albedo;
+        roughness = laid.roughness;
+        metallic = laid.metallic;
+        sampled.emissive = laid.emissive;
+        shading_normal = laid.normal;
+#ifdef PATH_TRACE_WATER
+        g_pt_film_light *= 1.0 - snow;
+        wet.bed = lerp(wet.bed, albedo, snow);
+#endif
+        snow_fade_material(material, snow);
+      }
+    }
+#endif
 
     // R469: the clear coat over the surface, as the resolve builds it, unfiltered (above); what the
     // surface gives off comes through it.
@@ -594,8 +722,6 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     float3 emitted = sampled.emissive;
     if (k_scene_coat && coat.weight > 0.0) emitted *= 1.0 - coat.share;
 #ifdef PATH_TRACE_WATER
-    path_wet_ground(wet, (material.flags & k_material_terrain_layers) != 0, shading_normal,
-                    -direction, albedo, roughness);
     radiance += throughput * wet.ground * emitted;  // under the sheet and the foam
 #else
     radiance += throughput * emitted;
@@ -606,8 +732,11 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     surface.normal = shading_normal;
     surface.view = -direction;
     surface.roughness = roughness;
-    surface.metallic = sampled.metallic;
+    surface.metallic = metallic;
     surface.specular = material_specular(material);  // R234, as the resolve reads it
+#ifdef MATERIAL_TERRAIN
+    if (k_scene_standing_water) surface.specular = standing_water_specular(pool, surface.specular);
+#endif
     // R235: the path tracer draws a pane opaque; with R270's switch on, less its transmitted share.
     surface.diffuse_keep = material_diffuse_keep(material);
 
@@ -621,7 +750,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float transmit = foliage ? material_foliage_transmit(material) : 0.0;
     const float spread = foliage ? material_foliage_spread(material) : 0.0;
 #ifdef PATH_TRACE_WATER
-    radiance += throughput * path_wet_direct(params, wet, surface, s.position, front, bias);
+    radiance += throughput * path_wet_direct(params, wet, surface, s.position, front, bias, rng);
     radiance += throughput * wet.ground *
 #else
     radiance += throughput *

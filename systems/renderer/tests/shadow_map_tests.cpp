@@ -1725,7 +1725,7 @@ TEST_CASE("renderer: the cascades' light-view cull never changes the shadow") {
         id_differ += shots[0].ids[i] != shots[k].ids[i] ? 1u : 0u;
       MESSAGE("heightfield" << std::string(deform ? " under --deform wave" : "") << ": " << pairs[0]
                             << " pairs in the maps by box and swept frusta, " << pairs[k]
-                            << (k == 1 ? " by box alone" : " unculled") << "; " << differ
+                            << std::string(k == 1 ? " by box alone" : " unculled") << "; " << differ
                             << " colour bytes and " << id_differ << " id words differ");
       CHECK(differ == 0);
       CHECK(id_differ == 0);

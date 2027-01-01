@@ -4,7 +4,7 @@
   Single entry point for building, testing, and linting the engine.
 
 .DESCRIPTION
-  tools/dev.ps1 <command> [-Preset <name>] [-Filter <regex>] [-Affected [-Base <ref>]] [-Verbose]
+  tools/dev.ps1 <command> [-Preset <name>] [-Filter <regex>] [-Case <name>] [-Affected [-Base <ref>]] [-Verbose]
 
   Commands:
     configure   Run CMake with the preset (default: msvc-debug on Windows, linux-clang-debug on Linux).
@@ -85,13 +85,24 @@
                 labelled `gpu` run beside each other. It is the no-driver form of a change that
                 needs no GPU (docs/ci/what-to-run.md, "The no-driver form").
                 Every ctest pass's LastTest.log is also kept beside it as
-                LastTest-<yyyyMMdd-HHmmss>-<pass>.log (all, affected or filter, and with
-                -SkipInvariantGpu's two passes -invariant-no-driver and -rest), the newest 16,
+                LastTest-<yyyyMMdd-HHmmss>-<pass>.log (all, affected or filter, with -case behind
+                it under -Case, and with -SkipInvariantGpu's two passes -invariant-no-driver and
+                -rest), the newest 16,
                 so a later pass or a rerun does not overwrite the seconds tools/test-costs.ps1
                 reads (tools/lib/CTestLogs.psm1).
                 When it ends, however it ends, it adds one line of JSON to
                 build/<preset>/test-ledger.jsonl: the commit, the selection, the counts, the
                 seconds and the failed tests (docs/ci/run-records.md, roadmap T401).
+                -Case '<name>' runs one doctest case of the selected tests' executables, still
+                through CTest: a case behind a sanitizer's first report, or the one case a mend
+                taken out should fail (docs/ci/one-case.md, roadmap T524). The name is the whole
+                name, in any case of letters, with * for any text and ? for any one character;
+                a comma in it is handed on as ?, since doctest splits a filter at commas, and a
+                character outside ASCII as *. Give -Filter with it: without one every test
+                executable is started to look for the case. Only the tests that run doctest cases
+                are started (no bench smoke run, lint, docs, structure or tool test). It prints
+                how many cases ran and in which tests, and exits 1 when none did. Not with
+                -SkipInvariantGpu; a case marked skip() is not run.
                 In an elevated Windows shell both forms with no driver (-NoDriver, and
                 -SkipInvariantGpu in an off-configuration) are refused before the build, with one
                 line and exit 2: use an ordinary shell (roadmap T402).
@@ -120,6 +131,7 @@ param(
   [string]$Command = 'build',
   [string]$Preset,
   [string]$Filter,
+  [string]$Case,
   [switch]$Affected,
   [string]$Base = 'main',
   [switch]$Fresh,
@@ -133,6 +145,18 @@ param(
 $ErrorActionPreference = 'Stop'
 # Only a test run has GPU cases to skip; a bench's GPU work is what -GpuLock is for.
 if ($NoDriver -and $Command -ne 'test') { throw "-NoDriver is a test run's switch (tools/dev.ps1 test -NoDriver), not $Command's." }
+# One doctest case (tools/lib/TestCase.psm1, roadmap T524). Asked for by the parameter being given and
+# not by its value, so that -Case '' is refused and never a run of everything.
+Import-Module (Join-Path $PSScriptRoot 'lib/TestCase.psm1') -Force
+$CaseGiven = $PSBoundParameters.ContainsKey('Case')
+$CasePattern = ''
+if ($CaseGiven) {
+  if ($Command -ne 'test') { throw "-Case is a test run's (tools/dev.ps1 test -Filter <regex> -Case '<name>'), not $Command's." }
+  if ($SkipInvariantGpu) { throw '-Case runs one case, and -SkipInvariantGpu is the merge gate''s two passes over a suite; give one of them.' }
+  $refusal = Get-TestCaseRefusal $Case
+  if ($refusal) { throw "$refusal." }
+  $CasePattern = ConvertTo-TestCasePattern $Case
+}
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 
@@ -700,14 +724,21 @@ function Exit-BuildRecord($record, [bool]$ok) {
 function Invoke-RecordedTest {
   $script:TestRun = [pscustomobject]@{
     Began = Get-Date; Preset = $Preset; Filter = $Filter; Affected = [bool]$Affected; Base = $Base; Jobs = $Jobs
-    NoDriver = [bool]$NoDriver; SkipInvariantGpu = [bool]$SkipInvariantGpu; Identity = $null
+    NoDriver = [bool]$NoDriver; SkipInvariantGpu = [bool]$SkipInvariantGpu; Case = $CasePattern; Cases = $null; Identity = $null
     Passes = [System.Collections.Generic.List[object]]::new()
   }
   Invoke-BestEffort 'reading the commit for the test ledger' {
     $script:TestRun.Identity = Get-TreeIdentity -Root $Root -Base $(if ($Affected) { $Base } else { '' })
   }
-  try { Invoke-Test }
+  # The pattern every test executable reads, for this run alone; and with no -Case nothing, whatever the
+  # caller's session holds, since a suite run under a pattern left behind would pass on a case or two.
+  $savedCase = $env:ENGINE_TEST_CASE
+  try {
+    $env:ENGINE_TEST_CASE = $CasePattern
+    Invoke-Test
+  }
   finally {
+    $env:ENGINE_TEST_CASE = $savedCase
     Invoke-BestEffort 'adding to the test ledger' {
       Add-LedgerLine -Path (Join-Path $BuildDir 'test-ledger.jsonl') -Line (ConvertTo-TestLedgerLine -Run $script:TestRun -Ended (Get-Date))
       Write-Host "ledger: one line added to build/$Preset/test-ledger.jsonl" -ForegroundColor Cyan
@@ -762,6 +793,11 @@ function Invoke-Test {
     if (-not $result.All) { $args += @('-R', $result.Filter); $kind = 'affected' }
   }
   if ($Filter) { $args += @('-R', $Filter); $kind = 'filter' }
+  if ($CaseGiven) {
+    $args += @(Get-TestCaseSelection)
+    $kind = "$kind-case"
+    Write-Host "-Case: '$CasePattern' alone, in the selected tests that run doctest cases" -ForegroundColor Cyan
+  }
   # On the command line it wins over a test preset's `execution.jobs`; absent, the preset decides
   # (the Windows presets name none, so an author's run is serial as before).
   if ($Jobs -gt 0) { $args += @('-j', "$Jobs") }
@@ -796,7 +832,17 @@ function Invoke-Test {
   $code = @($runs | Where-Object { $_.Code -ne 0 } | Select-Object -First 1 | ForEach-Object { $_.Code })
   $code = if ($code.Count -gt 0) { $code[0] } else { 0 }
   $skipped = @($lines | ForEach-Object { if ("$_" -match '^\s*\d+ - (\S+) \(Skipped\)') { $Matches[1] } })
+  # Said before a failure is thrown: whether the case asked for is what failed is in these lines.
+  $ranCase = $true
+  if ($CaseGiven) {
+    $verdict = Get-TestCaseVerdict -Log $runs[0].Log -Pattern $CasePattern
+    $script:TestRun.Cases = $verdict.Cases
+    $ranCase = $verdict.Ok
+    $verdict.Lines | ForEach-Object { Write-Host $_ -ForegroundColor $(if ($ranCase) { 'Cyan' } else { 'Red' }) }
+  }
   if ($code -ne 0) { throw "tests failed ($code)" }
+  # CTest is content with a test that ran nothing, and with a selection of no test: this is not.
+  if (-not $ranCase) { throw "no case ran: -Case '$CasePattern' matched none in the tests selected" }
   if ($Affected) { Show-MinimalOwed }
   if ($skipped.Count -gt 0) {
     Write-Host ("{0} test(s) did not run: their processes gave up waiting for the machine-wide GPU lock ({1}). " -f $skipped.Count, ($skipped -join ', ')) -ForegroundColor Yellow

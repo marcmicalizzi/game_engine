@@ -20,7 +20,8 @@ u32 flag(VkBool32 value) noexcept { return value == VK_TRUE ? 1u : 0u; }
 
 }  // namespace
 
-void read_device_caps(VkPhysicalDevice physical, DeviceCaps& out) {
+void read_device_caps(VkPhysicalDevice physical, std::span<const VkExtensionProperties> extensions,
+                      DeviceCaps& out) {
   out = DeviceCaps{};
   if (physical == VK_NULL_HANDLE) return;
 
@@ -30,10 +31,8 @@ void read_device_caps(VkPhysicalDevice physical, DeviceCaps& out) {
   out.api_version = VK_API_VERSION_MAJOR(api) * 1000u + VK_API_VERSION_MINOR(api);
 
   // ---- extensions ----
-  u32 extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, nullptr);
-  Vector<VkExtensionProperties> extensions(extension_count);
-  vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, extensions.data());
+  // The caller's list, and no second one asked for here (roadmap T533): two readings of one list
+  // can disagree, and a failure of the list is the caller's to answer.
   auto has = [&](const char* name) {
     for (const VkExtensionProperties& e : extensions) {
       if (std::strcmp(e.extensionName, name) == 0) return true;

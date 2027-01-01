@@ -127,7 +127,7 @@ FrameDesc looking(const SceneData& data, u32 f) {
 }
 
 // A host's passes stood in for: `zones` transfer passes writing a buffer of its own, a timer zone
-// each. As a frame pass with four it is the medium's shape (systems/volumetrics, which this module
+// each. As a frame pass with six it is the medium's shape (systems/volumetrics, which this module
 // does not link), as a frame step with one a host's step. `with` is recorded behind it: more zones
 // than the tables of passes and steps have places.
 struct StandIn {
@@ -248,7 +248,7 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
   };
   for (const char* step : {"test step 0", "test step 1", "test step 2", "test step 3"})
     add(step, 1);
-  add("medium", 4);
+  add("medium", 6);  // its four, and its shafts' two (R465), stood in for under the maps as well
   add("rain", 2);
   add("collision", 1);
   add("feedback", 1);
@@ -297,6 +297,7 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
   add("white balance", 1, with.sky);
   add("accumulate head", 1);
   add("accumulate", 1);
+  add("glare", 1);  // R473: every image of the run in one zone
   add("frame encode", 1);
   add("sky", 3, with.sky);
   u32 zones = 0;
@@ -309,12 +310,12 @@ u32 fullest_frame(const Features& with, Vector<Due>& out) {
 // the renderer's sum (`timer_room`) with them.
 //
 // **The room is three more, and none of it is to spare.** The table's frame is not a renderer's
-// first, and the first one under a sky also makes the sky's load tables, a zone each. That makes 82
-// and 89 a bound: a new scene's first frame has no table to carry, no pair to shift and no mesh to
+// first, and the first one under a sky also makes the sky's load tables, a zone each. That makes 85
+// and 92 a bound: a new scene's first frame has no table to carry, no pair to shift and no mesh to
 // move, so only a new renderer over a scene another has drawn could reach it, and no case flies
 // one. The room is held to that bound exactly, or a sum one to three short would lose nothing here.
-constexpr u32 k_fullest = 79;
-constexpr u32 k_fullest_published = 86;
+constexpr u32 k_fullest = 82;
+constexpr u32 k_fullest_published = 89;
 
 // The two rocks of the gap: the room is filled with the small one, and the large one fits only
 // where two of them were.
@@ -481,14 +482,16 @@ TEST_CASE("timer capacity: the fullest frame's zones add up to the stated number
 // **What holds the renderer's sum** (`timer_room`): the features that add a frame its
 // zones, together, for one view — traced shadows near and the cascades far, the bounce, the sun's
 // own pass beside the half-rate one, a sky, the exposure, the white balance, the accumulation, its
-// head and its inputs, the resolve by class, the cull by nodes, the occlusion term's Hi-Z, a
-// medium's four zones, the rain's two, the collision's drawing and the textures' feedback, stood in
-// for, four frame steps, a swaying scene, a tail that changes every frame, the cluster cache in two
-// slot classes, and a frame behind a gap that moved a mesh, admitted one and numbered the tail's
-// pairs again (R547) — and no zone lost. On the vertex path, whose index expansion is a zone more
-// for the picture and one for the cascades than the mesh path has. Flown with the frame's zones
-// published, which gives the timer a class's draw each and names what ran, and without, which is
-// the room a player's frame has. What wants a scene of its own is stood in for (`k_elsewhere`).
+// head and its inputs, the glare (R473), the resolve by class, the cull by nodes, the occlusion
+// term's Hi-Z, a medium's four zones and its shafts' two (R465, which a frame with maps never
+// opens: stood in for all the same, since the room is one sum), the rain's two, the collision's
+// drawing and the textures' feedback, stood in for, four frame steps, a swaying scene, a tail that
+// changes every frame, the cluster cache in two slot classes, and a frame behind a gap that moved a
+// mesh, admitted one and numbered the tail's pairs again (R547) — and no zone lost. On the vertex
+// path, whose index expansion is a zone more for the picture and one for the cascades than the mesh
+// path has. Flown with the frame's zones published, which gives the timer a class's draw each and
+// names what ran, and without, which is the room a player's frame has. What wants a scene of its
+// own is stood in for (`k_elsewhere`).
 //
 // Where the device has every feature the most a frame opened is a stated number, held to equality:
 // a frame that opened fewer is not the fullest, and one that opened more has a zone the table
@@ -512,6 +515,7 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
   const ScopedTunable white("renderer.display.white", "sky");
   const ScopedTunable accumulation("renderer.reconstruction.accumulation", "on");
   const ScopedTunable head("renderer.reconstruction.accumulate_head_rows", "4");
+  const ScopedTunable glare("renderer.display.glare", "lens");
   // The cache's small class: a cluster of the scene's in each (`rt_cache_small_slots`, below).
   const ScopedTunable cache("renderer.rt.cache", "true");
   const ScopedTunable small_class("renderer.rt.cache_small_triangles", "64");
@@ -537,10 +541,10 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
     // The stand-ins before the renderer, so that they outlive its frames.
     constexpr const char* k_steps[] = {"test step 0", "test step 1", "test step 2", "test step 3"};
     static_assert(sizeof(k_steps) / sizeof(k_steps[0]) == k_max_frame_steps);
-    // The medium's four zones, the rain's two (its map's copy and its dispatches), and one each for
-    // the collision's drawing and the textures' feedback.
+    // The medium's four zones and its shafts' two, the rain's two (its map's copy and its
+    // dispatches), and one each for the collision's drawing and the textures' feedback.
     constexpr const char* k_passes[] = {"medium", "rain", "collision", "feedback"};
-    constexpr u32 k_pass_zones[] = {4, 2, 1, 1};
+    constexpr u32 k_pass_zones[] = {6, 2, 1, 1};
     constexpr u32 k_pass_count = sizeof(k_passes) / sizeof(k_passes[0]);
     StandIn passes[k_pass_count];
     StandIn steps[k_max_frame_steps];
@@ -557,10 +561,10 @@ TEST_CASE("timer capacity: the fullest frame of one view loses no zone") {
                                                   &passes[p], passes[p].zone, &rig.error),
                       rig.error);
     }
-    // The renderer's own three beside them, every pass there is today: the exposure, the white
-    // balance and the accumulation. The table has a place to spare (frame_pass.h).
-    CHECK(rig.renderer.frame_pass_count() == 3 + k_pass_count);
-    CHECK(rig.renderer.frame_pass_count() + 1 == k_max_frame_passes);
+    // The renderer's own four beside them, every pass there is today: the exposure, the white
+    // balance, the accumulation and the glare. The table is full (frame_pass.h).
+    CHECK(rig.renderer.frame_pass_count() == 4 + k_pass_count);
+    CHECK(rig.renderer.frame_pass_count() == k_max_frame_passes);
     for (u32 s = 0; s < k_max_frame_steps; ++s) {
       REQUIRE_MESSAGE(steps[s].create(gpu.device, k_steps[s], 1, rig.error), rig.error);
       REQUIRE_MESSAGE(

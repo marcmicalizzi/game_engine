@@ -26,6 +26,7 @@
 #include <schemas/gfx.h>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace engine::gfx {
 
@@ -244,12 +245,16 @@ BindlessCapacity clamp_bindless(const DeviceCaps& caps, const BindlessCapacity& 
 BindlessCapacity default_bindless_capacity() noexcept;
 
 // Tier, usability, and the plain-words reasons. `rows` must come from `evaluate_requirements`
-// over the same `caps`.
+// over the same `caps`. `unlisted` names the result of a call for the device's extensions that
+// failed, and is empty when they were read. No Required row hangs on an extension, so the rows
+// alone would call such a device usable, with sentences about what it lacks that nobody has read:
+// the failure is a blocking reason of its own, after the rows' (roadmap T533).
 void device_verdict(const DeviceCaps& caps, std::span<const DeviceRequirement> rows,
-                    DeviceVerdict& out);
+                    DeviceVerdict& out, std::string_view unlisted = {});
 
 // The tier the *hardware* advertises, from the caps alone: "raster", "rt", or "rt-cluster".
-// `AdapterInfo::tier` is this; `DeviceVerdict::tier` is this or "none".
+// `AdapterInfo::tier` is this, or "unknown" for a card whose extensions could not be listed, which
+// would be "raster" whatever it is (roadmap T543); `DeviceVerdict::tier` is this or "none".
 //
 // "rt" is acceleration structures **and ray queries**, because every ray this engine traces is a
 // ray query — the shadowed resolve from the fragment stage, the ray-traced visibility and the

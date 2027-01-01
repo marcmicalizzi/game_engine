@@ -2,6 +2,7 @@
 #include "pipeline_recorder.h"
 #include "validation.h"
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/base/assert.h>
 #include <core/base/macros.h>
@@ -74,11 +75,19 @@ struct ExtensionSet {
   }
 };
 
+// False when the layers could not be listed, with a warning that says so: validation is a wish, and
+// a device is created without it.
 bool has_layer(const char* name) {
-  u32 count = 0;
-  vkEnumerateInstanceLayerProperties(&count, nullptr);
-  Vector<VkLayerProperties> layers(count);
-  vkEnumerateInstanceLayerProperties(&count, layers.data());
+  Vector<VkLayerProperties> layers;
+  const VkResult layers_read =
+      detail::read_list(layers, [](u32* count, VkLayerProperties* entries) {
+        return vkEnumerateInstanceLayerProperties(count, entries);
+      });
+  if (layers_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_device, "the instance's layers could not be listed",
+                    log::field("call", "vkEnumerateInstanceLayerProperties"),
+                    log::field("result", result_name(layers_read)));
+  }
   for (const VkLayerProperties& l : layers) {
     if (std::strcmp(l.layerName, name) == 0) return true;
   }
@@ -86,12 +95,19 @@ bool has_layer(const char* name) {
 }
 
 // Whether an installed layer brings the instance extension `extension` itself. The loader's own
-// list (a null layer name) does not show what a layer brings.
+// list (a null layer name) does not show what a layer brings. False, with a warning, when the
+// layer's extensions could not be listed.
 bool layer_offers(const char* layer, const char* extension) {
-  u32 count = 0;
-  vkEnumerateInstanceExtensionProperties(layer, &count, nullptr);
-  Vector<VkExtensionProperties> offered(count);
-  vkEnumerateInstanceExtensionProperties(layer, &count, offered.data());
+  Vector<VkExtensionProperties> offered;
+  const VkResult offered_read =
+      detail::read_list(offered, [&](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(layer, count, entries);
+      });
+  if (offered_read != VK_SUCCESS) {
+    ENGINE_LOG_WARN(log_device, "a layer's extensions could not be listed",
+                    log::field("call", "vkEnumerateInstanceExtensionProperties"),
+                    log::field("layer", layer), log::field("result", result_name(offered_read)));
+  }
   for (const VkExtensionProperties& e : offered) {
     if (std::strcmp(e.extensionName, extension) == 0) return true;
   }
@@ -611,6 +627,7 @@ const char* result_name(VkResult result) noexcept {
     case VK_SUCCESS: return "VK_SUCCESS";
     case VK_NOT_READY: return "VK_NOT_READY";
     case VK_TIMEOUT: return "VK_TIMEOUT";
+    case VK_INCOMPLETE: return "VK_INCOMPLETE";
     case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
     case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
     case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
@@ -621,6 +638,11 @@ const char* result_name(VkResult result) noexcept {
     case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
     case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
     case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+    // A surface's and a swapchain's own (roadmap T542).
+    case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
+    case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+    case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
+    case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
     default: return "VkResult(other)";
   }
 }
@@ -1052,18 +1074,23 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   impl->features.validation = !layers.empty();
   if (options.validation && layers.empty()) {
     ENGINE_LOG_WARN(log_device,
-                    "validation requested but VK_LAYER_KHRONOS_validation is not installed");
+                    "validation requested but VK_LAYER_KHRONOS_validation was not found");
   }
   if (validation.sync == detail::SyncChecks::not_offered) {
     ENGINE_LOG_WARN(log_device,
                     "synchronization validation requested but the layer does not offer it");
   }
-  u32 instance_extension_count = 0;
-  vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
   ExtensionSet instance_extensions;
-  instance_extensions.available.resize(instance_extension_count);
-  vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count,
-                                         instance_extensions.available.data());
+  const VkResult instance_extensions_read = detail::read_list(
+      instance_extensions.available, [](u32* room, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(nullptr, room, entries);
+      });
+  if (instance_extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the instance's extensions could not be listed",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(instance_extensions_read)));
+    return fail("vkEnumerateInstanceExtensionProperties", instance_extensions_read);
+  }
   const bool debug_utils =
       options.debug_messenger && instance_extensions.enable_if_available("VK_EXT_debug_utils");
   for (u32 i = 0; i < options.instance_extension_count; ++i) {
@@ -1139,11 +1166,24 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
                                 vkCmdEndDebugUtilsLabelEXT != nullptr;
 
   // ---- physical device: match the chosen adapter by ids and name ----
+  // Listed again, because a handle belongs to its instance and `enumerate_adapters` destroyed the
+  // one it listed them on. Both results are read (roadmap T527): an element the second call did not
+  // write is a null handle, and Vulkan does not define a query of one. VK_INCOMPLETE is an answer
+  // and not a failure: a device came between the two calls, and the `count` written are valid.
   u32 count = 0;
-  vkEnumeratePhysicalDevices(h.instance, &count, nullptr);
-  Vector<VkPhysicalDevice> physicals(count);
-  vkEnumeratePhysicalDevices(h.instance, &count, physicals.data());
-  for (VkPhysicalDevice p : physicals) {
+  VkResult listed = vkEnumeratePhysicalDevices(h.instance, &count, nullptr);
+  Vector<VkPhysicalDevice> physicals(listed == VK_SUCCESS ? count : 0u);
+  if (!physicals.empty()) {
+    listed = vkEnumeratePhysicalDevices(h.instance, &count, physicals.data());
+  }
+  if (listed != VK_SUCCESS && listed != VK_INCOMPLETE) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the physical devices could not be listed",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(listed)));
+    return fail("vkEnumeratePhysicalDevices", listed);
+  }
+  for (u32 i = 0; i < count && i < physicals.size(); ++i) {
+    const VkPhysicalDevice p = physicals[i];
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(p, &props);
     if (props.vendorID == impl->adapter.vendor_id && props.deviceID == impl->adapter.device_id &&
@@ -1152,9 +1192,14 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
       break;
     }
   }
-  if (h.physical == VK_NULL_HANDLE)
+  if (h.physical == VK_NULL_HANDLE) {
+    ENGINE_LOG_ERROR(log_device, "device refused: the chosen adapter is not among the devices",
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("devices", count),
+                     log::field("incomplete", listed == VK_INCOMPLETE));
     return fail("adapter disappeared between enumeration and creation",
                 VK_ERROR_INITIALIZATION_FAILED);
+  }
 
   // ---- queues ----
   u32 family_count = 0;
@@ -1201,7 +1246,38 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // Read once, override, check, and then build the enabled chain from the *same* caps, so that
   // a profile which pretends a feature is absent creates a device that really lacks it and the
   // report cannot describe a device other than the one that was made.
-  read_device_caps(h.physical, caps_);
+  //
+  // The extensions come first and are listed once, for the table here and for the names enabled
+  // below (roadmap T533). Listed twice, a first answer that failed and a second that did not made a
+  // device with no presentation, no mesh shaders and no ray tracing out of a card that has them. A
+  // list that failed refuses the device whatever the table says, so the log has it here; the
+  // refusal waits for the table, so that a device short of a Required row is told its rows.
+  ExtensionSet device_extensions;
+  bool device_extensions_cut = false;
+  const VkResult device_extensions_read = detail::read_list(
+      device_extensions.available,
+      [&](u32* room, VkExtensionProperties* entries) {
+        return vkEnumerateDeviceExtensionProperties(h.physical, nullptr, room, entries);
+      },
+      &device_extensions_cut);
+  if (device_extensions_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_device, "device refused: its extensions could not be listed",
+                     log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                     log::field("adapter", std::string_view(impl->adapter.name)),
+                     log::field("result", result_name(device_extensions_read)));
+  }
+  if (device_extensions_cut) {
+    // An answer and no refusal (roadmap T543): what is enabled below was all written by the driver.
+    // What it left out is taken as absent, and neither a picture nor a timing says so.
+    ENGINE_LOG_WARN(log_device,
+                    "the device's extensions were cut short; one it has may be left out",
+                    log::field("call", "vkEnumerateDeviceExtensionProperties"),
+                    log::field("adapter", std::string_view(impl->adapter.name)),
+                    log::field("result", result_name(VK_INCOMPLETE)),
+                    log::field("listed", device_extensions.available.size()));
+  }
+  read_device_caps(h.physical,
+                   {device_extensions.available.data(), device_extensions.available.size()}, caps_);
   std::string override_error;
   if (!apply_overrides(caps_, options.overrides, &override_error)) {
     if (error != nullptr) *error = "DeviceOptions::overrides: " + override_error;
@@ -1226,12 +1302,12 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   }
 
   // ---- extensions ----
-  ExtensionSet device_extensions;
-  u32 device_extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(h.physical, nullptr, &device_extension_count, nullptr);
-  device_extensions.available.resize(device_extension_count);
-  vkEnumerateDeviceExtensionProperties(h.physical, nullptr, &device_extension_count,
-                                       device_extensions.available.data());
+  if (device_extensions_read != VK_SUCCESS) {
+    // The table passed, and what it says is missing was read off no list: the verdict this leaves
+    // behind is the adapters' report's, not usable and why.
+    device_verdict(caps_, requirements(), verdict_, result_name(device_extensions_read));
+    return fail("vkEnumerateDeviceExtensionProperties", device_extensions_read);
+  }
   auto enable_ext = [&](const char* name, u32 wanted) {
     return wanted != 0 && device_extensions.enable_if_available(name);
   };

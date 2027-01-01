@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 // clang-format off: the VMA configuration macros must precede its header.
 #include <volk.h>
@@ -93,7 +94,10 @@ const char* result_name(VkResult result) noexcept;
 // Every property, feature and extension the requirements table reads, in one query
 // (domain/gfx/requirements.h). This is the only place that touches Vulkan for them, so
 // `enumerate_adapters` and `Device::create` check a device against exactly the same numbers.
-void read_device_caps(VkPhysicalDevice physical, DeviceCaps& out);
+// `extensions` is the device's own list, which the caller has read once for every use it makes of
+// it (roadmap T533). One that could not be read is empty here, and the caller answers for it.
+void read_device_caps(VkPhysicalDevice physical, std::span<const VkExtensionProperties> extensions,
+                      DeviceCaps& out);
 
 // synchronization2 image layout transition on the whole color aspect.
 void image_barrier(VkCommandBuffer commands, VkImage image, VkImageLayout old_layout,

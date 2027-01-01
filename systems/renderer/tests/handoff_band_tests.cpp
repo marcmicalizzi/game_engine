@@ -73,6 +73,8 @@ bool scatter_open(const JsonValue& params, const scene_gen::Context&, void** sta
     s->mesh.handoff.pixel_m = static_cast<f32>(value);
   if (const JsonValue* v = params.find("fade"); v != nullptr && v->get_f64(value))
     s->mesh.handoff.fade = static_cast<f32>(value);
+  if (const JsonValue* v = params.find("leaf_m"); v != nullptr && v->get_f64(value))
+    s->mesh.leaf_width_m = static_cast<f32>(value);
   *state = s;
   return true;
 }
@@ -318,6 +320,28 @@ TEST_CASE("handoff band: a scene that declares none is placed to the byte as it 
       const gfx::InstanceDesc through = made(scene, mesh, role);
       CHECK(std::memcmp(&placed, &through, sizeof(placed)) == 0);
     }
+  }
+}
+
+// G366: the width a mesh's blades are drawn at takes the band's way through the load, to every form
+// a ring draws in the mesh's place, and a mesh that says none carries none.
+TEST_CASE("a mesh's leaf width reaches the scene, whole or streamed, and its every ring form") {
+  const test::TempDir tmp("renderer_leaf_width");
+  REQUIRE(tmp.ok());
+  write_patch(tmp);
+  constexpr const char* k_leaf = R"(,"pixel_m":0.005,"fade":0.32,"leaf_m":0.005)";
+  const char* const entries[] = {k_leaf, ""};
+  for (const bool streamed : {true, false}) {
+    CAPTURE(streamed);
+    SceneData scene;
+    load_scatter(tmp, entries, streamed, scene);
+    u32 said = 0;
+    for (const SceneMeshInfo& info : scene.mesh_info) {
+      const bool leaf = info.handoff.pixel_m > 0.0f;  // the entry that names both
+      said += leaf ? 1u : 0u;
+      CHECK(info.leaf_width_m == (leaf ? 0.005f : 0.0f));
+    }
+    CHECK(said >= (streamed ? 2u : 1u));  // streamed, the ring forms too
   }
 }
 

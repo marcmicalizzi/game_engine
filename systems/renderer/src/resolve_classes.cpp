@@ -6,10 +6,15 @@
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
@@ -23,6 +28,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <cstring>
 #include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
@@ -291,8 +297,13 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           sward_card_law_specialize(folded.specialization);  // G305: the same
           // R458: the same.
           highlight_occlusion_specialize(folded.specialization);
+          dark_room_specialize(folded.specialization);  // R576's diagnosis: the same
+          // R585: on every class of a resolve that traces.
+          gi_resolve_read_one_specialize(folded.specialization, resolved_.shadows);
           // R461: on every class of a resolve that traces nothing.
           lamp_maps_specialize(folded.specialization, resolved_.shadows);
+          // R455: the choice's word, which the load read, on every class of a resolve that traces.
+          sun_disc_specialize(folded.specialization, resolved_.shadows && sun_disc_on_);
           // R380: the water classes read the pass's planes; where another class's draw meets the
           // open sea it traces, as it did. A class with a module of its own (above) keeps the
           // choice's whole word, this constant with it, so the sky's and the ground's modules read
@@ -308,6 +319,15 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
           // W387: the choice's switch for the baked channels' wave, on the water classes alone.
           water_channel_flume_specialize_class(folded.specialization, c);
           scene_coat_specialize(folded.specialization, scene_->has_coated_materials());  // R469
+          scene_lamp_pictures_specialize(folded.specialization, lamp_pictures_);         // R459
+          scene_wet_specialize(folded.specialization, wet_surfaces_held(scene_->data()));  // W408
+          // W409: on every class, as the tint is: no class is known to hold no layered ground.
+          scene_standing_water_specialize(folded.specialization,
+                                          standing_water_stated(scene_->data().terrain));
+          // W410: on every class, where the ground's snow lies on things.
+          scene_snow_specialize(folded.specialization, scene_->has_snow_cover());
+          decals_specialize(folded.specialization, decals_.any());  // R467: a decal lies on any class
+          detail_map_specialize(folded.specialization, scene_->has_detail_maps());  // R468: the same
         }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {

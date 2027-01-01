@@ -134,13 +134,18 @@ struct Options {
   // because a "does it run at all" pass is not a measurement and CTest should not pay for it.
   QuietThresholds quiet_thresholds;   // what counts as a machine somebody else is using
   bool require_quiet = false;         // refuse to measure a busy machine: exit code 4, nothing run
-  i64 wait_quiet_s = 0;               // poll every 5 s until quiet or this many seconds have passed
+  i64 wait_quiet_s = 0;               // look again until quiet or this many seconds have passed
+  i64 wait_quiet_poll_ms = 5000;      // how often it looks; tests look sooner
   MachineSampler* sampler = nullptr;  // null uses system_sampler(); tests inject a fake
 
   // The machine-wide GPU lock (foundation/gpu_lock/gpu_lock.h). With `gpu_lock`, a measured run
   // waits for the lock, holds it from before its first sample to after its last, refreshes it
   // between benchmarks, and releases it however it ends; a lock a wrapper already took for this
-  // process is used as it is. A smoke run never takes it.
+  // process is used as it is. A smoke run never takes it. With `wait_quiet_s` as well, the wait
+  // for a quiet machine is made before the lock is asked for and never while it is held: quiet,
+  // the lock, one look more, the run; no longer quiet with the lock had, it is given back and the
+  // wait goes on inside the same seconds (T525; docs/subsystems/gpu_lock.md, "A flight waits for
+  // quiet before it asks for the lock"). With `require_quiet` nothing waits for quiet.
   bool gpu_lock = false;
   i64 gpu_lock_timeout_s = 4 * 3600;  // give up (exit 4) if somebody else still holds it by then
   i64 gpu_lock_poll_s = 20;           // GPU-LOCK.md asks waiters to look every 15-30 s
@@ -180,9 +185,10 @@ struct Result {
 };
 
 // Runs every registered benchmark matching the filter. Returns a process exit code: 0 on
-// success, 2 for a bad option or tunable, 4 when --require-quiet found a busy machine (nothing
-// was measured). Results are appended to `results` when given, after the closing sample, so
-// that every one of them carries the run's worst "others" CPU.
+// success, 2 for a bad option or tunable, or for a wait for quiet asked for under a GPU lock this
+// process's caller holds, 4 when --require-quiet found a busy machine or the lock was not had
+// (nothing was measured). Results are appended to `results` when given, after the closing sample,
+// so that every one of them carries the run's worst "others" CPU.
 int run(const Options& options, Vector<Result>* results = nullptr);
 // True while run() executes with Options::smoke: fixtures built outside any State (a corpus a
 // whole bench file shares) size themselves from this, so the CTest smoke run stays seconds long.

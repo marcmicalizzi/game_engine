@@ -44,6 +44,7 @@
 #include <domain/gfx/shader_library.h>
 #include <systems/renderer/accumulation_off.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/exposure.h>
 #include <systems/renderer/far_forest_handoff.h>
 #include <systems/renderer/fire.h>
@@ -63,6 +64,7 @@
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/view_set.h>
 #include <systems/renderer/water_eye.h>
 #include <systems/renderer/white_balance.h>
@@ -242,6 +244,7 @@ struct FrameGiCounts {
   u32 let_go = 0;
   u32 followed = 0;
   u32 guided = 0;
+  u32 sky_rays = 0;  // R586, `GiStats::sky_rays`; a field of the record's own, `gi_sky_rays`
 };
 
 // The world-space cache's counts for a frame (`Stats::gi`; R69 stage 2).
@@ -272,6 +275,9 @@ struct GiStats {
   // with no hit to light, the shell's rays from the eye among them. A frame with a pre-roll counts
   // its last step's hits against every step's rays.
   u32 hits = 0;
+  // R586 (`gfx::k_gi_stat_sky_rays`): the rays the bounce's hits asked the sky by, over every view
+  // in the frame's last step, on top of `rays`; 0 without `renderer.gi.hit_sky_ray`.
+  u32 sky_rays = 0;
 };
 
 // **The pass list** (T85; renderer.md, "The pass list"): every GPU bucket a frame's record carries,
@@ -1143,6 +1149,10 @@ class SceneRenderer {
   // traced hit is lit by (R347) and what the reference path tracer lights with (R346). Valid, like
   // the sky's block, until that frame's slot is recorded again.
   u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
+  // R459: whether those lamps throw pictures, so that who reads them is made to read the pictures.
+  bool lamp_pictures() const noexcept { return lamp_pictures_; }
+  // The scene's decals (R467), which the reference path tracer writes behind its own lights.
+  SceneDecals& decals() noexcept { return decals_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
   bool resize(u32 width, u32 height, std::string* error = nullptr);
@@ -1370,6 +1380,9 @@ class SceneRenderer {
   u64 sun_alternate_bytes() const noexcept;
   const gfx::BufferResource* sun_alternate_history() const noexcept;
   bool sun_alternate_carries() const noexcept;
+  // Whether the edge filter ran in the frame last begun (R478), not whether its setting is on: a
+  // debug view and a Panini one are not filtered. For a caller that reads the picture back itself.
+  bool edge_filtered() const noexcept;
   // Whether the water's reflection is a pass of its own in this renderer (R380): the switch as its
   // creation read it, where nothing refused it, and the pass's pipeline made.
   bool water_reflect_pass_built() const noexcept {
@@ -1743,6 +1756,13 @@ class SceneRenderer {
   // The world-space cache's counts of the frame that last used this slot (Stats::gi).
   void fold_gi(u32 slot);
   void fill_view_layout() noexcept;
+  // The frame's point of the sun's disc, into a view's block (sun_disc.cpp; R455).
+  void fill_sun_disc(gfx::ResolveParams& resolve, const FrameDesc& frame, u32 view, f32 offset_x,
+                     f32 offset_y);
+  SunDiscState sun_disc_state_;
+  u32 sun_disc_word_ = 0;
+  // The switch as the load read it: what every pipeline of this renderer carries, whenever made.
+  bool sun_disc_on_ = false;
   bool read_visibility(CapturedFrame& out, const CaptureChannels& channels, std::string* error);
   bool read_motion(CapturedFrame& out, std::string* error);
   bool read_color(const CaptureChannels& channels, CapturedFrame& out, std::string* error);
@@ -1818,6 +1838,10 @@ class SceneRenderer {
   class ExposurePass* exposure_ = nullptr;
   // The white balance (src/white_balance_pass.h; R391, R400): null unless a white was named.
   class WhiteBalancePass* white_balance_ = nullptr;
+  // The lens's scattered light (src/glare_pass.h; R473): null unless `renderer.display.glare`.
+  class GlarePass* glare_ = nullptr;
+  // The edge filter (src/edge_filter_pass.h; R478): null unless `renderer.edge_filter`.
+  class EdgeFilterPass* edge_filter_ = nullptr;
   // Which level of each texture the frames asked for (src/texture_feedback.h; R172): null unless
   // `renderer.textures.feedback` names a file.
   class TextureFeedback* texture_feedback_ = nullptr;
@@ -1840,11 +1864,12 @@ class SceneRenderer {
   RayTieCounts tie_totals_;
   // **The ray path's drawn-only instances by the rasterizer** (R226; renderer.md, "Drawn-only
   // instances by the rasterizer in a traced frame"; src/scene_renderer_drawn_only.cpp).
-  // `drawn_only_frame`: whether this frame's records leave every untraced instance out and the
-  // pass below draws them — the switch, a traced frame (`traced`: the ray path with the cull on)
-  // that is not the reference's (`rt_complete`), and nothing of `drawn_only_refusal`'s, which is
-  // counted in `Stats::drawn_only_refused` and said once in the log. Sets `Stats::drawn_only`.
-  bool drawn_only_frame(bool traced, bool rt_complete) noexcept;
+  // `drawn_only_frame`: whether the untraced instances' drawn entries leave this frame's records
+  // for the pass below — the switch, a traced frame (`traced`: the ray path with the cull on) that
+  // is not the reference's (`rt_complete`), and no `drawn_only_refusal` (`caster_instances`: the
+  // frame's), which `Stats::drawn_only_refused` counts and the log says once. Sets
+  // `Stats::drawn_only`.
+  bool drawn_only_frame(bool traced, bool rt_complete, bool caster_instances) noexcept;
   // What `record_frame` hands the pass: its graph handles and the views' run 0 draw blocks, which
   // live until the graph has executed.
   struct DrawnOnlyInputs {
@@ -1915,7 +1940,7 @@ class SceneRenderer {
   u64 gi_hit_block_at(u32 view) const noexcept;
   void add_gi_list_reset(gfx::RenderGraph& graph, gfx::RgBuffer cache, u32 views);
   void add_gi_hits_pass(gfx::RenderGraph& graph, const GiHitsInputs& in);
-  void copy_gi_split_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
+  void copy_gi_tail_counts(gfx::CommandList cb, gfx::BufferHandle target, u64 at) const;
   bool water_reflect_pass_ = false;
   // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
   // pass and by `submit_recorded` after an accepted submission.
@@ -2054,6 +2079,9 @@ class SceneRenderer {
   // empty where no mesh has one. A camera run with G269's coarser cut reads it.
   gfx::BufferResource caster_rungs_;
   u32 caster_rung_count_ = 0;
+  // Each mesh's own canopy (G304; flora_motion.h, `canopy_area_meshes`), a `gfx::CanopyArea` each;
+  // empty where no mesh states one, or with `renderer.sward.canopy_lai` 0 at the renderer's making.
+  gfx::BufferResource canopy_areas_;
   // The cache's own frame count: its stamps' clock and the sample pass's rotation, counted by the
   // frames that record its passes rather than taken from `FrameDesc::frame_index`, which a caller
   // that captures one pose again and again leaves at zero.
@@ -2091,9 +2119,13 @@ class SceneRenderer {
   // The scene's fires (fire.h): its own and its placed props', found again when the tail changes,
   // and this frame's burnt at the world's clock (reserved once: a frame allocates nothing).
   FireSet fires_;
+  SceneDecals decals_;  // R467 (decals.h): written behind the slot's light grid, where any
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
   bool unshadowed_lamps_ = false;  // R464: as `light_cap_`, `SceneLightBits::unshadowed`
+  // R459: the scene's lamps throw pictures and the frame lights them (`SceneLightBits::pictures`):
+  // the pipelines were made to read them and each slot's buffer has room for their records.
+  bool lamp_pictures_ = false;
   // R347: the frame's word for `gfx::ResolveParams::light_cap_rays`' upper half (renderer.md, "What
   // a traced hit is lit by"), 0 unless `renderer.lights.hits` is on and the pipelines carry its
   // bit.
@@ -2167,8 +2199,25 @@ class SceneRenderer {
   Vector<u32> lamp_web_slots_;
   bool create_lamp_webs(std::string* error);
   void destroy_lamp_webs() noexcept;
-  // Whether the linear image is wanted: a frame pass is registered, or the UI layer exists.
-  bool linear_wanted() const noexcept { return frame_pass_count_ > 0 || ui_layer_.image.valid(); }
+  // **The images the lamps throw** (R459; renderer.md, "A lamp's picture"): one a slide of the
+  // scene's `lamp_slides`, and the clamped and the repeating sampler, each where a slide wants it.
+  struct LampSampler {
+    gfx::SamplerHandle sampler;
+    u32 slot = gfx::BindlessSet::k_invalid_slot;
+  };
+  Vector<LampWebImage> lamp_slide_images_;
+  Vector<LampSlideSlots> lamp_slide_slots_;
+  LampSampler lamp_slide_samplers_[2];
+  bool create_lamp_slides(std::string* error);
+  void destroy_lamp_slides() noexcept;
+  // The frame's lamps into `lighting`, and their pictures' records into the slot's buffer.
+  u32 light_lamps(const FrameDesc& frame, FrameLighting& lighting, u8* resolve_bytes,
+                  u32 views) noexcept;
+  // Whether the linear image is wanted: a frame pass is registered, the UI layer exists, or the
+  // encode has a look (R472), whose curve is in the encode alone.
+  bool linear_wanted() const noexcept {
+    return frame_pass_count_ > 0 || ui_layer_.image.valid() || resolved_.look;
+  }
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   bool last_own_target_ = false;  // and it drew into `color_`, left at TransferSrc (T378)
   // `views_` is not the last frame's any more: `update_views` or a resize came after it. The

@@ -22,6 +22,7 @@
 
 #include <doctest/doctest.h>
 #include <test_gpu_device.h>
+#include <test_left_files.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -178,6 +179,59 @@ TEST_CASE("scatter: the procedural rock goes under the host's derived-data root,
   CHECK(io::exists(bare.meshes[0]));
   // The same rock is the same bytes, so the same file name in either place.
   CHECK(io::file_name(bare.meshes[0]) == io::file_name(desc.meshes[0]));
+}
+
+// **A load that keeps nothing** (W459; scene_gen.md, "The derived-data root"): with
+// `SceneDesc::cache` off before the file is read, neither the read nor the load leaves the rock, or
+// anything else, under the root or in the directory the layer names, and it draws the same rocks.
+// The cached load comes first: it says that this scene does leave the file. No device.
+TEST_CASE("scatter: a load that keeps nothing leaves no rock and draws the same field") {
+  const test::TempDir tmp("scatter_scene_keeps_nothing");
+  std::string text = scene_text();
+  const std::string named = R"("meshes":"rocks",)";
+  const usize at = text.find(named);
+  REQUIRE(at != std::string::npos);
+  const std::string in_layer = tmp.file("in_layer.json");  // the layer names a directory
+  REQUIRE(write_text(in_layer, text));
+  text.erase(at, named.size());
+  const std::string path = tmp.file("scene.json");
+  REQUIRE(write_text(path, text));
+  std::string error;
+
+  SceneDesc cached;
+  cached.ddc = tmp.file("kept");
+  REQUIRE_MESSAGE(read_scene_file(path, cached, error), error);
+  SceneData drawn;
+  REQUIRE_MESSAGE(load_scene(cached, drawn, error), error);
+  REQUIRE(test::left_under(io::join_path(cached.ddc, "scatter"), ".glb") == 1u);  // the premise
+  REQUIRE(cached.placed_instances > 200u);
+  CHECK(cached.recipes.empty());
+
+  for (const std::string& file : {path, in_layer}) {
+    CAPTURE(file);
+    SceneDesc bare;
+    bare.ddc = tmp.file("none");
+    bare.cache = false;
+    REQUIRE_MESSAGE(read_scene_file(file, bare, error), error);
+    SceneData same;
+    REQUIRE_MESSAGE(load_scene(bare, same, error), error);
+    CHECK(test::left_under(bare.ddc) == 0u);
+    CHECK_FALSE(io::exists(tmp.file("rocks")));
+    CHECK_FALSE(io::exists(tmp.file("scatter")));
+    CHECK_FALSE(io::exists(tmp.file("ddc")));
+    CHECK(bare.recipes.size() == 1u);
+    REQUIRE(bare.meshes.size() == cached.meshes.size());
+    CHECK(io::file_name(bare.meshes[0]) == io::file_name(cached.meshes[0]));
+    REQUIRE(bare.instances.size() == cached.instances.size());
+    bool stands = true;
+    for (u32 i = 0; i < bare.instances.size(); ++i)
+      stands = stands && bare.instances[i].origin == cached.instances[i].origin &&
+               bare.instances[i].transform == cached.instances[i].transform;
+    CHECK(stands);
+    REQUIRE(drawn.lod.leaf_triangle_count > 0u);
+    CHECK(same.lod.leaf_triangle_count == drawn.lod.leaf_triangle_count);
+    CHECK(same.lod.mesh.vertices.size() == drawn.lod.mesh.vertices.size());
+  }
 }
 
 TEST_CASE("scatter: a scene's layer is read as instances of one rock standing on its ground") {

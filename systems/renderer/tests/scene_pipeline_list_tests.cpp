@@ -13,15 +13,18 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/dispatch.h>
+#include <domain/gfx/flora_motion.h>
 #include <domain/gfx/gi_cache.h>
 #include <domain/gfx/highlight_occlusion.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/sun_disc.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/frame_pass.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/live_fit.h>
@@ -30,6 +33,7 @@
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/water_live_detail.h>
@@ -39,6 +43,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <string>
 
@@ -130,6 +135,91 @@ TEST_CASE("renderer: a scene's pipeline list follows its facts and its settings"
   const Vector<ScenePipeline> with_passes = scene_pipeline_list(plain, resolved, passes);
   CHECK(with_passes.size() == base.size() + 2);
   CHECK(count_of(with_passes, "frame_encode") == 1);
+  // The edge filter is the encode's second module in the first's place, and none beside it (R478);
+  // without a linear image there is no encode, whatever the setting says.
+  ResolvedSettings edges = resolved;
+  edges.edge_filter = true;
+  const Vector<ScenePipeline> with_edges = scene_pipeline_list(plain, edges, passes);
+  CHECK(with_edges.size() == with_passes.size());
+  CHECK(count_of(with_edges, "frame_encode_edges") == 1);
+  CHECK(count_of(with_edges, "frame_encode") == 0);
+  CHECK(count_of(with_passes, "frame_encode_edges") == 0);
+  CHECK(count_of(scene_pipeline_list(plain, edges, options), "frame_encode_edges") == 0);
+
+  // A look (R472) is the encode's other fragment module, and no pipeline more.
+  ResolvedSettings look = resolved;
+  look.look = true;
+  const Vector<ScenePipeline> with_look = scene_pipeline_list(plain, look, passes);
+  CHECK(with_look.size() == with_passes.size());
+  CHECK(count_of(with_look, "frame_encode") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look") == 1);
+
+  // With the filter as well, the one module that has both, in the same place: neither alone.
+  ResolvedSettings look_edges = look;
+  look_edges.edge_filter = true;
+  const Vector<ScenePipeline> with_both = scene_pipeline_list(plain, look_edges, passes);
+  CHECK(with_both.size() == with_passes.size());
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look_edges") == 1);
+  CHECK(count_of(with_both, "frame_encode+frame_encode_look") == 0);
+  CHECK(count_of(with_both, "frame_encode_edges") == 0);
+  CHECK(count_of(with_look, "frame_encode+frame_encode_look_edges") == 0);
+}
+
+// The edge filter and a display look each draw the encode with a module of their own, and there is
+// one encode: with both on, its module has to be one that does both (R478).
+TEST_CASE("renderer: the edge filter and a display look share the encode") {
+  tunables::Tunable* filter = tunables::find("renderer.edge_filter");
+  REQUIRE(filter != nullptr);
+  tunables::Tunable* look = tunables::find("renderer.display.look");
+  if (look == nullptr) {
+    MESSAGE("nothing to ask: this build has no renderer.display.look");
+    return;
+  }
+  gfx::DeviceFeatures features;
+  features.mesh_shader = true;
+  features.buffer_int64_atomics = true;
+  ScenePipelineOptions passes;
+  passes.frame_passes = true;
+  // The encode's one entry with these switches, as module and stage.
+  const auto encode = [&](const char* edges, const char* looked, bool& filtered) {
+    REQUIRE(filter->set_from_text(edges));
+    REQUIRE(look->set_from_text(looked));
+    RenderSettings asked;
+    asked.raster = RasterMode::Hardware;
+    asked.shadows = ShadowMode::Off;
+    ResolvedSettings resolved;
+    resolve_settings(asked, features, nullptr, resolved);
+    filter->reset();
+    look->reset();
+    filtered = resolved.edge_filter;
+    std::string found;
+    u32 entries = 0;
+    for (const ScenePipeline& p : scene_pipeline_list(ScenePipelineFacts{}, resolved, passes)) {
+      if (p.shader.find("frame_encode") == std::string::npos) continue;
+      found = p.shader + ":" + p.entry;
+      ++entries;
+    }
+    CHECK(entries == 1);
+    return found;
+  };
+  bool filtered = false;
+  const std::string both = encode("true", "on", filtered);
+  CHECK(filtered);
+  const std::string look_alone = encode("false", "on", filtered);
+  CHECK_FALSE(filtered);
+  const std::string filter_alone = encode("true", "off", filtered);
+  CHECK(filtered);
+  CAPTURE(both);
+  // The fragment stage's module is what draws, the last of a list name's two ("vertex+fragment").
+  // The vertex stage from the filter's module and the fragment's from the look's would name both
+  // and filter nothing, so the one module has to carry both names.
+  const std::string modules = both.substr(0, both.find(':'));
+  const std::string drawn = modules.substr(modules.rfind('+') + 1);  // the whole name without a '+'
+  CAPTURE(drawn);
+  CHECK(drawn.find("edges") != std::string::npos);
+  CHECK(drawn.find("look") != std::string::npos);
+  CHECK(both != look_alone);
+  CHECK(both != filter_alone);
 }
 
 TEST_CASE("renderer: the resolve is chosen in one place") {
@@ -219,6 +309,42 @@ TEST_CASE("renderer: renderer.sward.card_law is off, and moves no pipeline while
   }
 }
 
+// G366 (renderer.md, "The flutter eased with a blade's size"): off, no description of a scene that
+// deforms carries the constant, so the pool pass is the pipeline it was; on, the pool pass alone
+// does, as the setting's bits, and nothing else of any description moves.
+TEST_CASE("renderer: renderer.flora.flutter_ease is off, and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_flora_flutter_ease) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.flora.flutter_ease=0"); }
+  } restore;
+  CHECK(flora_flutter_ease_tunable() == 0.0f);  // the default
+  ScenePipelineFacts facts;
+  ResolvedSettings resolved;
+  resolved.deform_pass = true;
+  ScenePipelineOptions options;
+  const Vector<ScenePipelineDesc> off =
+      describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(tunables::apply_overrides("renderer.flora.flutter_ease=0.3"));
+  const Vector<ScenePipelineDesc> on =
+      describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+  REQUIRE(off.size() == on.size());
+  u32 pools = 0;
+  for (u32 i = 0; i < off.size(); ++i) {
+    INFO(scene_pipeline_of(off[i]).shader << " " << scene_pipeline_of(off[i]).entry);
+    CHECK(scene_pipeline_of(off[i]) == scene_pipeline_of(on[i]));
+    const bool pool = off[i].slot == ScenePipelineSlot::deform;
+    pools += pool ? 1u : 0u;
+    CHECK(value(off[i].specialization) == ~0u);
+    CHECK(value(on[i].specialization) == (pool ? std::bit_cast<u32>(0.3f) : ~0u));
+    CHECK(on[i].specialization.count == off[i].specialization.count + (pool ? 1u : 0u));
+  }
+  CHECK(pools == 1u);
+}
+
 // R458 (docs/experiments/highlight-occlusion.md): off, no pipeline of any tier carries the constant
 // and every id and value of its word is the one it was; on, the word is the same and that one more.
 // R539 (docs/experiments/highlight-horizon.md): each choice writes its own value and no other.
@@ -267,6 +393,54 @@ TEST_CASE("renderer: renderer.ambient.highlight is off and moves no pipeline whi
         }
       }
     }
+  }
+}
+
+// R585 (renderer.md, "One probe a level"): off, no resolve of any tier carries the constant and
+// each word is the one it was; on, a traced resolve's word is the same and that one more, the
+// reflection pass's too, so a hit is read by the pass as the resolve would have read it. A resolve
+// that traces nothing has no cache: its word does not move and the setting is refused by name.
+TEST_CASE(
+    "renderer: the resolve's read by one probe is off and moves no pipeline while it is off") {
+  const auto value = [](const gfx::Specialization& spec, u32 id) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == id) return spec.values[i];
+    return ~0u;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.gi.resolve_read_one=false"); }
+  } restore;
+  CHECK_FALSE(gi_resolve_read_one_tunable());  // the default
+  const auto one_more = [&](const ResolvePipelineChoice& off, const ResolvePipelineChoice& on) {
+    CHECK(value(off.specialization, gfx::k_spec_gi_resolve_read_one) == ~0u);
+    CHECK(value(on.specialization, gfx::k_spec_gi_resolve_read_one) == 1u);
+    CHECK(on.specialization.count == off.specialization.count + 1u);
+    for (u32 i = 0; i < off.specialization.count; ++i) {
+      const u32 id = off.specialization.ids[i];
+      CHECK(value(on.specialization, id) == off.specialization.values[i]);
+    }
+    CHECK(std::string(on.module) == std::string(off.module));
+  };
+  for (u32 bits = 0; bits < 8; ++bits) {
+    CAPTURE(bits);
+    ScenePipelineFacts facts;
+    facts.water = (bits & 1u) != 0;
+    facts.terrain = (bits & 2u) != 0;
+    const bool shadows = (bits & 4u) != 0;
+    REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=false"));
+    const ResolvePipelineChoice off = resolve_pipeline_choice(facts, shadows, 0);
+    const ResolvePipelineChoice pass_off = water_reflect_pass_choice(facts, 0);
+    CHECK(gi_resolve_read_one_refused(shadows) == nullptr);  // off, nothing is asked
+    REQUIRE(tunables::apply_overrides("renderer.gi.resolve_read_one=true"));
+    const ResolvePipelineChoice on = resolve_pipeline_choice(facts, shadows, 0);
+    if (shadows) {
+      one_more(off, on);
+    } else {
+      CHECK(on.specialization.count == off.specialization.count);
+      CHECK(value(on.specialization, gfx::k_spec_gi_resolve_read_one) == ~0u);
+    }
+    CHECK((gi_resolve_read_one_refused(shadows) == nullptr) == shadows);
+    one_more(pass_off, water_reflect_pass_choice(facts, 0));
   }
 }
 
@@ -325,6 +499,60 @@ TEST_CASE("renderer: a hit's texture floor is off and is a constant of what shad
   }
   CHECK(given == 10u);  // the eight traced, and the two of water untraced with the walk on
   CHECK(walked == 2u);
+}
+
+// R455 (docs/experiments/sun-disc-shadows.md): the sun's disc is off, and off no pipeline carries
+// its constant. On, every resolve and sun pass that traces does, one entry more and nothing else of
+// the word moved; a resolve whose shadows are the maps or none does not. The switch is the load's:
+// set after it, with the renderer's word still off, it reaches no pipeline made later.
+TEST_CASE("renderer: renderer.shadow.sun_disc is off, and moves no pipeline while it is off") {
+  const auto held = [](const gfx::Specialization& spec) {
+    for (u32 i = 0; i < spec.count; ++i)
+      if (spec.ids[i] == gfx::k_spec_sun_disc) return true;
+    return false;
+  };
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_disc=off"); }
+  } restore;
+  CHECK(sun_disc_tunable() == SunDisc::Off);  // the default
+  ScenePipelineFacts facts;
+  for (const bool water : {false, true}) {
+    for (const bool shadows : {false, true}) {
+      CAPTURE(water);
+      CAPTURE(shadows);
+      facts.water = water;
+      ResolvedSettings resolved;
+      resolved.shadows = shadows;
+      ScenePipelineOptions options;
+      options.diagnose = gfx::k_resolve_diagnose_sun_pass;  // so the sun pass is in the list
+      const auto descs = [&] {
+        return describe_scene_pipelines(facts, resolved, options, gfx::Format::R8G8B8A8Unorm);
+      };
+      facts.sun_disc = false;
+      const Vector<ScenePipelineDesc> off = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=on"));
+      REQUIRE(sun_disc_tunable() == SunDisc::On);
+      const Vector<ScenePipelineDesc> late = descs();
+      REQUIRE(tunables::apply_overrides("renderer.shadow.sun_disc=off"));
+      facts.sun_disc = true;
+      const Vector<ScenePipelineDesc> on = descs();
+      REQUIRE(on.size() == off.size());
+      REQUIRE(late.size() == off.size());
+      u32 carrying = 0;
+      for (u32 i = 0; i < on.size(); ++i) {
+        using Slot = ScenePipelineSlot;
+        const bool asks = shadows && (on[i].slot == Slot::resolve || on[i].slot == Slot::half_sun ||
+                                      on[i].slot == Slot::sun_pass);
+        CHECK(on[i].slot == off[i].slot);
+        CHECK_FALSE(held(off[i].specialization));
+        CHECK_FALSE(held(late[i].specialization));
+        CHECK(held(on[i].specialization) == asks);
+        CHECK(on[i].specialization.count == off[i].specialization.count + (asks ? 1u : 0u));
+        carrying += asks ? 1u : 0u;
+      }
+      if (shadows) CHECK(carrying >= 3u);  // the resolve, the half-rate pass and the sun pass
+    }
+  }
 }
 
 // G245: the shader's neutral word and the container's default record are one thing said in two
@@ -981,14 +1209,16 @@ TEST_CASE("renderer: the water's reflection pass is described only for a rendere
 // constants, since a hit is lit as the one-pass form lights it; with it off neither list names the
 // split. Off any device.
 TEST_CASE("renderer: the bounce is described in two passes only under its switch") {
-  for (u32 bits = 0; bits < 8; ++bits) {
+  for (u32 bits = 0; bits < 32; ++bits) {
     INFO("bits " << bits);
     ScenePipelineFacts facts;
     facts.terrain = (bits & 1u) != 0;
     ResolvedSettings resolved;
     resolved.gi_mode = GiMode::Bounce;
+    resolved.gi_hit_coarse_start = (bits & 16u) != 0;  // R588: a constant both must be given
     resolved.gi_split = (bits & 2u) != 0;
     resolved.gi_hit_read_one = (bits & 4u) != 0;  // R562: a constant both must be given
+    resolved.gi_hit_sky_ray = (bits & 8u) != 0;   // R586: another
     const ScenePipelineOptions options;
     const ScenePipelineDesc* sample = nullptr;
     const ScenePipelineDesc* shade = nullptr;

@@ -433,12 +433,121 @@ TEST_CASE("gi cache: the grain on a plain wall keeps the law of a mean with the 
     CHECK(apart < 0.02);
     WARN_MESSAGE(apart < 0.005, "R171: the guided wall's light is "
                                     << 100.0 * apart << " % from the cosine rays' ("
-                                    << (m == 0 ? "bounce" : "sky")
+                                    << std::string(m == 0 ? "bounce" : "sky")
                                     << "): past the pictures' own scatter, and not explained");
     // The gain, at equal samples.
     CHECK(samples[guided] == samples[cosine]);
     CHECK(spread[guided] < spread[cosine]);
   }
+}
+
+// **R585: the wall read by one probe a level** (`renderer.gi.resolve_read_one`, off; renderer.md,
+// "One probe a level"). The grain case's wall and rays, its cells long whole by the first picture
+// kept, so the read's bias where cells are young has no part here. What the read has to keep:
+//   - **the mean**: a cell is drawn as often as the full read weighs it, so over the wall and five
+//     pictures the light is the full read's, within the two hundredths the case above holds the
+//     same quantity to;
+//   - **the law**: the grain it adds is the difference between the cells a pixel may draw, and on a
+//     wall whose own light is smooth that is the cells' sampling noise, so with four times the rays
+//     the whole of the grain halves, within the same third of slack;
+//   - **that time averages it**: a pixel draws anew each frame, so the mean of the five pictures
+//   has
+//     less grain than one of them.
+// How much grain it has beside the full read's is printed and not held: that is what a person has
+// to look at, in a dark cave and at a cut, before it can be a default.
+TEST_CASE("gi cache: a plain wall read by one probe a level keeps its light and the grain's law") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_gi_grain_one_probe");
+  Fixture fixture = box_fixture(tmp.native());
+  fixture.camera.position = WorldPos{-1.0, 0.8, 0.0};
+  fixture.camera.target = WorldPos{-1.0, 0.8, -2.0};
+  constexpr u32 k_side = 512;
+  constexpr u32 k_frames = 101;
+  const ScopedTunable scale("renderer.gi.cell_scale", "0.025");
+  const ScopedTunable measured("renderer.gi.spread", "false");
+  const ScopedTunable memory("renderer.gi.memory", "false");
+  const ScopedTunable cosine("renderer.gi.guide", "false");
+  struct Run {
+    const char* name;
+    const char* mode;
+    const char* read_one;
+    const char* rays;
+  };
+  constexpr u32 k_runs = 4;
+  const Run runs[k_runs] = {{"the mode off", "off", "false", "58300"},
+                            {"the full read", "bounce", "false", "58300"},
+                            {"one probe", "bounce", "true", "58300"},
+                            {"one probe, rays x4", "bounce", "true", "233200"}};
+  CapturedFrame off;
+  f64 spread[k_runs] = {};    // the root of the mean square over the pictures
+  f64 averaged[k_runs] = {};  // the grain of the pictures' mean
+  f64 level[k_runs] = {};
+  for (u32 r = 0; r < k_runs; ++r) {
+    const ScopedTunable mode("renderer.gi.mode", runs[r].mode);
+    const ScopedTunable read_one("renderer.gi.resolve_read_one", runs[r].read_one);
+    const ScopedTunable rays("renderer.gi.rays_per_frame", runs[r].rays);
+    Rig rig;
+    rig.width = k_side;
+    rig.height = k_side;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    CHECK(rig.resolved.gi_resolve_read_one == (std::string(runs[r].read_one) == "true"));
+    FrameDesc frame;
+    frame.camera = fixture.camera;
+    CaptureChannels channels;
+    channels.light = true;
+    if (r == 0) {
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, off, &rig.error), rig.error);
+      continue;
+    }
+    CapturedFrame mean;
+    f64 square = 0.0;
+    u32 kept = 0;
+    for (u32 i = 0; i < k_frames; ++i) {
+      frame.frame_index = i;
+      if (i < 20 || i % 20 != 0) {
+        REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &rig.error), rig.error);
+        continue;
+      }
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
+      REQUIRE(shot.light.size() == off.light.size());
+      REQUIRE(shot.light.size() == usize{k_side} * k_side * 3);
+      const Grain g = grain_of(shot, off, 64, 24, 500, 488);
+      square += g.spread * g.spread;
+      if (kept++ == 0) {
+        mean = std::move(shot);
+      } else {
+        for (u32 v = 0; v < k_side * k_side * 3; ++v)
+          mean.light[v] += shot.light[v];
+      }
+    }
+    REQUIRE(kept == 5);
+    for (f32& v : mean.light)
+      v /= static_cast<f32>(kept);
+    spread[r] = std::sqrt(square / kept);
+    averaged[r] = grain_of(mean, off, 64, 24, 500, 488).spread;
+    u64 counted = 0;
+    for (u32 y = 24; y < 488; ++y) {
+      for (u32 x = 64; x < 500; ++x) {
+        level[r] += static_cast<f64>(mean.light[(y * k_side + x) * 3 + 1]);
+        ++counted;
+      }
+    }
+    level[r] /= static_cast<f64>(counted);
+    MESSAGE("the box's plain wall, " << std::string(runs[r].name) << ": grain " << 100.0 * spread[r]
+                                     << " % of the indirect term, " << 100.0 * averaged[r]
+                                     << " % in the mean of " << kept
+                                     << " pictures; the wall's light " << level[r]);
+  }
+  REQUIRE(level[1] > 0.0);
+  CHECK(std::fabs(level[2] / level[1] - 1.0) < 0.02);
+  CHECK(spread[3] < spread[2] * 0.5 * 1.33);
+  CHECK(spread[3] > spread[2] * 0.5 / 1.33);
+  CHECK(averaged[2] < spread[2]);
 }
 
 // **R171: a moved light settles no slower with the measured spread.** The same wall, the sun

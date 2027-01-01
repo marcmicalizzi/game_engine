@@ -90,6 +90,36 @@ struct MeshMaterialProjection @version(1) {
   tile_m: f32 = 1 @unit(m)
 }
 
+/// A detail map laid on one of a mesh's materials (R468; docs/subsystems/renderer.md, "A detail
+/// map"): a second set of maps, tiled over the material's own mapping at a scale of its own, that
+/// comes in as the eye nears. For any mesh, imported or generated. Drawn with
+/// `renderer.material.detail_map` on when the scene is loaded; off, a material draws as without it.
+/// Each map is an image beside the scene, read relative to its file; at least one is given.
+struct MeshMaterialDetail @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  /// A colour, sRGB. The base's colour is multiplied by it over its own mean, so the mean stays.
+  base_color: string
+  /// A tangent-space normal map, x and y read.
+  normal: string
+  /// A roughness in G, linear. The base's roughness is multiplied by it over its own mean.
+  roughness: string
+  /// How many times the detail repeats in one repeat of the material's own maps: above 0 to 1024. A
+  /// world-projected material takes a whole number.
+  repeats: f32 = 8
+  /// The normal map's strength, a factor on its slopes: 0 to 8.
+  normal_scale: f32 = 1
+  /// How much of the colour's and of the roughness's variation is drawn: 0 to 1.
+  colour_strength: f32 = 1
+  roughness_strength: f32 = 1
+  /// The detail is whole while a pixel covers this part of one repeat of it or less, and gone from
+  /// `fade_end`, where its lost slope is all in the roughness and no map is read:
+  /// 0 <= start < end <= 1.
+  fade_start: f32 = 0.0078125
+  fade_end: f32 = 0.03125
+}
+
 /// The scene's word on how one mesh's instances cast (T151; docs/subsystems/renderer.md, "A mesh's
 /// own caster policy"), for any mesh, imported or generated. A field left out keeps what the mesh
 /// has without it: its species' policy where a generator's container names one, else a rigid
@@ -111,6 +141,63 @@ struct MeshCasterPolicy @version(1) {
   rest_pose: bool?
 }
 
+/// What a mesh material is made of, as water finds it (W408; docs/subsystems/materials.md, "A wet
+/// surface"): a name for a porosity somebody measured (docs/experiments/wet-surfaces-grounding.md),
+/// so an author who knows the stuff and not the number has the number. A kind is a word of the
+/// scene's; nothing guesses it from a mesh's name or its maker. How much darker the porosity makes
+/// it is measured for brick alone; for the other kinds the ground's rule by it is a choice.
+enum WetKind : u8 {
+  /// The entry's own `porosity`.
+  Stated = 0
+  /// No pores water enters: glaze, glass, a metal, sound paint, a polished stone. Water lies on it
+  /// and does not darken it.
+  Sealed = 1
+  /// Fired clay brick, 0.326.
+  Brick = 2
+  /// 0.29.
+  Sandstone = 3
+  /// A porous building limestone, 0.352.
+  Limestone = 4
+  /// 0.0391.
+  Travertine = 5
+  /// 0.017.
+  Granite = 6
+  /// Spruce, bare: 0.714.
+  Softwood = 7
+  /// Beech, bare: 0.547.
+  Hardwood = 8
+  /// Woven cotton, 0.63.
+  Cotton = 9
+}
+
+/// The scene's word on how one of a mesh's materials takes water (W408): with none, the surface is
+/// drawn the same wet or dry.
+struct MeshMaterialWetting @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  kind: WetKind = Stated
+  /// The share of the material's volume that is open pore, [0, 1]. Given with `Stated` and with no
+  /// other kind, whose number is its own.
+  porosity: f32?
+}
+
+/// The scene's word on how one of a mesh's materials holds the snow that lies on things (W410;
+/// docs/subsystems/renderer.md, "Snow on things"), read where `TerrainMaskPriors.snow_on_things` is
+/// on. A material nobody states holds what the ground beside it holds: `hold` 1, the ground's angle.
+struct MeshMaterialSnow @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  /// The share of the ground's cover this material keeps, 0 to 1. 0 never keeps snow (a warm flue).
+  /// A crown's measured interception is not this share (docs/experiments/snow-on-things.md).
+  hold: f32 = 1
+  /// The slope snow slides off this material at, degrees, over 0 to 90, blended either side by the
+  /// priors' `slope_blend_deg`. Absent: the ground's `snow_max_deg`. No default stands for a roof:
+  /// coverings were measured from 6 to 57 degrees (docs/experiments/snow-on-things.md).
+  slide_deg: f32? @unit(deg)
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
@@ -118,7 +205,10 @@ struct MeshCasterPolicy @version(1) {
 /// Version 4: `sampling` (roadmap T150).
 /// Version 5: `projection` (roadmap R236).
 /// Version 6: `caster_policy` (roadmap T151).
-struct Mesh @version(6) @additive(3, 4, 5, 6) {
+/// Version 7: `wetting` (roadmap W408).
+/// Version 8: `snow` (roadmap W410).
+/// Version 9: `detail` (roadmap R468).
+struct Mesh @version(9) @additive(3, 4, 5, 6, 7, 8, 9) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -151,6 +241,15 @@ struct Mesh @version(6) @additive(3, 4, 5, 6) {
   projection: MeshMaterialProjection[] @since(5)
   /// How its instances cast (T151). Absent: its species' policy, else every light and cascade.
   caster_policy: MeshCasterPolicy? @since(6)
+  /// How its materials take water, in order, a later entry over an earlier one for the same
+  /// material (W408). Empty: the mesh is drawn the same wet or dry.
+  wetting: MeshMaterialWetting[] @since(7)
+  /// How its materials hold snow, in order, a later entry over an earlier one for the same material
+  /// (W410). Empty: as the ground does.
+  snow: MeshMaterialSnow[] @since(8)
+  /// The detail maps laid over its materials, in order, a later entry over an earlier one for the
+  /// same material (R468). Empty: none.
+  detail: MeshMaterialDetail[] @since(9)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.
@@ -1220,7 +1319,9 @@ struct TerrainMaskIndex @version(1) {
 /// slope, elevation and aspect, the defaults the published ranges. Each role names a palette layer;
 /// empty switches the role off, and a role has no default layer, so a block naming none is refused
 /// (T109). Angles are degrees of slope, elevations world metres.
-struct TerrainMaskPriors @version(1) {
+///
+/// Version 2: `snow_on_things` (roadmap W410).
+struct TerrainMaskPriors @version(2) @additive(2) {
   soil: string
   scree: string
   bedrock: string
@@ -1243,6 +1344,11 @@ struct TerrainMaskPriors @version(1) {
   pole_z: f32 = -1
   /// Snow sluffs off slopes steeper than this (about 60 degrees, Snow Sense / Avalanche Canada).
   snow_max_deg: f32 = 55 @unit(deg)
+  /// The same snow on the scene's meshes (W410; renderer.md, "Snow on things"): every face takes the
+  /// share the numbers above give ground of its slope, height and aspect, drawn with the `snow`
+  /// layer. Off, the default, draws what it drew. Shading only: it moves no mask and no mask's key.
+  /// On with no `snow` layer named, the block is refused.
+  snow_on_things: bool = false @since(2)
 }
 
 /// **Ground materials by place** (renderer.md, "Ground materials by place"; tileset.md, "The mask
@@ -1310,6 +1416,31 @@ struct TerrainSpace @version(1) {
   water: string[]
 }
 
+/// **Water standing in the ground's small hollows** (docs/subsystems/terrain.md, "Standing water";
+/// roadmap W409): puddles. Over a square of the ground the load samples the terrain's own heights
+/// on the world's lattice at `cell_mm`, finds every hollow, and lets each fill from the water that
+/// fell on it to a level; where the water then stands, the ground is drawn under a still, level
+/// film. The amount is stated and constant: nothing here rains, dries or flows from one hollow to
+/// the next. A hollow the water would fill deeper than a tenth of a metre is left dry and counted
+/// in the log, because water that deep is a body of water (`Scene.water`) and not a film; ground
+/// inside a hole, a water channel or a body holds none. Needs `materials` (the film is drawn where
+/// the ground's layers are) and a ground that does not move. Shading only: no height, triangle or
+/// cache key moves.
+struct TerrainStandingWater @version(1) {
+  /// The water that has neither soaked in nor run off, as a depth over level ground, millimetres.
+  /// 0.1 to 100; it has no default, and a file that leaves it out is refused.
+  amount_mm: f32 = 0 @unit(mm)
+  /// The middle of the square that is searched (x and z; y is not read). Its edge drains: a hollow
+  /// the edge cuts holds only what stands below the edge's lowest point.
+  center: worldpos @unit(m)
+  /// Half the square's side, metres. Above zero; the square is at most 2048 cells a side.
+  half_m: f32 = 0 @unit(m)
+  /// The lattice the heights are asked on, millimetres, 50 to 1000. No hollow narrower than about
+  /// two cells is found, so it is the scene's to state: there is no default, and a file that leaves
+  /// it out is refused.
+  cell_mm: i64 = 0 @unit(mm)
+}
+
 /// Terrain built into the native cluster LOD DAG. It is built into a cluster LOD DAG like any mesh,
 /// and its derived-data cache entry is keyed by these fields, so it is content-addressed like a
 /// file; every default added later is the record as it was, to the bit. Version 2 added the
@@ -1317,9 +1448,10 @@ struct TerrainSpace @version(1) {
 /// (ADR-0046), version 5 the wind's day and the storms' gains, version 6 sand detail, version 7
 /// authored tile sets, version 8 authored materials, version 9 `masks`, ground materials by
 /// place, version 10 a material layer's `response` (sand and snow, R99), version 11 `holes`
-/// (W87), and version 12 `spaces` (W323), which enters no cache key: it changes no height and no
-/// triangle. Absent optional blocks preserve the earlier behavior.
-struct Terrain @version(12) @additive(12) {
+/// (W87), version 12 `spaces` (W323), which enters no cache key: it changes no height and no
+/// triangle, and version 13 `standing_water` (W409). Absent optional blocks preserve the earlier
+/// behavior.
+struct Terrain @version(13) @additive(12, 13) {
   /// Vertices a side. 2 to 4097.
   size: u32 = 1025
   /// Half the side, in metres: the terrain spans [-extent, extent] in x and z.
@@ -1397,6 +1529,9 @@ struct Terrain @version(12) @additive(12) {
   /// Spaces under the ground (`TerrainSpace`; a station, a cellar, W323). Empty, the default: every
   /// reader of the ground answers as it did. No cache key reads it, empty or not.
   spaces: TerrainSpace[] @since(12)
+  /// Water standing in the ground's small hollows (`TerrainStandingWater`; W409). Absent, the
+  /// default: the picture as it was, and nothing searched, stored or read for it.
+  standing_water: TerrainStandingWater? @since(13)
 }
 
 
@@ -1693,6 +1828,25 @@ enum SkyWhite : u8 {
   A = 5
 }
 
+/// **How a scene's light becomes a picture's tones** (`Sky.look`; R472; docs/subsystems/renderer.md,
+/// "The look"; docs/experiments/display-transform-grounding.md): a toe and a contrast about mid grey,
+/// a shoulder towards the display's brightest, and a bright colour's way to white along its own hue.
+/// One definition for an SDR and an HDR display. Read once, at the load; a file whose numbers make no
+/// curve is refused with a sentence.
+struct Look @version(1) {
+  /// The slope at black: the share of a deep shadow's light that is shown, [0, 1). Smaller is a
+  /// blacker shadow; the toe reaches as far as the contrast needs it to.
+  toe: f32 = 0.5
+  /// The slope at mid grey, log light against log light, at least 1 and at most 1 + 0.9 (1 - toe).
+  /// 1 is no contrast, and then no toe either.
+  contrast: f32 = 1.2
+  /// Where the highlights start to roll off, in units of the display's white, [0.18, 0.95].
+  shoulder: f32 = 0.6
+  /// How much of the light the display cannot show turns a colour towards white, [0, 1]: 0 keeps
+  /// every highlight's chromaticity.
+  fade: f32 = 1
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1707,7 +1861,7 @@ enum SkyWhite : u8 {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(7) @additive(4, 5, 6, 7) {
+struct Sky @version(9) @additive(4, 5, 6, 7, 8, 9) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1782,6 +1936,16 @@ struct Sky @version(7) @additive(4, 5, 6, 7) {
   /// `engine.scene.Precipitation`, read by the precipitation capability alone and carried by every
   /// other reader as it stands. Null, the default: nothing falls, and the scene draws what it drew.
   precipitation: json @since(7)
+  /// **How wet the rain has left the scene's surfaces** (W408; docs/subsystems/materials.md, "A wet
+  /// surface"), [0, 1]: the share of their pores that hold water, one number for the whole scene and
+  /// for as long as it runs. Past 0.85 water stands on them as a film. Drawn only on the materials
+  /// `Mesh.wetting` names; the ground's wetness is its shores'. 0: dry, and the scene draws what it
+  /// drew. Refused with a sentence out of its range.
+  surface_wetness: f32 = 0 @since(8)
+  /// **The look the scene is shown with** (R472; `Look`). Null, the default: none, and the picture is
+  /// the bytes it was, through the per-channel shoulder. A run may silence it
+  /// (`renderer.display.look`). One that is named costs the frame passes' linear image.
+  look: Look? @since(9)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising
@@ -1824,6 +1988,51 @@ struct Fire @version(1) {
   seed: u32 = 1
 }
 
+/// The patterns a lamp's picture can be with no file (R459; `LampPicture.pattern`).
+enum LampPattern : u8 {
+  /// No pattern: the picture is `image`.
+  None = 0
+  /// Lit stripes that repeat across the picture's width and run its whole height.
+  Bars = 1
+  /// Lit squares that repeat both ways, with dark lines between them: a window's panes.
+  Grid = 2
+}
+
+/// **What a lamp's light is thrown through** (roadmap R459; renderer.md, "A lamp's picture"): a flat
+/// slide across the light's axis, as a projector's gate holds one, so a surface square to the axis
+/// shows the picture undistorted at any distance and a slanted one shows it stretched. An image's
+/// colour tints the light and a grey image shapes it alone; a pattern shapes it. It only takes light
+/// away: white is the lamp as it is without one. The lamp's cone, or its photometric web, still
+/// bounds the light, and nothing outside it is lit.
+struct LampPicture @version(1) {
+  /// An image file (PNG, JPEG, TGA or BMP; sRGB), relative to the scene file. One of `image` and
+  /// `pattern` is given and never both. Its top row is thrown towards the top of the picture, and it
+  /// reads the right way round to an eye looking the way the light goes. Its alpha is not read.
+  image: string
+  pattern: LampPattern = None
+  /// One stripe or square with the dark beside it, as a share of the picture's width, [0.001, 1].
+  /// Read only with a `pattern`.
+  period: f32 = 0.125
+  /// The lit share of a period along each axis the pattern repeats on, (0, 1]. A lit stripe or
+  /// square is centred on the light's axis while the picture has not moved.
+  open: f32 = 0.5
+  /// How far the picture moves in a second of the world's clock, in picture widths, x across it and
+  /// y down it, each within 100. An image that moves has to repeat.
+  drift: vec2
+  /// The image is tiled over the whole plane instead of standing alone with dark around it. Read
+  /// only with an `image`; a pattern always repeats.
+  repeat: bool = false
+  /// The half-angle from the axis the picture's width reaches, degrees, [0.1, 80]. 0: the lamp's
+  /// `outer_cone_deg`, so the picture is as wide as the cone. A lamp with a `profile` has no cone of
+  /// its own and has to say it, and so has a cone outside those bounds.
+  half_angle_deg: f32 = 0 @unit(deg)
+  /// The way the picture's width runs, left to right, perpendicular to the lamp's `direction` within
+  /// a degree (then made exactly so), any length; in the same frame as `direction`. Absent (all
+  /// zero): level, so the picture stands upright, and the frame's +x for a lamp pointed straight up
+  /// or down.
+  u_axis: vec3
+}
+
 /// **A steady lamp** (roadmap R86; renderer.md, "Lamps"; plan 14 §14.3, "Globe lanterns"): a point
 /// light of a colour, an intensity and a reach in the frame's lights, placed and lit as a fire's
 /// light is but with no flame, no smoke and no flicker. Its globe is a mesh's: the lantern's
@@ -1834,7 +2043,8 @@ struct Fire @version(1) {
 /// light down and along the street and none upward. Version 3 (R389) gave it a fixture's
 /// photometric web: the candela a real head throws each way, read from an LM-63 or EULUMDAT file.
 /// Version 4 (R464) gave it a temperature beside its colour, and a word for one casting no shadow.
-struct Lamp @version(4) @additive(2, 3, 4) {
+/// Version 5 (R459) gave it `picture`, what its light is thrown through.
+struct Lamp @version(5) @additive(2, 3, 4, 5) {
   name: string
   /// The light's centre (the globe's).
   position: worldpos @unit(m)
@@ -1895,6 +2105,10 @@ struct Lamp @version(4) @additive(2, 3, 4) {
   /// fill light's, which an author keeps inside its room by `reach_m` or a cone. `radius_m` is then
   /// not read.
   shadow: bool = true @since(4)
+  /// **A picture the light is thrown through** (R459; renderer.md, "A lamp's picture"): an image or a
+  /// pattern, still or moving with the world's clock. Read only with a `direction` or a `profile`: a
+  /// point lamp has no axis to throw it along and is refused one. Absent: the lamp as before.
+  picture: LampPicture? @since(5)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene
@@ -1917,6 +2131,39 @@ struct Prop @version(4) {
   /// A steady lamp every placed instance of the prop carries (`Lamp`, its position from the prop's
   /// origin): a lantern prop lights where a game places it. Absent: none.
   lamp: Lamp? @since(4)
+}
+
+/// **A projected decal** (roadmap R467; renderer.md, "Projected decals"): a box standing in the
+/// world and a material, laid over whatever surface is inside the box — a stain across a floor's
+/// slabs, a crack round a corner, a painted line over a kerb. The material is projected down the
+/// box's -y: its u runs along the box's +x and its v along the box's +z, one image across the box
+/// each way. It covers a surface by its base colour image's alpha, times `opacity`, times the
+/// fading by the surface's facing, and there it takes the place of the surface's base colour,
+/// roughness, metalness and, with a normal map, its normal. What the material gives off and its
+/// occlusion are not read. Where boxes overlap the later in the scene's list lies over the earlier.
+struct Decal @version(1) {
+  name: string
+  /// The material's holder: a prop of the scene by its `name` (`Scene.props`), which loads the file
+  /// and draws nothing of it. A prop a game also places may be named.
+  prop: string
+  /// Which of that file's materials, in the file's order.
+  material: u32 = 0
+  /// The box's centre.
+  position: worldpos @unit(m)
+  /// `position.y` is metres above the terrain's surface at (x, z) rather than absolute.
+  ground: bool = false
+  /// The box's turn: absent, its axes are the world's and it lies on a level floor.
+  rotation: quat
+  /// The box's whole extents along its x (the image's width), its y (how far it reaches through the
+  /// surface) and its z (the image's height), metres, each above 0.001 and at most 1000. A box
+  /// reaches every surface inside it, so a thin y keeps a stain off what stands over it.
+  size: vec3 @unit(m)
+  /// How much of the surface it covers at an alpha of one, [0, 1].
+  opacity: f32 = 1
+  /// The angle between the surface's normal and the box's +y where the decal starts to fade, and
+  /// where it is gone, degrees: 0 <= start, start + 1 <= end <= 90.
+  fade_start_deg: f32 = 60 @unit(deg)
+  fade_end_deg: f32 = 80 @unit(deg)
 }
 
 /// A water body's circle: its centre's x and z (its y is not read; the surface is at the body's
@@ -1980,7 +2227,7 @@ struct WaterShape @version(3) {
 /// mesh carries under each vertex (the level less the ground there, zero where the ground stands
 /// above the water). The walker wades in it and stops at the chest. Append-only: a field added
 /// later has a default that draws what the block drew before it.
-struct WaterBody @version(6) {
+struct WaterBody @version(7) @additive(7) {
   name: string
   /// The surface's height, a world y, metres.
   level_m: f64 = 0 @unit(m)
@@ -2086,6 +2333,14 @@ struct WaterBody @version(6) {
   swell_period_s: f32 = 0 @since(6) @unit(s)
   /// Degrees about +y from +x towards +z: the way the swell travels over deep water.
   swell_direction_deg: f32 = 0 @since(6) @unit(deg)
+  /// **How high a wall that stands in it is wet**, metres above `level_m` (W408;
+  /// docs/subsystems/materials.md, "Above a waterline"): what the pores of a wall, a post or a quay
+  /// lift, whole at the level and fading to dry at this height, inside the outline's box and on the
+  /// materials `Mesh.wetting` names alone (the ground's band is `wet_m`). Measured walls stand
+  /// between 0.08 and 0.32 and like walls differ by as much, so there is no default: absent, no
+  /// band. More than 0 and at most 10. A body whose level moves (a tide, a live state's `grid`) is
+  /// refused one.
+  wall_wet_m: f32? @since(7) @unit(m)
 }
 
 /// **A channel of flowing water, solved** (docs/subsystems/channels.md, "The water's description";
@@ -2581,8 +2836,9 @@ struct LiveWater @version(4) @additive(2) {
 /// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
 /// Version 15 `live_water` (W191). Version 16 (W252): `live_water` is a list of areas, where it was
 /// one block (a scene stores no version, so the scene's reader tells the two by their shape: an
-/// object is version 15's one block, read as a list of one).
-struct Scene @version(16) @additive(14, 15) {
+/// object is version 15's one block, read as a list of one). Version 17 `decals` (R467), what is
+/// laid over the surfaces.
+struct Scene @version(17) @additive(14, 15, 17) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
   name: string
@@ -2653,6 +2909,9 @@ struct Scene @version(16) @additive(14, 15) {
   /// with an area whose tier is not `Baked`, with a sentence. One object (version 15's block) is read
   /// as a list of one.
   live_water: LiveWater[] @since(15)
+  /// Projected decals (`Decal`, R467), at most 256 (a file naming more is refused with the count),
+  /// the later over the earlier. Empty: none, and the scene reads and draws exactly as it did.
+  decals: Decal[] @since(17)
 }
 
 /// Where the owner's replacements for a scene's placeholders are: a local file, never committed.
@@ -3420,7 +3679,9 @@ struct FrameRtMemory @version(1) {
 ///
 /// Version 33 (R444): `rt_cache_overflow` and `rt_cache_unbuilt`, what the cluster structure cache
 /// had no slot for in the frame, and what the frame's own set had no room for either.
-struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
+///
+/// Version 34 (R586): `gi_sky_rays`, the rays the bounce's hits asked the sky by.
+struct FrameRecord @version(34) @additive(30, 31, 32, 33, 34) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3647,6 +3908,12 @@ struct FrameRecord @version(33) @additive(30, 31, 32, 33) {
   /// unshaded frame): then nothing was read back. `renderer.gi.mode=sky` runs them too, and its
   /// records carry `gi`.
   gi: FrameGi? = null @since(32)
+  /// The rays the bounce's hits with too little stored light asked the sky by (R586;
+  /// `renderer.gi.hit_sky_ray`; docs/subsystems/renderer.md, "A hit that asks the sky"), every
+  /// view's, in the frame's last step of the cache, so a frame with a pre-roll does not count the
+  /// steps before it. They are on top of `gi.rays` and outside `renderer.gi.rays_per_frame`. Zero
+  /// without the setting, in a scene that names no sky, and in a record before 34.
+  gi_sky_rays: u32 = 0 @since(34)
 }
 
 /// What a flight's frame loop allocated on the frame's thread, over its recorded frames (every

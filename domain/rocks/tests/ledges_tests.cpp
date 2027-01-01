@@ -7,6 +7,7 @@
 #include <core/math/deterministic.h>
 #include <core/schema/json_reflect.h>
 #include <domain/gfx/formation.h>
+#include <domain/materials/materials.h>
 #include <domain/rocks/cliffs.h>
 #include <domain/rocks/exposure.h>
 #include <domain/rocks/ledges.h>
@@ -14,12 +15,14 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -620,6 +623,51 @@ TEST_CASE("ledges: a patch is pinned to the bit") {
   CHECK(ledge_source_hash(far_form.patch) == 6100617242444932633ull);
 }
 
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed each recipe's bytes under the name its file would have had, its reach left to be measured.
+TEST_CASE("ledges generator: a host that keeps nothing is handed the recipes' bytes") {
+  const test::TempDir scratch("ledges-keeps-nothing");
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement(k_ledges_generator);
+  REQUIRE(desc != nullptr);
+  const Hill slope;
+  const auto listed = [&](const std::string& root, bool keep) {
+    scene_gen::Context context;
+    context.ground = ground_of(slope);
+    context.tile_size = 64.0f;
+    context.dir = scratch.path();
+    context.ddc = root;
+    context.keep = keep;
+    std::string error;
+    Opened opened;
+    opened.desc = desc;
+    REQUIRE_MESSAGE(desc->open(schema::to_json(layer_of(beds())), context, &opened.state, &error),
+                    error);
+    Vector<scene_gen::PlacementMesh> meshes;
+    REQUIRE_MESSAGE(desc->meshes(opened.state, context, meshes, &error), error);
+    return meshes;
+  };
+  const std::string kept = scratch.file("kept"), none = scratch.file("none");
+  const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
+  REQUIRE(test::left_under(kept, ".ledge.json") == written.size());  // the premise
+  REQUIRE(written.size() == 8u);
+
+  const Vector<scene_gen::PlacementMesh> handed = listed(none, false);
+  CHECK(test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+  REQUIRE(handed.size() == written.size());
+  for (u32 i = 0; i < handed.size(); ++i) {
+    CAPTURE(i);
+    std::string text;
+    REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+    CHECK(written[i].recipe.empty());
+    CHECK((handed[i].recipe == text));
+    CHECK(handed[i].reach < 0.0f);
+    CHECK(handed[i].name == written[i].name);
+    CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+  }
+}
+
 TEST_CASE("ledges generator: tiles in any order are the whole read, a form a ring") {
   test::TempDir scratch("ledges-generator");
   const scene_gen::PlacementGeneratorDesc* desc =
@@ -714,6 +762,110 @@ TEST_CASE("ledges generator: tiles in any order are the whole read, a form a rin
   refused.desc = desc;
   CHECK_FALSE(desc->open(schema::to_json(bare), context, &refused.state, &error));
   CHECK(error.find("formation") != std::string::npos);
+}
+
+// A layer's own image is named from the material root (G364; materials.md, "A pack's image is named
+// from its root"): the deposits' case of the same name, over the recipes this generator writes.
+TEST_CASE("ledges generator: an image named from the material root gives one key from two roots") {
+  const test::TempDir scratch("ledges-pack-image");
+  const scene_gen::PlacementGeneratorDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_placement(k_ledges_generator);
+  REQUIRE(desc != nullptr);
+  const std::string image = "pack:own/c.png";
+  const char* manifest =
+      R"({"format":"engine.materials.pack/1","name":"stand-in","version":"1","roles":{)"
+      R"("rock/sandstone":{"tile_m":1,"normal_convention":"opengl","maps":{)"
+      R"("base_color":{"file":"own/c.png"},"normal":{"file":"own/n.png"},)"
+      R"("roughness":{"file":"own/r.png"},"metallic":{"file":"own/m.png"},)"
+      R"("height":{"file":"own/h.png"}}}}})";
+  const Hill slope;
+  LedgeLayer layer = layer_of(beds());
+  layer.region_max[0] = 64.0;  // one tile
+  layer.region_max[1] = 64.0;
+  layer.material.base_color = image;
+  struct Host {
+    materials::Pack pack;
+    std::vector<std::string> names, recipes;
+    LedgePatch first;
+    geometry::ClusterFileData built;
+  };
+  Host hosts[2];
+  const char* folders[2] = {"first", "a-second"};
+  std::string error;
+  for (u32 h = 0; h < 2; ++h) {
+    Host& host = hosts[h];
+    const std::string root = scratch.file(folders[h]);
+    const std::string scene = root + "/scene", ddc = root + "/ddc", pack = root + "/materials";
+    std::filesystem::create_directories(scene);
+    std::filesystem::create_directories(pack + "/own");
+    REQUIRE(io::write_file_atomic(pack + "/own/c.png", "not read here") == io::Status::Ok);
+    REQUIRE_MESSAGE(materials::parse_pack(manifest, pack, host.pack, error), error);
+    REQUIRE(materials::pack_key(&host.pack) != 0);
+    scene_gen::Context context;
+    context.dir = scene;
+    context.ddc = ddc;
+    context.ground = ground_of(slope);
+    context.tile_size = 64.0f;
+    Opened opened;
+    opened.desc = desc;
+    REQUIRE_MESSAGE(desc->open(schema::to_json(layer), context, &opened.state, &error), error);
+    Vector<scene_gen::PlacementMesh> resident;
+    REQUIRE(desc->meshes(opened.state, context, resident, &error));
+    REQUIRE_FALSE(resident.empty());
+    for (const scene_gen::PlacementMesh& mesh : resident) {
+      std::string text;
+      REQUIRE(io::read_file(mesh.path, text) == io::Status::Ok);
+      host.names.push_back(mesh.name);
+      host.recipes.push_back(std::move(text));
+    }
+    // The first patch as a host's mesh generator reads it, built with this host's pack.
+    JsonValue json;
+    REQUIRE(parse_json(host.recipes[0], json).ok);
+    schema::ReadContext reader;
+    REQUIRE(schema::from_json(host.first, json, reader));
+    REQUIRE_MESSAGE(build_ledge_container(host.first, {}, 0, host.built, error, &host.pack), error);
+  }
+  const bool same_names = hosts[0].names == hosts[1].names;
+  const bool same_recipes = hosts[0].recipes == hosts[1].recipes;
+  CHECK(same_names);
+  CHECK(same_recipes);
+  CHECK(ledge_source_hash(hosts[0].first) == ledge_source_hash(hosts[1].first));
+  CHECK(hosts[0].built.build_key == hosts[1].built.build_key);
+  for (const Host& host : hosts) {
+    CHECK(host.first.material.base_color.value_or("") == image);
+    REQUIRE(host.built.image_paths.size() == 1);
+    CHECK(host.built.image_paths[0] == image);
+    CHECK(io::exists(materials::image_file(host.built.image_paths[0], "", host.pack.root)));
+  }
+
+  // A path beside the scene, or an absolute one, is refused by name: a recipe could hold either
+  // only as a folder of the machine. The deposits' sentence, with this layer's name in it.
+  const std::string dir = scratch.path();
+  scene_gen::Context context;
+  context.where = "scene.json: placements 3";
+  context.dir = dir;
+  context.ddc = dir;
+  context.ground = ground_of(slope);
+  context.tile_size = 64.0f;
+  const std::string plain[4] = {"own/h.png", scratch.file("own/h.png"), "pack:../h.png",
+                                "pack:C:/h.png"};
+  for (const std::string& path : plain) {
+    LedgeLayer named = layer;
+    named.name = "scarp";
+    named.material.height = path;
+    Opened refused;
+    refused.desc = desc;
+    CHECK_FALSE(desc->open(schema::to_json(named), context, &refused.state, &error));
+    CAPTURE(error);
+    const std::string layer_named = "scene.json: placements 3: ledges layer \"scarp\": ";
+    const std::string path_given = "material.height is \"" + path + "\"";
+    const std::string form = "taken only as pack:<its path from the material root>";
+    const std::string mend = "put the file under a material root and name it by its pack";
+    CHECK(error.rfind(layer_named, 0) == 0);
+    CHECK(error.find(path_given) != std::string::npos);
+    CHECK(error.find(form) != std::string::npos);
+    CHECK(error.find(mend) != std::string::npos);
+  }
 }
 
 // Printed, not asserted: a timing beside other load is an upper bound. The release numbers and

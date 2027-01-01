@@ -507,7 +507,7 @@ int build(const BuildCommandOptions& options_in) {
   // and it is written into the container so that a later build can tell it is still the answer.
   u64 source_hash = 0;
   std::string message;
-  if (!source_hash_of(options.input, source_hash, &message)) return failed(message);
+  if (!source_hash_of(options.input, options.mesh, source_hash, &message)) return failed(message);
   // Its sidecar's class is part of the key when there is one (C62), and one that cannot be read
   // refuses the source.
   SourceClasses classes;
@@ -1622,6 +1622,13 @@ int describe(const std::string& path, bool image_files) {
     seat.set("rim_y_m", JsonValue(data.seat.rim_y_m));
     seat.set("skirt_y_m", JsonValue(data.seat.skirt_y_m));
     summary.set("seat", std::move(seat));
+  }
+  // The leaf area (section 59, G304): what a stand of leaves draws of the canopy it stands for.
+  if (data.has_leaf_area()) {
+    JsonValue area = JsonValue::object();
+    area.set("drawn", JsonValue(static_cast<f64>(data.leaf_area.drawn_centi) / 100.0));
+    area.set("canopy", JsonValue(static_cast<f64>(data.leaf_area.canopy_centi) / 100.0));
+    summary.set("leaf_area", std::move(area));
   }
   print_json(summary);
   return k_exit_ok;

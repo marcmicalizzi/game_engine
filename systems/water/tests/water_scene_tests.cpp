@@ -2,7 +2,9 @@
 // body read as one mesh and one instance before the terrain, its mesh's info carrying the body and
 // its shading, a scene without the block the scene it was, a refusal with a sentence; and on a GPU
 // the oasis pool's captures — with and without the block they differ only where the pool is, the
-// same frame twice is the same bytes, and the sun two hours on moves what the pool shows.
+// same frame twice is the same bytes, and the sun two hours on moves what the pool shows. A load
+// that keeps nothing leaves no file and draws the same water (W458; no device), a live state's grid
+// at its finest level as ever (W461; no device).
 #include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -204,6 +206,225 @@ TEST_CASE("water: the meshes go under the host's derived-data root, else beside 
   CHECK(io::exists(bare.meshes[0]));
   // The same body is the same bytes, so the same file name in either place.
   CHECK(io::file_name(bare.meshes[0]) == io::file_name(desc.meshes[0]));
+}
+
+namespace {
+
+// Two pools of two sizes and a solved channel over the same ground: three meshes of the water's.
+// The channel is channel_scene_tests.cpp's brook, whose numbers are explained there; no two of the
+// three meet.
+constexpr const char* k_two_pools_and_a_brook = R"([{"name": "pool", "level_m": 0.2,
+    "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_follow": false},
+   {"name": "tarn", "level_m": 0.2,
+    "shape": {"circle": {"center": [-9, 0, -9], "radius_m": 3}}, "wind_follow": false}],
+  "water_channels": [{"name": "brook",
+    "points": [[-12, 2.0, 4], [0, 1.8, 4], [12, 1.0, 4]],
+    "width_m": [3, 3, 2.74], "depth_m": [0.5, 0.4755, 0.35], "slope": [0.017, 0.03, 0.067],
+    "discharge_m3s": [3.08, 3.08, 3.08], "speed_mps": [2.053, 2.159, 3.213],
+    "froude": [0.927, 1.0, 1.734], "wet_left_m": [1.5, 1.5, 1.37],
+    "wet_right_m": [1.5, 1.5, 1.37], "flags": [0, 1, 0], "seed": 3}])";
+
+// What stands under `dir`, at any depth, by kind. A directory that is not there holds nothing.
+struct Kept {
+  u32 meshes = 0;   // .glb
+  u32 maps = 0;     // .depth
+  u32 entries = 0;  // everything, directories included
+};
+
+Kept kept_under(const std::string& dir) {
+  Kept kept;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
+    ++kept.entries;
+    if (entry.path().extension() == ".glb") ++kept.meshes;
+    if (entry.path().extension() == ".depth") ++kept.maps;
+  }
+  return kept;
+}
+
+}  // namespace
+
+// **A load that keeps nothing** (W458; scene_gen.md, "The derived-data root"): with
+// `SceneDesc::cache` off before the file is read, neither the read nor the load leaves a file under
+// the root it was named, nor under the scene's own, and what it loads is the water a cached load
+// draws. The cached load comes first: it says that this scene does leave the files.
+TEST_CASE("water: a load that keeps nothing leaves its root empty and draws the same water") {
+  const test::TempDir tmp("water_scene_keeps_nothing");
+  const std::string path = tmp.file("scene.json");
+  REQUIRE(write_text(path, scene_text(k_two_pools_and_a_brook)));
+  std::string error;
+
+  SceneDesc cached;
+  cached.ddc = tmp.file("kept");
+  REQUIRE_MESSAGE(read_scene_file(path, cached, error), error);
+  SceneData drawn;
+  REQUIRE_MESSAGE(load_scene(cached, drawn, error), error);
+  const Kept premise = kept_under(io::join_path(cached.ddc, "water"));
+  REQUIRE(premise.meshes == 3u);
+  REQUIRE(premise.maps == 3u);
+  REQUIRE(cached.meshes.size() == 4);  // the two pools, the brook and the terrain
+  REQUIRE(cached.instances.size() == 4);
+  CHECK(cached.recipes.empty());
+
+  SceneDesc bare;
+  bare.ddc = tmp.file("none");
+  bare.cache = false;
+  REQUIRE_MESSAGE(read_scene_file(path, bare, error), error);
+  SceneData same;
+  REQUIRE_MESSAGE(load_scene(bare, same, error), error);
+  CHECK(kept_under(bare.ddc).entries == 0u);
+  // Nor anywhere else: a generator handed an empty root would have gone to one of these.
+  CHECK_FALSE(io::exists(tmp.file("ddc")));
+  CHECK_FALSE(io::exists(tmp.file("water")));
+
+  REQUIRE(bare.meshes.size() == cached.meshes.size());
+  REQUIRE(bare.instances.size() == cached.instances.size());
+  CHECK(bare.recipes.size() == 3u);
+  for (u32 m = 0; m < 3; ++m) {
+    CAPTURE(m);
+    CHECK(io::file_name(bare.meshes[m]) == io::file_name(cached.meshes[m]));
+    REQUIRE(cached.mesh_info[m].water.has_value());
+    REQUIRE(bare.mesh_info[m].water.has_value());
+    const SceneWaterDepth& want = cached.mesh_info[m].water->depth;
+    const SceneWaterDepth& got = bare.mesh_info[m].water->depth;
+    REQUIRE(want.size >= water::k_depth_map_min);
+    REQUIRE(got.size == want.size);
+    CHECK(got.origin == want.origin);
+    CHECK(got.texel_m == want.texel_m);
+    CHECK(got.depth_max == want.depth_max);
+    CHECK(got.bank_max == want.bank_max);
+    REQUIRE(got.texels.size() == want.texels.size());
+    CHECK(std::equal(got.texels.begin(), got.texels.end(), want.texels.begin()));
+  }
+  REQUIRE(drawn.lod.leaf_triangle_count > 0u);
+  CHECK(same.lod.leaf_triangle_count == drawn.lod.leaf_triangle_count);
+  CHECK(same.lod.mesh.vertices.size() == drawn.lod.mesh.vertices.size());
+
+  // Read one way and loaded the other: there is no file to hash for a cache entry, and it says so.
+  SceneDesc mixed = bare;
+  mixed.cache = true;
+  mixed.ddc = tmp.file("mixed");
+  SceneData refused;
+  error.clear();
+  CHECK_FALSE(load_scene(mixed, refused, error));
+  CHECK(error.find("was handed as its bytes") != std::string::npos);
+}
+
+namespace {
+
+// A live state's grid, 64 by 64 cells of half a metre, over the renderer's own ground: enough
+// triangles for several levels, were they built. Nothing gives it a state here.
+constexpr const char* k_grid_basin = R"([{"name": "basin", "level_m": 0.2,
+  "shape": {"grid": {"corner": [-16, 0, -16], "nx": 64, "nz": 64, "cell_m": 0.5}},
+  "wave_amplitude_m": 0}])";
+
+// The clusters of a loaded scene's mesh, the source's own and the coarser ones built over them.
+struct Levels {
+  u32 finest = 0;
+  u32 coarser = 0;
+};
+
+Levels levels_of(const SceneData& data, u32 mesh) {
+  Levels levels;
+  const geometry::ClusterMeshPart& part = data.parts[mesh];
+  for (u32 c = 0; c < part.cluster_count; ++c)
+    ++(data.lod.lod[part.first_cluster + c].level == 0 ? levels.finest : levels.coarser);
+  return levels;
+}
+
+}  // namespace
+
+// **A grid body handed as its bytes draws at its finest level** (W461, of W226 and W458;
+// scene_gen.md, "A mesh drawn at its finest level"): its rest pose is flat, so a coarse level's
+// error says nothing of the state the pool lifts it to. The generator says so beside the mesh, and
+// the load builds one level whether the `.glb` is a file or, with nothing kept, bytes in memory.
+// No device.
+TEST_CASE("water: a grid body handed as its bytes is built at its finest level alone") {
+  const test::TempDir tmp("water_scene_handed_grid");
+  const std::string path = tmp.file("scene.json");
+  REQUIRE(write_text(path, scene_text(k_grid_basin)));
+  std::string error;
+
+  // The file's road, which is what the handed one must equal.
+  SceneDesc cached;
+  cached.ddc = tmp.file("kept");
+  REQUIRE_MESSAGE(read_scene_file(path, cached, error), error);
+  REQUIRE(cached.meshes.size() == 2);  // the basin and the terrain
+  REQUIRE(cached.recipes.empty());
+  SceneData filed;
+  REQUIRE_MESSAGE(load_scene(cached, filed, error), error);
+  REQUIRE(filed.parts.size() == 2);
+  const Levels from_file = levels_of(filed, 0);
+  REQUIRE(from_file.finest > 1u);
+
+  SceneDesc bare;
+  bare.ddc = tmp.file("none");
+  bare.cache = false;
+  REQUIRE_MESSAGE(read_scene_file(path, bare, error), error);
+  REQUIRE(bare.meshes.size() == 2);
+  REQUIRE(bare.recipes.size() == 1);  // the basin's bytes: the road this case is about
+  REQUIRE(bare.mesh_info[0].water.has_value());
+  REQUIRE_FALSE(bare.mesh_info[0].water->live_levels);  // W241's switch, which asks for the levels
+
+  // The premise: the same bytes with the generator's word taken off them do get coarser levels.
+  SceneDesc unsaid = bare;
+  unsaid.mesh_info[0].finest_only = false;
+  SceneData levelled;
+  REQUIRE_MESSAGE(load_scene(unsaid, levelled, error), error);
+  REQUIRE(levelled.parts.size() == 2);
+  const Levels with_levels = levels_of(levelled, 0);
+  REQUIRE(with_levels.coarser > 0u);
+
+  SceneData handed;
+  REQUIRE_MESSAGE(load_scene(bare, handed, error), error);
+  REQUIRE(handed.parts.size() == 2);
+  const Levels from_bytes = levels_of(handed, 0);
+  MESSAGE("the basin: " << from_bytes.finest << " finest clusters and " << from_bytes.coarser
+                        << " coarser from its bytes, " << from_file.finest << " and "
+                        << from_file.coarser << " from its file, " << with_levels.finest << " and "
+                        << with_levels.coarser << " with its levels built");
+  CHECK(bare.mesh_info[0].finest_only);
+  CHECK(from_bytes.coarser == 0u);
+  CHECK(from_bytes.finest == from_file.finest);
+  CHECK(from_bytes.finest == with_levels.finest);
+  CHECK(from_file.coarser == 0u);
+}
+
+// The early compile starts the module the load draws with (renderer.md, "The resolve compiles from
+// the scene file"), and the water takes no role of a material pack. So a pack that samples a role
+// stochastically does not move the prediction, whether the water's meshes are files or handed as
+// their bytes (W458). Asked of the description alone: no device and no mesh loaded.
+TEST_CASE("water: a mesh handed as its bytes does not ask for the stochastic resolve") {
+  const test::TempDir tmp("water_scene_handed_variant");
+  const std::string path = tmp.file("scene.json");
+  REQUIRE(write_text(path, scene_text(k_pool)));
+  const std::string map = R"({"file":"rock/granite/map.png"})";
+  const std::string pack = tmp.file("pack");
+  REQUIRE(io::make_directories(pack) == io::Status::Ok);
+  REQUIRE(write_text(pack + "/pack.json",
+                     R"({"format":"engine.materials.pack/1","name":"t","version":"1",)"
+                     R"("roles":{"rock/granite":{"tile_m":1,"sampling":"stochastic",)"
+                     R"("normal_convention":"opengl","maps":{"base_color":)" +
+                         map + R"(,"normal":)" + map + R"(,"roughness":)" + map +
+                         R"(,"metallic":)" + map + R"(,"height":)" + map + "}}}}"));
+  const ResolvedSettings resolved{};
+  std::string error;
+  for (const bool cache : {true, false}) {
+    CAPTURE(cache);
+    SceneDesc desc;
+    desc.ddc = tmp.file(cache ? "kept" : "none");
+    desc.cache = cache;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    desc.materials = pack;
+    REQUIRE(desc.recipes.size() == (cache ? 0u : 1u));
+    // The pack does reach a scene that places generated meshes, so the answer below is the water's.
+    SceneDesc placed = desc;
+    placed.placed_instances = 1;
+    REQUIRE(predict_resolve_variant(placed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+    const ResolveVariant v = predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm);
+    CHECK(v.water);
+    CHECK_FALSE(v.stochastic);
+  }
 }
 
 TEST_CASE("water: a scene's polygon body, and a body the capability refuses") {

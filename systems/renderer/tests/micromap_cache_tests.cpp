@@ -567,7 +567,7 @@ TEST_CASE("micromap cache: a bake with no store shares its entries by their byte
   const MicromapRun in_order_runs[2] = {{0, 0, 4, nullptr}, {1, 0, 4, nullptr}};
   const MicromapRun reversed_runs[2] = {{1, 0, 4, nullptr}, {0, 0, 4, nullptr}};
   for (const bool swap : {false, true}) {
-    INFO((swap ? "the second bake's sections listed first" : "in order"));
+    INFO(std::string(swap ? "the second bake's sections listed first" : "in order"));
     const std::span<const MicromapPackView> sources(swap ? reversed : in_order, 2);
     const std::span<const MicromapRun> runs(swap ? reversed_runs : in_order_runs, 2);
     MicromapAssembly b;

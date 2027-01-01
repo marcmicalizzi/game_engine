@@ -183,6 +183,8 @@ struct RecordsFixture {
   // (clas_records_field_out.slang).
   bool field = false;
   bool field_out = false;
+  // R140: the casters in bottom-level records of their own, `k_instances` past the drawn ones.
+  bool caster_instances = false;
   gfx::BufferResource clusters, vertices, index8, instances, visible_buffer, count_buffer,
       caster_count_buffer, slots, instance_counts, records, record_count, blas_records, meshes,
       deform_table, deform_slots, pool;
@@ -309,8 +311,8 @@ struct RecordsFixture {
                                true, records, &error));
     REQUIRE(gfx::create_buffer(device, sizeof(u32) * gfx::k_cluster_record_count_words, k_address,
                                true, record_count, &error));
-    REQUIRE(gfx::create_buffer(device, gfx::k_cluster_blas_record_bytes * k_instances, k_address,
-                               true, blas_records, &error));
+    REQUIRE(gfx::create_buffer(device, gfx::k_cluster_blas_record_bytes * 2 * k_instances,
+                               k_address, true, blas_records, &error));
     module = gfx::create_shader_module(device, shaders::k_clas_records_spirv,
                                        shaders::k_clas_records_spirv_size, &error);
     REQUIRE(module.valid());
@@ -335,7 +337,7 @@ struct RecordsFixture {
   void run(u32 capacity) {
     std::memset(records.mapped, 0xcd, gfx::k_cluster_build_record_bytes * pair_count);
     std::memset(record_count.mapped, 0xcd, sizeof(u32) * gfx::k_cluster_record_count_words);
-    std::memset(blas_records.mapped, 0xcd, gfx::k_cluster_blas_record_bytes * k_instances);
+    std::memset(blas_records.mapped, 0xcd, gfx::k_cluster_blas_record_bytes * 2 * k_instances);
     gfx::ClusterRecordParams params{};
     params.clusters = clusters.address;
     params.vertices = vertices.address;
@@ -355,7 +357,8 @@ struct RecordsFixture {
     params.pair_count = pair_count;
     // One view: the run is the whole list and its count word is the first; past the capacity, the
     // cut's passes.
-    params.mode = gfx::cluster_records_mode(1, false, untraced_drawn);
+    params.mode = gfx::cluster_records_mode(1, false, untraced_drawn, false, caster_instances);
+    params.caster_offset = caster_instances ? k_instances : 0;
     params.capacity = capacity;
     REQUIRE(gfx::submit_immediate(
         device,
@@ -387,11 +390,12 @@ struct RecordsFixture {
     return value;
   }
   // Whether the records take instance `k`'s drawn entries and its casters (R110): an untraced
-  // instance's drawn ones in a traced-primary frame alone, its casters never.
+  // instance's drawn ones in a traced-primary frame alone, its casters only as a field kind's in
+  // records of their own (G269), whatever the frame's picture (R226).
   bool takes_drawn(u32 k) const {
     return k != untraced || (untraced_drawn && !(field && field_out));
   }
-  bool takes_casters(u32 k) const { return k != untraced; }
+  bool takes_casters(u32 k) const { return k != untraced || (field && caster_instances); }
   // The drawn entries and casters the list holds for instance `k`, as the records take them.
   u32 drawn_of(u32 k) const {
     if (!takes_drawn(k)) return 0;
@@ -452,7 +456,7 @@ struct RecordsFixture {
       in.cluster_id = entry;  // the visible index is the cluster id and the base geometry index
       in.triangle_count = desc.triangle_count;
       in.vertex_count = desc.vertex_count;
-      in.opaque = !caster;
+      in.opaque = !caster || caster_instances;  // a record of its own is built as a drawn one's
       // A deformed instance's positions come out of the pool, at the block this frame gave **that
       // visible entry** — the word `deform_slots[entry]` holds.
       in.vertices = instance_index == k_deformed
@@ -466,26 +470,36 @@ struct RecordsFixture {
     }
     CHECK(differing == 0);
     CHECK(misplaced == 0);
-    CHECK(casters_opaque == 0);
+    if (!caster_instances) CHECK(casters_opaque == 0);
     // Nothing past the records built was written.
     CHECK(got[u64{expected_records} * gfx::k_cluster_build_record_bytes] == 0xcd);
   }
 
-  // One bottom-level record per instance, over that instance's run of CLAS addresses.
+  // One bottom-level record per instance, over that instance's run of CLAS addresses; with
+  // `caster_instances` two, cut where its drawn entries end.
   void check_blas_records() {
-    const auto* blas_bytes = static_cast<const u8*>(blas_records.mapped);
     for (u32 k = 0; k < k_instances; ++k) {
-      u32 blas_count = 0;
-      u32 blas_stride = 0;
-      u64 blas_references = 0;
-      const u8* record = blas_bytes + u64{k} * gfx::k_cluster_blas_record_bytes;
-      std::memcpy(&blas_count, record, 4);
-      std::memcpy(&blas_stride, record + 4, 4);
-      std::memcpy(&blas_references, record + 8, 8);
-      CHECK(blas_count == drawn_out()[k] + casters_out()[k]);
-      CHECK(blas_stride == 8);
-      CHECK(blas_references == k_fake_addresses + u64{first_out()[k]} * 8);
+      const u32 drawn = drawn_out()[k];
+      const u32 casters = casters_out()[k];
+      const u64 references = k_fake_addresses + u64{first_out()[k]} * 8;
+      check_blas_record(k, caster_instances ? drawn : drawn + casters, references);
+      if (caster_instances)
+        check_blas_record(k_instances + k, casters, references + u64{drawn} * 8);
     }
+  }
+  void check_blas_record(u32 index, u32 count_expected, u64 references_expected) {
+    u32 blas_count = 0;
+    u32 blas_stride = 0;
+    u64 blas_references = 0;
+    const u8* record =
+        static_cast<const u8*>(blas_records.mapped) + u64{index} * gfx::k_cluster_blas_record_bytes;
+    std::memcpy(&blas_count, record, 4);
+    std::memcpy(&blas_stride, record + 4, 4);
+    std::memcpy(&blas_references, record + 8, 8);
+    CAPTURE(index);
+    CHECK(blas_count == count_expected);
+    CHECK(blas_stride == 8);
+    CHECK(blas_references == references_expected);
   }
 
   ~RecordsFixture() {
@@ -655,6 +669,54 @@ TEST_CASE("clas records: the field kinds' drawn entries left out under R321's sw
     }
     CHECK((f.drawn_out()[k_deformed] == 0) == (c.field && c.out));
     CHECK(f.drawn_out()[0] > 0);
+    CHECK(f.record_word(0) == total);
+    CHECK(f.record_word(1) == total);
+    Vector<u32> seen;
+    f.check_records(total, seen);
+    u32 unseen = 0;
+    for (u32 e = 0; e < seen.size(); ++e)
+      unseen += seen[e] != (f.listed(e) ? 1u : 0u);
+    CHECK(unseen == 0);
+    f.check_blas_records();
+  }
+}
+
+TEST_CASE("clas records: a field's casters in records of their own are built whoever draws it") {
+  // **G269's coarser casters under R226's switch** (renderer.md, "Drawn-only instances by the
+  // rasterizer in a traced frame"). A field instance (untraced and shadowed at rest) with the
+  // casters in records of their own: in a traced frame its drawn entries and its casters are both
+  // built, and in one whose rasterizer draws it — the bit `untraced_drawn` clear — its casters
+  // still are, from their pool blocks, while its drawn entries take no slot. The last two arms are
+  // what still refuses every caster of it: an untraced instance of no field kind, and a frame
+  // whose casters share their instance's structure. Fails, by the second arm's caster count, if a
+  // caster is asked for the bit, which left a rasterized sward with no shadow at all.
+  struct Case {
+    bool drawn;     // the rays draw the untraced instance
+    bool field;     // it is a field kind
+    bool own;       // the casters have records of their own
+    bool expected;  // its casters are built
+  };
+  for (const Case c : {Case{true, true, true, true}, Case{false, true, true, true},
+                       Case{false, false, true, false}, Case{false, true, false, false}}) {
+    CAPTURE(c.drawn);
+    CAPTURE(c.field);
+    CAPTURE(c.own);
+    RecordsFixture f;
+    f.field = c.field;
+    if (!f.create(true, k_deformed)) return;
+    f.untraced_drawn = c.drawn;
+    f.caster_instances = c.own;
+    f.run(f.pair_count);
+    u32 total = 0;
+    for (u32 k = 0; k < k_instances; ++k) {
+      CHECK(f.drawn_out()[k] == f.drawn_of(k));
+      CHECK(f.casters_out()[k] == f.casters_of(k));
+      CHECK(f.first_out()[k] == total);
+      total += f.drawn_of(k) + f.casters_of(k);
+    }
+    CHECK((f.drawn_out()[k_deformed] > 0) == c.drawn);
+    CHECK((f.casters_out()[k_deformed] > 0) == c.expected);
+    CHECK(f.casters_out()[0] > 0);
     CHECK(f.record_word(0) == total);
     CHECK(f.record_word(1) == total);
     Vector<u32> seen;
@@ -970,9 +1032,10 @@ TEST_CASE("clas records: past the capacity the cut keeps what rt_keep keeps") {
           std::string label;
           bool over = false;
           const u32 here = run_ranges(device, module, c, label, over);
-          CHECK_MESSAGE(here == 0, n << " instances" << (with_cache ? ", the cache" : "")
-                                     << (drawn_first ? ", drawn first" : "") << ", capacity "
-                                     << capacity[0] << "/" << capacity[1] << ": " << label);
+          CHECK_MESSAGE(here == 0, n << " instances" << std::string(with_cache ? ", the cache" : "")
+                                     << std::string(drawn_first ? ", drawn first" : "")
+                                     << ", capacity " << capacity[0] << "/" << capacity[1] << ": "
+                                     << label);
           CHECK(over == (capacity[0] < built || (with_cache && capacity[1] < refs)));
           if (n == 70001u && capacity[0] == built / 2) MESSAGE(n << " instances: " << label);
           differing += here;
@@ -1744,7 +1807,7 @@ TEST_CASE(
           in_radius && (caster_mask & gfx::k_ray_mask_bounce) != 0 ? 1u : 0u;
       casters_met_by_camera += (caster_mask & gfx::k_ray_mask_camera) != 0 ? 1u : 0u;
     }
-    MESSAGE((sun_only ? "with" : "without")
+    MESSAGE(std::string(sun_only ? "with" : "without")
             << " the sun's cut: field drawn records met by lights " << field_drawn_met_by_lights
             << "; field caster records " << field_casters << ", met by lights "
             << field_casters_met_by_lights << ", by bit 2 " << field_casters_met_by_bounce

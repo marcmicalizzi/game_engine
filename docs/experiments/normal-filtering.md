@@ -198,6 +198,43 @@ path image's: the new section was never built. `prepare_scene_textures` now deri
 the source identity and the current options and version (texture.md, end). Check that a cache holds
 the section before reading an unchanged picture as a shading result.
 
+## A second set over the first
+
+R468, 2026-12-23; derived here, not measured. [A detail map](../subsystems/renderer.md#a-detail-map)
+adds a second normal map's slopes to the base's and must be gone by the distance at which a pixel
+covers a good part of its pattern. Dropping it there would leave the surface smoother than it was near
+by, which is this page's fault over again, at the fade's own distance.
+
+**The sum that has to hold.** Write *s* for the slope read at a pixel, *M* for the mean of |*s*|² over
+the finest level's texels, *m* for the same mean at the level the pixel reads, and *f* for the share
+drawn. The pixel draws the slope *f s*, and hands the roughness
+
+    lost = f (|s|² + M − m) + (1 − f) M − |f s|²
+
+Averaged over the surface |*s*|² is *m*, so the first two terms are *f M* + (1 − *f*) *M* = *M*, and the
+mean of what is drawn, |*f s*|², plus the mean of what is lost is *M* at every *f* and every level.
+Nothing appears or vanishes with distance; it moves from the normal to the lobe. It never goes
+negative either: the expression is *M* − *f m* + *f* (1 − *f*) |*s*|², and *m* ≤ *M*, since a level is
+an average of the finer one. The lobe takes it as this page's filter takes the base's: the squared
+width widens by twice the variance along one axis, and half of a mean |*s*|² is that variance where
+the slopes have no preferred direction.
+
+**Between two levels** the sampler blends, and the mean square of a blend is not the blend of the mean
+squares. With the coarser level the finer one's average, the mean of their product is the coarser
+one's mean square, so a blend by *t* has *m* = *m*ₖ + (1 − (1 − *t*)²)(*m*ₖ₊₁ − *m*ₖ).
+
+**Where it is not exact.** The built chain averages normals and puts them back on the unit sphere, not
+slopes, so between two whole levels *m* is close and not equal; at a whole level it is, the means being
+taken of the blocks the GPU reads. The sampler's blend between neighbouring texels lowers |*s*|² a
+little and *m* does not follow. A pattern with a grain (brushed, combed) widens the lobe evenly where
+it should widen it across the grain, as the base's filter does. *M* − *m* is the whole map's, not the
+place's: a detail half bumps and half flat hands both halves the same loss at a coarser level, where
+the variance chain a base map carries is the place's own. And the two sets' slopes are taken
+as unrelated: a detail that follows its base's relief would have a cross term, which is left out.
+
+**The fade's own shape.** A smoothstep of the footprint, so neither the share nor its slope jumps.
+`detail_map_tests.cpp` holds the sum to 10⁻¹² over a 16 × 16 pattern at ten levels and five shares.
+
 ## What R97 does not fix
 
 **The mountain's sheen.** Tag 5 loses 2.2% of its sun-specular energy where the beach loses 15%: the

@@ -1,6 +1,8 @@
 // The mask level (masks.h; docs/subsystems/tileset.md, "The mask level"): the build composites the
 // inputs deterministically, a seam holds the same weights in both tiles, a tile naming more layers
 // than its budget is refused, and the level reads back as the field it was built from.
+#include "snow_cover_reference.h"  // domain/gfx/tests, for the rule alone (W410)
+
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <domain/scene_gen/ground_masks.h>
@@ -319,6 +321,67 @@ TEST_CASE("tileset masks: a priors block naming no role is refused by name (T109
   fx.in.masks.priors->soil = "loam";
   CHECK_FALSE(validate_mask_inputs(fx.in, fx.error));
   CHECK(fx.error.find("priors names \"loam\"") != std::string::npos);
+}
+
+// W410 (renderer.md, "Snow on things"): the meshes' snow is shaded by `snow_ref::rule`, so what holds
+// the two to one snow is that the level's own weights are that rule at the ground's normal. Turns red
+// with either's snowline, aspect or slope band changed alone.
+TEST_CASE("tileset masks: the ground's snow is the rule the meshes' snow is shaded by (W410)") {
+  Fixture fx;
+  fx.in.masks.paint.clear();
+  fx.in.masks.regions.clear();
+  Vector<f64> w;
+  f64 wet = 0;
+  // The snowline's band about 60 m, then no snowline, so that the slope's band stands alone.
+  for (const f64 line : {60.0, -100.0}) {
+    CAPTURE(line);
+    fx.in.masks.priors->snowline_m = static_cast<f32>(line);
+    snow_ref::Rule rule;
+    rule.snowline = line;
+    rule.blend = 8;
+    rule.aspect = 6;
+    u32 part = 0;
+    f64 worst = 0;
+    for (i64 z = -90; z <= 90; z += 3)
+      for (i64 x = -90; x <= 90; x += 3) {
+        const f64 fx_m = static_cast<f64>(x), fz_m = static_cast<f64>(z);
+        const f64 q = (fx_m * fx_m + fz_m * fz_m) / 10000.0;
+        if (q > 0.95 && q < 1.05) continue;  // the foot's crease has no one normal
+        const bool hill = q < 1.0;
+        // The hill is 80 (1 - r^2 / 100^2) m high, so it falls 0.016 r a metre, away from the top.
+        const f64 fall = hill ? 0.016 : 0.0;
+        const f64 length = std::sqrt(fall * fall * (fx_m * fx_m + fz_m * fz_m) + 1.0);
+        const snow_ref::Vec n{fall * fx_m / length, 1.0 / length, fall * fz_m / length};
+        const f64 expected = snow_ref::rule(rule, hill ? 80.0 * (1.0 - q) : 0.0, n);
+        REQUIRE_MESSAGE(mask_point(fx.set, fx.in, x * 1000, z * 1000, w, wet, fx.error), fx.error);
+        REQUIRE(w.size() > 3);
+        const f64 off = std::abs(w[3] - expected);
+        worst = off > worst ? off : worst;
+        part += expected > 0.05 && expected < 0.95 ? 1u : 0u;
+      }
+    MESSAGE("snowline " << line << ": " << part << " points in a band, furthest apart " << worst);
+    CHECK(part > 100u);
+    // Heights are whole millimetres. On the snowline's 8 m band 0.5 mm is 1.5 / 8 * 0.0005 = 0.0001 of
+    // the share; on the slope's, whose edges are 1.280 and 1.600, a millimetre over the 2 m of a
+    // central difference is 1.5 / 0.32 * 0.0005 = 0.0024.
+    CHECK(worst < 0.005);
+  }
+}
+
+// Turns red with the switch left in the key's text, which would rebuild every level on a flip, or
+// with the empty role let through, which would leave the meshes with no layer to draw.
+TEST_CASE("tileset masks: snow on the meshes moves no level's key and needs the snow role (W410)") {
+  Fixture fx;
+  u64 off = 0;
+  u64 on = 0;
+  REQUIRE_MESSAGE(mask_key(fx.set.manifest(), fx.in, off, fx.error), fx.error);
+  fx.in.masks.priors->snow_on_things = true;
+  REQUIRE_MESSAGE(mask_key(fx.set.manifest(), fx.in, on, fx.error), fx.error);
+  CHECK(on == off);
+  fx.in.masks.priors->snow.clear();
+  MaskBuildResult built;
+  CHECK_FALSE(build_mask_level(fx.set, fx.in, fx.tmp.file("no-snow"), built, fx.error));
+  CHECK_MESSAGE(fx.error.find("priors: snow_on_things") != std::string::npos, fx.error);
 }
 
 TEST_CASE("tileset masks: a tile naming more layers than its budget is refused with a sentence") {

@@ -294,6 +294,11 @@ inline constexpr u32 k_gi_stat_let_go = 13;
 inline constexpr u32 k_gi_stat_followed = 14;
 inline constexpr u32 k_gi_stat_guided = 15;
 inline constexpr u32 k_gi_stat_copy_words = 16;
+// R586: the frame's statistics block holds one word more than the header's copy, the rays the
+// bounce's hits asked the sky by in the frame's last step (`GiHitListHeader::sky_rays`). Written,
+// and read, only under `renderer.gi.hit_sky_ray`.
+inline constexpr u32 k_gi_stat_sky_rays = k_gi_stat_copy_words;
+inline constexpr u32 k_gi_stat_block_words = k_gi_stat_copy_words + 1;
 inline constexpr f32 k_gi_shell_near_m = 50.0f;
 
 // The buffer's bytes for `count` slots: the header, the keys and the cells.
@@ -705,6 +710,61 @@ inline f32 gi_blend_levels(const GiLevelRead* levels, u32 count, f32 out[3],
   }
   return taken;
 }
+
+// **The read by one probe a level** (gi_read_one.slang, `gi_read_one`; R562 for a bounce's hit,
+// R585 for the resolve's ambient; renderer.md, "One probe a level"; the cell it draws is
+// `gi_one_probe_cell`, by the key's arithmetic below). The cell drawn at one level: its mean, and
+// its samples, 0 where every draw found none.
+struct GiProbe {
+  f32 mean[3] = {0.0f, 0.0f, 0.0f};
+  f32 samples = 0.0f;
+};
+// The walk over the cells drawn, the shader's arithmetic: a cell takes its samples over `confident`
+// of what is left and, with `reveal`, waits for the next cell up where that is not all of it, to
+// take what their difference shows where it is more.
+inline f32 gi_one_probe_blend(const GiProbe* levels, u32 count, f32 out[3],
+                              u32 confident = k_gi_confident, bool reveal = false) noexcept {
+  const auto luminance = [](const GiProbe& p) {
+    return 0.2126f * p.mean[0] + 0.7152f * p.mean[1] + 0.0722f * p.mean[2];
+  };
+  const auto by_count = [&](const GiProbe& p) {
+    return std::fmin(p.samples / static_cast<f32>(confident), 1.0f);
+  };
+  f32 acc[3] = {0.0f, 0.0f, 0.0f};
+  f32 remaining = 1.0f;
+  const auto take = [&](const GiProbe& p, f32 share) {
+    for (u32 c = 0; c < 3; ++c)
+      acc[c] += share * p.mean[c];
+    remaining -= share;
+  };
+  const GiProbe* held = nullptr;
+  for (u32 l = 0; l < count && remaining > k_gi_read_stop; ++l) {
+    const GiProbe& p = levels[l];
+    if (!(p.samples > 0.0f)) continue;
+    if (held != nullptr) {
+      const f32 shown = gi_reveal(luminance(*held), held->samples, luminance(p), p.samples);
+      take(*held, remaining * std::fmax(by_count(*held), shown));
+      held = nullptr;
+      if (remaining <= k_gi_read_stop) break;
+    }
+    const f32 share = remaining * by_count(p);
+    if (reveal && remaining - share > k_gi_read_stop) {
+      held = &p;
+      continue;
+    }
+    take(p, share);
+  }
+  if (held != nullptr) take(*held, remaining * by_count(*held));
+  const f32 taken = 1.0f - remaining;
+  if (!(taken > 0.0f)) return 0.0f;
+  for (u32 c = 0; c < 3; ++c)
+    out[c] = acc[c] / taken;
+  return taken;
+}
+// The resolve's own switch for that read (R585; `renderer.gi.resolve_read_one`): material.slang's
+// `k_gi_resolve_read_one`, false unless a pipeline of the resolve's family is given it.
+inline constexpr u32 k_spec_gi_resolve_read_one = 585u;
+
 // How much of a read's value stands against the caller's prior: all of it from `k_gi_read_floor`
 // of confidence up, in proportion below.
 inline f32 gi_confidence_weight(f32 taken) noexcept {
@@ -767,16 +827,36 @@ inline constexpr u32 k_gi_diagnose_read = 8u;      // the hit's read of the cach
 inline constexpr u32 k_gi_diagnose_shell = 16u;    // the samples round the eye; the picture's pixels
 inline constexpr u32 k_gi_diagnose_all = 31u;
 // In the same constant and no term out: a hit's read of the cache by one probe a level (R562;
-// `renderer.gi.hit_read_one`; gi_update.slang, `gi_read_one`), a cheaper read and a biased one.
+// `renderer.gi.hit_read_one`; gi_read_one.slang), a cheaper read and a biased one.
 inline constexpr u32 k_gi_sample_read_one = 32u;
 static_assert((k_gi_sample_read_one & k_gi_diagnose_all) == 0u);
+// The same (R591; `renderer.gi.hit_two_levels`): a hit's read of the cache takes two levels of the
+// ladder and not four. A hit on foliage reads two whatever this says.
+inline constexpr u32 k_gi_sample_two_levels = 64u;
+static_assert((k_gi_sample_two_levels & (k_gi_diagnose_all | k_gi_sample_read_one)) == 0u);
+// **A hit with no stored light asks the sky** (R586; `renderer.gi.hit_sky_ray`; gi_update.slang,
+// `gi_hit_sky`): 1 on the bounce's sample pipelines while it is on, and not given otherwise.
+inline constexpr u32 k_spec_gi_hit_sky_ray = 586u;
+// **A hit's read starts coarser, by its ray's length** (R588; `renderer.gi.hit_coarse_start`;
+// gi_update.slang, `gi_hit_levels_up`, whose text this is): given as the one above. A hit `t`
+// metres along its ray, its own level `level`, leaves out the levels of `levels` below the coarsest
+// whose cell is no wider than a quarter of the ray, and always reads one.
+inline constexpr u32 k_spec_gi_hit_coarse_start = 588u;
+inline constexpr f32 k_gi_hit_coarse_share = 0.25f;
+constexpr u32 gi_hit_levels_up(f32 t, u32 level, u32 levels) noexcept {
+  const f32 wide = t * k_gi_hit_coarse_share;
+  u32 up = 0u;
+  while (up + 1u < levels && wide >= k_gi_cell_min_m * f32(2u << (level + up)))
+    ++up;
+  return up;
+}
 
 // `ResolveParams::gi_flags`.
 inline constexpr u32 k_gi_read = 1u;    // the resolve reads the cache for its ambient
 inline constexpr u32 k_gi_bounce = 2u;  // a ray that hits takes the hit's light (stage 1b)
 inline constexpr u32 k_gi_faces = 8u;  // the read blends the next face near a face's edge (stage 2)
 inline constexpr u32 k_gi_young_rays = 16u;    // the sample pass's young candidates (stage 2)
-inline constexpr u32 k_gi_hit_fallback = 32u;  // a hit walks the ladder, then the fallback
+inline constexpr u32 k_gi_hit_fallback = 32u;  // under a hit's ladder, a share of the sky (stage 2)
 // Stage 6's diagnostic (`renderer.gi.show_level`): the resolve's read takes one level of the
 // ladder whole — the surface's own plus `(flags >> k_gi_show_shift) & 3` — and nothing else, with
 // the cache filled as ever. It is how the count by level is made (what each level holds against
@@ -856,6 +936,13 @@ inline i64 gi_axis_mm(i32 eye_cell, f32 eye_local, f32 from_eye) noexcept {
 constexpr i64 gi_floor_div(i64 a, i64 b) noexcept {
   const i64 q = a / b;
   return (q * b != a && ((a < 0) != (b < 0))) ? q - 1 : q;
+}
+
+// The index of the cell the read by one probe draws on one axis (above, `gi_one_probe_blend`): the
+// point, `mm`, less half a cell, moved by the part `u` of one in [0, 1). Over `u` each of the two
+// cells round the point comes up as often as its trilinear weight; 0.5 is the point's own cell.
+inline i64 gi_one_probe_cell(i64 mm, i64 size, f32 u) noexcept {
+  return gi_floor_div(mm - size / 2 + static_cast<i64>(u * static_cast<f32>(size)), size);
 }
 
 // The hash of a cell: its three coordinates at `level`, the level and the face. The shader's
@@ -1089,7 +1176,10 @@ struct GiHitListHeader {
   u32 capacity = 0;
   u32 block_bytes = 0;  // view v's block starts at v times this
   u32 lit = 0;          // the first block's alone: the hits lit over every view, for the counts
-  u32 pad[9] = {};
+  // The first block's alone, and there without a list too (R586): the rays its hits asked the sky
+  // by.
+  u32 sky_rays = 0;
+  u32 pad[8] = {};
 };
 static_assert(sizeof(GiHitListHeader) == 64);
 // gi_split.slang reads it as words, `k_gi_list_*`.
@@ -1097,6 +1187,7 @@ static_assert(offsetof(GiHitListHeader, hits) == 3 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, capacity) == 4 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, block_bytes) == 5 * sizeof(u32));
 static_assert(offsetof(GiHitListHeader, lit) == 6 * sizeof(u32));
+static_assert(offsetof(GiHitListHeader, sky_rays) == 7 * sizeof(u32));
 // One hit, as gi_split.slang stores it: five rows of four words, `gi_hit_store` and `gi_hit_load`.
 struct GiHitRecord {
   f32 dir[3];  // row 0

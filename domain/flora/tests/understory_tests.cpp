@@ -336,13 +336,13 @@ TEST_CASE(
   CHECK_FALSE(flora::flora_collides(file));
   CHECK(flora::flora_detail_tier(file) == flora::DetailTier::rich);
   for (const char* species : {"fern", "tuft", "herb"}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     REQUIRE(read(std::string("{\"species\": \"") + species + "\"}", file, error));
     CHECK(flora::flora_detail_tier(file) == flora::DetailTier::rich);
     CHECK_FALSE(flora::flora_collides(file));
   }
   for (const char* species : {"date_palm", "broadleaf", "conifer", "ancient"}) {
-    CAPTURE(species);
+    CAPTURE(std::string(species));
     REQUIRE(read(std::string("{\"species\": \"") + species + "\"}", file, error));
     CHECK(flora::flora_detail_tier(file) == flora::DetailTier::essential);
     CHECK(flora::flora_collides(file));

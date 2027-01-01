@@ -105,8 +105,9 @@ float3 rain_sky_light(RainParams* p, float3 dir) {
   return light;
 }
 
-// And from the lamps that reach it, unshadowed. The directional lights of the array are the sun and
-// the moon, which the sky's share is for.
+// And from the lamps that reach it, unshadowed, and as if none threw a picture (R459): this pass is
+// not given the constant that reads one. The directional lights of the array are the sun and the
+// moon, which the sky's share is for.
 float3 rain_lamp_light(RainParams* p, float3 at, float3 dir) {
   float3 sum = float3(0.0);
   if (p->lights == 0) return sum;
@@ -120,7 +121,8 @@ float3 rain_lamp_light(RainParams* p, float3 at, float3 dir) {
     float3 towards;
     float3 radiance;
     float distance;
-    if (light_sample(light, at, towards, radiance, distance))
+    const LightAsk ask = light_ask(p->lights, index, float3(0.0), float3(0.0));  // a point's
+    if (light_sample(light, ask, at, towards, radiance, distance))
       sum += radiance * rain_phase(towards, dir);
   }
   return sum;

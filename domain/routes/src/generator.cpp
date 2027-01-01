@@ -254,11 +254,12 @@ bool ensure_plan(const RouteLayer& layer, const scene_gen::Context& context, std
     ground_hash = hash_combine(ground_hash, hash_bytes(n.wet.data(), n.wet.size()));
   const u64 key =
       hash_combine(hash_combine(layer_hash, ground_hash), 0x52545054504C414Eull);  // "RTPTPLAN"
-  bool found = false;
   RoutePlan cached;
-  {
+  // A host that keeps nothing (`Context::keep`; W459) neither looks for a plan it could make here
+  // nor writes the one it makes: only a plan the entry names, above, is read.
+  if (context.keep) {
     std::string bytes;
-    found = io::read_file(plan_path(dir, key), bytes) == io::Status::Ok;
+    const bool found = io::read_file(plan_path(dir, key), bytes) == io::Status::Ok;
     std::string why;
     // A cached plan that does not fit its layer is a miss, planned again (T198).
     if (found && read_plan(bytes, cached, why) && cached.key == key &&
@@ -273,7 +274,7 @@ bool ensure_plan(const RouteLayer& layer, const scene_gen::Context& context, std
   out.network = std::move(n);
   out.planned = true;
   // Best effort: a directory that cannot be written costs the next load its planning, not this one.
-  (void)io::write_file_atomic(plan_path(dir, key), plan_bytes(out));
+  if (context.keep) (void)io::write_file_atomic(plan_path(dir, key), plan_bytes(out));
   return true;
 }
 

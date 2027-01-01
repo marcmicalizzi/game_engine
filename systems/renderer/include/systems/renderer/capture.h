@@ -99,6 +99,12 @@ struct CapturedFrame {
   Vector<f32> position_from_eye;
   // The world position the frame was drawn from, its camera's. Every capture carries it.
   WorldPos eye{};
+  // The edge filter ran in this frame (`ResolvedSettings::edge_filter`, R478), which it does not in
+  // a debug view or a Panini one whatever the setting: set with `color` or `light`, and written
+  // into `<stem>.codes.json` when true. The other channels are never filtered. A capture of the
+  // `color` alone writes no such file, so there only this member says it; who reads the picture
+  // back without the renderer sets it from `SceneRenderer::edge_filtered`.
+  bool edge_filter = false;
 };
 
 // Where `write_capture` put each channel. Paths are native; `uri` forms are the caller's job

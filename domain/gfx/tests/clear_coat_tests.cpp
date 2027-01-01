@@ -674,10 +674,11 @@ TEST_CASE("clear coat: the resolve draws the reference's coated sphere and only 
         worst = std::max(worst, here);
         if (here > 2) {
           CHECK_MESSAGE(here <= 2, std::string(k_coated[b % k_count].name)
-                                       << (b < k_count ? "" : ", uncoated") << " at " << x << ","
-                                       << y << ": gpu " << int{got[0]} << "," << int{got[1]} << ","
-                                       << int{got[2]} << " reference " << int{expect[0]} << ","
-                                       << int{expect[1]} << "," << int{expect[2]});
+                                       << std::string(b < k_count ? "" : ", uncoated") << " at "
+                                       << x << "," << y << ": gpu " << int{got[0]} << ","
+                                       << int{got[1]} << "," << int{got[2]} << " reference "
+                                       << int{expect[0]} << "," << int{expect[1]} << ","
+                                       << int{expect[2]});
         }
         if (b < k_count) {
           if (apart(got, pixel(k_blocks + k_count + b, x, y)) > 2) ++coat_shows[b];
@@ -694,7 +695,7 @@ TEST_CASE("clear coat: the resolve draws the reference's coated sphere and only 
   // branch in the program, and a compiler may round its other side another way.
   CHECK(worst_uncoated <= 1);
   for (u32 b = 0; b < k_count; ++b) {
-    CAPTURE(k_coated[b].name);
+    CAPTURE(std::string(k_coated[b].name));
     CHECK(coat_shows[b] > 500u);
   }
   MESSAGE("coated sphere, " << std::string(raster.name()) << " path on "

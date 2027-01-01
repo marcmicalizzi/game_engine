@@ -454,7 +454,7 @@ TEST_CASE("embedded SPIR-V: each module is its build's file, byte for byte") {
 #undef ENGINE_EMBEDDED
   usize compared = 0;
   for (const Embedded& e : embedded) {
-    CAPTURE(e.name);
+    CAPTURE(std::string(e.name));
     std::string spirv_path;
     for (usize i = 0; i < listed->size(); ++i) {
       const JsonValue* name = (*listed)[i].find("name");

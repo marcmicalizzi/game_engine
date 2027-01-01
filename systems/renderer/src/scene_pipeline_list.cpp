@@ -5,13 +5,21 @@
 // branch, so a pipeline added there and not here fails a case rather than a frame.
 #include "resolve_classes.h"
 
+#include <domain/gfx/lamp_picture.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/dark_room.h>
+#include <systems/renderer/decals.h>
 #include <systems/renderer/flora_motion.h>
+#include <systems/renderer/gi_read_one.h>
 #include <systems/renderer/highlight_occlusion.h>
 #include <systems/renderer/lamp_shadow_maps.h>
+#include <systems/renderer/material_detail.h>
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
+#include <systems/renderer/snow_cover.h>
+#include <systems/renderer/standing_water.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/texture_hit_floor.h>
 #include <systems/renderer/vertex_colors.h>
@@ -24,6 +32,7 @@
 #include <systems/renderer/water_reach.h>
 #include <systems/renderer/water_reflect.h>
 #include <systems/renderer/water_refract.h>
+#include <systems/renderer/wet_surfaces.h>
 
 #include <string>
 #include <utility>
@@ -51,6 +60,10 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept {
 
 void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept {
   if (unshadowed) spec.set(gfx::k_spec_scene_unshadowed_lamps, 1u);
+}
+
+void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) noexcept {
+  if (pictured) spec.set(gfx::k_spec_scene_lamp_pictures, 1u);
 }
 
 ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
@@ -101,8 +114,13 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   sward_card_law_specialize(out.specialization);  // G305 (`renderer.sward.card_law`, off): the same
   // R458 (`renderer.ambient.highlight`, off): every module declares it; off, nothing is set.
   highlight_occlusion_specialize(out.specialization);
+  // R585 (`renderer.gi.resolve_read_one`, off): the traced modules declare it, and the water's
+  // reflection pass, which takes this word, reads a hit as the resolve would; off, nothing is set.
+  gi_resolve_read_one_specialize(out.specialization, shadows);
   // R461 (`renderer.shadow.lamp_maps`, off): the untraced modules alone declare it.
   lamp_maps_specialize(out.specialization, shadows);
+  // R455 (`renderer.shadow.sun_disc`, off, as the load read it): every module that traces.
+  sun_disc_specialize(out.specialization, shadows && facts.sun_disc);
   // R380: on the traced water modules' pipelines, where the renderer draws the reflection in a pass
   // of its own (`renderer.water.reflect_pass`, off), so no pipeline reads planes no pass wrote.
   water_reflect_pass_specialize(out.specialization, water_reflect_pass_made(facts, shadows));
@@ -114,6 +132,15 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
   // W387 (`renderer.water.channel_flume`, off): on every water module's pipeline, only while on.
   water_channel_flume_specialize(out.specialization, facts.water);
   scene_coat_specialize(out.specialization, facts.coat);  // R469 (`renderer.material.clear_coat`)
+  scene_lamp_pictures_specialize(out.specialization, facts.lamp_pictures);  // R459
+  scene_wet_specialize(out.specialization, facts.wet);    // W408
+  scene_standing_water_specialize(out.specialization, facts.standing_water);  // W409
+  scene_snow_specialize(out.specialization, facts.snow);  // W410
+  decals_specialize(out.specialization, facts.decals);    // R467: on every module, with a decal
+  detail_map_specialize(out.specialization, facts.detail_map);  // R468: on every module
+  // R576 (`renderer.debug.dark_room_terms`, 0), a diagnosis: every module declares it; at 0 nothing
+  // is set.
+  dark_room_specialize(out.specialization);
   return out;
 }
 
@@ -303,7 +330,13 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   if (options.frame_passes) {
     add(out, resolve.module, "vs_fullscreen/fs_resolve");
-    add(out, "frame_encode", "vs_encode/fs_encode");
+    // R472: with a look, the encode's fragment stage is the look's module.
+    if (resolved.look) {
+      const std::string name = std::string("frame_encode+") + frame_encode_look_module(resolved);
+      add(out, name.c_str(), "vs_encode/fs_encode_look");
+    } else {
+      add(out, frame_encode_module(resolved), "vs_encode/fs_encode");
+    }
   }
   // The sky's tables (sky.h), only where the scene names a sky.
   if (facts.sky) {
@@ -330,6 +363,11 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   if (options.texture_feedback) add(out, "texture_feedback", "texture_feedback_main");
   if (options.texture_residency) add(out, "texture_feedback", "texture_feedback_main");
   if (options.accumulation) add(out, "accumulate", "accumulate_main");
+  if (resolved.glare != Glare::Off) {  // R473
+    add(out, "glare", "glare_halve_main");
+    add(out, "glare", "glare_double_main");
+    add(out, "glare", "glare_main");
+  }
   return out;
 }
 

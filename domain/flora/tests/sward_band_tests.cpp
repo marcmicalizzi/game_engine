@@ -206,10 +206,47 @@ TEST_CASE("sward band: every step mesh of an entry whose far cards are stepped h
   CHECK(steps == 2u);
 }
 
+// G366: the width itself is said whether or not a band is, on every form a patch is drawn as and on
+// no plant; a number the band's switch would have refused says none rather than refusing.
+TEST_CASE("sward: every mesh of an entry's families says how wide its leaves are drawn") {
+  flora::SwardPlacements p;
+  p.far_share = flora::SwardFarShare::centred;
+  flora::SwardFamily quarter;
+  quarter.density = .25f;
+  quarter.near.push_back("quarter-0.near.clusters");
+  quarter.cards.push_back("quarter-0.cards.clusters");
+  for (const char* step : {"quarter-0.s14.clusters", "quarter-0.s15.clusters"})
+    quarter.steps.push_back(step);
+  p.families.push_back(quarter);
+  flora::MeadowSpecies clover;
+  clover.species = "trifolium_pratense";
+  clover.mesh = "clover.clusters";
+  clover.far = "clover.far.clusters";
+  p.community.push_back(clover);
+  struct Said {
+    f32 mm, metres;
+  };
+  for (const Said said : {Said{8, .008f}, Said{5, .005f}, Said{0, 0}, Said{101, 0}}) {
+    CAPTURE(said.mm);
+    p.leaf_width_mm = said.mm;
+    BandMeadow meadow(p, 255);
+    REQUIRE_MESSAGE(meadow.state != nullptr, meadow.error);
+    u32 swards = 0;
+    for (const scene_gen::PlacementMesh& mesh : meadow.meshes()) {
+      CAPTURE(mesh.path);
+      const bool sward = mesh.name == "sward";
+      swards += sward ? 1u : 0u;
+      CHECK(mesh.leaf_width_m == doctest::Approx(sward ? said.metres : 0.0f).epsilon(1e-6));
+      CHECK(mesh.handoff == scene_gen::HandoffBand{});
+    }
+    CHECK(swards == 12u);
+  }
+}
+
 TEST_CASE("sward band: a number out of its range is refused by the field's name") {
   const auto refused = [](const flora::SwardPlacements& p, const char* field) {
     BandMeadow meadow(p, 255);
-    CAPTURE(field);
+    CAPTURE(std::string(field));
     CHECK(meadow.state == nullptr);
     CHECK(meadow.error.find(field) != std::string::npos);
   };

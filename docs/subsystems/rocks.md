@@ -434,7 +434,9 @@ here. A scene names it as `{"generator": "cliffs", "params": {...}}`, an `engine
 - **What it writes.** A face's recipe is a `.rock.json` named by its canonical parameters' hash
   (`cliff-<hash>.rock.json`) under `recipes`, else the host's derived-data root's `cliffs/`
   (`Context::ddc`), else the scene's own `ddc/` (T119) — the scatter's rule for
-  its procedural rock — and a file already there is the right one. The scene reader builds it through
+  its procedural rock — and a file already there is the right one. A load that keeps nothing is
+  handed the recipe's bytes and no file is written, under `recipes` or elsewhere (W459;
+  [the promise](scene_gen.md#the-derived-data-root)). The scene reader builds it through
   the mesh-generator registry like any recipe; the placement is the face's **origin**, the first
   vertex of its line in whole millimetres (ADR-0053), unturned.
 - **Fallen boulders** at the feet, beside the skirt's own blocks, are **scatter-compatible
@@ -1155,6 +1157,9 @@ T108 the loose stones are a material of their own that wears the rock's set ([A 
 rock](#a-stone-wears-its-rock)). The bed projects x/z in metres per repeat; fragment charts use
 the existing box projection. Baked `surface_maps` are refused for patches. Fine grain appearance
 requires a suitable tiled material; this feature does not generate sediment PBR maps.
+A deposits or a ledges layer names an image of its own only as a pack's, `pack:<its path from the
+material root>`; any other path, beside the scene or absolute, is refused when the scene opens, with
+the layer, the path and the mend in the sentence ([materials](materials.md#a-packs-image-is-named-from-its-root), G364).
 A textured deposit initializes its material-sampling record from the solved material before
 applying either explicit maps or the pack's set. UVs already contain physical repeats, so all
 slot transforms remain identity. An untextured deposit still omits the optional sampling
@@ -2217,11 +2222,14 @@ both, the cluster DAG is the runtime LOD.
 **The generator.** `open` reads the layer and, for every tile whose corner is in the region,
 samples the ground over the tile and the rule's apron, solves both forms, and writes a recipe
 `ledge-<hash>.ledge.json` for each that has ledges, under the derived-data root's `ledges/`; the
-mesh generator `ledge` builds it like any recipe. `tile` places the tile's mesh of the ring's form
+mesh generator `ledge` builds it like any recipe; a load that keeps nothing is handed the bytes
+instead (W459; [the promise](scene_gen.md#the-derived-data-root)).
+`tile` places the tile's mesh of the ring's form
 at the tile's corner; `expand` places the near form; `representation` is 0 near, 1 far, 2 nothing.
 The patches' seed is the layer's with the world's, never a tile's. `cliff_slope_deg` (0, none)
 leaves ground at or past that slope to the `cliffs` generator's faces: set it to the cliffs
-layer's `min_slope_deg` and no ledge is solved under or behind a face.
+layer's `min_slope_deg` and no ledge is solved under or behind a face. An image in `material` is a
+pack's, `pack:<its path from the material root>`, or `open` refuses it, as a deposits layer's (G364).
 
 **What it does not do yet, and what each would take.**
 

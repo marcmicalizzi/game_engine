@@ -70,6 +70,26 @@ struct Surface {
   Dvec3 coat_normal{0.0, 0.0, 1.0};
 };
 
+// The picture a lamp throws (R459; gfx::LampPicture, whose fields these are in double): the slide's
+// two axes, its scale off the axis, its repeat and its drift, and what is on it.
+struct Picture {
+  Dvec3 u{};  // unit, across the picture
+  Dvec3 v{};  // unit, down it
+  double widths_a_slope = 0.5;
+  double scale_x = 1.0;
+  double scale_y = 1.0;
+  double offset_x = 0.0;
+  double offset_y = 0.0;
+  double open = 0.5;
+  bool grid = false;  // squares, not stripes; read without an image
+  // An image instead: `width` x `height` RGBA8 texels in sRGB, a row after a row from the top.
+  // Read at its own level 0, so a case asks it where the pixel is no wider than a texel.
+  const u8* texels = nullptr;
+  u32 width = 0;
+  u32 height = 0;
+  bool repeat = false;
+};
+
 // Mirrors gfx::ResolveLight, plus what the resolve's shadow ray decides about it: `shadowed`
 // removes the light's whole contribution, which is what a hit between the surface and the light
 // does in fs_resolve (the ambient and emissive terms never see a shadow ray).
@@ -88,6 +108,12 @@ struct Light {
   // (gfx::web_light_word). Null: the cone.
   const f32* web = nullptr;
   u32 web_turns16 = 0;
+  // R459: the picture a spot throws (`picture_attenuation`), null for none, and how far the surface
+  // moves under one step of the asker's grid along each of its two axes, metres: a pixel's step, or
+  // zero for the point itself.
+  const Picture* picture = nullptr;
+  Dvec3 picture_dp_dx{};
+  Dvec3 picture_dp_dy{};
 };
 
 inline double alpha_of(double roughness) {
@@ -528,6 +554,73 @@ inline double srgb_to_linear(u8 code) {
   return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
 }
 
+// **A lamp's picture** (R459): material.slang's `lamp_pulse` and `lamp_picture` in double.
+// The lit share of a window `w` periods wide about `x` under the pulse that is lit where the
+// fraction of its place is under `open`: the integral at the ends over the width. No floor on the
+// width but a zero one, which is the pulse itself; the shader's is a thousandth of a period.
+inline double picture_pulse(double x, double w, double open) {
+  if (!(w > 0.0)) return x - std::floor(x) < open ? 1.0 : 0.0;
+  const auto lit_to = [&](double t) {
+    const double whole = std::floor(t);
+    const double part = t - whole;
+    return whole * open + (part < open ? part : open);
+  };
+  return clamp01((lit_to(x + 0.5 * w) - lit_to(x - 0.5 * w)) / w);
+}
+// The slide's texel at a place in texels from its first one's centre, between four, each decoded to
+// linear before it is weighed, as an sRGB view is filtered.
+inline Dvec3 picture_texel(const Picture& p, double x, double y) {
+  const double fx = std::floor(x);
+  const double fy = std::floor(y);
+  const auto wrap = [&](double at, u32 side) {
+    const double n = static_cast<double>(side);
+    if (p.repeat) return static_cast<u32>(at - std::floor(at / n) * n);
+    return static_cast<u32>(at < 0.0 ? 0.0 : (at > n - 1.0 ? n - 1.0 : at));
+  };
+  const auto texel = [&](double cx, double cy) {
+    const u8* t = p.texels + (usize{wrap(cy, p.height)} * p.width + wrap(cx, p.width)) * 4u;
+    return Dvec3{srgb_to_linear(t[0]), srgb_to_linear(t[1]), srgb_to_linear(t[2])};
+  };
+  const Dvec3 top = lerp(texel(fx, fy), texel(fx + 1.0, fy), x - fx);
+  const Dvec3 bottom = lerp(texel(fx, fy + 1.0), texel(fx + 1.0, fy + 1.0), x - fx);
+  return lerp(top, bottom, y - fy);
+}
+// The share of the light let through towards `surface_from_light`, per channel.
+inline Dvec3 picture_attenuation(Dvec3 surface_from_light, Dvec3 axis_in, const Picture& picture,
+                                 Dvec3 dp_dx, Dvec3 dp_dy) {
+  const Dvec3 axis = normalize(axis_in);
+  const double ahead = dot(surface_from_light, axis);
+  if (!(ahead > 1e-4 * std::sqrt(dot(surface_from_light, surface_from_light)))) return Dvec3{};
+  const double k = picture.widths_a_slope;
+  const double at_x = k * dot(surface_from_light, picture.u) / ahead;
+  const double at_y = k * dot(surface_from_light, picture.v) / ahead;
+  const auto moved = [&](Dvec3 dp, Dvec3 along, double at) {
+    return std::fabs((k * dot(dp, along) - at * dot(dp, axis)) / ahead);
+  };
+  const double width_x =
+      (moved(dp_dx, picture.u, at_x) + moved(dp_dy, picture.u, at_x)) * std::fabs(picture.scale_x);
+  const double width_y =
+      (moved(dp_dx, picture.v, at_y) + moved(dp_dy, picture.v, at_y)) * std::fabs(picture.scale_y);
+  const double x = at_x * picture.scale_x - picture.offset_x;
+  const double y = at_y * picture.scale_y - picture.offset_y;
+  if (picture.texels == nullptr) {
+    double lit = picture_pulse(x + 0.5 * picture.open, width_x, picture.open);
+    if (picture.grid) lit *= picture_pulse(y + 0.5 * picture.open, width_y, picture.open);
+    return splat(lit);
+  }
+  double edge = 1.0;
+  if (!picture.repeat) {
+    const auto inside = [](double from_centre, double width) {
+      return clamp01((0.5 - std::fabs(from_centre)) / (width > 1e-6 ? width : 1e-6) + 0.5);
+    };
+    edge = inside(x, width_x) * inside(y, width_y);
+    if (edge <= 0.0) return Dvec3{};
+  }
+  return picture_texel(picture, (x + 0.5) * static_cast<double>(picture.width) - 0.5,
+                       (y + 0.5) * static_cast<double>(picture.height) - 0.5) *
+         edge;
+}
+
 // The emissive term of a material: its factor times the emissive texture's texel, which is sRGB
 // colour and so is decoded to linear first. The mirror of `sample_material`'s emissive branch in
 // material.slang; a material with no emissive texture is its factor alone.
@@ -618,7 +711,12 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
       attenuation *= spot_attenuation(-light_dir, normalize(light.direction), light.cos_inner,
                                       light.cos_outer);
     }
-    color = color + direct(s, light_dir, light.color * (light.intensity * attenuation));
+    Dvec3 radiance = light.color * (light.intensity * attenuation);
+    if (light.spot && light.picture != nullptr) {
+      radiance = radiance * picture_attenuation(-to_light, light.direction, *light.picture,
+                                                light.picture_dp_dx, light.picture_dp_dy);
+    }
+    color = color + direct(s, light_dir, radiance);
   }
   const Dvec3 lit_ground = ground_radiance(ground, sun_dir, sun_intensity, sky);
   const Dvec3 ambient = hemisphere_ambient(sky_radiance(sky), lit_ground, s.normal.y);

@@ -66,10 +66,12 @@
 // entry, and one the frame's pool budget had no room for is left out by records_main rather than
 // built at its rest pose.
 //
-// **An untraced instance** (the caster policy's `traced = false`; R110) is left out by
-// records_main in a frame whose picture is rasterized, and built from its drawn entries alone in a
-// traced-primary frame (`k_untraced_drawn` in `mode`); no light's ray meets it in either, by its
-// top-level record's mask (tlas_references.slang, `instance_ray_mask` in scene.slang).
+// **An untraced instance** (the caster policy's `traced = false`; R110): its drawn entries are left
+// out by records_main in a frame whose rasterizer draws them, and built in a traced-primary frame
+// (`k_untraced_drawn` in `mode`); no light's ray meets them in either, by the instance's top-level
+// record's mask (tlas_references.slang, `instance_ray_mask` in scene.slang). Its casters are left
+// out in every frame but for a field instance's coarser cut in records of its own (G269), which is
+// built whoever draws the picture (R226).
 
 #include "dispatch.slang"
 #include "exact.slang"
@@ -304,7 +306,9 @@ bool instance_cached(InstanceDesc instance) {
   if (instance.deform != k_invalid_deform) {
     if (!field_rests_at(g_params.field, instance)) return false;
   } else if ((instance.flags & k_instance_untraced) != 0 && !untraced_drawn()) {
-    return false;  // a rasterized picture: none of its entries reach the records at all
+    // The rasterizer draws it: none of its drawn entries reach the records, and a rigid field
+    // instance's coarser casters (G269), which do in a mixed frame (R226), are the frame's own.
+    return false;
   }
   CacheTables* tables = cache_tables();
   if (instance.mesh >= tables->mesh_count) return false;
@@ -410,7 +414,9 @@ void records_main(uint3 thread_id : SV_DispatchThreadID) {
   // (G269, `near_field_casts`) and whose own record the lights' rays meet in place of the drawn one.
   if ((instance.flags & k_instance_untraced) != 0) {
     const uint field = k_instance_untraced | k_instance_shadow_rest;
-    if (!untraced_drawn() || (caster && ((instance.flags & field) != field || !caster_instances())))
+    // A caster's test does not ask for `untraced_drawn`: a frame whose rasterizer draws these
+    // instances (R226) still gives the lights' rays the coarser cut.
+    if (caster ? ((instance.flags & field) != field || !caster_instances()) : !untraced_drawn())
       return;
 #ifdef RECORDS_FIELD_OUT
     // R321 (measurement only; clas_records_field_out.slang): the field kinds' drawn entries out,

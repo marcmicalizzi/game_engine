@@ -30,6 +30,7 @@
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 
 #include <renderer_log.h>
 #include <resolve_classes.h>
@@ -82,7 +83,7 @@ gfx::Specialization SceneRenderer::fact_specialization(const ScenePipelineFacts&
 gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineFacts& facts) const {
   ScenePipelineFacts capped = facts;
   capped.light_cap = light_cap_;
-  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_.gi_sample_word());
+  return scene_gi_sample_specialization(capped, resolve_diagnose_, resolved_);
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
@@ -221,7 +222,9 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
   gfx::BindlessSet& bindless = scene_->bindless();
   const ResolvePipelineChoice choice =
       resolve_pipeline_choice(set.pipeline_facts, resolved_.shadows, resolve_diagnose_);
-  const gfx::Specialization spec = fact_specialization(set.pipeline_facts);
+  gfx::Specialization spec = fact_specialization(set.pipeline_facts);  // the two sun passes'
+  // R455: as the load's list describes them.
+  sun_disc_specialize(spec, resolved_.shadows && set.pipeline_facts.sun_disc);
   const gfx::DescriptorSetLayoutHandle set_layout = bindless.layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   std::string* error = &set.error;
@@ -250,10 +253,8 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
         !gfx::create_compute_pipeline(
             device, set.sun_alternate != nullptr ? set.sun_alternate->module : set.half->module,
             set.sun_alternate != nullptr ? "sun_alternate_main" : "sun_pass_main", layouts,
-            sizeof(u64),
-            resolve_diagnosed(spec,
-                              set.pipeline_facts.water ? gfx::k_resolve_diagnose_pass_water : 0u),
-            set.made.sun_pass, error)) {
+            sizeof(u64), sun_pass_specialization(spec, set.pipeline_facts), set.made.sun_pass,
+            error)) {
       return false;
     }
   }

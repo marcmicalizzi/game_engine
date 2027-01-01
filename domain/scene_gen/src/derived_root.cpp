@@ -44,7 +44,7 @@ std::string document_derived_root(std::string_view named, std::string_view docum
 }
 
 bool derived_dir_under(std::string_view root, std::string_view generator, std::string_view sub,
-                       std::string& out, std::string& error) {
+                       std::string& out, std::string& error, bool make) {
   out.clear();
   if (root.empty()) {
     error = std::string(generator) +
@@ -54,7 +54,7 @@ bool derived_dir_under(std::string_view root, std::string_view generator, std::s
     return false;
   }
   out = under(root, sub);
-  if (out.empty() || io::make_directories(out) != io::Status::Ok) {
+  if (out.empty() || (make && io::make_directories(out) != io::Status::Ok)) {
     error = std::string(generator) + ": cannot make the derived-data directory " +
             (out.empty() ? io::join_path(root, sub) : out);
     out.clear();
@@ -65,7 +65,7 @@ bool derived_dir_under(std::string_view root, std::string_view generator, std::s
 
 bool generator_derived_dir(const Context& context, std::string_view generator, std::string_view sub,
                            std::string& out, std::string& error) {
-  if (!derived_dir_under(context.ddc, generator, sub, out, error)) {
+  if (!derived_dir_under(context.ddc, generator, sub, out, error, context.keep)) {
     if (context.ddc.empty() && !context.where.empty())
       error = std::string(context.where) + ": " + error;
     return false;

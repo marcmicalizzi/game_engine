@@ -158,6 +158,9 @@ std::string plan_path(std::string_view dir, u64 key);
 // (`scene_gen::host_derived_root`, T119; routes.md, "One plan"): an empty one is refused with a
 // sentence, never filled from the scene's directory or the working directory here.
 bool derived_dir(std::string_view root, std::string& out, std::string& error);
+// **The one way to a plan.** With `context.keep` false (scene_gen.md, "The derived-data root";
+// W459) a plan the layer names is still read, since it is an input made ahead, and a plan made here
+// is neither looked for under `dir` nor written there.
 bool ensure_plan(const RouteLayer& layer, const scene_gen::Context& context, std::string_view dir,
                  RoutePlan& out, std::string& error);
 // The file's bytes (integers and IEEE bits, little-endian, closed by a hash of the whole), and a

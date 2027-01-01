@@ -466,7 +466,8 @@ struct SchemaDescribeResult @version(1) {
 
 /// Result of `gpu.adapters`: every Vulkan physical device the loader exposes.
 struct AdaptersResult @version(1) {
-  /// False when no Vulkan loader or no 1.3 instance is available; `error` says why.
+  /// False when no Vulkan loader or no 1.3 instance is available, or its devices could not be
+  /// listed; `error` says why.
   available: bool = false
   error: string
   adapters: engine.gfx.AdapterInfo[]
@@ -476,9 +477,10 @@ struct AdaptersResult @version(1) {
 /// every display output Windows reports, with its luminances and the formats and colour spaces a
 /// window on it is offered. Read with hidden windows and no device; changes no display setting.
 struct DisplaysResult @version(1) {
-  /// False where the probe cannot run — no Vulkan loader, or a platform without DXGI (the probe
-  /// is Windows-only; engine-view's summary reports its own window's offers anywhere) — and
-  /// `error` says why.
+  /// False where the probe cannot run — no Vulkan loader, an instance that could not be made or
+  /// whose extensions or devices could not be listed, or a platform without DXGI (the probe is
+  /// Windows-only; engine-view's summary reports its own window's offers anywhere) — and `error`
+  /// says why.
   available: bool = false
   error: string
   /// The loader has VK_EXT_swapchain_colorspace, without which a surface lists sRGB alone.
@@ -885,13 +887,17 @@ struct RenderLoadParams @version(7) {
   settings: RenderSettings
   /// n: place the one mesh n x n times with varied rotation and scale; over a `scene` file, its first
   /// mesh in place of the file's instances. Above 1 it is refused for a `scene` file whose `world`
-  /// streams instances of its own, which the copies would replace: load such a scene without a grid.
+  /// streams instances of its own, and for one that tints an instance, which the copies would
+  /// replace: load such a scene without a grid.
   grid_instances: u32 = 0
   /// Heightfield resolution, n x n vertices, when no mesh is named.
   grid: u32 = 257
   /// Derived-data root; empty walks up from the executable to the directory holding AGENTS.md.
   ddc: string
-  /// Read and write <ddc>/clusters/<key>.clusters.
+  /// Whether the load keeps derived data. False: it reads none it could make itself and leaves no
+  /// file under any root, the scene's own `ddc/` included; a plan an entry names by its key is
+  /// still read, and refused by name when it is not there (docs/subsystems/scene_gen.md, "The
+  /// derived-data root", which names the one generator that still writes).
   cache: bool = true
   /// Index into the sorted `gpu.adapters` list; used by the first render call of the process.
   adapter: u32 = 0

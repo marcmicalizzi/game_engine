@@ -1392,10 +1392,10 @@ TEST_CASE("ground detail: the frame names the world's own lattices from any corn
       // than 2^31 cells to 10,000 km, so they are the integer itself.
       const double x = static_cast<double>(l.base_x) * s + static_cast<double>(l.rem_x);
       const double z = static_cast<double>(l.base_z) * s + static_cast<double>(l.rem_z);
-      CHECK_MESSAGE(std::fabs(x - ox) < 1e-6, name);
-      CHECK_MESSAGE(std::fabs(z - oz) < 1e-6, name);
-      CHECK_MESSAGE((l.rem_x >= 0.0f && l.rem_x < size), name);
-      CHECK_MESSAGE((l.rem_z >= 0.0f && l.rem_z < size), name);
+      CHECK_MESSAGE(std::fabs(x - ox) < 1e-6, std::string(name));
+      CHECK_MESSAGE(std::fabs(z - oz) < 1e-6, std::string(name));
+      CHECK_MESSAGE((l.rem_x >= 0.0f && l.rem_x < size), std::string(name));
+      CHECK_MESSAGE((l.rem_z >= 0.0f && l.rem_z < size), std::string(name));
     };
     lattice(d.ripple_lattice, d.cell, "ripples");
     lattice(d.grain_lattice, d.grain_size, "grain");

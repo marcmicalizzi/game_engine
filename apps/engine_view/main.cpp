@@ -714,7 +714,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.adapter = a.name;
   g_report.driver = a.driver_name + (a.driver_info.empty() ? "" : " " + a.driver_info);
   g_report.vulkan = a.api_version;
-  g_report.tier = a.verdict.tier;
+  g_report.tier = device.verdict().tier;
   g_report.raster = renderer::raster_name(resolved.settings.raster);
   g_report.shadows = renderer::resolved_shadow_name(resolved);
   g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
@@ -723,6 +723,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.gi_diagnose = resolved.gi_diagnose;                          // R431
   g_report.gi_hit_read_one = resolved.gi_hit_read_one;                  // R562
   g_report.gi_split = resolved.gi_split;                                // R564
+  g_report.gi_resolve_read_one = resolved.gi_resolve_read_one;          // R585
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);
@@ -986,7 +987,7 @@ void note_game_graphics(const gfx::Device& device, const renderer::ResolvedSetti
   copy(s.shadows, renderer::resolved_shadow_name(resolved));
   copy(s.present, g_game_present);
   copy(s.display, "sdr");
-  copy(s.tier, device.adapter().verdict.tier);
+  copy(s.tier, device.verdict().tier);
   s.width = width;
   s.height = height;
   s.ray_tracing = resolved.rt_chain ? 1u : 0u;
@@ -2062,7 +2063,7 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
 
 // The pipeline cache's directory (gfx.md, "The pipeline cache"): `<ddc>/pipeline-cache` beside the
 // derived data the load reads — the root `--ddc` names, or the one found above the executable —
-// and none with `--no-cache`, which reads and writes no derived data at all.
+// and none with `--no-cache`, which reads no derived data it could make itself and leaves no file.
 std::string pipeline_cache_dir(const Options& options) {
   if (!options.cache) return {};
   return gfx::pipeline_cache_dir(options.ddc.empty()
@@ -5633,7 +5634,7 @@ int run_view(int argc, char** argv) {
       // covered window) cost two timeouts, and then the pacer stops waiting for a while.
       i64 paced_ns = 0;
       u32 paced_depth = 0;
-      if (pace_display && pacer.should_wait()) {
+      if (pace_display && pacer.should_wait(swapchain.last_present_id())) {
         // Depth 1 waits for the last present, depth 2 for the one before it (view::DisplayPacer).
         const u64 last = swapchain.last_present_id();
         paced_depth = pacer.depth();
@@ -5823,8 +5824,7 @@ int run_view(int argc, char** argv) {
           exit_code = fail("resize", error);
           break;
         }
-        if (window.pixel_width() > 0 && window.pixel_height() > 0 &&
-            !view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
+        if (!view_renderer.resize(swapchain.extent().width, swapchain.extent().height, &error)) {
           exit_code = fail("targets", error);
           break;
         }
@@ -5887,7 +5887,8 @@ int run_view(int argc, char** argv) {
           exit_code = fail("acquire", swapchain.last_error());
           break;
         }
-        resize_pending = true;  // minimized or out of date: try again next loop
+        resize_pending = true;        // minimized or out of date: try again next loop
+        (void)window.rest_unsized();  // T541: only a window with no size, so never a drawn frame
         continue;
       }
       const i64 after_waits = time::monotonic_ns();
@@ -6345,6 +6346,7 @@ int run_view(int argc, char** argv) {
         } else {
           picture.width = shot.width;
           picture.height = shot.height;
+          picture.edge_filter = view_renderer.edge_filtered();  // R478: as `read_color` says it
           if (!write_shot(options.capture, picture, error)) {
             exit_code = fail("capture", error);
           } else {

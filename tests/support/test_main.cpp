@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 
@@ -423,6 +424,64 @@ engine::i32 end_of_a_run_that_gave_up() noexcept {
   return code;
 }
 
+// One case of this executable, by name (roadmap T524; test_environment.h, `k_test_case_env`). What
+// it is for is a case behind a sanitizer's first report, which ends the process where it stands:
+// each case therefore says that it begins as it begins, so the count of the cases that ran is in the
+// log of a test that never came to its end. No case at all is exit 0 here, since of the tests a run
+// selects only the ones that hold the case can run it: whether any did is the run's to judge.
+int g_cases_begun = 0;
+
+class NamedCaseListener : public doctest::IReporter {
+ public:
+  explicit NamedCaseListener(const doctest::ContextOptions&) {}
+  void report_query(const doctest::QueryData&) override {}
+  void test_run_start() override {}
+  void test_run_end(const doctest::TestRunStats&) override {}
+  void test_case_start(const doctest::TestCaseData& data) override {
+    ++g_cases_begun;
+    std::fprintf(stderr, "engine-test: case %d begins: %s\n", g_cases_begun, data.m_name);
+    std::fflush(stderr);
+  }
+  void test_case_reenter(const doctest::TestCaseData&) override {}
+  void test_case_end(const doctest::CurrentTestCaseStats&) override {}
+  void test_case_exception(const doctest::TestCaseException&) override {}
+  void subcase_start(const doctest::SubcaseSignature&) override {}
+  void subcase_end() override {}
+  void log_assert(const doctest::AssertData&) override {}
+  void log_message(const doctest::MessageData&) override {}
+  void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+// Whether the command line has a `--test-case` of its own, in any of doctest's spellings of it. Two
+// such filters are an either-or to doctest, so a named case would be run beside the test's own.
+bool names_its_own_cases(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) {
+    std::string_view word(argv[i]);
+    if (!word.starts_with('-')) continue;
+    while (word.starts_with('-')) word.remove_prefix(1);
+    if (word.starts_with("dt-")) word.remove_prefix(3);
+    if (word.starts_with("test-case=") || word.starts_with("tc=")) return true;
+  }
+  return false;
+}
+
+int run_named_case(int argc, char** argv, const std::string& pattern) {
+  if (names_its_own_cases(argc, argv)) {
+    std::fprintf(stderr,
+                 "engine-test: %s is set, and this test's command line names its cases itself: "
+                 "ran none\n",
+                 engine::test::k_test_case_env);
+    return 0;
+  }
+  doctest::registerReporter<NamedCaseListener>("engine_named_case", 1, /*isReporter=*/false);
+  doctest::Context context(argc, argv);
+  context.addFilter("test-case", pattern.c_str());
+  const int code = context.run();
+  std::fprintf(stderr, "engine-test: %s '%s': ran %d case(s)\n", engine::test::k_test_case_env,
+               pattern.c_str(), g_cases_begun);
+  return code;
+}
+
 }  // namespace
 
 REGISTER_LISTENER("engine_run_account", 0, RunListener);
@@ -439,6 +498,12 @@ int main(int argc, char** argv) {
   run.begin();
   DeviceReport devices;
   devices.begin();
+  const std::string only = environment(engine::test::k_test_case_env);
+  if (!only.empty()) {
+    set_environment(engine::test::k_test_case_env, "");
+    // No `devices.end`: one case that opened no device says nothing of the test's label.
+    return run_named_case(argc, argv, only);
+  }
   const int code = doctest::Context(argc, argv).run();
   devices.end(code);
   return code;

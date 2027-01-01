@@ -266,10 +266,10 @@ float fade_split(float geometric, float coverage, bool fading, float threshold, 
 // cascades' texel rule, R103, with the world error for the texel). A cluster the picture draws is
 // drawn and casts nothing: the instance's drawn record then carries no caster bit, and a cluster in
 // both cuts in a caster entry too could overfill the instance's slice of the records pass.
+// The radius is asked first, so a frame with it at 0, the default, reads no more than that.
 bool near_field_casts(CullParams* params, InstanceDesc instance, float3 from_eye) {
-  const uint field = k_instance_untraced | k_instance_shadow_rest;
-  return params->raster.z > 0.0 && params->cascade == 0 && (instance.flags & field) == field &&
-         dot(from_eye, from_eye) < params->raster.z * params->raster.z;
+  return params->raster.z > 0.0 && params->cascade == 0 &&
+         near_field_caster(instance, params->raster.z, from_eye);
 }
 
 // **A caster rung** (G274; docs/experiments/grass-shadows-g249.md, section 11): the world error of

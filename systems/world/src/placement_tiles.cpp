@@ -70,6 +70,22 @@ bool holds_nothing(const Block& block) noexcept {
   return block.instances.empty() && block.forms.unseen.empty();
 }
 
+// **Both sides of `stage`'s swap have room for the tile's build** (T497; world.md, "A tile's
+// meshes: residency by reference"): each list a build fills is swapped with a held twin at the next
+// one, so a twin with no room would grow there, on the frame's thread. It is given the build's as
+// the build is taken, in a commit that grew that. Only while it holds nothing: a held list that is
+// drawn is named by the last commit's runs and never moves, and `finalize` asks again once it goes.
+template <class Block>
+void give_twins_room(Block& block) {
+  const auto give = [](auto& held, const auto& built) {
+    if (held.empty()) held.reserve(built.capacity());
+  };
+  give(block.held_instances, block.instances);
+  give(block.held_tags, block.tags);
+  give(block.held_tickets, block.tickets);
+  give(block.held_handoff.cells, block.handoff.cells);
+}
+
 // Whether two instances of the consumer's own making draw the same (W449): every member `generate`
 // and `reform` set. The rest are the scene file's and the callers', and at their defaults here.
 bool same_drawn(const renderer::SceneInstance& a, const renderer::SceneInstance& b) noexcept {
@@ -198,6 +214,7 @@ scene_gen::Context PlacementTiles::context_in(
   context.dir = entry.source->dir;
   context.where = entry.source->where;
   context.ddc = entry.source->ddc;  // the whole read's root (T119; scene_gen.md)
+  context.keep = entry.source->keep;  // and whether that load keeps derived data (W459)
   if (ground_ != nullptr) context.ground = ground_->provider().view();
   if (!scene_->terrain.exclusion.empty()) context.exclusion = &scene_->terrain.exclusion;
   context.site = &scene_->terrain.site;
@@ -524,6 +541,7 @@ void PlacementTiles::finalize(TileBlock& block) {
   // Its near placements set apart by cell (G205), so the tile's own run and its pairs are the rest.
   block.held_handoff.clear();
   split_near(block.instances, block.tags, &block.forms, block.handoff);
+  if (meshes_.enabled()) give_twins_room(block);  // T497: `stage` swaps in no other scene
   block.pairs = count_pairs(block);
   drawn_anew(block);
 }
@@ -957,6 +975,7 @@ bool PlacementTiles::install(TileBlock& block, Generated& built) {
     }
     block.waiting = true;
     if (block.held_instances.empty()) block.pairs = 0;  // it draws nothing meanwhile
+    give_twins_room(block);  // T497: now, since it may be let go before the build is drawn
   } else {
     finalize(block);
   }

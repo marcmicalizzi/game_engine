@@ -14,6 +14,13 @@
 // clamped to what the member has). Nothing in it names a generator but the members' own paths, so
 // an imported boulder scattered by a scene file and a solver's talus make the same far tile.
 //
+// **The recipe names no place of the derived-data root** (G365). It is what the far tile is keyed
+// by, so a member whose file is under that root is written as `ddc:` and its path from the root,
+// which for a solver's mesh is its own key (`ddc:deposits/deposit-<source hash>.deposit.json`), and
+// is found again under the root the far tile itself stands in on the host that reads it. A file
+// anywhere else is written as it was given: it is identified by its path and hash wherever it is
+// placed, in a far tile or alone.
+//
 // The file name is `<anything>.far.json`: the mesh generator "far", which the renderer answers
 // itself (it needs the members' meshes, which only a host can build).
 
@@ -30,6 +37,8 @@ namespace engine::scene_gen {
 
 inline constexpr const char* k_far_tile_generator = "far";
 inline constexpr u32 k_far_tile_version = 1;
+// How a recipe names a member's file under the derived-data root: this, and its path from the root.
+inline constexpr std::string_view k_derived_member_prefix = "ddc:";
 
 // One member standing in the far tile: its mesh (an index of `FarTile::meshes`), its place from the
 // far tile's origin in whole millimetres, and its turn and scale.
@@ -48,13 +57,16 @@ struct FarTile {
   Vector<FarTilePlacement> placements;
 };
 
-// The recipe's bytes (canonical: the same far tile is the same bytes) and the `PlacementMesh` that
-// names it: its path `<dir>/far-<hash>.far.json`, its name `far/<hash>`, its reach. False, with a
-// sentence, for a far tile with no placement or a placement naming a mesh it does not list.
-bool far_tile_mesh(const FarTile& tile, std::string_view dir, f32 reach, PlacementMesh& out,
+// The recipe's bytes (canonical: the same far tile is the same bytes, whatever `root` is for the
+// members under it) and the `PlacementMesh` that names it: its path `<root>/far-<hash>.far.json`,
+// its name `far/<hash>`, its reach. `root` is the derived-data root itself, not a generator's
+// folder in it, so a member any generator keeps there is named from it. False, with a sentence, for
+// a far tile with no placement or a placement naming a mesh it does not list.
+bool far_tile_mesh(const FarTile& tile, std::string_view root, f32 reach, PlacementMesh& out,
                    std::string* error = nullptr);
-// Reads a recipe `far_tile_mesh` wrote. False, with a sentence, for anything else.
-bool read_far_tile(std::string_view recipe, FarTile& out, std::string* error = nullptr);
+// Reads the recipe of a mesh `far_tile_mesh` made, each member's path whole again: one named from
+// the root is under the folder `mesh.path` stands in. False, with a sentence, for anything else.
+bool read_far_tile(const PlacementMesh& mesh, FarTile& out, std::string* error = nullptr);
 // Whether a tile mesh is a far tile (its path names the generator "far").
 bool is_far_tile(const PlacementMesh& mesh) noexcept;
 

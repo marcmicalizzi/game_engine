@@ -384,6 +384,11 @@ u64 encode(const ClusterFileData& data, std::string& out) {
     add_section(payloads, ClusterSection::NamedPartStrings, 1u, data.named_part_strings.size(),
                 data.named_part_strings.data());
   }
+  // The leaf area, and only for a mesh that states a canopy (G304; geometry.md, "Leaf area").
+  if (data.has_leaf_area()) {
+    add_section(payloads, ClusterSection::LeafArea, static_cast<u32>(sizeof(ClusterFileLeafArea)),
+                1, &data.leaf_area);
+  }
   // What the materials ask of the mesh's shape (G335), only when one of them asks.
   if (!data.material_shape.empty()) {
     add_section(payloads, ClusterSection::MaterialShape,
@@ -628,6 +633,7 @@ const char* cluster_section_name(u32 kind) noexcept {
     case ClusterSection::NamedParts: return "named_parts";
     case ClusterSection::ClusterNamedPart: return "cluster_named_part";
     case ClusterSection::NamedPartStrings: return "named_part_strings";
+    case ClusterSection::LeafArea: return "leaf_area";
     case ClusterSection::MaterialShape: return "material_shape";
   }
   return "unknown";
@@ -1143,6 +1149,17 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
         return fail(error, "cluster file section named_parts names a string past section 58");
       }
     }
+  }
+  // The leaf area (G304): one record with a canopy, or none.
+  if (const ClusterFileSection* area = found[static_cast<u32>(ClusterSection::LeafArea)];
+      area != nullptr && area->element_count != 0) {
+    if (area->element_size != sizeof(ClusterFileLeafArea) || area->element_count != 1)
+      return fail(error, "cluster file section leaf_area is not one 4-byte record");
+    Vector<ClusterFileLeafArea> records;
+    copy_section(bytes, *area, records);
+    if (records[0].canopy_centi == 0)
+      return fail(error, "cluster file section leaf_area states no canopy");
+    result.leaf_area = records[0];
   }
   // The far form (G198): five sections or none; a file without them has none.
   if (const ClusterFileSection* far = found[static_cast<u32>(ClusterSection::FarForm)];
@@ -1680,6 +1697,8 @@ constexpr ClusterSection k_resident_kinds[] = {
     ClusterSection::NamedParts,
     ClusterSection::ClusterNamedPart,
     ClusterSection::NamedPartStrings,
+    // 4 bytes, and only in a stand of leaves that states its canopy (G304).
+    ClusterSection::LeafArea,
     // 16 bytes a material, and only where a material asks for masks from the mesh's shape (G335).
     ClusterSection::MaterialShape,
 };

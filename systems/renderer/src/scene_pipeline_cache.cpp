@@ -11,6 +11,7 @@
 #include <systems/renderer/scene_pipeline_descs.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/sun_disc.h>
 #include <systems/renderer/surface_reflect.h>
 #include <systems/renderer/water_caps.h>
 #include <systems/renderer/water_reach.h>
@@ -74,7 +75,7 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.foliage = variant.foliage;
   facts.light_cap = variant.light_cap;
   facts.specular = variant.specular;
-  facts.reflect = variant.reflect;
+  facts.reflect = variant.reflect || variant.standing_water;  // W409: a puddle mirrors
   // R235, R270: a transmission is a mesh file's to declare, so today's prediction never has one and
   // both are false; written as the early compile's worker writes them for the day it does.
   facts.transmit = surface_transmit_enabled() && variant.transmit;
@@ -85,9 +86,16 @@ ScenePipelineFacts predicted_facts(const SceneDesc& desc, const ResolveVariant& 
   facts.wet_reach = variant.water && water_wet_reach_tunable();
   facts.water_reflect_pass = variant.water && variant.shadows && water_reflect_pass_tunable();
   facts.tint = variant.tint;                                     // R261
+  facts.lamp_pictures = variant.lamp_pictures;                   // R459
+  facts.decals = variant.decals;                                 // R467
+  facts.detail_map = variant.detail_map;                         // R468
   facts.whitecaps = variant.water && water_whitecaps_tunable();  // W133
   facts.live_fit = live_levels_fitted(desc, variant);            // W241
   facts.unshadowed_lamps = variant.unshadowed;                   // R464
+  facts.sun_disc = sun_disc_tunable() != SunDisc::Off;           // R455
+  facts.wet = variant.wet;                                       // W408
+  facts.standing_water = variant.standing_water;                 // W409
+  facts.snow = variant.snow;                                     // W410
   return facts;
 }
 

@@ -2,6 +2,7 @@
 // and their luminances, the display configuration for the SDR white level, and a hidden Win32
 // window per output for the surface Vulkan is asked about.
 #include "volk_instance.h"
+#include "vulkan_list.h"
 
 #include <core/log/log.h>
 #include <domain/gfx/adapter.h>
@@ -124,6 +125,16 @@ std::string number(u32 value) {
   return text;
 }
 
+// A list of a device's offers that could not be read is reported empty, and this line is what tells
+// it from a device that offers nothing: the answer has no place for a failure.
+void warn_unread(const char* call, const SurfaceOffers& offers, VkResult result) {
+  if (result == VK_SUCCESS) return;
+  ENGINE_LOG_WARN(log_display_probe, "a list of a device's offers could not be read",
+                  log::field("call", call),
+                  log::field("adapter", std::string_view(offers.adapter)),
+                  log::field("result", result_name(result)));
+}
+
 // One hidden window's surface, asked of every device.
 void offers_on(VkInstance instance, PFN_vkCreateWin32SurfaceKHR create_surface,
                const Vector<VkPhysicalDevice>& devices, const DisplayOutput& output,
@@ -164,33 +175,39 @@ void offers_on(VkInstance instance, PFN_vkCreateWin32SurfaceKHR create_surface,
           offers.supported = can == VK_TRUE;
       }
       if (offers.supported) {
-        u32 format_count = 0;
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, nullptr);
-        Vector<VkSurfaceFormatKHR> formats(format_count);
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, formats.data());
-        for (u32 i = 0; i < format_count; ++i) {
+        Vector<VkSurfaceFormatKHR> formats;
+        const VkResult formats_read =
+            detail::read_list(formats, [&](u32* count, VkSurfaceFormatKHR* entries) {
+              return vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, count, entries);
+            });
+        warn_unread("vkGetPhysicalDeviceSurfaceFormatsKHR", offers, formats_read);
+        for (const VkSurfaceFormatKHR& offered : formats) {
           SurfaceOffer offer;
-          offer.format = format_name(vk::wrap(formats[i].format));
-          offer.format_value = static_cast<u32>(formats[i].format);
-          offer.color_space = color_space_name(vk::wrap(formats[i].colorSpace));
-          offer.color_space_value = static_cast<u32>(formats[i].colorSpace);
+          offer.format = format_name(vk::wrap(offered.format));
+          offer.format_value = static_cast<u32>(offered.format);
+          offer.color_space = color_space_name(vk::wrap(offered.colorSpace));
+          offer.color_space_value = static_cast<u32>(offered.colorSpace);
           offers.formats.push_back(std::move(offer));
         }
-        u32 mode_count = 0;
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, nullptr);
-        Vector<VkPresentModeKHR> modes(mode_count);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, modes.data());
-        for (u32 i = 0; i < mode_count; ++i) {
-          const char* name = present_mode_name(modes[i]);
+        Vector<VkPresentModeKHR> modes;
+        const VkResult modes_read =
+            detail::read_list(modes, [&](u32* count, VkPresentModeKHR* entries) {
+              return vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, count, entries);
+            });
+        warn_unread("vkGetPhysicalDeviceSurfacePresentModesKHR", offers, modes_read);
+        for (const VkPresentModeKHR mode : modes) {
+          const char* name = present_mode_name(mode);
           offers.present_modes.push_back(name != nullptr ? std::string(name)
-                                                         : number(static_cast<u32>(modes[i])));
+                                                         : number(static_cast<u32>(mode)));
         }
-        u32 ext_count = 0;
-        vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, nullptr);
-        Vector<VkExtensionProperties> exts(ext_count);
-        vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, exts.data());
-        for (u32 i = 0; i < ext_count; ++i) {
-          if (std::strcmp(exts[i].extensionName, "VK_EXT_hdr_metadata") == 0)
+        Vector<VkExtensionProperties> exts;
+        const VkResult exts_read =
+            detail::read_list(exts, [&](u32* count, VkExtensionProperties* entries) {
+              return vkEnumerateDeviceExtensionProperties(physical, nullptr, count, entries);
+            });
+        warn_unread("vkEnumerateDeviceExtensionProperties", offers, exts_read);
+        for (const VkExtensionProperties& ext : exts) {
+          if (std::strcmp(ext.extensionName, "VK_EXT_hdr_metadata") == 0)
             offers.hdr_metadata = true;
         }
       }
@@ -210,12 +227,14 @@ bool display_outputs(Vector<DisplayOutput>& out, std::string* error) {
     if (error != nullptr) *error = "CreateDXGIFactory1 failed: no DXGI to ask about the displays";
     return false;
   }
+  // Each list ends at the first call that did not succeed, DXGI_ERROR_NOT_FOUND or any other: only
+  // a call that succeeded filled the pointer.
   IDXGIAdapter1* adapter = nullptr;
-  for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+  for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
     DXGI_ADAPTER_DESC1 adapter_desc{};
     adapter->GetDesc1(&adapter_desc);
     IDXGIOutput* output = nullptr;
-    for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+    for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
       DisplayOutput entry;
       entry.adapter = narrow(adapter_desc.Description);
       IDXGIOutput6* output6 = nullptr;
@@ -268,10 +287,21 @@ bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace, std:
   if (!display_outputs(out, error)) return false;
   if (!vulkan_available(error)) return false;
 
-  u32 available_count = 0;
-  vkEnumerateInstanceExtensionProperties(nullptr, &available_count, nullptr);
-  Vector<VkExtensionProperties> available(available_count);
-  vkEnumerateInstanceExtensionProperties(nullptr, &available_count, available.data());
+  Vector<VkExtensionProperties> available;
+  const VkResult available_read =
+      detail::read_list(available, [](u32* count, VkExtensionProperties* entries) {
+        return vkEnumerateInstanceExtensionProperties(nullptr, count, entries);
+      });
+  if (available_read != VK_SUCCESS) {
+    ENGINE_LOG_ERROR(log_display_probe,
+                     "displays not probed: the instance's extensions could not be listed",
+                     log::field("result", result_name(available_read)));
+    if (error != nullptr) {
+      *error = std::string("vkEnumerateInstanceExtensionProperties failed: ") +
+               result_name(available_read);
+    }
+    return false;
+  }
   const auto has = [&](const char* name) {
     for (const VkExtensionProperties& e : available) {
       if (std::strcmp(e.extensionName, name) == 0) return true;
@@ -306,10 +336,23 @@ bool probe_displays(Vector<DisplayOutput>& out, bool& swapchain_colorspace, std:
   volkLoadInstanceOnly(instance);
   const auto create_surface = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
       vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
+  // Both results are read, by the rule of `Device::create` (roadmap T527): an element the second
+  // call did not write is a null handle, so the list is cut to what it wrote. VK_INCOMPLETE is an
+  // answer, and no device at all is one too: the outputs are then reported with no offers.
   u32 count = 0;
-  vkEnumeratePhysicalDevices(instance, &count, nullptr);
-  Vector<VkPhysicalDevice> devices(count);
-  if (count > 0) vkEnumeratePhysicalDevices(instance, &count, devices.data());
+  VkResult listed = vkEnumeratePhysicalDevices(instance, &count, nullptr);
+  Vector<VkPhysicalDevice> devices(listed == VK_SUCCESS ? count : 0u);
+  if (!devices.empty()) listed = vkEnumeratePhysicalDevices(instance, &count, devices.data());
+  if (listed != VK_SUCCESS && listed != VK_INCOMPLETE) {
+    ENGINE_LOG_ERROR(log_display_probe, "displays not probed: the devices could not be listed",
+                     log::field("result", result_name(listed)));
+    if (error != nullptr)
+      *error = std::string("vkEnumeratePhysicalDevices failed: ") + result_name(listed);
+    vkDestroyInstance(instance, nullptr);
+    detail::reload_device_instance();  // volk_instance.h
+    return false;
+  }
+  if (count < devices.size()) devices.resize(count);
   if (create_surface != nullptr) {
     for (DisplayOutput& output : out)
       offers_on(instance, create_surface, devices, output, output.surfaces);

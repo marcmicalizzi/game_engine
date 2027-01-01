@@ -148,6 +148,17 @@ struct Context {
   // repository's found from the executable, never the working directory. Every host fills it; a
   // generator handed an empty one refuses by name (`generator_derived_dir`) rather than guess.
   std::string_view ddc;
+  // **Whether the host keeps derived data** (W458; scene_gen.md, "The derived-data root"): the
+  // load's own `cache`, set by the scene file's readers and, for an entry a streamed world opens
+  // again, from what its read was told (`renderer::StreamedPlacements::keep`, W459). False: this
+  // load reads no derived data it could make itself and leaves no file, so a generator neither
+  // looks under `ddc` nor writes or makes a directory there. A mesh or a recipe it would have
+  // written is handed as its bytes (`PlacementMesh::stand_for_file`, and `beside` for a file read
+  // with it), under the path it would have had; a plan or a solve of its own is made again and kept
+  // in memory (a plan an entry names by its key is an input made ahead, and is still read); and a
+  // file it would read while the scene stands is held instead. An empty `ddc` does not say this: it
+  // only moves the files. The page names the one generator that does not ask it.
+  bool keep = true;
   Ground ground;
   // **The moving ground** (scene_gen.md, "Context::stand"): the surface as it stands now, when a
   // host's ground has moved on from the scene's time (the dunes under a time-lapse). A generator
@@ -244,6 +255,11 @@ struct HandoffBand {
   friend bool operator==(const HandoffBand&, const HandoffBand&) = default;
 };
 
+// **`PlacementMesh::reach` of a mesh whose bytes stand in place of its file** (W459): the host
+// measures it from the built mesh, as it does a file's, so the entries after it are handed the
+// same footprints whether the load keeps derived data or not. Any reach under zero says so.
+inline constexpr f32 k_reach_measured = -1.0f;
+
 // A mesh a placement instances: a path the reader resolves through the derived-data cache as it
 // does any scene mesh (glTF, GLB or `.clusters`), the name a summary knows it by, and the content
 // hash its bytes must have (0: unchecked).
@@ -260,6 +276,12 @@ struct HandoffBand {
 // footprint (`Context::earlier`) before any host has built the mesh; 0 is a point. It is read for
 // a mesh with a recipe only — a file's reach is measured from the file.
 //
+// **A `.glb` is handed the same way by a host that keeps nothing** (`Context::keep`, W458): `path`
+// ends in `.glb` and `recipe` is that file's bytes, which the load imports as it would the file.
+// `beside` is then the bytes of the file that stands beside the mesh under its name, for a mesh
+// that has one (the water's `.depth`); empty when it was written, or there is none. So is a
+// recipe a generator would have written (W459): `stand_for_file` hands either.
+//
 // **It has a constructor, so a generator that names a file writes `{path, name, hash}` and is
 // whole.** As an aggregate, the two members a recipe added made every such three-value initialiser
 // in the tree — the sward's, the wetland's, the litter's — a missing-field error on Clang and GCC
@@ -271,8 +293,14 @@ struct HandoffBand {
 // (`geometry::ClusterLodOptions::finest_only`), under a cache key of its own. For a mesh whose
 // coarse levels' errors do not say what they lose — a rest pose another pass moves, which a
 // simplifier measures as flat — so any generator may set it; the reader honours it where it
-// builds a DAG from a glTF and nowhere else (a `.clusters` file and a recipe are built as they
-// say).
+// builds a DAG from a glTF, a `.glb` handed as its bytes included, and nowhere else (a `.clusters`
+// file and a mesh generator's recipe are built as they say).
+//
+// **`leaf_width_m`: how wide the mesh's blades are drawn** (G366; renderer.md, "How wide a blade
+// is"), metres at scale 1, for a mesh posed as a field; 0, the default, says nothing. A mesh knows
+// its vertices and not which of them span a blade, and a far form's strips are wider than the
+// blades they stand for, so the generator says it, on the near and the far forms alike. It changes
+// no picture by itself. One file under two widths is one scene mesh, in the first's.
 struct PlacementMesh {
   std::string path;
   std::string name;
@@ -281,6 +309,8 @@ struct PlacementMesh {
   f32 reach = 0.0f;
   bool finest_only = false;
   HandoffBand handoff;  // G246: the band its placements with a hand-off role carry
+  std::string beside;   // W458: the bytes of the file beside a `.glb` handed as its bytes
+  f32 leaf_width_m = 0.0f;
 
   PlacementMesh() = default;
   PlacementMesh(std::string mesh_path, std::string mesh_name, u64 mesh_hash = 0,
@@ -290,6 +320,13 @@ struct PlacementMesh {
         hash(mesh_hash),
         recipe(std::move(mesh_recipe)),
         reach(mesh_reach) {}
+
+  // The bytes `path`'s file would have had, for a host that keeps nothing (`Context::keep`;
+  // W459). Its reach is measured, as the file's would have been.
+  void stand_for_file(std::string bytes) {
+    recipe = std::move(bytes);
+    reach = k_reach_measured;
+  }
 };
 
 // One instance: a mesh, where it stands in the world and how it is turned and scaled there, and a

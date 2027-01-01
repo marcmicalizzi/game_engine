@@ -117,3 +117,44 @@ void probe_main(uint3 id : SV_DispatchThreadID) {
   for (uint k = 0; k < 3; ++k)
     out[7 + k] = float4(tri.p[k], 0.0);
 }
+
+// Where `fetch_triangle` takes a triangle's positions for an entry of the caller's choosing
+// (tests/cached_hit_tests.cpp; R583): a hit on the resident cache's structures comes back marked and
+// has no block in the pool's table. Mirrors the test's `CachedHitParams` (56 bytes).
+struct CachedHitParams {
+  uint64_t clusters;   // ClusterDesc[1]
+  uint64_t mesh;       // MeshDesc[1]
+  uint64_t triangles;  // uint[1]
+  uint64_t instances;  // InstanceDesc[1], with a deform record
+  uint64_t out;        // uint4[4]
+  uint entry;
+  uint where;  // 1: only how far from the table's start its word `entry` lies, and nothing is read
+  uint2 pad;
+};
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void cached_hit_main() {
+  CachedHitParams* params = (CachedHitParams*)g_push.params;
+  uint4* out = (uint4*)params->out;
+  if (params->where != 0) {
+    // The address the device makes of `slots[entry]`, by the same arithmetic `deform_base` indexes
+    // with. An index with its top bit set may be taken as signed or not, and nothing in the source
+    // says which; the test moves the table by this many bytes, so that the word is in bounds.
+    uint* slots = (uint*)((MeshDesc*)params->mesh)[0].deform_slots;
+    const uint64_t offset = uint64_t(&slots[params->entry]) - uint64_t(slots);
+    out[0] = uint4(uint(offset & 0xffffffffu), uint(offset >> 32), 0u, 0u);
+    return;
+  }
+  SceneGeometry geo = (SceneGeometry)0;
+  geo.clusters = params->clusters;
+  geo.mesh = params->mesh;
+  geo.triangles = params->triangles;
+  geo.instances = params->instances;
+  geo.eye = load_eye(0);
+  const InstanceDesc instance = ((InstanceDesc*)params->instances)[0];
+  const TriangleFetch tri = fetch_triangle(geo, instance, params->entry, 0u, 0u);
+  for (uint k = 0; k < 3; ++k)
+    out[k] = uint4(asuint(tri.in_mesh[k]), 0u);
+  out[3] = uint4(tri.pool_base, 0u, 0u, 0u);
+}

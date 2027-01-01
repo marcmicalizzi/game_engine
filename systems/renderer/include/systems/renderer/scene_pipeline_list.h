@@ -61,10 +61,19 @@ struct ScenePipelineFacts {
   bool water_reflect_pass = false;
   bool vertex_color = false;  // the meshes' colours are held (`SceneData::vertex_colors`, R244)
   bool tint = false;          // an instance declares a tint (`SceneData::tinted`, R261)
-  bool whitecaps = false;  // an open body carries whitecaps (`water_whitecaps_held`, W133)
-  bool live_fit = false;   // a live body's levels are fitted to its state (live_fit.h, W241)
-  bool coat = false;       // a clear coat (`has_coated_materials`, R469)
+  bool snow = false;          // the ground's snow lies on things (`GpuScene::has_snow_cover`, W410)
+  bool whitecaps = false;     // an open body carries whitecaps (`water_whitecaps_held`, W133)
+  bool live_fit = false;      // a live body's levels are fitted to its state (live_fit.h, W241)
+  bool coat = false;          // a clear coat (`has_coated_materials`, R469)
   bool unshadowed_lamps = false;  // a lamp the frame lights casts no shadow (R464)
+  bool lamp_pictures = false;  // a lamp the frame lights throws a picture (`scene_light_bits`, R459)
+  // The sun's disc is sampled (R455): the renderer's word as R380's is, `renderer.shadow.sun_disc`
+  // read once at the load, so a pipeline made later in play carries what the loaded ones do.
+  bool sun_disc = false;
+  bool wet = false;           // a surface the rain has wet (`wet_surfaces_held`, W408)
+  bool standing_water = false;  // the scene states puddles (`standing_water_stated`, W409)
+  bool decals = false;        // the scene lists a decal (`SceneData::decals`, R467)
+  bool detail_map = false;    // a material wears a detail map (`GpuScene::has_detail_maps`, R468)
   bool operator==(const ScenePipelineFacts&) const noexcept = default;
 };
 
@@ -94,6 +103,21 @@ void scene_coat_specialize(gfx::Specialization& spec, bool coated) noexcept;
 // resolve's class folds take it only where they trace, since no map and no unshadowed tier asks a
 // ray toward a lamp; the bounce's sampling pass and the path tracer trace whenever they run.
 void scene_unshadowed_specialize(gfx::Specialization& spec, bool unshadowed) noexcept;
+// R459: `gfx::k_spec_scene_lamp_pictures` where a lamp the frame lights throws a picture, and `spec`
+// as it was otherwise; taken in the same four places, since each reads a lamp's light.
+void scene_lamp_pictures_specialize(gfx::Specialization& spec, bool pictured) noexcept;
+
+// The output encode's module where the frame has no look (`describe_frame_pass_pipelines` and the
+// list alike): the one with the edge filter in it where the filter is on (R478; renderer.md,
+// "The edge filter").
+constexpr const char* frame_encode_module(const ResolvedSettings& resolved) noexcept {
+  return resolved.edge_filter ? "frame_encode_edges" : "frame_encode";
+}
+// The same where the frame has a look (R472): the fragment stage's module, under `frame_encode`'s
+// vertex stage. With the filter on as well it is the one that tones each pixel and then mixes.
+constexpr const char* frame_encode_look_module(const ResolvedSettings& resolved) noexcept {
+  return resolved.edge_filter ? "frame_encode_look_edges" : "frame_encode_look";
+}
 
 // The settings read at the load that choose pipelines beyond the resolved settings.
 struct ScenePipelineOptions {

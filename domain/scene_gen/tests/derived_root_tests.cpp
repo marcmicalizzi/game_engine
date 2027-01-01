@@ -116,6 +116,14 @@ TEST_CASE("a generator handed no root refuses by name and writes nothing") {
   CHECK(dir == io::normalize_path(root + "/routes"));
   CHECK(has(root + "/routes"));
   CHECK_FALSE(has(tmp.file("ddc")));
+
+  // For a host that keeps nothing (W459) it names the directory and makes none.
+  const std::string bare = tmp.file("bare-root");
+  context.ddc = bare;
+  context.keep = false;
+  REQUIRE_MESSAGE(generator_derived_dir(context, "routes", "routes", dir, error), error);
+  CHECK(dir == io::normalize_path(bare + "/routes"));
+  CHECK_FALSE(has(bare));
 }
 
 TEST_CASE("a file under another root is named in the refusal, never read") {

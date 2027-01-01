@@ -10,5 +10,6 @@
 #define MATERIAL_STOCHASTIC 1
 #define MATERIAL_TERRAIN 1
 #define RESOLVE_RAY_SHADOWS 1
+#define RESOLVE_HIT_SHADE_CALL 1
 #define RESOLVE_FOLD_CLASS 3u
 #include "visibility_resolve.slang"

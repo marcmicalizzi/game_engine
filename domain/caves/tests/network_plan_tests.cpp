@@ -9,6 +9,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_left_files.h>
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -211,6 +212,71 @@ TEST_CASE("caves: the plan's clearance says where a walker passes") {
   CHECK(crawls >= 1);
   // A walker gets in: most of what is walkable is reached from a mouth.
   CHECK(plan.report.reachable_m > 0.6f * plan.report.walkable_m);
+}
+
+// `Context::keep` (W459; scene_gen.md, "The derived-data root"): a host that keeps nothing is
+// handed each recipe's bytes, the cells found bare by solving them again, and none of the pages
+// written for a person. Over a root an earlier load filled it reads nothing either: a marker there
+// that calls a dressed cell bare is not believed.
+TEST_CASE("caves: a host that keeps nothing is handed the recipes' bytes and leaves no page") {
+  const caves::test::Hill hill;
+  const Network n = caves::test::hill_network();
+  const engine::test::TempDir dir("caves_keeps_nothing");
+  const auto listed = [&](const std::string& root, bool keep) {
+    scene_gen::Context context;
+    context.tile_size = 32.0f;
+    context.ddc = root;
+    context.keep = keep;
+    context.where = "test: caves 0";
+    context.ground = caves::test::ground_of(hill);
+    Opened g;
+    g.desc = scene_gen::GeneratorRegistry::global().find_placement("caves");
+    REQUIRE(g.desc != nullptr);
+    std::string error;
+    REQUIRE_MESSAGE(g.desc->open(schema::to_json(n), context, &g.state, &error), error);
+    Vector<scene_gen::PlacementMesh> meshes;
+    REQUIRE_MESSAGE(g.desc->meshes(g.state, context, meshes, &error), error);
+    return meshes;
+  };
+  const std::string kept = dir.file("kept"), none = dir.file("none");
+  const Vector<scene_gen::PlacementMesh> written = listed(kept, true);
+  // The premise: what a keeping host's open leaves, by kind.
+  REQUIRE_FALSE(written.empty());
+  REQUIRE(engine::test::left_under(kept, ".cavecell.json") > 0u);
+  REQUIRE(engine::test::left_under(kept, ".bare") > 0u);
+  REQUIRE(engine::test::left_under(kept, ".holes.json") == 1u);
+  REQUIRE(engine::test::left_under(kept, ".survey.json") == 1u);
+
+  const auto same = [&](const Vector<scene_gen::PlacementMesh>& handed) {
+    REQUIRE(handed.size() == written.size());
+    for (u32 i = 0; i < handed.size(); ++i) {
+      CAPTURE(i);
+      std::string text;
+      REQUIRE(io::read_file(written[i].path, text) == io::Status::Ok);
+      CHECK(written[i].recipe.empty());
+      CHECK((handed[i].recipe == text));
+      CHECK(handed[i].reach < 0.0f);
+      CHECK(handed[i].name == written[i].name);
+      CHECK(io::file_name(handed[i].path) == io::file_name(written[i].path));
+    }
+  };
+  same(listed(none, false));
+  CHECK(engine::test::left_under(none) == 0u);
+  CHECK_FALSE(io::exists(none));
+
+  // A dressed cell marked bare under another root, its recipe not there.
+  const scene_gen::PlacementMesh* dressed = nullptr;
+  for (const scene_gen::PlacementMesh& mesh : written)
+    if (dressed == nullptr && mesh.name.find("dress-") != std::string::npos) dressed = &mesh;
+  REQUIRE(dressed != nullptr);
+  const std::string marked = dir.file("marked");
+  REQUIRE(io::make_directories(marked + "/caves") == io::Status::Ok);
+  REQUIRE(io::write_file_atomic(
+              marked + "/caves/" + std::string(io::file_name(dressed->path)) + ".bare", "x") ==
+          io::Status::Ok);
+  same(listed(marked, false));
+  // Nor is a page or a recipe written where the directory stands: the marker is all there is.
+  CHECK(engine::test::left_under(marked) == 2u);
 }
 
 TEST_CASE("caves: the plan is the same whatever asks, and pinned") {
