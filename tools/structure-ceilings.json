@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4306
+      "ceiling": 4327
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7436
+      "ceiling": 7484
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2937
+      "ceiling": 2973
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6691
+      "ceiling": 6693
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2698
+      "ceiling": 2699
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -77,7 +77,7 @@
       "file": "schemas/scene.schema",
       "struct": "Scene",
       "why": "every world feature's data",
-      "ceiling": 24
+      "ceiling": 25
     },
     {
       "id": "engine_view.main_cpp.if_engine_view",
@@ -107,31 +107,31 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1987723
+      "ceiling": 2071512
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 882649
+      "ceiling": 883768
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 481892
+      "ceiling": 492494
     },
     {
       "id": "page:docs/subsystems/geometry.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/geometry.md",
-      "ceiling": 388848
+      "ceiling": 390810
     },
     {
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 294645
+      "ceiling": 296448
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,13 +149,13 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 425395
+      "ceiling": 425573
     },
     {
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 356408
+      "ceiling": 356481
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -167,25 +167,25 @@
       "id": "page:docs/subsystems/terrain.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/terrain.md",
-      "ceiling": 115217
+      "ceiling": 122575
     },
     {
       "id": "page:docs/subsystems/world.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world.md",
-      "ceiling": 214989
+      "ceiling": 215707
     },
     {
       "id": "page:AGENTS.md",
       "measure": "page-bytes",
       "file": "AGENTS.md",
-      "ceiling": 79147
+      "ceiling": 79255
     },
     {
       "id": "page:docs/subsystems/rocks.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/rocks.md",
-      "ceiling": 192439
+      "ceiling": 193173
     },
     {
       "id": "page:docs/experiments/gi-cache-2026-11-07.md",
@@ -197,7 +197,7 @@
       "id": "page:docs/subsystems/channels.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/channels.md",
-      "ceiling": 262032
+      "ceiling": 262194
     },
     {
       "id": "page:docs/subsystems/landform.md",
@@ -215,7 +215,7 @@
       "id": "page:docs/subsystems/scene_gen.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_gen.md",
-      "ceiling": 124877
+      "ceiling": 130484
     },
     {
       "id": "page:docs/subsystems/texture.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 169737
+      "ceiling": 171746
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 138499
+      "ceiling": 138888
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -257,7 +257,7 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 151757
+      "ceiling": 157928
     },
     {
       "id": "page:docs/subsystems/water_live.md",
@@ -299,7 +299,7 @@
       "id": "page:docs/subsystems/bench.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/bench.md",
-      "ceiling": 124299
+      "ceiling": 124642
     },
     {
       "id": "page:docs/experiments/live-water-surface-grounding.md",
@@ -311,7 +311,7 @@
       "id": "page:docs/experiments/grass-shadows-g249.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-shadows-g249.md",
-      "ceiling": 103043
+      "ceiling": 106938
     },
     {
       "id": "page:docs/experiments/reflection-reach.md",
@@ -323,7 +323,7 @@
       "id": "page:docs/ci/local-linux.md",
       "measure": "page-bytes",
       "file": "docs/ci/local-linux.md",
-      "ceiling": 100303
+      "ceiling": 100761
     },
     {
       "id": "page:docs/subsystems/physics.md",
@@ -13477,6 +13477,553 @@
           "id": "page:docs/subsystems/wind_field.md",
           "old": 100000,
           "new": 101802
+        }
+      ]
+    },
+    {
+      "date": "2027-01-01",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "403ec5543",
+      "folded": [
+        {
+          "name": "G304",
+          "reason": "Each page gains what it owns of the canopy law per mesh: the record and what else the law asks of a mesh (geometry), who writes it and what it copies (flora), who reads it (renderer), and the mend with its limits in place of the paragraph that asked for it (grass shadows); the scene holds the table of the meshes canopies",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_h.lines": 5,
+            "page:docs/subsystems/renderer.md": 500,
+            "page:docs/subsystems/geometry.md": 1962,
+            "page:docs/subsystems/flora.md": 1004,
+            "page:docs/experiments/grass-shadows-g249.md": 3895
+          }
+        },
+        {
+          "name": "G365",
+          "reason": "scene_gen.md and renderer.md: a far tile's recipe names its members from the derived-data root (G365); with it, in the same file because the tool writes one for a tree, rocks.md: a layer's image named from the material root (G364), and flora.md: a conifer that bakes its pack's needles keyed by the pack it is built with (G363)",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 207,
+            "page:docs/subsystems/flora.md": 681,
+            "page:docs/subsystems/rocks.md": 450,
+            "page:docs/subsystems/scene_gen.md": 985
+          }
+        },
+        {
+          "name": "G366",
+          "reason": "the renderer page's section on the eased flutter and on how wide a blade is, the record's and the block's new words, and the scene generator page's line on the width a mesh declares",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 3105,
+            "page:docs/subsystems/scene_gen.md": 177
+          }
+        },
+        {
+          "name": "R226",
+          "reason": "The pages say when a frame with near grass casters may still rasterize its blades, what the records pass then builds for them, what a rigid one costs, and what holds it",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 1442,
+            "page:docs/subsystems/gfx.md": 205
+          }
+        },
+        {
+          "name": "R455",
+          "reason": "the soft sun: its section and its notes beside the rules it meets in renderer.md, its constant and its shader in gfx.md, its page's row in the experiments index",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 3649,
+            "page:docs/subsystems/gfx.md": 682,
+            "page:docs/experiments/README.md": 268
+          }
+        },
+        {
+          "name": "R456",
+          "reason": "The glossy band writes its blocks and its two reads in record_frame, and the renderer page, the constants list and the experiments index each say what it is",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 7,
+            "page:docs/subsystems/renderer.md": 7067,
+            "page:docs/subsystems/gfx.md": 652,
+            "page:docs/experiments/README.md": 267
+          }
+        },
+        {
+          "name": "R459",
+          "reason": "A lamp's picture: its section on the renderer's page, and its constant and record on gfx's",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 8782,
+            "page:docs/subsystems/gfx.md": 446
+          }
+        },
+        {
+          "name": "R465",
+          "reason": "The frame hands its passes each view's resolve block and the traced structures, six lines beside the tables it already hands; renderer.md names them in the sentence that lists what a pass gets, and the experiments index has the new grounding page's row.",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 6,
+            "page:docs/subsystems/renderer.md": 241,
+            "page:docs/experiments/README.md": 380
+          }
+        },
+        {
+          "name": "R467",
+          "reason": "Projected decals: the scene root lists them, the renderer places their block and hands it to every reader, and the two pages say what a decal changes, where it lies and what a scene with none pays",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 3,
+            "renderer.gpu_scene_h.lines": 5,
+            "schemas.scene_root.fields": 1,
+            "page:docs/subsystems/renderer.md": 10317,
+            "page:docs/subsystems/gfx.md": 440
+          }
+        },
+        {
+          "name": "R468",
+          "reason": "A detail map on a mesh material: the material upload hands its table to the records, the GPU scene holds the images and the records it made, and the two pages say what a detail changes, which materials refuse one, which word its index is in beside a clear coat, and what a scene with none pays",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 1,
+            "renderer.gpu_scene_h.lines": 18,
+            "page:docs/subsystems/renderer.md": 4951,
+            "page:docs/subsystems/gfx.md": 892
+          }
+        },
+        {
+          "name": "R472",
+          "reason": "the look: its section on the renderer page says the curve, whose it is, what off costs, its place in the encode and what holds it; the gfx page names the shader, its mirror and its reference; and the experiments index lists the grounding page",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 3351,
+            "page:docs/subsystems/gfx.md": 716,
+            "page:docs/experiments/README.md": 493
+          }
+        },
+        {
+          "name": "R473",
+          "reason": "The glare gets its section on the renderer page (what it does, where it runs, what off costs), its header a line in the list of public headers, and its grounding page a row in the index of experiments (R473).",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 2256,
+            "page:docs/experiments/README.md": 436
+          }
+        },
+        {
+          "name": "R475",
+          "reason": "The experiments index gains the line for the depth-of-field grounding page.",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 518
+          }
+        },
+        {
+          "name": "R476",
+          "reason": "The experiments index has one line a page, and this branch adds the motion blur grounding page.",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 440
+          }
+        },
+        {
+          "name": "R478",
+          "reason": "the edge filter: the encode's push names a view's block, its fill and the read of the visibility buffer are declared in record_frame, a window's capture asks whether the frame was filtered, and the renderer's, the apps' and the experiments' pages say what it is",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 3,
+            "engine_view.main_cpp.lines": 1,
+            "engine_view.run_view.lines": 1,
+            "page:docs/subsystems/renderer.md": 6478,
+            "page:docs/subsystems/apps.md": 123,
+            "page:docs/experiments/README.md": 656
+          }
+        },
+        {
+          "name": "R485",
+          "reason": "R485: the experiments index gains its page's row, and world.md's Testing says why a count of ground texels sits with the world's tests",
+          "date": "2026-12-29",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/world.md": 249,
+            "page:docs/experiments/README.md": 404
+          }
+        },
+        {
+          "name": "R572",
+          "reason": "the optional terms of R455 to R478 and W408 to W410 brought into one tree: two lines of the frame's recording, and what the renderer page says of those terms past what each row's own file records, R572's section on each term written out once among them",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 2,
+            "page:docs/subsystems/renderer.md": 4134,
+            "page:docs/subsystems/gfx.md": -88,
+            "page:docs/subsystems/flora.md": -21
+          }
+        },
+        {
+          "name": "R576",
+          "reason": "R576: the sealed room reported term by term, the diagnosis mask that takes each term out, the ways a run sets it, the exposure its assertion is read at and its row in the constants table, with the sample pass's rays and their code, in the renderer page; the mask's constant in the gfx page; the index line of the page that grounds it; and, 2026-12-31, the sentence that bit 4 of the mask is not to be read with R586's sky ray on, in the renderer page",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 5536,
+            "page:docs/subsystems/gfx.md": 522,
+            "page:docs/experiments/README.md": 621
+          }
+        },
+        {
+          "name": "R583",
+          "reason": "The page says which three routes led a ray's hit on a field at rest to a pool block it never had, what a marked index reads now, and what holds it",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 1303
+          }
+        },
+        {
+          "name": "R585",
+          "reason": "the resolve's read of the bounce's cache by one probe a level: its section and constant on the renderer's and gfx's pages, its word in the report and the report's row",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 1,
+            "page:docs/subsystems/renderer.md": 4487,
+            "page:docs/subsystems/apps.md": 25,
+            "page:docs/subsystems/gfx.md": 537
+          }
+        },
+        {
+          "name": "R586",
+          "reason": "The hit that asks the sky: its paragraph and its constant's row in renderer.md, its field of the frame's record in apps.md",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 2250,
+            "page:docs/subsystems/apps.md": 473
+          }
+        },
+        {
+          "name": "R588",
+          "reason": "A hit's read that starts coarser: its paragraph and its constant's row in renderer.md; on 2026-12-31 the sentence that says R591's setting sets the top it reaches, and in the same change R478's section, which says what of the edge filter was built and run",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 995
+          }
+        },
+        {
+          "name": "R591",
+          "reason": "R590 and R591 on their pages: the constants in the early compile key and the dark-room mask in a report (renderer.md and apps.md) and the ladder length as a setting of its own beside the hit fallback (renderer.md and gfx.md)",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 1417,
+            "page:docs/subsystems/apps.md": 210,
+            "page:docs/subsystems/gfx.md": 191
+          }
+        },
+        {
+          "name": "R592",
+          "reason": "renderer.md says that the procedural heightfield is a scene's one mesh, and why the pair is refused rather than given a default part; and that nothing in the tree builds the pair",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 710
+          }
+        },
+        {
+          "name": "R599",
+          "reason": "R599: what a camera cut and a short spike buy the ray tracing chain, in the recorded figures, the setting that tells a jump from a climb, and what is owed, beside the rule it changes; and what those figures rest on: which held capacities were chosen, the demand behind the spike's growth, the soonest a shrink comes, and the caster count the record has",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 5018
+          }
+        },
+        {
+          "name": "T497",
+          "reason": "T497's paragraph on world.md, a tile built again after it was let go keeping the room its lists had, past what R485's file records for that page",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": -3,
+            "page:docs/subsystems/apps.md": -1,
+            "page:docs/subsystems/gfx.md": -3,
+            "page:docs/subsystems/world.md": 469,
+            "page:docs/ci/what-to-run.md": -2,
+            "page:docs/experiments/README.md": -6
+          }
+        },
+        {
+          "name": "T524",
+          "reason": "The -Case switch of the two command lines in AGENTS.md, a short section on when to use it in what-to-run.md, and its flag and exit in local-linux.md; the detail is a page of its own, docs/ci/one-case.md.",
+          "date": "2026-12-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:AGENTS.md": 108,
+            "page:docs/ci/what-to-run.md": 638,
+            "page:docs/ci/local-linux.md": 459
+          }
+        },
+        {
+          "name": "T525",
+          "reason": "bench.md: the flight tool, the frame budgets, the HDR measurement and a bench given the lock wait for a quiet machine before they take it (T523 169 bytes, T525 174)",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": -8,
+            "page:docs/subsystems/bench.md": 343,
+            "page:docs/ci/local-linux.md": -1
+          }
+        },
+        {
+          "name": "T533",
+          "reason": "gfx.md: how a device's creation, the display probe and the swapchain read each list they ask the driver for, and what each does when one fails (T527, T529, T532, T533); protocol.md: gpu.adapters' verdict where a card's extensions cannot be listed (T533); the experiments index: the row of the design the choice was made from (T531). One file for the four rows, because the tool writes one for a tree",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 3265,
+            "page:docs/subsystems/protocol.md": 73,
+            "page:docs/experiments/README.md": 280
+          }
+        },
+        {
+          "name": "T535",
+          "reason": "apps.md says how the memory report shows heaps it could not read; what-to-run.md names one cause of the hosted sanitizer job's red and what a change that asks about the allocator owes",
+          "date": "2026-12-29",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 241,
+            "page:docs/ci/what-to-run.md": 690
+          }
+        },
+        {
+          "name": "T537",
+          "reason": "what-to-run.md says that a shader cache hit is written anew and so carries the time it was laid down, why, what an older tree keeps, and which case holds it; gfx.md says that any program beside the build manifest compiles a stale module onto the build file",
+          "date": "2026-12-29",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 302,
+            "page:docs/ci/what-to-run.md": 683
+          }
+        },
+        {
+          "name": "T542",
+          "reason": "T542: what a refused swapchain still is and why it was refused, beside the rule for its formats it belongs to (498 bytes); and T543, on the same page: a list of devices cut short is an answer to the adapters' report too, and is said (456 bytes)",
+          "date": "2026-12-31",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": -10,
+            "page:docs/subsystems/gfx.md": 954,
+            "page:docs/subsystems/scene_gen.md": -2
+          }
+        },
+        {
+          "name": "W408",
+          "reason": "Wet surfaces: the upload seats the wet record as the material table's first entry, fills it after the last mesh's rows and keeps a wet scene out of the reflecting record (4 lines, the work itself in wet_surfaces.cpp); the constant's one line on the gfx page; the grounding page's index row.",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 4,
+            "page:docs/subsystems/gfx.md": 123,
+            "page:docs/experiments/README.md": 516
+          }
+        },
+        {
+          "name": "W409",
+          "reason": "Puddles: the ground's hollows are uploaded by the scene (a call, a buffer, a freed buffer, an include), and the pages say what standing water is: terrain.md has its section, gfx.md its constant, renderer.md its mirror ray and the reference's film, the experiments index its grounding",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 5,
+            "renderer.gpu_scene_h.lines": 1,
+            "page:docs/subsystems/renderer.md": 428,
+            "page:docs/subsystems/gfx.md": 364,
+            "page:docs/subsystems/terrain.md": 6003,
+            "page:docs/experiments/README.md": 520
+          }
+        },
+        {
+          "name": "W410",
+          "reason": "Snow on things, off by default: its section on the renderer's page with the switch, the rule and the limits, its lines on the gfx, tileset and experiments pages, two limits of standing water on the terrain page, and in the GPU scene the record's upload, its row behind the wet surfaces' and the holds' buffer",
+          "date": "2026-12-26",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 38,
+            "renderer.gpu_scene_h.lines": 7,
+            "page:docs/subsystems/renderer.md": 5168,
+            "page:docs/subsystems/gfx.md": 402,
+            "page:docs/subsystems/terrain.md": 1355,
+            "page:docs/subsystems/tileset.md": 261,
+            "page:docs/experiments/README.md": 378
+          }
+        },
+        {
+          "name": "W458",
+          "reason": "The promise of a load that keeps nothing, said once on scene_gen.md with the field, who sets it today, the bytes handed in memory and the generators that do not ask yet; the water page, the renderer page and the apps page point at it.",
+          "date": "2026-12-29",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 14,
+            "page:docs/subsystems/apps.md": 56,
+            "page:docs/subsystems/water.md": 178,
+            "page:docs/subsystems/scene_gen.md": 3036
+          }
+        },
+        {
+          "name": "W459",
+          "reason": "Where a load that keeps nothing leaves no file: the promise's list of writers, contexts and cases on scene_gen.md, a pointer to it on each writer's page",
+          "date": "2026-12-30",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 139,
+            "page:docs/subsystems/rocks.md": 284,
+            "page:docs/subsystems/channels.md": 162,
+            "page:docs/subsystems/scene_gen.md": 1411,
+            "page:docs/subsystems/tileset.md": 128
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4306,
+          "new": 4327
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7436,
+          "new": 7484
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2937,
+          "new": 2973
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6691,
+          "new": 6693
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2698,
+          "new": 2699
+        },
+        {
+          "id": "schemas.scene_root.fields",
+          "old": 24,
+          "new": 25
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1987723,
+          "new": 2071512
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 882649,
+          "new": 883768
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 481892,
+          "new": 492494
+        },
+        {
+          "id": "page:docs/subsystems/geometry.md",
+          "old": 388848,
+          "new": 390810
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 294645,
+          "new": 296448
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 425395,
+          "new": 425573
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 356408,
+          "new": 356481
+        },
+        {
+          "id": "page:docs/subsystems/terrain.md",
+          "old": 115217,
+          "new": 122575
+        },
+        {
+          "id": "page:docs/subsystems/world.md",
+          "old": 214989,
+          "new": 215707
+        },
+        {
+          "id": "page:AGENTS.md",
+          "old": 79147,
+          "new": 79255
+        },
+        {
+          "id": "page:docs/subsystems/rocks.md",
+          "old": 192439,
+          "new": 193173
+        },
+        {
+          "id": "page:docs/subsystems/channels.md",
+          "old": 262032,
+          "new": 262194
+        },
+        {
+          "id": "page:docs/subsystems/scene_gen.md",
+          "old": 124877,
+          "new": 130484
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 169737,
+          "new": 171746
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 138499,
+          "new": 138888
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 151757,
+          "new": 157928
+        },
+        {
+          "id": "page:docs/subsystems/bench.md",
+          "old": 124299,
+          "new": 124642
+        },
+        {
+          "id": "page:docs/experiments/grass-shadows-g249.md",
+          "old": 103043,
+          "new": 106938
+        },
+        {
+          "id": "page:docs/ci/local-linux.md",
+          "old": 100303,
+          "new": 100761
         }
       ]
     }
