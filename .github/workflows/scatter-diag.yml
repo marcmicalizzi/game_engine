@@ -1,0 +1,23 @@
+# Temporary (T385): the conifer parity case under the hosted compiler, with where the bytes differ.
+name: Scatter diagnostic
+on:
+  push:
+    branches: [claude/t385-scatter-diag]
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset msvc-release
+      - name: Build and run
+        shell: pwsh
+        run: |
+          cmake --build --preset msvc-release --target engine_engine_cli_tests engine_engine_content engine_engine_host engine_engine_cli 2>&1 | Select-Object -Last 3
+          $exe = Get-ChildItem -Recurse build/msvc-release -Filter engine_engine_cli_tests.exe | Select-Object -First 1
+          & $exe.FullName '-tc=*conifer that bakes*' 2>&1 | ForEach-Object { "$_" } | Select-String -Pattern 'CDIAG|ERROR|test cases|logged'
+          exit 0

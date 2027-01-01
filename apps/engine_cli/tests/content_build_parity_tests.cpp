@@ -18,6 +18,7 @@
 #include <foundation/image/png.h>
 
 #include <doctest/doctest.h>
+#include <cstdio>
 #include <test_environment.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
@@ -273,6 +274,50 @@ TEST_CASE("content build: content.build builds a conifer that bakes its pack's n
   const bool same = a == b;  // not the bytes themselves into a failure's message
   CHECK_MESSAGE(
       same, "the two hosts' containers differ: " << a.size() << " and " << b.size() << " bytes");
+  {
+    // Temporary (T385): where the two differ, and whether each host agrees with itself.
+    const auto differ = [](const char* what, const std::string& x, const std::string& y) {
+      size_t first = static_cast<size_t>(-1), last = 0, count = 0;
+      const size_t n = x.size() < y.size() ? x.size() : y.size();
+      for (size_t i = 0; i < n; ++i) {
+        if (x[i] != y[i]) {
+          if (first == static_cast<size_t>(-1)) first = i;
+          last = i;
+          ++count;
+        }
+      }
+      std::printf("CDIAG %s: sizes %zu %zu, differing bytes %zu, first %zu, last %zu\n", what,
+                  x.size(), y.size(), count, first, last);
+      size_t shown = 0;
+      for (size_t i = 0; i < n && shown < 48; ++i) {
+        if (x[i] != y[i]) {
+          std::printf("CDIAG   at %zu: %02x %02x\n", i, static_cast<unsigned>(x[i]) & 0xffu,
+                      static_cast<unsigned>(y[i]) & 0xffu);
+          ++shown;
+        }
+      }
+    };
+    differ("cli vs host", a, b);
+    for (const char* side : {"cli2", "host2"}) {
+      std::filesystem::create_directories(repo / side);
+      REQUIRE(write_text(repo / side / "meshes.json",
+                         R"({"meshes":[{"source":"../tree.flora.json","output":"tree.clusters"}]})"));
+    }
+    const Run cli2 = run({content.string(), "build-all", (repo / "cli2" / "meshes.json").string()});
+    std::printf("CDIAG cli2 exit %d\n", cli2.exit_code);
+    const Run host2 =
+        run({test::app_path(ENGINE_APP_PATH), "--host", host.string(), "--compact", "content.build",
+             "{\"manifest\":" + json_string((repo / "host2" / "meshes.json").generic_string()) +
+                 ",\"stats\":false}"});
+    std::printf("CDIAG host2 exit %d\n", host2.exit_code);
+    differ("cli vs cli2", a, read_bytes(repo / "cli2" / "tree.clusters"));
+    differ("host vs host2", b, read_bytes(repo / "host2" / "tree.clusters"));
+    for (const char* side : {"cli", "host", "cli2", "host2"}) {
+      const Run info = run({content.string(), "info", (repo / side / "tree.clusters").string()});
+      std::printf("CDIAG info %s: %s\n", side, info.out.c_str());
+    }
+    std::fflush(stdout);
+  }
 
   // Asked again it is up to date, and with the needles' colour written over under an unchanged
   // pack it is not: the image's bytes are in the key the host takes.
