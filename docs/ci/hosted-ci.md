@@ -103,6 +103,14 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   own with prints in the failing case, four runs of about 25 minutes; the placer takes its tile by
   reference now ([the page](../experiments/msvc-ob2-avx2-miscompile.md#a-second-fault-msvc-1452-loses-half-of-an-eight-byte-aggregate-passed-by-value)).
 
+- **2027-01-01, C1001 in two of `water`'s tests** (`msvc-release`, toolset 14.52.37025; main's own
+  run stops on the same two). `decal_bed_tests.cpp` and `wet_slab_tests.cpp` each hand
+  `wet_surface_reference::term`'s result straight to `under_water` in one expression, and the
+  optimizer's back end stops with an internal compiler error in the function that holds it (the
+  line it names is the statement after). The two calls are two statements now, the first's result
+  named; the values are the same. It is the compiler's own advice ("simplify near the location"),
+  not a diagnosis: nothing here says why the nested form stops it.
+
 Not mended, because no compiler named them and reading cannot tell which of them one would: the
 same stand-in, an f64 of `1e300` or the largest f64 under a minimum, is written in some fifty more
 places (the wind field's boxes, the channels' profile, the village, the caves' passage, the
