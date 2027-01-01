@@ -247,10 +247,10 @@ elseif ($tableDirt) {
   $costProblems.Add("costs: main's table has a change of its own")
 }
 else {
-  $partsOf = @{}
+  $partsOf = @{}   # a name in brackets (CMake up to 4.3) or quoted (from 4.4, roadmap T385)
   foreach ($tf in @(Get-ChildItem -LiteralPath $dbgBuild -Recurse -File -Filter 'CTestTestfile.cmake' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })) {
     foreach ($line in [IO.File]::ReadLines($tf.FullName)) {
-      if ($line -match '^\s*add_test\(\s*\[=\[(([A-Za-z0-9_.]+)\.\d+)\]=\].*--source-file=') { $partsOf[$Matches[2]] = @($partsOf[$Matches[2]]) + $Matches[1] | Where-Object { $_ } }
+      if ($line -match '^\s*add_test\(\s*(?:\[=\[|")(([A-Za-z0-9_.]+)\.\d+)(?:\]=\]|").*--source-file=') { $partsOf[$Matches[2]] = @($partsOf[$Matches[2]]) + $Matches[1] | Where-Object { $_ } }
     }
   }
   $ran = @{}

@@ -4,6 +4,7 @@
 // pool's surface and by an eye in it. A file of its own because a wet scene's constant is a
 // pipeline no other case of the pool compiles, minutes of a card that has not met it (T454).
 #include "refract_shot.h"
+#include "wet_twin.h"
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -16,7 +17,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
-#include <wet_surface_reference.h>  // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -49,8 +49,8 @@ TEST_CASE("wet surface: a wet slab under still water keeps its darkening and has
   namespace wet_ref = gfx::wet_surface_reference;
   constexpr f64 k_grey[3] = {0.4, 0.4, 0.4};
   constexpr f32 k_brick = 0.326f;
-  const wet_ref::Wet seen_as = wet_ref::under_water(
-      wet_ref::term(k_grey, 1.0, 0.0, 1.0, static_cast<f64>(k_brick)), 1.0);  // box_gltf: rough 1
+  const wet_ref::Wet seen_as = water_test::wet_seen_under_water(
+      k_grey, 1.0, 0.0, static_cast<f64>(k_brick));  // box_gltf: rough 1
   char twin_color[96];
   std::snprintf(twin_color, sizeof(twin_color), "%.9g, %.9g, %.9g", seen_as.albedo[0],
                 seen_as.albedo[1], seen_as.albedo[2]);
@@ -100,9 +100,9 @@ TEST_CASE("wet surface: a wet slab under still water keeps its darkening and has
       if (apart(twin[0].frame, dry[0].frame, p) >= 4) ++darker;
       worst = std::max(worst, apart(wet[0].frame, twin[0].frame, p));
     }
-    MESSAGE("a wet slab, the eye in the water " << in_water << ": " << darker
-                                                << " pixels show the water in its pores, worst "
-                                                << worst << " of 255 from its twin's");
+    MESSAGE("a wet slab, the eye in the water "
+            << in_water << ": " << darker << " pixels show the water in its pores, worst " << worst
+            << " of 255 from its twin's");
     REQUIRE_MESSAGE(darker > 1900u, "the slab shows, and its wet colour is another than its dry");
     CHECK(worst <= 1);
   }

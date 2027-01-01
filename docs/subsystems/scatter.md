@@ -185,7 +185,7 @@ The layer as read (`Placer`, immutable once opened, so any number of tiles may b
 
 ## Public API
 
-`include/systems/scatter/scatter.h`: `Site` (the ground, the moving ground's `stand`, the `earlier` footprints, the `exclusion`, and the `site` a ruled kind reads), `Placer` (`open`, `place_tile`, `place_rect`, `earlier_reach_mm`, `occupies`, `region_tiles`, `ring_kind_mask`, `ring_kinds`, `ring_tier`, `density_at`), `RingKinds` and `k_some_tier` ([A large placement is kept by its size](#a-large-placement-is-kept-by-its-size)), `Point`, `position`, `RectMm`, `PointGrid` and `PlaceCounts` ([Finding the points near a candidate](#finding-the-points-near-a-candidate)), `Mask`, `kind_meshes`, `make_rock`, `rock_glb`, `rock_file_name`, `hash_points`, `sin_cos`, `k_packing`, `k_placement_generator`.
+`include/systems/scatter/scatter.h`: `Site` (the ground, the moving ground's `stand`, the `earlier` footprints, the `exclusion`, and the `site` a ruled kind reads), `Placer` (`open`, `place_tile` and `occupies`, which take their tile by reference because one compiler lost half of it by value ([the fault](../experiments/msvc-ob2-avx2-miscompile.md#a-second-fault-msvc-1452-loses-half-of-an-eight-byte-aggregate-passed-by-value)), `place_rect`, `earlier_reach_mm`, `occupies`, `region_tiles`, `ring_kind_mask`, `ring_kinds`, `ring_tier`, `density_at`), `RingKinds` and `k_some_tier` ([A large placement is kept by its size](#a-large-placement-is-kept-by-its-size)), `Point`, `position`, `RectMm`, `PointGrid` and `PlaceCounts` ([Finding the points near a candidate](#finding-the-points-near-a-candidate)), `Mask`, `kind_meshes`, `make_rock`, `rock_glb`, `rock_file_name`, `hash_points`, `sin_cos`, `k_packing`, `k_placement_generator`.
 
 ## Depends on
 

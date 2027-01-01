@@ -5,6 +5,7 @@
 #include <domain/geometry/cluster.h>
 
 #include <algorithm>
+#include <limits>
 
 namespace engine::flora::detail {
 
@@ -239,10 +240,15 @@ void build_skirt(u32 first, u32 sides, D3 centre, Emitter& out) {
   // across the level plane (the instance stands on the ground at its origin, and a clump's stem or
   // a leaning foot is off it).
   f64 rim = 0.0;
+  // `rim_y` is the same minimum kept as the f32 the positions hold, for the seat's record: a ring
+  // with no height that compares leaves it at infinity, which is what converting `lowest`'s
+  // 1e300 gave, and no f64 outside f32's range is converted on any path (MSVC C4756, T385).
   f64 lowest = 1e300;
+  f32 rim_y = std::numeric_limits<f32>::infinity();
   f64 reach = 0.0;
   for (u32 i = 0; i <= sides; ++i) {
     const D3 p = from_f32(out.mesh.positions[first + i]);
+    rim_y = std::min(rim_y, out.mesh.positions[first + i].y);
     const f64 dx = p.x - centre.x;
     const f64 dz = p.z - centre.z;
     rim = std::max(rim, std::sqrt(dx * dx + dz * dz));
@@ -252,7 +258,7 @@ void build_skirt(u32 first, u32 sides, D3 centre, Emitter& out) {
   const f64 bottom =
       std::min(-(reach * k_skirt_slope_tan + k_skirt_margin_m), lowest - k_skirt_least_run * rim);
   // What a host seats the instance by (G201 stage 2; flora.md, "The seat").
-  add_to_seat(out.motion.seat, reach, lowest, bottom);
+  add_to_seat(out.motion.seat, reach, static_cast<f64>(rim_y), bottom);
   out.weight = 0.0;
   const u32 ring = out.mesh.positions.size();
   for (u32 i = 0; i <= sides; ++i) {

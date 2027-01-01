@@ -194,10 +194,20 @@ function Test-OwnMachineLock($handle, $seen) {
 }
 
 # Create-new or nothing: the one atomic step the whole protocol rests on.
+#
+# Off Windows the share mode is no part of that step. .NET opens the file and then asks for an
+# advisory flock, an exclusive one for FileShare.None, and a reader's shared one that lands between
+# the two makes the open throw with the file already made: empty, nobody's, and in everyone's way
+# until it is a minute old (roadmap T385, 2026-12-22: 3,195 of 2.3 million creates beside three
+# readers, and a waiter reads the lock four times a second). So the create asks there for the lock
+# every reader asks for, which no reader can refuse; create-new alone decides who has the file, and
+# a reader that catches it before the write sees a file being written, as it always could. Windows
+# keeps FileShare.None, where the mode is the open's own and a refused open makes nothing.
 function Invoke-CreateMachineLock($handle) {
   $bytes = [Text.Encoding]::UTF8.GetBytes((New-MachineLockBody $handle))
+  $share = if ($IsWindows) { [IO.FileShare]::None } else { [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete }
   try {
-    $fs = [IO.File]::Open($handle.Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $fs = [IO.File]::Open($handle.Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, $share)
   } catch [IO.IOException], [UnauthorizedAccessException] {
     # Taken — or, the second kind, a name that was deleted while a reader still had it open and
     # that nobody can create until that reader closes, microseconds later. The head of the line

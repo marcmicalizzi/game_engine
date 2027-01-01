@@ -218,8 +218,11 @@ class Placer {
   i64 tile_mm() const noexcept;
   u32 kind_count() const noexcept;
 
-  // Whether the region reaches the tile at all.
-  bool occupies(scene_gen::TileCoord tile) const noexcept;
+  // **A tile is taken by reference here, on purpose**
+  // (docs/experiments/msvc-ob2-avx2-miscompile.md, "A second fault"): MSVC 14.52 at `/O2`, packing
+  // a by-value `TileCoord` into its one register from two loop counters, lost z whenever x was
+  // negative, and this module's pin was what saw it. Whether the region reaches the tile at all.
+  bool occupies(const scene_gen::TileCoord& tile) const noexcept;
   // The tiles a whole read places on, rows of x in order of z: refused for a region of the whole
   // scene, which has no whole.
   bool region_tiles(Vector<scene_gen::TileCoord>& out, std::string* error) const;
@@ -227,9 +230,9 @@ class Placer {
   // Every placement of the kinds in `kind_mask` (bit k, kind k) on `tile`, standing on `ground`,
   // after the budget's cap, sorted by (kind, z, x). The cap and every rule are decided over every
   // kind, so the mask only leaves some out: a far ring draws a subset of a near ring's placements.
-  void place_tile(scene_gen::TileCoord tile, const scene_gen::Ground& ground, u32 kind_mask,
+  void place_tile(const scene_gen::TileCoord& tile, const scene_gen::Ground& ground, u32 kind_mask,
                   Vector<Point>& out) const;
-  void place_tile(scene_gen::TileCoord tile, const Site& site, u32 kind_mask,
+  void place_tile(const scene_gen::TileCoord& tile, const Site& site, u32 kind_mask,
                   Vector<Point>& out) const;
   // The density field at a point, placements a square metre before the kinds share it.
   f64 density_at(i64 x_mm, i64 z_mm) const noexcept;
@@ -243,7 +246,7 @@ class Placer {
   // The same with some kinds kept by size: every placement of the kinds in `kinds.whole`, and of
   // those in `kinds.some` the ones scaled at least `kept_scale[kind]`. Decided after the cap like
   // the mask, so it only leaves some out.
-  void place_tile(scene_gen::TileCoord tile, const Site& site, RingKinds kinds,
+  void place_tile(const scene_gen::TileCoord& tile, const Site& site, RingKinds kinds,
                   std::span<const f32> kept_scale, Vector<Point>& out) const;
 
   // The kinds a ring's distance places: those whose `far` is 0 or past the ring's nearest tile.

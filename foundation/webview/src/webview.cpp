@@ -66,6 +66,63 @@ bool runtime_version(std::string& out) {
   }
   return false;
 }
+
+// **What a refused `webview_create` leaves behind, taken down** (webview.md, "A view the runtime
+// refuses"). The library's Windows engine makes two windows in its constructor, a child of the
+// parent (class `webview_widget`) and a message-only one (`webview_message`), each holding the
+// engine's address, and only then asks the runtime for the view; when the runtime refuses, the
+// constructor throws, the engine's memory is freed and neither window is destroyed (its
+// destructor, which destroys them, does not run for an object that was never made). The widget
+// is then a child of the caller's window whose procedure writes through that address at its
+// WM_DESTROY, which the parent's own destruction sends: a write to freed memory, in every build,
+// reported by AddressSanitizer on a hosted runner (roadmap T385). So the windows of those two
+// classes this thread has are listed before the call, and after a refusal the ones that were not
+// there are emptied of the address, which the library's procedures read as "not mine" and leave
+// to the default procedure, and destroyed.
+struct LibraryWindows {
+  static constexpr usize k_capacity = 32;
+  HWND at[k_capacity] = {};
+  usize count = 0;
+  bool whole = true;  // false: more than it holds, so "was not there before" cannot be said
+
+  void add(HWND window) noexcept {
+    if (count < k_capacity)
+      at[count++] = window;
+    else
+      whole = false;
+  }
+  bool holds(HWND window) const noexcept {
+    for (usize i = 0; i < count; ++i)
+      if (at[i] == window) return true;
+    return false;
+  }
+};
+
+void list_library_windows(HWND parent, LibraryWindows& out) noexcept {
+  const DWORD thread = GetCurrentThreadId();
+  HWND widget = FindWindowExW(parent, nullptr, L"webview_widget", nullptr);
+  while (widget != nullptr) {
+    if (GetWindowThreadProcessId(widget, nullptr) == thread) out.add(widget);
+    widget = FindWindowExW(parent, widget, L"webview_widget", nullptr);
+  }
+  // Message-only windows are found across processes; another's is not this call's.
+  HWND message = FindWindowExW(HWND_MESSAGE, nullptr, L"webview_message", nullptr);
+  while (message != nullptr) {
+    if (GetWindowThreadProcessId(message, nullptr) == thread) out.add(message);
+    message = FindWindowExW(HWND_MESSAGE, message, L"webview_message", nullptr);
+  }
+}
+
+void destroy_orphaned_library_windows(HWND parent, const LibraryWindows& before) noexcept {
+  LibraryWindows after;
+  list_library_windows(parent, after);
+  if (!before.whole || !after.whole) return;
+  for (usize i = 0; i < after.count; ++i) {
+    if (before.holds(after.at[i])) continue;
+    SetWindowLongPtrW(after.at[i], GWLP_USERDATA, 0);
+    DestroyWindow(after.at[i]);
+  }
+}
 #endif
 
 }  // namespace
@@ -135,8 +192,13 @@ bool Webview::create(void* parent, const WebviewOptions& options, std::string* e
 #endif
   // The library takes the parent's HWND itself (or a pointer to one) and makes its own child
   // widget inside it, hidden until it is given a size.
+#if defined(_WIN32)
+  LibraryWindows before;
+  list_library_windows(static_cast<HWND>(parent), before);
+#endif
   handle_ = webview_create(options.devtools ? 1 : 0, parent);
 #if defined(_WIN32)
+  if (handle_ == nullptr) destroy_orphaned_library_windows(static_cast<HWND>(parent), before);
   if (!options.profile_dir.empty())
     SetEnvironmentVariableW(k_profile_variable, had_previous ? previous.c_str() : nullptr);
   if (!options.browser_arguments.empty())

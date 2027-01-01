@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstdlib>
 #include <cstring>
 
 #if ENGINE_PLATFORM_WINDOWS
@@ -174,6 +175,34 @@ TEST_CASE("address space: the C runtime's heaps report what they committed and h
   CHECK(heaps.allocated <= heaps.committed);
 #endif
 }
+
+#if !ENGINE_PLATFORM_WINDOWS
+// The figures are the heap this process allocates from, and not one that stands unused beside it:
+// a block taken from `malloc` shows in what is handed out, and leaves it when freed (roadmap T385,
+// 2026-12-22). A sanitizer build has no such figures, its allocator having replaced glibc's, and
+// `heap_totals` says so and returns false there (T535), so the case checks nothing in one. Linux
+// only: the Windows half was not run when the case was written.
+TEST_CASE("address space: the heaps' figures follow a block taken from malloc") {
+  constexpr u64 k_taken = 8 * k_mib;
+  HeapTotals before;
+  if (!heap_totals(before)) {
+    MESSAGE("no heap summary on this C library");
+    return;
+  }
+  void* block = std::malloc(k_taken);
+  REQUIRE(block != nullptr);
+  void* volatile kept = block;  // the address escapes, so no optimizer removes the pair
+  HeapTotals held;
+  REQUIRE(heap_totals(held));
+  CHECK(held.allocated >= before.allocated + k_taken);
+  CHECK(held.committed >= k_taken);
+  CHECK(held.allocated <= held.committed);
+  std::free(kept);
+  HeapTotals after;
+  REQUIRE(heap_totals(after));
+  CHECK(after.allocated + k_taken <= held.allocated + k_mib);
+}
+#endif
 
 TEST_CASE("address space: the kinds have names") {
   CHECK(std::strcmp(region_kind_name(RegionKind::private_memory), "private") == 0);

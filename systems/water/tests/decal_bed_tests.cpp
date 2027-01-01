@@ -5,6 +5,7 @@
 // them under the rain's wetness where the slab is wet (W408; materials.md, "A wet surface"). A file
 // of its own because a scene with a decal is a pipeline no other case of the suite compiles (T454).
 #include "refract_shot.h"
+#include "wet_twin.h"
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -18,7 +19,6 @@
 #include <decal_reference.h>  // domain/gfx/tests
 #include <fstream>
 #include <string>
-#include <wet_surface_reference.h>  // domain/gfx/tests
 
 using namespace engine;
 using namespace engine::renderer;
@@ -168,9 +168,8 @@ TEST_CASE("decals: a decal on a wet slab under still water is wet with the slab"
   constexpr f32 k_brick = 0.326f;
   const decal_ref::Surface blend = painted_slab();
   const f64 dry_blend[3] = {blend.albedo.x, blend.albedo.y, blend.albedo.z};
-  const wet_ref::Wet seen_as = wet_ref::under_water(
-      wet_ref::term(dry_blend, blend.roughness, blend.metallic, 1.0, static_cast<f64>(k_brick)),
-      blend.roughness);
+  const wet_ref::Wet seen_as = water_test::wet_seen_under_water(
+      dry_blend, blend.roughness, blend.metallic, static_cast<f64>(k_brick));
   char twin_color[96];
   std::snprintf(twin_color, sizeof(twin_color), "%.9g, %.9g, %.9g", seen_as.albedo[0],
                 seen_as.albedo[1], seen_as.albedo[2]);
@@ -215,12 +214,11 @@ TEST_CASE("decals: a decal on a wet slab under still water is wet with the slab"
     if (apart(both[0].frame, decal_alone[0].frame, p) >= 4) ++not_dry;
     if (apart(both[0].frame, wet_alone[0].frame, p) >= 8) ++not_bare;
   }
-  MESSAGE("a decal on a wet slab: " << painted_px << " water pixels show the paint, " << wetted_px
-                                    << " of them the wetness, " << told_apart
-                                    << " tell a wet decal from a dry one; " << not_dry
-                                    << " are not the dry decal's, " << not_bare
-                                    << " not the bare wet slab's, worst " << worst
-                                    << " of 255 from the wet blend's");
+  MESSAGE("a decal on a wet slab: "
+          << painted_px << " water pixels show the paint, " << wetted_px << " of them the wetness, "
+          << told_apart << " tell a wet decal from a dry one; " << not_dry
+          << " are not the dry decal's, " << not_bare << " not the bare wet slab's, worst " << worst
+          << " of 255 from the wet blend's");
   REQUIRE_MESSAGE(painted_px > 1900u, "the decals cover the slab under the water");
   REQUIRE_MESSAGE(wetted_px > 1900u, "the wetness reaches the pixels the decals cover");
   REQUIRE_MESSAGE(told_apart > 1900u, "a wet decal and a dry one are two pictures here");

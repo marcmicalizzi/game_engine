@@ -68,7 +68,10 @@ bool fit_root_stem(const assets::MeshData& mesh, const Motion& motion, Roots& ro
   if (faces.empty()) return bad(error, "no lower trunk faces");
   bottom = bottom - origin_y + .001 * height;
   if (!(bottom < height)) return bad(error, "tilted base exceeds collar height");
-  f64 u_min = std::numeric_limits<f64>::max(), u_max = -u_min;
+  // From infinities, not the largest f64: every u below is finite and `faces` is not empty, so
+  // neither survives the loop, and the seam's conversion to f32 has no constant outside f32's
+  // range to fold on the path a compiler cannot rule out (MSVC C4756, T385).
+  f64 u_min = std::numeric_limits<f64>::infinity(), u_max = -u_min;
   for (const u32 f : faces) {
     for (u32 k = 0; k < 3; ++k) {
       const f64 u = static_cast<f64>(mesh.uvs[mesh.indices[f + k]].x);

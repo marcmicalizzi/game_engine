@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T385-asan",
+  "reason": "the sentence that a tile set's descriptor must outlive it, which the deleted overload of TerrainTileSet::build enforces",
+  "date": "2026-12-22",
+  "by": "agent-T385",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 179
+  }
+}
