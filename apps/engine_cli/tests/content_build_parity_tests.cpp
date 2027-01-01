@@ -214,7 +214,8 @@ TEST_CASE("content build: content.build builds a conifer that bakes its pack's n
   const test::TempDir tmp("cli_content_bake");
   REQUIRE(tmp.ok());
   const test::ScopedEnv default_materials(test::k_default_materials_env, "1");
-  const std::filesystem::path repo = tmp.native() / "repo";
+  // By the system's own name for it, as the palm's above: the two containers are compared.
+  const std::filesystem::path repo = repository_under(tmp);
   std::filesystem::create_directories(repo / "bin");
   REQUIRE(write_text(repo / "AGENTS.md", "a repository of the test's own\n"));
   const std::filesystem::path materials = repo / "content" / "materials";

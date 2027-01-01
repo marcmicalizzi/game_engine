@@ -114,6 +114,14 @@ what GCC 13 and Clang 18 build, and the next hosted run accepts or rejects it.
   `systems/water/tests/wet_twin.h`'s out-of-line helper; the values are the same. What in the
   inlined pair stops the optimizer is not established.
 
+- **2027-01-01, `engine_cli`'s conifer parity case** (`msvc-release` and `msvc-debug`; main's run
+  stops at the C1001 above before it). "content build: content.build builds a conifer that bakes
+  its pack's needles" compares the two hosts' containers, and they differed in 102 bytes of 666124:
+  the recorded source path, `RUNNER~1` by one host and `runneradmin` by the other, and the hash over
+  it. Each host agreed with itself. It is the palm case's finding again: the case, new on main, made
+  its repository under the scratch directory as spelled, not through `repository_under`, which
+  names it as the system does. It does now.
+
 Not mended, because no compiler named them and reading cannot tell which of them one would: the
 same stand-in, an f64 of `1e300` or the largest f64 under a minimum, is written in some fifty more
 places (the wind field's boxes, the channels' profile, the village, the caves' passage, the
