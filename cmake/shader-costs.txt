@@ -30,10 +30,10 @@
 #
 # The rows that say R572 (2027-01-01) are of the tree that writes the shading of a ray's hit out at
 # each hit, in msvc-release, three compiles at once: eight heavy. The day before, that shading was one
-# function and called, and two were heavy, but a frame paid for the call in every pixel of a water
-# module (docs/experiments/resolve-cold-compile.md, "Each optional term written out once"), so their
-# "was" is not a figure to go back to. The rows that say R572 (2026-12-31) are of that earlier tree
-# and of modules the call was never in; other builds ran beside that one, so its seconds are an
+# function and called, and two were heavy, but a forest scene's resolve took 260 ms with the call
+# against 10.5 (docs/experiments/resolve-cold-compile.md, "Each optional term written out once"), so
+# their "was" is not a figure to go back to. The rows that say R572 (2026-12-31) are of that earlier
+# tree and of modules the call was never in; other builds ran beside that one, so its seconds are an
 # upper bound.
 occupancy_icache_k1024 516 5.7  # b91-R290, the occupancy bench's 1,024-copy step, 16 noinline blocks at -O2 (the 4,096-copy step, 1125 MiB and 25.1 s, builds only with ENGINE_GFX_BENCH_ICACHE_4096=ON)
 visibility_resolve_rt_water_terrain_stochastic 3792 392.2  # R572 (2027-01-01), written out, msvc-release (was 1796 called)

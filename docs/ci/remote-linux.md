@@ -207,7 +207,7 @@ one), and each of those calls to be there.
 
 On 2026-11-29 the server's kernel killed `slangc` at 17.8 GB resident, compiling the resolve's
 largest module at step 278 of 838 with fifteen C++ compiles beside it (roadmap F31). Two things
-changed. The module itself now peaks at 2.4 GB on Windows, from 30 ([the resolve's cold
+changed. The module itself then peaked at 2.4 GB on Windows, from 30 ([the resolve's cold
 compile](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)), and no
 shader may measure over the ceiling `build.shader_pool` holds. And the script builds
 `engine_shaders_all` — every `engine_shaders()` target — before the rest, so a heavy compile shares
@@ -216,16 +216,17 @@ once but cannot keep the C++ jobs from running beside one, since a pool limits i
 nothing else. The pool's depth is a third of the memory free at the configure, not of the 32 GB
 installed.
 
-The pool holds only the heavy rows (two today), and when `engine_shaders_all` starts every shader
-edge is ready at once, so at the build's own job count the resolve's sixteen modules could all run
-together: their measured peaks add up to about 13 GB (Windows private commit; 12,980 MiB), against
-the 18.7 GB the server has free beside what else it runs. So the shader step has a job count of its
-own, computed on the server when the step starts: `MemAvailable` from `/proc/meminfo` over the
-ceiling `build.shader_pool` holds every shader under (`ENGINE_SHADER_PEAK_CEILING_MB`, 4,096 MiB),
-at least one and at most the build's jobs. **The worst case is that many compiles at the ceiling
-each, which is the free memory and no more**: at 18.7 GB free, four jobs, 16 GiB at the very worst,
-and the four largest modules measured today come to 6.5 GB. Only the shaders run in that step, so
-a lower count costs minutes of a step whose compiles are mostly seconds each.
+The pool holds only the heavy rows (eight since 2027-01-01), and when `engine_shaders_all` starts
+every shader edge is ready at once, so at the build's own job count the resolve's sixteen modules
+could all run together but for the pool: their measured peaks add up to about 21 GB (Windows private
+commit; 21,117 MiB), more than the 18.7 GB the server has free beside what else it runs. So the
+shader step has a job count of its own, computed on the server when the step starts: `MemAvailable`
+from `/proc/meminfo` over the ceiling `build.shader_pool` holds every shader under
+(`ENGINE_SHADER_PEAK_CEILING_MB`, 4,096 MiB), at least one and at most the build's jobs. **The worst
+case is that many compiles at the ceiling each, which is the free memory and no more**: at 18.7 GB
+free, four jobs, 16 GiB at the very worst, and the four largest modules' rows come to 11.5 GB
+(11,801 MiB, 2027-01-01). Only the shaders run in that step, so a lower count costs minutes of a
+step whose compiles are mostly seconds each.
 
 `-DryRun` prints the script the build's one connection would run and connects to nothing; that is
 how the order was checked, the server leg not being run the night it was written, and

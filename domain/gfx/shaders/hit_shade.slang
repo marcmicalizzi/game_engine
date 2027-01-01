@@ -370,9 +370,8 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   return hit_radiance(params, ray, hit, footprint_m, shadow, lite);
 }
 
-// R572: written out at each caller, never marked `[noinline]`. Kept a function and called, a scene
-// whose resolve is a water module paid for the call in every pixel: 260 ms of resolve against 10.5
-// (2027-01-01; docs/experiments/resolve-cold-compile.md).
+// R572: written out at each caller, never marked `[noinline]`. Kept a function and called, a forest
+// scene's resolve took 260 ms against 10.5 (2027-01-01; docs/experiments/resolve-cold-compile.md).
 float3 hit_radiance(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m,
                     bool shadow, uint lite) {
   const SceneGeometry geo = geometry_of(params);

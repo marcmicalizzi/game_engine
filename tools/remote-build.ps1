@@ -543,7 +543,7 @@ $lines += 'build_status=0'
 # cannot keep the C++ jobs from running beside one: a pool limits its members and nothing else. On
 # 2026-11-29 the server's kernel killed the resolve's largest compile at 17.8 GB resident with a
 # 16-job C++ build beside it. With `engine_shaders_all` built on its own, a heavy compile shares the
-# machine only with other shader compiles. Those the pool does not bound: it holds the two heavy
+# machine only with other shader compiles. Those the pool does not bound: it holds only the heavy
 # rows, and every shader edge is ready at once, so at the build's own job count the resolve's sixteen
 # modules can all run together. So the step's job count is the server's free memory, read there when
 # the step starts (MemAvailable), over the most any one compile may measure (the ceiling

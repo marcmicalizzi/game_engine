@@ -304,7 +304,9 @@ Every module that reaches the decals' walk lost bytes. Six include the text and 
 
 The third build differs from the second by the attribute alone. The first is an earlier tree, so 0.1 ms between it and the third is no gain to claim, nor are the 143 MiB explained. Why a call costs this much is not read from the driver: a call the fragment program can reach holds its state in every pixel of the module is the reading that fits, the card's memory with it.
 
-**What it takes to build without it**, slangc's peak in MiB (`msvc-release`; two builds of the same text agree to within 19):
+The driver's cold compile of the load's pipelines took 349 s with the call gone (one load, the machine not quiet); it was not compared on the same footing with the tree before.
+
+**What it takes to build without it**, slangc's peak in MiB (called: `msvc-debug`, 2026-12-31; written out: `msvc-release`, 2027-01-01, two builds of the same text within 19):
 
 | module | called | written out |
 |---|---:|---:|
