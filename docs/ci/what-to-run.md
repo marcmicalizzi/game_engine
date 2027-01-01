@@ -846,7 +846,7 @@ water, and the terrain variants without it peak at 805 MiB and under.
 **Since F31 (2026-11-29) the figures above are history.** The resolve's sixteen modules compile
 with the `large-function` optimizer, Slang's `-O2` with its global redundancy elimination made
 block-local, which was the peak: the largest module measured 2,384 MiB (29,982 before) with two
-heavy, 1,796 with two on 2026-12-31 (R572), and `build.shader_pool` fails any shader measured over the ceiling,
+heavy, 3,792 with 8 on 2027-01-01 (R572), and `build.shader_pool` fails any shader measured over the ceiling,
 `ENGINE_SHADER_PEAK_CEILING_MB` = 4,096, chosen from the smallest machine that builds the tree
 ([the measurement](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)).
 

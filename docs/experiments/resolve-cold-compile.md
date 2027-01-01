@@ -274,7 +274,7 @@ Tip less base, in the order flown: the resolve's median -0.016 and -0.013 ms, it
 
 ## Each optional term written out once (R572, 2026-12-28)
 
-**What this settles.** With the optional terms of R455, R456, G304, R459, W408, W409, W410, R467 and R468 in one tree, `visibility_resolve_rt_water_terrain_stochastic` measured 4,334 MiB, over the ceiling of 4,096 (2,781 before them). The cause is copies again, not any term's size: slangc inlines everything, so what a traced hit does is written out at every hit, and the terms made each hit's copy of `shade_hit` half as large again. The mend is to the text alone: each term says once what it said several times. **Nothing here has been drawn yet**; that the picture is the same is by reading.
+**What this settles.** With the optional terms of R455, R456, G304, R459, W408, W409, W410, R467 and R468 in one tree, `visibility_resolve_rt_water_terrain_stochastic` measured 4,334 MiB, over the ceiling of 4,096 (2,781 before them). The cause is copies again, not any term's size: slangc inlines everything, so what a traced hit does is written out at every hit, and the terms made each hit's copy of `shade_hit` half as large again. The mend is to the text alone: each term says once what it said several times. Nothing here had been drawn when this was written, and that the picture is the same was by reading; what a frame costs since is at the section's end.
 
 **Decals** (`decal.slang`). `decals_blend` is reached at 19 places of the largest module: the pixel, 14 traced hits and 4 refractions. In each it called `decal_blend` twice, once from the walk with no grid and once from the walk with one, and each of those read the material twice, at level 0 and at a gradient. So one decal's material was read by 76 calls, and now by 19: one walk, in which a block with no grid has every box's bit set, and one read, a reader at level 0 taking the row's mipped flag off first. The reads choose their form by that flag alone, so at level 0 each is the read it was: a stochastic material at its three tiles, and no normal map's variance.
 
@@ -288,4 +288,33 @@ Tip less base, in the order flown: the resolve's median -0.016 and -0.013 ms, it
 | rt | 767 / 1,704,296 | 734 / 1,658,308 | 734 / 1,658,308 |
 | plain | 402 / 712,236 | 403 / 701,640 | 403 / 701,640 |
 
-Every module that reaches the decals' walk lost bytes. Six include the text and never reach it, and are the bytes they were: `visibility_resolve_rt_terrain_stochastic_sky`, `resolve_classify`, `resolve_classify_water`, `resolve_half_sun`, `sun_alternate` and `sun_volume_trace`. A peak moves in steps of about 32 MiB, so one step says nothing. The untraced march module still stands over the pool's line of 1,536 and has no row as a heavy one: with every one of these terms compiled out it measured 1,542.
+Every module that reaches the decals' walk lost bytes. Six include the text and never reach it, and are the bytes they were: `visibility_resolve_rt_terrain_stochastic_sky`, `resolve_classify`, `resolve_classify_water`, `resolve_half_sun`, `sun_alternate` and `sun_volume_trace`. A peak moves in steps of about 32 MiB, so one step says nothing. The untraced march module stood over the pool's line of 1,536 with no row as a heavy one (it has one since 2027-01-01): with every one of these terms compiled out it measured 1,542.
+
+### A hit's shading kept a function, and why it is not (R572, 2027-01-01)
+
+**What was tried.** On 2026-12-31 the shading of a traced hit (`hit_radiance`, `hit_shade.slang`) was marked `[noinline]` in every module that shades one but `visibility_resolve_rt`: one function and a call at each hit, where every caller's copy had been written out. It was for slangc's memory, and there it worked: the largest module went to 1,796 MiB and two modules were heavy. What a frame pays for the call had not been measured.
+
+**What a frame paid.** A forest scene with water, whose resolve is `visibility_resolve_rt_water_terrain_stochastic`, at 3840×2160 with traced primaries and shadows and the bounce on, 300 frames from a standing camera on an RTX 5090; one load each, the machine not quiet:
+
+| 2027-01-01, medians | before the call | with the call | the call gone |
+|---|---:|---:|---:|
+| resolve, ms | 10.62 | 260.03 | 10.50 |
+| frame, ms | 19.18 | 274.11 | 18.78 |
+| card memory in use, MiB | 13,437 | 14,855 | 13,580 |
+
+The third build differs from the second by the attribute alone. The first is an earlier tree, so 0.1 ms between it and the third is no gain to claim, nor are the 143 MiB explained. Why a call costs this much is not read from the driver: a call the fragment program can reach holds its state in every pixel of the module is the reading that fits, the card's memory with it.
+
+**What it takes to build without it**, slangc's peak in MiB (`msvc-release`; two builds of the same text agree to within 19):
+
+| module | called | written out |
+|---|---:|---:|
+| rt_water_terrain_stochastic | 1,796 | **3,792** |
+| rt_water_terrain | 1,697 | 3,442 |
+| rt_water_stochastic | 1,350 | 2,416 |
+| rt_water, its sky and its ground | 1,253 | 2,151 |
+| water_terrain_stochastic_march | 1,093 | 1,734 |
+| water_terrain_march | 1,047 | 1,657 |
+
+These eight are heavy and have their rows (`cmake/shader-costs.txt` has every module's). The largest is 304 MiB under the ceiling of 4,096, so the next term goes in only once the modules without the terms exist.
+
+**What to keep of it.** slangc's memory is not bought with a call in the resolve's fragment program. No frame budget flies a scene whose resolve is a water module, so none could see this (R608): a change to a module is flown on a scene that draws with that module.

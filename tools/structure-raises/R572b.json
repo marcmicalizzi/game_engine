@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R572b",
+  "reason": "what keeping a hit's shading a function cost every pixel of the forest's resolve, and that a change to a module is flown on a scene that draws with it, in the renderer page's section on where the resolve's time goes",
+  "date": "2027-01-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 775,
+    "page:docs/ci/what-to-run.md": -2
+  }
+}
