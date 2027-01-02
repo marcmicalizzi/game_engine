@@ -107,7 +107,7 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 2071512
+      "ceiling": 2072350
     },
     {
       "id": "page:docs/subsystems/apps.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 171746
+      "ceiling": 171748
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -14024,6 +14024,36 @@
           "id": "page:docs/ci/local-linux.md",
           "old": 100303,
           "new": 100761
+        }
+      ]
+    },
+    {
+      "date": "2027-01-01",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "34a7dd347",
+      "folded": [
+        {
+          "name": "R572b",
+          "reason": "what keeping a hit's shading a function cost a forest scene's resolve, and that a change to a module is flown on a scene that draws with it, in the renderer page's section on where the resolve's time goes",
+          "date": "2027-01-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 838,
+            "page:docs/ci/what-to-run.md": 2
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 2071512,
+          "new": 2072350
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 171746,
+          "new": 171748
         }
       ]
     }
